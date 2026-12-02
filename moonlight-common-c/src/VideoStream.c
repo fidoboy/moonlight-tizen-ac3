@@ -197,7 +197,7 @@ static void VideoReceiveThreadProc(void* context) {
         }
 
         if (!__atomic_exchange_n(&s_diag_first_udp_packet, 1, __ATOMIC_ACQ_REL))
-            WMP_VDIAG("startup_timing event=first_video_udp_datagram bytes=%d after_wait_ms=%d mono_ns=%llu", err, waitingForVideoMs, (unsigned long long)video_diag_mono_ns());
+            WMP_VDIAG("FIRST UDP video datagram received bytes=%d after_wait_ms=%d mono_ns=%llu", err, waitingForVideoMs, (unsigned long long)video_diag_mono_ns());
         if (!atomic_exchange_explicit(&receivedDataFromPeer, true, memory_order_relaxed)) {
             Limelog("Received first video packet after %d ms\n", waitingForVideoMs);
 
@@ -270,7 +270,7 @@ static void VideoReceiveThreadProc(void* context) {
 
         if (queueStatus == RTPF_RET_QUEUED) {
             if (!__atomic_exchange_n(&s_diag_first_rtp_queued, 1, __ATOMIC_ACQ_REL))
-                WMP_VDIAG("startup_timing event=first_video_rtp_packet_queued mono_ns=%llu", (unsigned long long)video_diag_mono_ns());
+                WMP_VDIAG("FIRST UDP video packet accepted into RTP reassembly queue mono_ns=%llu", (unsigned long long)video_diag_mono_ns());
             // The queue owns the buffer
             buffer = NULL;
         }
@@ -287,7 +287,7 @@ static void VideoReceiveThreadProc(void* context) {
 
 void notifyKeyFrameReceived(void) {
     if (!__atomic_exchange_n(&s_diag_first_complete_frame, 1, __ATOMIC_ACQ_REL))
-        WMP_VDIAG("startup_timing event=first_complete_video_frame mono_ns=%llu", (unsigned long long)video_diag_mono_ns());
+        WMP_VDIAG("FIRST complete video frame assembled by Common C mono_ns=%llu", (unsigned long long)video_diag_mono_ns());
     // Remember that we got a full frame successfully
     receivedFullFrame = true;
 }
