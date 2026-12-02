@@ -453,6 +453,7 @@ static void esplus_prepare_watchdog_disarm_locked(void)
     ++s_prepare_watchdog_epoch;
     s_prepare_watchdog_stage = ESPLUS_WATCHDOG_STAGE_NONE;
     s_prepare_watchdog_deadline_ns = 0;
+    s_prepare_watchdog_armed_ns = 0;
     pthread_cond_broadcast(&s_state_cv);
 }
 extern void VidEsplus_BeginPlayerRebuild(void);
