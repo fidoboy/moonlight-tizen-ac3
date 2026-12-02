@@ -173,6 +173,7 @@ static int s_prepare_call_inflight, s_prepare_close_waiting;
 static pthread_t s_prepare_watchdog_thread;
 static int s_prepare_watchdog_thread_started;
 static uint64_t s_prepare_watchdog_deadline_ns, s_prepare_watchdog_epoch;
+static uint64_t s_prepare_watchdog_armed_ns;
 static unsigned s_prepare_watchdog_player_generation;
 static int s_prepare_watchdog_stage;
 static volatile uint64_t s_audio_preroll_first_ns, s_audio_preroll_packets, s_audio_preroll_bytes;
@@ -433,10 +434,18 @@ static uint64_t esplus_mono_ns(void)
 
 static void esplus_prepare_watchdog_arm_locked(int stage, uint32_t timeout_ms)
 {
+    uint64_t now_ns = esplus_mono_ns();
     ++s_prepare_watchdog_epoch;
     s_prepare_watchdog_stage = stage;
     s_prepare_watchdog_player_generation = __atomic_load_n(&s_player_generation, __ATOMIC_ACQUIRE);
-    s_prepare_watchdog_deadline_ns = esplus_mono_ns() + (uint64_t)timeout_ms * 1000000ull;
+    s_prepare_watchdog_armed_ns = now_ns;
+    s_prepare_watchdog_deadline_ns = now_ns + (uint64_t)timeout_ms * 1000000ull;
+    if (stage == ESPLUS_WATCHDOG_STAGE_PREROLL) {
+        MLT_DIAG("startup_timing event=preroll_watchdog_armed timeout_ms=%u player_generation=%u mono_ns=%llu deadline_ns=%llu",
+                 timeout_ms, s_prepare_watchdog_player_generation,
+                 (unsigned long long)now_ns,
+                 (unsigned long long)s_prepare_watchdog_deadline_ns);
+    }
     pthread_cond_broadcast(&s_state_cv);
 }
 static void esplus_prepare_watchdog_disarm_locked(void)
@@ -453,6 +462,7 @@ static void esplus_prepare_watchdog_expire(unsigned player_generation,
         uint64_t watchdog_epoch, uint64_t transport_generation, int stage)
 {
     int valid = 0, report_failure = 0;
+    uint64_t watchdog_armed_ns = 0, timeout_mono_ns = 0;
     pthread_mutex_lock(&s_recovery_lock);
     pthread_mutex_lock(&s_lock);
     if (s_player_generation == player_generation &&
@@ -470,6 +480,8 @@ static void esplus_prepare_watchdog_expire(unsigned player_generation,
                   __atomic_load_n(&s_video_ready, __ATOMIC_ACQUIRE) &&
                   (!s_audio_enabled || __atomic_load_n(&s_audio_ready, __ATOMIC_ACQUIRE)));
         if (valid) {
+            watchdog_armed_ns = s_prepare_watchdog_armed_ns;
+            timeout_mono_ns = esplus_mono_ns();
             s_prepare_terminal = 1;
             __atomic_store_n(&s_player_closing, 1, __ATOMIC_RELEASE);
             esplus_prepare_watchdog_disarm_locked();
@@ -477,8 +489,11 @@ static void esplus_prepare_watchdog_expire(unsigned player_generation,
     }
     pthread_mutex_unlock(&s_lock);
     if (valid && VidEsplus_GetTransportGeneration() == transport_generation) {
-        MLT("ESPlus startup watchdog timeout stage=%d player_generation=%u transport_generation=%llu",
-            stage, player_generation, (unsigned long long)transport_generation);
+        MLT("ESPlus startup watchdog timeout stage=%d player_generation=%u transport_generation=%llu armed_mono_ns=%llu mono_ns=%llu elapsed_ms=%llu",
+            stage, player_generation, (unsigned long long)transport_generation,
+            (unsigned long long)watchdog_armed_ns, (unsigned long long)timeout_mono_ns,
+            (unsigned long long)(timeout_mono_ns >= watchdog_armed_ns
+                ? (timeout_mono_ns - watchdog_armed_ns) / 1000000ull : 0));
         VidEsplus_BeginPlayerRebuild();
         esplus_close_internal();
         pthread_mutex_lock(&s_lock);
@@ -636,14 +651,25 @@ void esplus_video_feed_test_set(int enabled)
 static int esplus_start_prepare_if_ready(void);
 void esplus_video_preroll_ready(void)
 {
+    uint64_t watchdog_armed_ns = 0, now_ns;
+    int accepted = 0;
     pthread_mutex_lock(&s_lock);
     if (!__atomic_load_n(&s_player_closing, __ATOMIC_ACQUIRE) && !s_prepare_terminal) {
         s_video_preroll_ready = 1;
+        accepted = 1;
+        watchdog_armed_ns = s_prepare_watchdog_armed_ns;
         if (s_prepare_requested && !__atomic_load_n(&s_prepare_started, __ATOMIC_ACQUIRE) && s_audio_enabled && !s_audio_registration_done)
             esplus_prepare_watchdog_arm_locked(ESPLUS_WATCHDOG_STAGE_AUDIO_REGISTRATION,
                                                ESPLUS_PREROLL_TIMEOUT_MS);
     }
     pthread_mutex_unlock(&s_lock);
+    now_ns = esplus_mono_ns();
+    if (accepted) {
+        MLT_DIAG("startup_timing event=preroll_ready mono_ns=%llu watchdog_armed_ns=%llu elapsed_ms=%llu",
+                 (unsigned long long)now_ns, (unsigned long long)watchdog_armed_ns,
+                 (unsigned long long)(watchdog_armed_ns && now_ns >= watchdog_armed_ns
+                     ? (now_ns - watchdog_armed_ns) / 1000000ull : 0));
+    }
     MLT("video preroll ready: complete access units and current-generation IDR retained");
     (void)esplus_start_prepare_if_ready();
 }
