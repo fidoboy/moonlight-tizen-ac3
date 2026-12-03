@@ -103,7 +103,7 @@ static void audio_submit_diag_summary(const char *reason)
         sum += counts[i];
     }
     generation = __atomic_load_n(&s_audio_submit_generation, __ATOMIC_ACQUIRE);
-    ALOG("submit summary reason=%s generation=%u total=%llu success=%llu not_prepared=%llu backpressure=%llu other_errors=%llu sum=%llu consistent=%d first_packet_ns=%llu success_first_ns=%llu success_last_ns=%llu not_prepared_first_ns=%llu not_prepared_last_ns=%llu backpressure_first_ns=%llu backpressure_last_ns=%llu other_first_ns=%llu other_last_ns=%llu\\n",
+    ALOG("submit summary reason=%s generation=%u total=%llu success=%llu not_prepared=%llu backpressure=%llu other_errors=%llu sum=%llu consistent=%d first_packet_ns=%llu success_first_ns=%llu success_last_ns=%llu not_prepared_first_ns=%llu not_prepared_last_ns=%llu backpressure_first_ns=%llu backpressure_last_ns=%llu other_first_ns=%llu other_last_ns=%llu\n",
          reason, generation, (unsigned long long)total,
          (unsigned long long)counts[AUDIO_SUBMIT_DIAG_SUCCESS],
          (unsigned long long)counts[AUDIO_SUBMIT_DIAG_NOT_PREPARED],
@@ -149,7 +149,7 @@ static void audio_submit_diag_record(
     if (generation)
         __atomic_store_n(&s_audio_submit_generation, generation, __ATOMIC_RELEASE);
     if (!__atomic_exchange_n(&s_audio_submit_first_call, 1, __ATOMIC_ACQ_REL)) {
-        ALOG("audio timeline first_packet generation=%u mono_ns=%llu first_submit generation=%u mono_ms=%llu status=%s raw=%d native_called=%d audio_ready=%d video_ready=%d clock_initialized=%d clock_pts_nonzero=%d prepared=%d started=%d\\n",
+        ALOG("audio timeline first_packet generation=%u mono_ns=%llu first_submit generation=%u mono_ms=%llu status=%s raw=%d native_called=%d audio_ready=%d video_ready=%d clock_initialized=%d clock_pts_nonzero=%d prepared=%d started=%d\n",
              generation,
              (unsigned long long)__atomic_load_n(&s_audio_submit_first_packet_ns, __ATOMIC_ACQUIRE),
              generation,
@@ -167,7 +167,7 @@ static void audio_submit_diag_record(
     __atomic_fetch_add(&s_audio_submit_total, 1, __ATOMIC_RELAXED);
     if (__atomic_compare_exchange_n(&s_audio_submit_first_ns[status], &expected, now_ns,
                                     0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        ALOG("submit first status=%s generation=%u mono_ns=%llu raw=%d native_called=%d audio_enabled=%d audio_ready=%d video_ready=%d clock_initialized=%d clock_pts_nonzero=%d prepared=%d started=%d\\n",
+        ALOG("submit first status=%s generation=%u mono_ns=%llu raw=%d native_called=%d audio_enabled=%d audio_ready=%d video_ready=%d clock_initialized=%d clock_pts_nonzero=%d prepared=%d started=%d\n",
              audio_submit_diag_status_name(status), generation,
              (unsigned long long)now_ns, result.raw_status,
              diagnostic ? diagnostic->native_called : 0,
