@@ -47,7 +47,7 @@ static void esplus_audio_diag_log(const char *fmt, ...)
     va_start(args, fmt);
     vsnprintf(line, sizeof(line), fmt, args);
     va_end(args);
-    fprintf(stderr, "[ESPLUS-AUDIO] %s\\n", line);
+    fprintf(stderr, "[ESPLUS-AUDIO] %s\n", line);
     fflush(stderr);
 }
 
