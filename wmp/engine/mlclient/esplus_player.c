@@ -215,6 +215,7 @@ static volatile int s_test_video_feed_enabled = -1;
 static uint64_t s_idr_t0, s_idr_last;
 static unsigned s_idr_n, s_video_tries;
 static volatile int s_diag_submit_seen;
+static volatile int s_diag_common_clock_seen;
 static volatile int s_diag_feeder_rejection_logged;
 static volatile int s_diag_playback_clock_seen;
 static volatile int s_diag_buffer_callbacks;
@@ -2312,6 +2313,7 @@ int esplus_prepare(void)
         s_idr_n = 0;
         s_video_tries = 0;
         __atomic_store_n(&s_diag_submit_seen, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&s_diag_common_clock_seen, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_diag_feeder_rejection_logged, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_diag_playback_clock_seen, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_diag_buffer_callbacks, 0, __ATOMIC_RELEASE);
@@ -2481,7 +2483,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
          * so it shares this clock instead of being discarded until start().
          */
         esplus_stream_clock_start();
-        if (diag_first_video_submit)
+        if (!__atomic_exchange_n(&s_diag_common_clock_seen, 1, __ATOMIC_ACQ_REL))
             MLT("audio timeline first_video_clock generation=%u mono_ns=%llu first_video_pts_ns=%llu",
                 __atomic_load_n(&s_player_generation, __ATOMIC_ACQUIRE),
                 (unsigned long long)esplus_mono_ns(),
