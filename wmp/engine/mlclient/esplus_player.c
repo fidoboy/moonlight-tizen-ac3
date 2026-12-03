@@ -165,6 +165,9 @@ static esplus_audio_buffer_trace_slot_t
 static uint32_t s_audio_buffer_trace_write_pos;
 static uint32_t s_audio_buffer_trace_read_pos;
 static uint32_t s_audio_buffer_trace_dropped;
+static uint64_t s_audio_buffer_trace_drained;
+static uint64_t s_audio_buffer_trace_dropped_baseline;
+static uint64_t s_audio_buffer_trace_dropped_reported;
 static wmp_esplus_audio_info_t s_cached_opus_pcm_info;
 static int s_cached_opus_pcm_info_valid;
 static volatile int s_opus_fallback_error;
@@ -1188,6 +1191,8 @@ uint64_t esplus_mono_ms(void)
     return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
 }
 
+static void esplus_audio_buffer_trace_drain(int final);
+
 /* Samples the native playback clock, adjusts PTS when nudge is enabled,
  * and performs a one-shot catch-up seek when sustained queue depth exceeds
  * the configured threshold. It does not make session-validity decisions. */
@@ -1345,6 +1350,7 @@ void esplus_sample_tick(uint64_t now_ms)
     }
     ++s_tick_seq;
     pthread_mutex_unlock(&s_lock);
+    esplus_audio_buffer_trace_drain(0);
     if (do_catchup_seek) {
         int seek_raw = INT_MIN;
         int accepted;
@@ -1440,6 +1446,10 @@ static void on_prepared(bool ok, void *context)
         return;
     }
     MLT_DIAG("prepare_async_done callback ENTER ok=%d", ok ? 1 : 0);
+    MLT("audio timeline prepare_async_done generation=%u mono_ns=%llu success=%d",
+        context ? (unsigned)(uintptr_t)context :
+            __atomic_load_n(&s_player_generation, __ATOMIC_ACQUIRE),
+        (unsigned long long)esplus_mono_ns(), ok ? 1 : 0);
     pthread_mutex_lock(&s_lock);
     s_prepare_ok = ok ? 1 : 0;
     __atomic_store_n(&s_prepared, 1, __ATOMIC_RELEASE);
@@ -1484,6 +1494,11 @@ static void on_ready(wmp_esplus_stream_e stream, void *context)
         pthread_cond_broadcast(&s_state_cv);
     }
     pthread_mutex_unlock(&s_lock);
+    if (stream == WMP_ESPLUS_STREAM_AUDIO)
+        MLT("audio timeline ready_to_prepare_audio generation=%u mono_ns=%llu",
+            context ? (unsigned)(uintptr_t)context :
+                __atomic_load_n(&s_player_generation, __ATOMIC_ACQUIRE),
+            (unsigned long long)esplus_mono_ns());
     if (stream == WMP_ESPLUS_STREAM_VIDEO) VidEsplus_NotifyVideoReady();
     MLT_DIAG("ready_to_prepare callback state recorded stream=%d", (int)stream);
     MLT_DIAG("ready_to_prepare callback EXIT stream=%d", (int)stream);
@@ -1631,6 +1646,43 @@ size_t esplus_audio_buffer_status_drain(
 uint64_t esplus_audio_buffer_status_dropped(void)
 {
     return (uint64_t)__atomic_load_n(&s_audio_buffer_trace_dropped, __ATOMIC_ACQUIRE);
+}
+
+/* Single consumer: called by the existing sampler and after native close. */
+static void esplus_audio_buffer_trace_drain(int final)
+{
+    esplus_audio_buffer_status_event_t events[16];
+    size_t count, i;
+    uint64_t dropped_total;
+    unsigned batches = 0;
+
+    do {
+        count = esplus_audio_buffer_status_drain(events,
+            sizeof(events) / sizeof(events[0]));
+        for (i = 0; i < count; ++i) {
+            MLT("audio buffer_status event generation=%u stream=%d status=%d mono_ms=%llu",
+                events[i].player_generation, events[i].stream, events[i].status,
+                (unsigned long long)events[i].mono_timestamp_ms);
+            ++s_audio_buffer_trace_drained;
+        }
+        ++batches;
+    } while (count == sizeof(events) / sizeof(events[0]) && batches < 8);
+
+    dropped_total = esplus_audio_buffer_status_dropped();
+    if (dropped_total != s_audio_buffer_trace_dropped_reported) {
+        MLT("audio buffer_status dropped_total=%llu dropped_session=%llu",
+            (unsigned long long)dropped_total,
+            (unsigned long long)(dropped_total >= s_audio_buffer_trace_dropped_baseline
+                ? dropped_total - s_audio_buffer_trace_dropped_baseline : dropped_total));
+        s_audio_buffer_trace_dropped_reported = dropped_total;
+    }
+    if (final) {
+        MLT("audio buffer_status summary final=1 drained=%llu dropped_total=%llu dropped_session=%llu",
+            (unsigned long long)s_audio_buffer_trace_drained,
+            (unsigned long long)dropped_total,
+            (unsigned long long)(dropped_total >= s_audio_buffer_trace_dropped_baseline
+                ? dropped_total - s_audio_buffer_trace_dropped_baseline : dropped_total));
+    }
 }
 
 static void on_buffer(wmp_esplus_stream_e stream, wmp_esplus_buffer_status_e status, void *context)
@@ -1810,6 +1862,10 @@ int esplus_create_open(void)
         pthread_mutex_unlock(&s_lock);
         return 0;
     }
+
+    s_audio_buffer_trace_drained = 0;
+    s_audio_buffer_trace_dropped_baseline = esplus_audio_buffer_status_dropped();
+    s_audio_buffer_trace_dropped_reported = s_audio_buffer_trace_dropped_baseline;
 
     memset(&callbacks, 0, sizeof(callbacks));
     callbacks.error = on_error;
@@ -2425,6 +2481,11 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
          * so it shares this clock instead of being discarded until start().
          */
         esplus_stream_clock_start();
+        if (diag_first_video_submit)
+            MLT("audio timeline first_video_clock generation=%u mono_ns=%llu first_video_pts_ns=%llu",
+                __atomic_load_n(&s_player_generation, __ATOMIC_ACQUIRE),
+                (unsigned long long)esplus_mono_ns(),
+                (unsigned long long)packet->pts_ns);
 
         /*
          * start() remains strictly after prepare_async_done(true), but packet
@@ -2774,6 +2835,7 @@ static void esplus_close_internal(void)
         closed = wmp_esplus_adapter_close(&s_adapter);
         MLT("ESPlus close phase=adapter_close_return status=%d raw=%d",
             (int)closed.status, closed.raw_status);
+        esplus_audio_buffer_trace_drain(1);
         if (stopped.status != WMP_ESPLUS_CALL_SUCCESS ||
             closed.status != WMP_ESPLUS_CALL_SUCCESS) {
             MLT("ESPlus teardown warning: stop status=%d raw=%d, close status=%d raw=%d",

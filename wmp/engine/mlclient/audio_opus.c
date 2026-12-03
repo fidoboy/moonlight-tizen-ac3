@@ -40,11 +40,152 @@ static uint64_t s_opus_eac3_next_pts_ns;
 
 #define OPUS_MAX_FRAME_SAMPLES 5760
 
+enum {
+    AUDIO_SUBMIT_DIAG_SUCCESS = 0,
+    AUDIO_SUBMIT_DIAG_NOT_PREPARED,
+    AUDIO_SUBMIT_DIAG_BACKPRESSURE,
+    AUDIO_SUBMIT_DIAG_OTHER,
+    AUDIO_SUBMIT_DIAG_STATUS_COUNT
+};
+
+static volatile uint64_t s_audio_submit_counts[AUDIO_SUBMIT_DIAG_STATUS_COUNT];
+static volatile uint64_t s_audio_submit_first_ns[AUDIO_SUBMIT_DIAG_STATUS_COUNT];
+static volatile uint64_t s_audio_submit_last_ns[AUDIO_SUBMIT_DIAG_STATUS_COUNT];
+static volatile uint64_t s_audio_submit_total;
+static volatile uint64_t s_audio_submit_first_packet_ns;
+static volatile int s_audio_submit_first_call;
+static volatile uint64_t s_audio_submit_last_summary_ns;
+static volatile uint32_t s_audio_submit_generation;
+
 static uint64_t opus_monotonic_ns(void)
 {
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+static void audio_submit_diag_reset(void)
+{
+    unsigned i;
+    for (i = 0; i < AUDIO_SUBMIT_DIAG_STATUS_COUNT; ++i) {
+        __atomic_store_n(&s_audio_submit_counts[i], 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&s_audio_submit_first_ns[i], 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&s_audio_submit_last_ns[i], 0, __ATOMIC_RELAXED);
+    }
+    __atomic_store_n(&s_audio_submit_total, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_audio_submit_first_packet_ns, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_audio_submit_first_call, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_audio_submit_generation, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_audio_submit_last_summary_ns, opus_monotonic_ns(), __ATOMIC_RELEASE);
+}
+
+static const char *audio_submit_diag_status_name(unsigned status)
+{
+    static const char *const names[AUDIO_SUBMIT_DIAG_STATUS_COUNT] = {
+        "SUCCESS", "NOT_PREPARED", "BACKPRESSURE", "OTHER"
+    };
+    return status < AUDIO_SUBMIT_DIAG_STATUS_COUNT ? names[status] : "UNKNOWN";
+}
+
+static void audio_submit_diag_summary(const char *reason)
+{
+    uint64_t counts[AUDIO_SUBMIT_DIAG_STATUS_COUNT];
+    uint64_t first[AUDIO_SUBMIT_DIAG_STATUS_COUNT];
+    uint64_t last[AUDIO_SUBMIT_DIAG_STATUS_COUNT];
+    uint64_t total, sum = 0;
+    unsigned generation, i;
+
+    total = __atomic_load_n(&s_audio_submit_total, __ATOMIC_ACQUIRE);
+    for (i = 0; i < AUDIO_SUBMIT_DIAG_STATUS_COUNT; ++i) {
+        counts[i] = __atomic_load_n(&s_audio_submit_counts[i], __ATOMIC_ACQUIRE);
+        first[i] = __atomic_load_n(&s_audio_submit_first_ns[i], __ATOMIC_ACQUIRE);
+        last[i] = __atomic_load_n(&s_audio_submit_last_ns[i], __ATOMIC_ACQUIRE);
+        sum += counts[i];
+    }
+    generation = __atomic_load_n(&s_audio_submit_generation, __ATOMIC_ACQUIRE);
+    ALOG("submit summary reason=%s generation=%u total=%llu success=%llu not_prepared=%llu backpressure=%llu other_errors=%llu sum=%llu consistent=%d first_packet_ns=%llu success_first_ns=%llu success_last_ns=%llu not_prepared_first_ns=%llu not_prepared_last_ns=%llu backpressure_first_ns=%llu backpressure_last_ns=%llu other_first_ns=%llu other_last_ns=%llu\\n",
+         reason, generation, (unsigned long long)total,
+         (unsigned long long)counts[AUDIO_SUBMIT_DIAG_SUCCESS],
+         (unsigned long long)counts[AUDIO_SUBMIT_DIAG_NOT_PREPARED],
+         (unsigned long long)counts[AUDIO_SUBMIT_DIAG_BACKPRESSURE],
+         (unsigned long long)counts[AUDIO_SUBMIT_DIAG_OTHER],
+         (unsigned long long)sum, total == sum,
+         (unsigned long long)__atomic_load_n(&s_audio_submit_first_packet_ns, __ATOMIC_ACQUIRE),
+         (unsigned long long)first[AUDIO_SUBMIT_DIAG_SUCCESS],
+         (unsigned long long)last[AUDIO_SUBMIT_DIAG_SUCCESS],
+         (unsigned long long)first[AUDIO_SUBMIT_DIAG_NOT_PREPARED],
+         (unsigned long long)last[AUDIO_SUBMIT_DIAG_NOT_PREPARED],
+         (unsigned long long)first[AUDIO_SUBMIT_DIAG_BACKPRESSURE],
+         (unsigned long long)last[AUDIO_SUBMIT_DIAG_BACKPRESSURE],
+         (unsigned long long)first[AUDIO_SUBMIT_DIAG_OTHER],
+         (unsigned long long)last[AUDIO_SUBMIT_DIAG_OTHER]);
+}
+
+static void audio_submit_diag_record(
+    const esplus_audio_submit_diagnostic_t *diagnostic,
+    wmp_esplus_submit_result_t result)
+{
+    unsigned status;
+    uint64_t now_ns = opus_monotonic_ns();
+    uint64_t expected = 0;
+    uint64_t previous_summary;
+    unsigned generation = diagnostic ? diagnostic->player_generation : 0;
+
+    switch (result.status) {
+    case WMP_ESPLUS_SUBMIT_SUCCESS:
+        status = AUDIO_SUBMIT_DIAG_SUCCESS;
+        break;
+    case WMP_ESPLUS_SUBMIT_NOT_PREPARED:
+        status = AUDIO_SUBMIT_DIAG_NOT_PREPARED;
+        break;
+    case WMP_ESPLUS_SUBMIT_BACKPRESSURE:
+        status = AUDIO_SUBMIT_DIAG_BACKPRESSURE;
+        break;
+    default:
+        status = AUDIO_SUBMIT_DIAG_OTHER;
+        break;
+    }
+
+    if (generation)
+        __atomic_store_n(&s_audio_submit_generation, generation, __ATOMIC_RELEASE);
+    if (!__atomic_exchange_n(&s_audio_submit_first_call, 1, __ATOMIC_ACQ_REL)) {
+        ALOG("audio timeline first_packet generation=%u mono_ns=%llu first_submit generation=%u mono_ms=%llu status=%s raw=%d native_called=%d audio_ready=%d video_ready=%d clock_initialized=%d clock_pts_nonzero=%d prepared=%d started=%d\\n",
+             generation,
+             (unsigned long long)__atomic_load_n(&s_audio_submit_first_packet_ns, __ATOMIC_ACQUIRE),
+             generation,
+             (unsigned long long)(diagnostic ? diagnostic->mono_submit_enter_ms : 0),
+             audio_submit_diag_status_name(status), result.raw_status,
+             diagnostic ? diagnostic->native_called : 0,
+             diagnostic ? diagnostic->audio_ready : 0,
+             diagnostic ? diagnostic->video_ready : 0,
+             diagnostic ? diagnostic->video_clock_initialized : 0,
+             diagnostic ? diagnostic->video_clock_pts_nonzero : 0,
+             diagnostic ? diagnostic->prepared : 0,
+             diagnostic ? diagnostic->started : 0);
+    }
+    __atomic_fetch_add(&s_audio_submit_counts[status], 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&s_audio_submit_total, 1, __ATOMIC_RELAXED);
+    if (__atomic_compare_exchange_n(&s_audio_submit_first_ns[status], &expected, now_ns,
+                                    0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        ALOG("submit first status=%s generation=%u mono_ns=%llu raw=%d native_called=%d audio_enabled=%d audio_ready=%d video_ready=%d clock_initialized=%d clock_pts_nonzero=%d prepared=%d started=%d\\n",
+             audio_submit_diag_status_name(status), generation,
+             (unsigned long long)now_ns, result.raw_status,
+             diagnostic ? diagnostic->native_called : 0,
+             diagnostic ? diagnostic->audio_enabled : 0,
+             diagnostic ? diagnostic->audio_ready : 0,
+             diagnostic ? diagnostic->video_ready : 0,
+             diagnostic ? diagnostic->video_clock_initialized : 0,
+             diagnostic ? diagnostic->video_clock_pts_nonzero : 0,
+             diagnostic ? diagnostic->prepared : 0,
+             diagnostic ? diagnostic->started : 0);
+    }
+    __atomic_store_n(&s_audio_submit_last_ns[status], now_ns, __ATOMIC_RELEASE);
+
+    previous_summary = __atomic_load_n(&s_audio_submit_last_summary_ns, __ATOMIC_ACQUIRE);
+    if (now_ns >= previous_summary && now_ns - previous_summary >= 5000000000ull &&
+        __atomic_compare_exchange_n(&s_audio_submit_last_summary_ns, &previous_summary,
+                                    now_ns, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        audio_submit_diag_summary("periodic");
 }
 
 static void opus_software_decoder_destroy(void)
@@ -188,6 +329,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     (void)context;
     (void)flags;
     MLT_DIAG("audio renderer init ENTER audio_config=0x%x", audioConfig);
+    audio_submit_diag_reset();
     s_opus_head_size = 0;
     opus_software_decoder_destroy();
     opus_eac3_transcoder_cleanup();
@@ -343,6 +485,8 @@ static void ar_stop(void) {}
 
 static void ar_cleanup(void)
 {
+    if (s_dolby && s_dolby_mime == WMP_ESPLUS_AUDIO_MIME_EAC3)
+        audio_submit_diag_summary("renderer_cleanup");
     s_dolby = 0;
     s_opus_head_size = 0;
     opus_software_decoder_destroy();
@@ -372,6 +516,13 @@ static void ar_decodePlay(char *data, int len)
     if (!data || len <= 0 || s_opus_fallback_failed) return;
 
     esplus_audio_preroll_record((uint32_t)len, __atomic_load_n(&s_audio_codec_candidate, __ATOMIC_ACQUIRE));
+
+    if (s_dolby && s_dolby_mime == WMP_ESPLUS_AUDIO_MIME_EAC3) {
+        uint64_t expected = 0;
+        uint64_t now_ns = opus_monotonic_ns();
+        (void)__atomic_compare_exchange_n(&s_audio_submit_first_packet_ns, &expected, now_ns,
+                                          0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    }
 
     if (__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
         __atomic_fetch_add(&esplus_stats.audio_bytes_received, (uint64_t)len, __ATOMIC_RELAXED);
@@ -498,7 +649,13 @@ static void ar_decodePlay(char *data, int len)
     packet.size = (uint32_t)len;
     packet.duration_ns = duration_ns;
     packet.pts_ns = esplus_stream_clock_pts_ns();
-    result = esplus_submit(&packet);
+    if (s_dolby && s_dolby_mime == WMP_ESPLUS_AUDIO_MIME_EAC3) {
+        esplus_audio_submit_diagnostic_t diagnostic;
+        result = esplus_submit_audio(&packet, &diagnostic);
+        audio_submit_diag_record(&diagnostic, result);
+    } else {
+        result = esplus_submit(&packet);
+    }
     if (result.status == WMP_ESPLUS_SUBMIT_SUCCESS)
         __atomic_store_n(&s_audio_codec_active,
             __atomic_load_n(&s_audio_codec_candidate, __ATOMIC_ACQUIRE),
