@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <limits.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -37,6 +38,18 @@ extern void wmp_frame_pacer_test_before_reanchor_commit(void);
 #endif
 
 #define WMP_ESPLUS_ERROR_NOT_SUPPORTED_FORMAT 0xfe6c1008u
+
+/* Always-on audio diagnostics; unlike MLT_TRACE, these remain visible in release builds. */
+static void esplus_audio_diag_log(const char *fmt, ...)
+{
+    char line[512];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+    fprintf(stderr, "[ESPLUS-AUDIO] %s\\n", line);
+    fflush(stderr);
+}
 
 /*
  * Ecore is provided by the TV firmware. Load it at runtime instead of linking
@@ -1447,7 +1460,7 @@ static void on_prepared(bool ok, void *context)
         return;
     }
     MLT_DIAG("prepare_async_done callback ENTER ok=%d", ok ? 1 : 0);
-    MLT("audio timeline prepare_async_done generation=%u mono_ns=%llu success=%d",
+    esplus_audio_diag_log("timeline prepare_async_done generation=%u mono_ns=%llu success=%d",
         context ? (unsigned)(uintptr_t)context :
             __atomic_load_n(&s_player_generation, __ATOMIC_ACQUIRE),
         (unsigned long long)esplus_mono_ns(), ok ? 1 : 0);
@@ -1496,7 +1509,7 @@ static void on_ready(wmp_esplus_stream_e stream, void *context)
     }
     pthread_mutex_unlock(&s_lock);
     if (stream == WMP_ESPLUS_STREAM_AUDIO)
-        MLT("audio timeline ready_to_prepare_audio generation=%u mono_ns=%llu",
+        esplus_audio_diag_log("timeline ready_to_prepare_audio generation=%u mono_ns=%llu",
             context ? (unsigned)(uintptr_t)context :
                 __atomic_load_n(&s_player_generation, __ATOMIC_ACQUIRE),
             (unsigned long long)esplus_mono_ns());
@@ -1661,7 +1674,7 @@ static void esplus_audio_buffer_trace_drain(int final)
         count = esplus_audio_buffer_status_drain(events,
             sizeof(events) / sizeof(events[0]));
         for (i = 0; i < count; ++i) {
-            MLT("audio buffer_status event generation=%u stream=%d status=%d mono_ms=%llu",
+            esplus_audio_diag_log("buffer_status event generation=%u stream=%d status=%d mono_ms=%llu",
                 events[i].player_generation, events[i].stream, events[i].status,
                 (unsigned long long)events[i].mono_timestamp_ms);
             ++s_audio_buffer_trace_drained;
@@ -1671,14 +1684,14 @@ static void esplus_audio_buffer_trace_drain(int final)
 
     dropped_total = esplus_audio_buffer_status_dropped();
     if (dropped_total != s_audio_buffer_trace_dropped_reported) {
-        MLT("audio buffer_status dropped_total=%llu dropped_session=%llu",
+        esplus_audio_diag_log("buffer_status dropped_total=%llu dropped_session=%llu",
             (unsigned long long)dropped_total,
             (unsigned long long)(dropped_total >= s_audio_buffer_trace_dropped_baseline
                 ? dropped_total - s_audio_buffer_trace_dropped_baseline : dropped_total));
         s_audio_buffer_trace_dropped_reported = dropped_total;
     }
     if (final) {
-        MLT("audio buffer_status summary final=1 drained=%llu dropped_total=%llu dropped_session=%llu",
+        esplus_audio_diag_log("buffer_status summary final=1 drained=%llu dropped_total=%llu dropped_session=%llu",
             (unsigned long long)s_audio_buffer_trace_drained,
             (unsigned long long)dropped_total,
             (unsigned long long)(dropped_total >= s_audio_buffer_trace_dropped_baseline
@@ -2484,7 +2497,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
          */
         esplus_stream_clock_start();
         if (!__atomic_exchange_n(&s_diag_common_clock_seen, 1, __ATOMIC_ACQ_REL))
-            MLT("audio timeline first_video_clock generation=%u mono_ns=%llu first_video_pts_ns=%llu",
+            esplus_audio_diag_log("timeline first_video_clock generation=%u mono_ns=%llu first_video_pts_ns=%llu",
                 __atomic_load_n(&s_player_generation, __ATOMIC_ACQUIRE),
                 (unsigned long long)esplus_mono_ns(),
                 (unsigned long long)packet->pts_ns);
