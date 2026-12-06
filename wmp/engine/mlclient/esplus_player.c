@@ -141,6 +141,14 @@ static void *s_disp, *s_win;
 static int s_ecore;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t s_recovery_lock = PTHREAD_MUTEX_INITIALIZER;
+#ifdef WMP_ESPLUS_PACING_HARNESS
+/* The isolated player harness does not link video_esplus.c. Production builds
+ * resolve this to the strong transport implementation in video_esplus.c. */
+__attribute__((weak)) uint64_t VidEsplus_GetTransportGeneration(void)
+{
+    return 0;
+}
+#endif
 static int opus_recovery_worker_start(void);
 static void esplus_close_internal(void);
 static void drain_audio_buffer_status_events(void);
