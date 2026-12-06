@@ -93,6 +93,14 @@ static void reset_test_state(void)
     s_diag_nudge_calc_log_ms = 0;
     s_catchup_state = CATCHUP_IDLE;
     s_catchup_completion_handled = 0;
+    s_startup_sync_state = STARTUP_SYNC_CLOSED;
+    s_startup_start_mono_ms = 0;
+    s_startup_expected_gen = 0;
+    s_startup_idr_ready = 0;
+    s_startup_clock_sample_valid = 0;
+    s_startup_clock_sample_ms = 0;
+    s_native_seek_in_flight = 0;
+    s_native_seek_seq = 0;
     s_seek_seq = 0;
     s_active_seek_seq = 0;
     s_seek_call_in_flight = 0;
