@@ -249,6 +249,13 @@ typedef enum {
 
 static volatile int s_catchup_state;
 static volatile int s_catchup_completion_handled;
+/* One catch-up seek is permitted per player instance. The native callback
+ * carries player generation, not a seek token, so the active sequence is
+ * meaningful only together with that one-shot invariant. */
+static uint64_t s_seek_seq;
+static uint64_t s_active_seek_seq;
+static int s_seek_call_in_flight;
+static int s_seek_callback_fired;
 static uint64_t s_catchup_started_ms;
 static int s_catchup_hits;
 static uint64_t s_stream_clock_origin_ns;
@@ -1421,6 +1428,7 @@ void esplus_sample_tick(uint64_t now_ms)
     int request_idr = 0;
     int diag_playback_clock = 0;
     int do_catchup_seek = 0;
+    int catchup_audio_enabled = 0;
     uint64_t catchup_seek_pts_ms = 0;
     int32_t catchup_seek_depth_ms = 0;
     pthread_mutex_lock(&s_lock);
@@ -1433,11 +1441,14 @@ void esplus_sample_tick(uint64_t now_ms)
             now_ms >= s_catchup_started_ms &&
             now_ms - s_catchup_started_ms >= CATCHUP_SEEK_TIMEOUT_MS) {
             int expected = CATCHUP_PENDING;
-            if (__atomic_compare_exchange_n(&s_catchup_state, &expected,
-                    CATCHUP_FAILED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            if (__atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING) {
+                __atomic_store_n(&s_catchup_state, CATCHUP_FAILED, __ATOMIC_RELEASE);
+                s_active_seek_seq = 0;
+                s_seek_callback_fired = 0;
                 MLT("catchup: seek_done timeout after %u ms; operation failed",
                     CATCHUP_SEEK_TIMEOUT_MS);
             }
+            (void)expected;
         }
         /*
          * The IDR request is issued on acceptance so ESPlus can receive a
@@ -1539,10 +1550,16 @@ void esplus_sample_tick(uint64_t now_ms)
                          * seek_done may still arrive synchronously from seek().
                          */
                         s_catchup_started_ms = now_ms;
+                        if (++s_seek_seq == 0)
+                            ++s_seek_seq;
+                        s_active_seek_seq = s_seek_seq;
+                        s_seek_call_in_flight = 0;
+                        s_seek_callback_fired = 0;
                         __atomic_store_n(&s_catchup_state, CATCHUP_PENDING,
                                          __ATOMIC_RELEASE);
                         catchup_seek_pts_ms = s_last_video_pts_ms;
                         catchup_seek_depth_ms = esplus_stats.depth_ms;
+                        catchup_audio_enabled = s_audio_enabled;
                         do_catchup_seek = 1;
                     }
                 }
@@ -1583,28 +1600,79 @@ void esplus_sample_tick(uint64_t now_ms)
     if (do_catchup_seek) {
         int seek_raw = INT_MIN;
         int accepted;
+        uint64_t seek_seq;
 
-        /* Never wait for the consumer while holding s_lock: esplus_submit()
-         * takes that lock around the native submission. */
-        VidEsplus_BeginSeek();
-        accepted = wmp_esplus_adapter_seek(&s_adapter, catchup_seek_pts_ms, &seek_raw);
-        if (!accepted) {
-            int expected = CATCHUP_PENDING;
-            VidEsplus_EndSeek(0);
-            (void)__atomic_compare_exchange_n(&s_catchup_state, &expected,
-                CATCHUP_FAILED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
-            MLT("catchup: seek rejected depth=%dms pts=%llu ms raw=%d state=%d",
-                catchup_seek_depth_ms,
-                (unsigned long long)catchup_seek_pts_ms, seek_raw,
-                __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE));
+        pthread_mutex_lock(&s_lock);
+        seek_seq = s_active_seek_seq;
+        pthread_mutex_unlock(&s_lock);
+
+        /* Establish the audio epoch barrier before allowing the native seek
+         * to run. Audio-disabled sessions do not touch the audio lifecycle. */
+        if (catchup_audio_enabled && !AudEsplus_BeginCatchupSeek()) {
+            pthread_mutex_lock(&s_lock);
+            if (s_active_seek_seq == seek_seq &&
+                __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING) {
+                s_active_seek_seq = 0;
+                __atomic_store_n(&s_catchup_state, CATCHUP_FAILED, __ATOMIC_RELEASE);
+            }
+            pthread_mutex_unlock(&s_lock);
+            MLT("catchup: audio barrier unavailable; seek aborted");
         } else {
-            /* Publish the IDR gate before reopening producers in the new epoch. */
-            __atomic_store_n(&s_need_idr, 1, __ATOMIC_RELEASE);
-            VidEsplus_EndSeek(1);
-            MLT("catchup: seek accepted depth=%dms pts=%llu ms raw=%d; awaiting seek_done",
-                catchup_seek_depth_ms,
-                (unsigned long long)catchup_seek_pts_ms, seek_raw);
-            request_idr = 1;
+            if (catchup_audio_enabled) {
+                pthread_mutex_lock(&s_lock);
+                if (s_active_seek_seq == seek_seq)
+                    s_last_audio_pts_valid = 0;
+                pthread_mutex_unlock(&s_lock);
+            }
+
+            /* Never wait for the consumer while holding s_lock: esplus_submit()
+             * takes that lock around the native submission. */
+            VidEsplus_BeginSeek();
+            pthread_mutex_lock(&s_lock);
+            if (s_active_seek_seq == seek_seq &&
+                __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING)
+                s_seek_call_in_flight = 1;
+            pthread_mutex_unlock(&s_lock);
+
+            accepted = wmp_esplus_adapter_seek(&s_adapter, catchup_seek_pts_ms, &seek_raw);
+            if (!accepted) {
+                if (catchup_audio_enabled)
+                    AudEsplus_EndCatchupSeek(0);
+                VidEsplus_EndSeek(0);
+                pthread_mutex_lock(&s_lock);
+                if (s_active_seek_seq == seek_seq) {
+                    s_seek_call_in_flight = 0;
+                    s_seek_callback_fired = 0; /* Discard a synchronous callback on rejection. */
+                    s_active_seek_seq = 0;
+                    if (__atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING)
+                        __atomic_store_n(&s_catchup_state, CATCHUP_FAILED, __ATOMIC_RELEASE);
+                }
+                pthread_mutex_unlock(&s_lock);
+                MLT("catchup: seek rejected depth=%dms pts=%llu ms raw=%d state=%d",
+                    catchup_seek_depth_ms,
+                    (unsigned long long)catchup_seek_pts_ms, seek_raw,
+                    __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE));
+            } else {
+                /* Publish the IDR gate before reopening producers in the new epoch. */
+                __atomic_store_n(&s_need_idr, 1, __ATOMIC_RELEASE);
+                if (catchup_audio_enabled)
+                    AudEsplus_EndCatchupSeek(1);
+                VidEsplus_EndSeek(1);
+                pthread_mutex_lock(&s_lock);
+                if (s_active_seek_seq == seek_seq) {
+                    s_seek_call_in_flight = 0;
+                    if (s_seek_callback_fired &&
+                        __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING) {
+                        s_active_seek_seq = 0;
+                        __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
+                    }
+                }
+                pthread_mutex_unlock(&s_lock);
+                MLT("catchup: seek accepted depth=%dms pts=%llu ms raw=%d; awaiting seek_done",
+                    catchup_seek_depth_ms,
+                    (unsigned long long)catchup_seek_pts_ms, seek_raw);
+                request_idr = 1;
+            }
         }
     }
     if (diag_playback_clock)
@@ -1932,8 +2000,8 @@ static void on_buffer(wmp_esplus_stream_e stream, wmp_esplus_buffer_status_e sta
 }
 static void on_seek_done(void *context)
 {
-    int state_before = __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE);
-    int expected = state_before;
+    int state_before;
+    uint64_t seek_seq;
 
     if (context && (unsigned)(uintptr_t)context !=
         __atomic_load_n(&s_player_generation, __ATOMIC_ACQUIRE)) {
@@ -1941,14 +2009,28 @@ static void on_seek_done(void *context)
         return;
     }
 
-    MLT_DIAG("catchup: seek_done callback ENTER generation=%u state_before=%d",
-             (unsigned)(uintptr_t)context, state_before);
-    if (__atomic_compare_exchange_n(&s_catchup_state, &expected,
-            CATCHUP_COMPLETED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        MLT("catchup: seek_done received; operation completed");
+    pthread_mutex_lock(&s_lock);
+    state_before = __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE);
+    seek_seq = s_active_seek_seq;
+    if (state_before == CATCHUP_PENDING && seek_seq != 0) {
+        if (s_seek_call_in_flight) {
+            /* The native callback may be synchronous. Defer completion until
+             * the seek function's return value confirms acceptance. */
+            s_seek_callback_fired = 1;
+            MLT_DIAG("catchup: seek_done recorded provisionally seq=%llu",
+                     (unsigned long long)seek_seq);
+        } else {
+            s_active_seek_seq = 0;
+            __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
+            MLT("catchup: seek_done received; operation completed seq=%llu",
+                (unsigned long long)seek_seq);
+        }
     } else {
-        MLT_DIAG("ignoring seek_done callback with catchup state=%d", expected);
+        MLT_DIAG("ignoring seek_done callback generation=%u state=%d active_seq=%llu",
+                 (unsigned)(uintptr_t)context, state_before,
+                 (unsigned long long)seek_seq);
     }
+    pthread_mutex_unlock(&s_lock);
 }
 static void on_eos(void *context) { (void)context; }
 static void on_conflict(void *context)
