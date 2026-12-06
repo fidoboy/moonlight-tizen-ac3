@@ -2050,6 +2050,7 @@ namespace MoonlightWmpHost
                 }
 
                 Event(appId, remotePort, "Connection Established", null);
+                Event(appId, remotePort, "StartupSyncMsg: Synchronizing the stream startup...", null);
 
                 while (_engine.Running() != 0)
                 {
@@ -2106,7 +2107,8 @@ namespace MoonlightWmpHost
                             break;
                         }
                         videoReady = true;
-                        Log.Info("WMP ESPlus playback clock advanced after video start");
+                        Event(appId, remotePort, "StartupSyncDoneMsg:", null);
+                        Log.Info("WMP ESPlus startup synchronization completed or fallback released video readiness");
 
                         // Publish the profile only after the native decoder has accepted video.
                         // VideoHdrActive is latched from the actual decode-unit HDR state; the
