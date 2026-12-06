@@ -1399,11 +1399,10 @@ namespace MoonlightWmpHost
                 ? (hostReportedAudioQuality == 1 ? "|HQG" :
                    (hostReportedAudioQuality < 0 ? "|HQ" : String.Empty))
                 : String.Empty;
-            text.Append("Audio stream: ").Append(audioCodec);
+            text.Append("Audio stream: ").Append(audioCodec).Append(audioQualityMarker);
             if (stream.AudioSampleRate != 0)
                 text.Append(" ").Append(stream.AudioSampleRate.ToString(CultureInfo.InvariantCulture)).Append(" Hz");
-            text.Append(audioQualityMarker)
-                .Append(" (").Append(layout)
+            text.Append(" (").Append(layout)
                 .Append(", ").Append(stream.AudioChannels.ToString(CultureInfo.InvariantCulture))
                 .Append(" channels)\n");
 
