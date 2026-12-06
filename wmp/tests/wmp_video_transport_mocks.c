@@ -160,6 +160,11 @@ int wmp_esplus_adapter_seek(wmp_esplus_adapter_t *adapter, uint64_t playing_time
     return 0;
 }
 
+/* esplus_player.c now coordinates the audio lifecycle around catch-up seek.
+ * This video-only harness does not link audio_opus.c, so keep that boundary inert. */
+int AudEsplus_BeginCatchupSeek(void) { return 1; }
+void AudEsplus_EndCatchupSeek(int accepted) { (void)accepted; }
+
 void LiRequestIdrFrame(void) {}
 void mldiag_player(const char *what, int rc) { (void)what; (void)rc; }
 
