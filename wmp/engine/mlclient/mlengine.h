@@ -142,8 +142,12 @@ typedef struct ml_engine_capture_timing_info {
 } ml_engine_capture_timing_info;
 int ml_engine_get_capture_timing_info(ml_engine_capture_timing_info *out);
 
-/* 1 once ESPlus has started and accepted video output; used for displayVideo. */
+/* 1 once ESPlus startup synchronization completes or its 8 s fallback releases video. */
 int ml_engine_video_ready(void);
+/* 0=syncing, 1=synced, 2=fallback with native seek pending, 3=fallback released. */
+int ml_engine_video_sync_status(void);
+/* 1 once the effective ESPlus start() call has completed. */
+int ml_engine_video_start_completed(void);
 /* Registered output codec: 0=unknown, 1=OPUS, 2=AC-3, 3=E-AC-3, 4=PCM. */
 int ml_engine_get_active_audio_codec(void);
 /* Requested quality: 0=normal, 1=HQ. Host-reported quality: 0=normal, 1=HQ, -1=unknown. */

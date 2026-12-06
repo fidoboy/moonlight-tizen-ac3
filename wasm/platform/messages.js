@@ -317,6 +317,23 @@ function replaceKnownStatsLabels(text) {
 }
 
 
+// Startup synchronization and connection-quality warnings share one existing overlay.
+var startupSyncWarningMessage = null;
+var connectionWarningMessage = null;
+function renderConnectionWarnings() {
+  var message = connectionWarningMessage || startupSyncWarningMessage;
+  if (message) {
+    $('#connection-warnings').css('background', 'rgba(0, 0, 0, 0.5)');
+    $('#connection-warnings').text(translateBackendMessage(message));
+    fadeInUiElement('connection-warnings', 'inline-block');
+  } else {
+    fadeOutUiElement('connection-warnings', function() {
+      $('#connection-warnings').css('background', 'transparent');
+      $('#connection-warnings').text('');
+    });
+  }
+}
+
 // Ignore queued statistics messages after a stream has terminated.
 var performanceStatsStreamTerminated = false;
 // True when this session advertised CAPABILITY_SLOW_OPUS_DECODER to the host.
@@ -1911,6 +1928,9 @@ var sendMessage = function(method, params) {
     if (method === 'startRequest') {
       // A new session has not crossed the startup success boundary yet.
       window._streamTransitionHiddenForSession = false;
+      startupSyncWarningMessage = null;
+      connectionWarningMessage = null;
+      renderConnectionWarnings();
       streamTerminationTransitionActive = false;
       h264TrackRejectionClosingMessage = null;
       videoTrackNotSupportedClosingMessage = null;
@@ -2996,17 +3016,27 @@ function handleMessage(msg) {
       }
     }
 
+  } else if (msg.indexOf('StartupSyncMsg: ') === 0) {
+    // This is a startup progress status, not a corner warning. Keep it in the
+    // transition panel below the animated progress bar with the other stages.
+    $('#loadingSpinnerMessage').text(t(msg.replace('StartupSyncMsg: ', '')));
+  } else if (msg.indexOf('StartupSyncPendingMsg:') === 0) {
+    // Only the fallback condition is exceptional enough for the corner warning.
+    $('#loadingSpinnerMessage').empty();
+    startupSyncWarningMessage = t('Stream synchronization is still pending. Playback continues with limited timing correction.');
+    renderConnectionWarnings();
+  } else if (msg.indexOf('StartupSyncDoneMsg:') === 0) {
+    $('#loadingSpinnerMessage').empty();
+    startupSyncWarningMessage = null;
+    renderConnectionWarnings();
   } else if (msg.indexOf('NoWarningMsg: ') === 0) {
-    // Hide the connection warnings overlay
-    fadeOutUiElement('connection-warnings', function() {
-      $('#connection-warnings').css('background', 'transparent');
-      $('#connection-warnings').text('');
-    });
+    // Clear only the connection warning; preserve a pending fallback warning.
+    connectionWarningMessage = null;
+    renderConnectionWarnings();
   } else if (msg.indexOf('WarningMsg: ') === 0) {
-    // Show the connection warnings overlay
-    $('#connection-warnings').css('background', 'rgba(0, 0, 0, 0.5)');
-    $('#connection-warnings').text(translateBackendMessage(msg.replace('WarningMsg: ', '')));
-    fadeInUiElement('connection-warnings', 'inline-block');
+    // Preserve the existing priority for connection-quality warnings.
+    connectionWarningMessage = msg.replace('WarningMsg: ', '');
+    renderConnectionWarnings();
   } else if (msg.indexOf('StatsStateMsg: ') === 0) {
     var nextStatsEnabled = msg.replace('StatsStateMsg: ', '').trim() === '1';
     // The first state event communicates the saved startup preference. Later

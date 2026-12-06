@@ -159,6 +159,12 @@ namespace MoonlightWmpHost
         internal delegate int VideoReadyFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int VideoSyncStatusFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int VideoStartCompletedFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void StopFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -258,6 +264,8 @@ namespace MoonlightWmpHost
 
         internal readonly RunningFn Running;
         internal readonly VideoReadyFn VideoReady;
+        internal readonly VideoSyncStatusFn VideoSyncStatus;
+        internal readonly VideoStartCompletedFn VideoStartCompleted;
         internal readonly StopFn Stop;
         internal readonly SendKeyFn SendKey;
         internal readonly SendMouseMoveFn SendMouseMove;
@@ -315,6 +323,8 @@ namespace MoonlightWmpHost
             GetCloudGameModeStatus = Bind<GetCloudGameModeStatusFn>(
                 resolve, "ml_engine_get_cloud_game_mode_status");
             VideoReady = Bind<VideoReadyFn>(resolve, "ml_engine_video_ready");
+            VideoSyncStatus = Bind<VideoSyncStatusFn>(resolve, "ml_engine_video_sync_status");
+            VideoStartCompleted = Bind<VideoStartCompletedFn>(resolve, "ml_engine_video_start_completed");
             Stop = Bind<StopFn>(resolve, "ml_engine_stop");
             SendKey = Bind<SendKeyFn>(resolve, "ml_engine_send_key");
             SendMouseMove = Bind<SendMouseMoveFn>(resolve, "ml_engine_send_mouse_move");

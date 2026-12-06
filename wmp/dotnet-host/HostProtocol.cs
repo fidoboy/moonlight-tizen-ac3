@@ -1927,6 +1927,8 @@ namespace MoonlightWmpHost
             _activeSessionRemotePort = remotePort;
             int result = -1;
             bool videoReady = false;
+            int lastStartupSyncStatus = -1;
+            bool startupWatchdogRearmedAtVideoStart = false;
             bool gameModeStatusPublished = false;
             bool startupTimedOut = false;
             DateTime startupDeadline = DateTime.MaxValue;
@@ -2050,10 +2052,27 @@ namespace MoonlightWmpHost
                 }
 
                 Event(appId, remotePort, "Connection Established", null);
+                Event(appId, remotePort, "StartupSyncMsg: Synchronizing the stream startup...", null);
 
                 while (_engine.Running() != 0)
                 {
                     if (StopWasRequested()) break;
+                    if (!startupWatchdogRearmedAtVideoStart && _engine.VideoStartCompleted() != 0)
+                    {
+                        startupDeadline = DateTime.UtcNow.AddSeconds(StartupTimeoutSeconds);
+                        if (!NotifySupervisorStartupWatchdog(StartupTimeoutSeconds))
+                        {
+                            startupTimedOut = true;
+                            terminationCode = -1;
+                            diagnostic = "WMP could not rearm the independent startup watchdog at ESPlus start";
+                            RecordDiagnostic(diagnostic);
+                            Log.Error("WMP_LIFECYCLE startup_failed_watchdog_rearm");
+                            break;
+                        }
+                        startupWatchdogRearmedAtVideoStart = true;
+                        Log.Info("WMP_LIFECYCLE startup_watchdog_rearmed_at_esplus_start timeout_seconds=" +
+                            StartupTimeoutSeconds.ToString(CultureInfo.InvariantCulture));
+                    }
                     if (!videoReady && DateTime.UtcNow >= startupDeadline)
                     {
                         startupTimedOut = true;
@@ -2106,7 +2125,7 @@ namespace MoonlightWmpHost
                             break;
                         }
                         videoReady = true;
-                        Log.Info("WMP ESPlus playback clock advanced after video start");
+                        Log.Info("WMP ESPlus video readiness released by startup synchronization or fallback");
 
                         // Publish the profile only after the native decoder has accepted video.
                         // VideoHdrActive is latched from the actual decode-unit HDR state; the
@@ -2136,6 +2155,18 @@ namespace MoonlightWmpHost
                         statsThread.IsBackground = true;
                         statsThread.Name = "WMP-PerformanceStats";
                         statsThread.Start();
+                    }
+                    if (videoReady)
+                    {
+                        int startupSyncStatus = _engine.VideoSyncStatus();
+                        if (startupSyncStatus != lastStartupSyncStatus)
+                        {
+                            if (startupSyncStatus == 2)
+                                Event(appId, remotePort, "StartupSyncPendingMsg:", null);
+                            else if (startupSyncStatus == 1 || startupSyncStatus == 3)
+                                Event(appId, remotePort, "StartupSyncDoneMsg:", null);
+                            lastStartupSyncStatus = startupSyncStatus;
+                        }
                     }
                     if (videoReady && !gameModeStatusPublished)
                     {

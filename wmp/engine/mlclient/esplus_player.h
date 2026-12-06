@@ -124,6 +124,7 @@ uint64_t esplus_video_start_completed_mono_ms(void);
 /* True only for the SET ABI whose synchronous input-payload copy was audited. */
 int esplus_video_payload_copy_verified(void);
 int esplus_video_ready(void);
+int esplus_video_sync_status(void);
 /* Serialize accepted catch-up seeks with the asynchronous video transport. */
 void VidEsplus_BeginSeek(void);
 void VidEsplus_EndSeek(int accepted);
