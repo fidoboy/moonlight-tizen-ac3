@@ -101,7 +101,6 @@ static void reset_test_state(void)
     s_startup_clock_sample_ms = 0;
     s_native_seek_in_flight = 0;
     s_native_seek_seq = 0;
-    esplus_video_ready_test_set(-1);
     s_seek_seq = 0;
     s_active_seek_seq = 0;
     s_seek_call_in_flight = 0;
