@@ -1928,6 +1928,7 @@ namespace MoonlightWmpHost
             int result = -1;
             bool videoReady = false;
             int lastStartupSyncStatus = -1;
+            bool startupWatchdogRearmedAtVideoStart = false;
             bool gameModeStatusPublished = false;
             bool startupTimedOut = false;
             DateTime startupDeadline = DateTime.MaxValue;
@@ -2056,6 +2057,22 @@ namespace MoonlightWmpHost
                 while (_engine.Running() != 0)
                 {
                     if (StopWasRequested()) break;
+                    if (!startupWatchdogRearmedAtVideoStart && _engine.VideoStartCompleted() != 0)
+                    {
+                        startupDeadline = DateTime.UtcNow.AddSeconds(StartupTimeoutSeconds);
+                        if (!NotifySupervisorStartupWatchdog(StartupTimeoutSeconds))
+                        {
+                            startupTimedOut = true;
+                            terminationCode = -1;
+                            diagnostic = "WMP could not rearm the independent startup watchdog at ESPlus start";
+                            RecordDiagnostic(diagnostic);
+                            Log.Error("WMP_LIFECYCLE startup_failed_watchdog_rearm");
+                            break;
+                        }
+                        startupWatchdogRearmedAtVideoStart = true;
+                        Log.Info("WMP_LIFECYCLE startup_watchdog_rearmed_at_esplus_start timeout_seconds=" +
+                            StartupTimeoutSeconds.ToString(CultureInfo.InvariantCulture));
+                    }
                     if (!videoReady && DateTime.UtcNow >= startupDeadline)
                     {
                         startupTimedOut = true;
