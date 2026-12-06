@@ -101,6 +101,7 @@ static void reset_test_state(void)
     s_startup_clock_sample_ms = 0;
     s_native_seek_in_flight = 0;
     s_native_seek_seq = 0;
+    esplus_video_ready_test_set(-1);
     s_seek_seq = 0;
     s_active_seek_seq = 0;
     s_seek_call_in_flight = 0;
@@ -311,6 +312,60 @@ static void test_catchup_audio_barrier_failure_aborts_seek(void)
     assert(s_catchup_state == CATCHUP_FAILED);
 }
 
+static void test_startup_sync_requires_target_idr_clock_advance_and_seek_done(void)
+{
+    reset_test_state();
+    s_pl = (void *)1;
+    s_started = 1;
+    s_player_generation = 18;
+    s_startup_start_mono_ms = 1000;
+    s_startup_sync_state = STARTUP_SYNC_IN_PROGRESS;
+    s_startup_expected_gen = 42;
+    s_native_seek_seq = 92;
+    s_native_seek_in_flight = 1;
+    s_active_seek_seq = 92;
+    s_catchup_state = CATCHUP_PENDING;
+    esplus_stats.submitted = 1;
+    test_clock_ns = 1000000000ull;
+    test_playing_ms = 100;
+
+    EsplusDiag_RecordFirstGenIdr(41, 500, 1000);
+    assert(!esplus_video_ready());
+    assert(s_startup_idr_ready == 0);
+    EsplusDiag_RecordFirstGenIdr(42, 500, 1000);
+    assert(s_startup_idr_ready == 1);
+    assert(!esplus_video_ready());
+
+    on_seek_done((void *)(uintptr_t)18);
+    assert(!esplus_video_ready());
+    test_playing_ms = 101;
+    assert(esplus_video_ready());
+    assert(s_startup_sync_state == STARTUP_SYNCED);
+    assert(esplus_video_sync_status() == 1);
+}
+
+static void test_startup_fallback_releases_at_eight_seconds_with_pending_seek(void)
+{
+    reset_test_state();
+    s_pl = (void *)1;
+    s_started = 1;
+    s_startup_start_mono_ms = 1000;
+    s_startup_sync_state = STARTUP_SYNC_IN_PROGRESS;
+    s_native_seek_seq = 93;
+    s_native_seek_in_flight = 1;
+    s_active_seek_seq = 93;
+    s_catchup_state = CATCHUP_PENDING;
+    test_clock_ns = 9000000000ull;
+
+    assert(esplus_video_ready());
+    assert(s_startup_sync_state == STARTUP_FALLBACK_RELEASED);
+    assert(esplus_video_sync_status() == 2);
+    on_seek_done((void *)(uintptr_t)19);
+    assert(esplus_video_ready());
+    assert(s_startup_sync_state == STARTUP_FALLBACK_RELEASED);
+    assert(esplus_video_sync_status() == 3);
+}
+
 static void test_late_seek_done_after_fallback_releases_native_barrier_only(void)
 {
     reset_test_state();
@@ -393,6 +448,8 @@ int main(void)
     test_catchup_synchronous_callback_and_rejection();
     test_catchup_audio_barrier_failure_aborts_seek();
     test_catchup_resets_only_in_sampler_after_seek_done();
+    test_startup_sync_requires_target_idr_clock_advance_and_seek_done();
+    test_startup_fallback_releases_at_eight_seconds_with_pending_seek();
     test_late_seek_done_after_fallback_releases_native_barrier_only();
     puts("NUDGE tests passed");
     return 0;
