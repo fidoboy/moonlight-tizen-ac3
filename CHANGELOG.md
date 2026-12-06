@@ -22,6 +22,7 @@ All notable changes to the independently maintained fidoboy Moonlight Tizen fork
 - **Repeated Smart Hub quick launches:** Fixed stream-lifecycle flags that could remain set after a stream launched from a Smart Hub app card had ended while Moonlight was already open. The completed transition now clears its hiding state, and stream termination clears the normal-startup guard, allowing subsequent Smart Hub deeplinks to start another stream normally.
 - **Ambilight empty video-plane frames:** Ignore captures whose NV12 chroma buffer is still uninitialized, preventing invalid colour output while the TV video plane is waking up.
 - **Ambilight intermittent 0×0 capture dimensions:** Reuse the last validated video-plane dimensions when a successful capture omits them, avoiding incorrect request-size geometry and frame distortion.
+- **Statistics overlay effective codec reporting:** Fixed an issue where the audio/video codec or channel count shown in the statistics overlay could differ from the encoder's effective configuration. The overlay now reports exactly what is passed to the TV firmware, regardless of user settings, host-negotiated capabilities, or values derived before the stream actually starts.
 - **Better native stream engine:** Added some enhancements and preroll buffers to make audio/video registration more reliable and robust. Also the nudge and catchup mechanisms have been enabled.
 
 ## v1.3.4
