@@ -427,6 +427,10 @@ int ml_engine_video_sync_status(void) {
   return esplus_video_sync_status();
 }
 
+int ml_engine_video_start_completed(void) {
+  return esplus_video_start_completed_mono_ms() != 0;
+}
+
 int ml_engine_video_ready(void) {
   int ready = __atomic_load_n(&g_video_ready_latched, __ATOMIC_ACQUIRE);
   if (!ready) {
