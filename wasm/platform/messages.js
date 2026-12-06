@@ -3017,10 +3017,10 @@ function handleMessage(msg) {
     }
 
   } else if (msg.indexOf('StartupSyncMsg: ') === 0) {
-    startupSyncWarningMessage = msg.replace('StartupSyncMsg: ', '');
+    startupSyncWarningMessage = t(msg.replace('StartupSyncMsg: ', ''));
     renderConnectionWarnings();
   } else if (msg.indexOf('StartupSyncPendingMsg:') === 0) {
-    startupSyncWarningMessage = 'Stream synchronization is still pending. Playback continues with limited timing correction.';
+    startupSyncWarningMessage = t('Stream synchronization is still pending. Playback continues with limited timing correction.');
     renderConnectionWarnings();
   } else if (msg.indexOf('StartupSyncDoneMsg:') === 0) {
     startupSyncWarningMessage = null;
