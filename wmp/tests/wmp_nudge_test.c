@@ -311,6 +311,37 @@ static void test_catchup_audio_barrier_failure_aborts_seek(void)
     assert(s_catchup_state == CATCHUP_FAILED);
 }
 
+static void test_late_seek_done_after_fallback_releases_native_barrier_only(void)
+{
+    reset_test_state();
+    s_pl = (void *)1;
+    s_started = 1;
+    s_player_generation = 17;
+    s_last_video_pts_ms = 1000;
+    s_catchup_started_ms = 1000;
+    s_catchup_state = CATCHUP_PENDING;
+    s_active_seek_seq = 91;
+    s_native_seek_seq = 91;
+    s_native_seek_in_flight = 1;
+    s_startup_sync_state = STARTUP_FALLBACK_RELEASED;
+    test_playing_ms = 100;
+
+    esplus_sample_tick(13000);
+    assert(s_catchup_state == CATCHUP_FAILED);
+    assert(s_active_seek_seq == 0);
+    assert(s_native_seek_in_flight == 1 && s_native_seek_seq == 91);
+
+    on_seek_done((void *)(uintptr_t)17);
+    assert(s_native_seek_in_flight == 0 && s_native_seek_seq == 0);
+    assert(s_catchup_state == CATCHUP_COMPLETED);
+    assert(s_catchup_completion_handled == 0);
+    assert(s_startup_sync_state == STARTUP_FALLBACK_RELEASED);
+
+    esplus_sample_tick(13150);
+    assert(s_catchup_completion_handled == 1);
+    assert(s_startup_sync_state == STARTUP_FALLBACK_RELEASED);
+}
+
 static void test_catchup_resets_only_in_sampler_after_seek_done(void)
 {
     reset_test_state();
@@ -362,6 +393,7 @@ int main(void)
     test_catchup_synchronous_callback_and_rejection();
     test_catchup_audio_barrier_failure_aborts_seek();
     test_catchup_resets_only_in_sampler_after_seek_done();
+    test_late_seek_done_after_fallback_releases_native_barrier_only();
     puts("NUDGE tests passed");
     return 0;
 }
