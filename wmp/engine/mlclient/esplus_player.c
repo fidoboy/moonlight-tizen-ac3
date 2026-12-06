@@ -1531,7 +1531,6 @@ static void diag_arm_seek_generation(uint64_t seek_seq, uint64_t prev_gen)
         __atomic_store_n(&s_startup_expected_gen, expected_gen, __ATOMIC_RELEASE);
         __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
-        s_startup_clock_sample_ms = 0;
     }
 
     /* Arm before reopening the transport so its first IDR cannot race past us. */
@@ -1698,7 +1697,7 @@ void esplus_sample_tick(uint64_t now_ms)
                         if (++s_seek_seq == 0)
                             ++s_seek_seq;
                         s_active_seek_seq = s_seek_seq;
-                        s_native_seek_seq = s_seek_seq;
+                        __atomic_store_n(&s_native_seek_seq, s_seek_seq, __ATOMIC_RELEASE);
                         __atomic_store_n(&s_native_seek_in_flight, 1, __ATOMIC_RELEASE);
                         s_seek_call_in_flight = 0;
                         s_seek_callback_fired = 0;
@@ -1886,8 +1885,8 @@ void esplus_sample_tick(uint64_t now_ms)
                 if (s_active_seek_seq == seek_seq) {
                     s_seek_callback_fired = 0; /* Discard a synchronous callback on rejection. */
                     s_active_seek_seq = 0;
-                    if (s_native_seek_seq == seek_seq) {
-                        s_native_seek_seq = 0;
+                    if (__atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == seek_seq) {
+                        __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
                         __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
                     }
                     if (__atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING)
@@ -1907,9 +1906,10 @@ void esplus_sample_tick(uint64_t now_ms)
                 pthread_mutex_lock(&s_lock);
                 s_seek_call_in_flight = 0;
                 if (s_active_seek_seq == seek_seq) {
-                    if (s_seek_callback_fired && s_native_seek_seq == seek_seq) {
+                    if (s_seek_callback_fired &&
+                        __atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == seek_seq) {
                         s_active_seek_seq = 0;
-                        s_native_seek_seq = 0;
+                        __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
                         __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
                         __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
                         __atomic_store_n(&s_catchup_completion_handled, 0, __ATOMIC_RELEASE);
@@ -2261,7 +2261,7 @@ static void on_seek_done(void *context)
 
     pthread_mutex_lock(&s_lock);
     state_before = __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE);
-    seek_seq = s_native_seek_seq;
+    seek_seq = __atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE);
     if (__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) && seek_seq != 0) {
         if (s_seek_call_in_flight) {
             /* Native callback may be synchronous; acceptance is confirmed on return. */
@@ -2269,7 +2269,7 @@ static void on_seek_done(void *context)
             MLT_DIAG("catchup diag: seek_done provisional seq=%llu state=%d source=synchronous",
                      (unsigned long long)seek_seq, state_before);
         } else {
-            s_native_seek_seq = 0;
+            __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
             s_active_seek_seq = 0;
             __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
@@ -2392,7 +2392,7 @@ int esplus_create_open(void)
     s_startup_clock_sample_ms = 0;
     __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_CLOSED, __ATOMIC_RELEASE);
     __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
-    s_native_seek_seq = 0;
+    __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
     s_prepare_called = 0;
     s_idr_t0 = s_idr_last = 0;
     s_idr_n = s_video_tries = 0;
@@ -3483,7 +3483,7 @@ static void esplus_close_internal(void)
     s_startup_clock_sample_ms = 0;
     __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_CLOSED, __ATOMIC_RELEASE);
     __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
-    s_native_seek_seq = 0;
+    __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
     s_start_tried = 0;
     s_prepare_called = 0;
     s_idr_t0 = s_idr_last = 0;
