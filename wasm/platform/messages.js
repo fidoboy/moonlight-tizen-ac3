@@ -3017,20 +3017,24 @@ function handleMessage(msg) {
     }
 
   } else if (msg.indexOf('StartupSyncMsg: ') === 0) {
-    startupSyncWarningMessage = t(msg.replace('StartupSyncMsg: ', ''));
-    renderConnectionWarnings();
+    // This is a startup progress status, not a corner warning. Keep it in the
+    // transition panel below the animated progress bar with the other stages.
+    $('#loadingSpinnerMessage').text(t(msg.replace('StartupSyncMsg: ', '')));
   } else if (msg.indexOf('StartupSyncPendingMsg:') === 0) {
+    // Only the fallback condition is exceptional enough for the corner warning.
+    $('#loadingSpinnerMessage').empty();
     startupSyncWarningMessage = t('Stream synchronization is still pending. Playback continues with limited timing correction.');
     renderConnectionWarnings();
   } else if (msg.indexOf('StartupSyncDoneMsg:') === 0) {
+    $('#loadingSpinnerMessage').empty();
     startupSyncWarningMessage = null;
     renderConnectionWarnings();
   } else if (msg.indexOf('NoWarningMsg: ') === 0) {
-    // Clear only the connection warning; keep startup synchronization visible if active.
+    // Clear only the connection warning; preserve a pending fallback warning.
     connectionWarningMessage = null;
     renderConnectionWarnings();
   } else if (msg.indexOf('WarningMsg: ') === 0) {
-    // Connection-quality warnings take priority over the transient startup notice.
+    // Preserve the existing priority for connection-quality warnings.
     connectionWarningMessage = msg.replace('WarningMsg: ', '');
     renderConnectionWarnings();
   } else if (msg.indexOf('StatsStateMsg: ') === 0) {
