@@ -423,6 +423,10 @@ uint32_t ml_engine_take_opus_software_decode_average_us(void) {
   return AudEsplus_TakeOpusSoftwareDecodeAverageUs();
 }
 
+int ml_engine_video_sync_status(void) {
+  return esplus_video_sync_status();
+}
+
 int ml_engine_video_ready(void) {
   int ready = __atomic_load_n(&g_video_ready_latched, __ATOMIC_ACQUIRE);
   if (!ready) {
