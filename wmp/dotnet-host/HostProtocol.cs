@@ -1927,6 +1927,7 @@ namespace MoonlightWmpHost
             _activeSessionRemotePort = remotePort;
             int result = -1;
             bool videoReady = false;
+            int lastStartupSyncStatus = -1;
             bool gameModeStatusPublished = false;
             bool startupTimedOut = false;
             DateTime startupDeadline = DateTime.MaxValue;
@@ -2107,8 +2108,7 @@ namespace MoonlightWmpHost
                             break;
                         }
                         videoReady = true;
-                        Event(appId, remotePort, "StartupSyncDoneMsg:", null);
-                        Log.Info("WMP ESPlus startup synchronization completed or fallback released video readiness");
+                        Log.Info("WMP ESPlus video readiness released by startup synchronization or fallback");
 
                         // Publish the profile only after the native decoder has accepted video.
                         // VideoHdrActive is latched from the actual decode-unit HDR state; the
@@ -2138,6 +2138,18 @@ namespace MoonlightWmpHost
                         statsThread.IsBackground = true;
                         statsThread.Name = "WMP-PerformanceStats";
                         statsThread.Start();
+                    }
+                    if (videoReady)
+                    {
+                        int startupSyncStatus = _engine.VideoSyncStatus();
+                        if (startupSyncStatus != lastStartupSyncStatus)
+                        {
+                            if (startupSyncStatus == 2)
+                                Event(appId, remotePort, "StartupSyncPendingMsg:", null);
+                            else if (startupSyncStatus == 1 || startupSyncStatus == 3)
+                                Event(appId, remotePort, "StartupSyncDoneMsg:", null);
+                            lastStartupSyncStatus = startupSyncStatus;
+                        }
                     }
                     if (videoReady && !gameModeStatusPublished)
                     {
