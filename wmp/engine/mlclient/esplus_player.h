@@ -20,6 +20,8 @@ void esplus_audio_preroll_record(uint32_t bytes, uint32_t codec);
 unsigned esplus_player_generation(void);
 int AudEsplus_BeginAudioRebuild(void);
 void AudEsplus_EndAudioRebuild(unsigned generation);
+int AudEsplus_BeginCatchupSeek(void);
+void AudEsplus_EndCatchupSeek(int accepted);
 
 #ifdef WMP_ESPLUS_PACING_HARNESS
 #define ESPLUS_TEST_WATCHDOG_PREROLL 1
