@@ -497,6 +497,7 @@ int64_t esplus_correction_us(void)
     return __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
 }
 uint32_t esplus_sample_seq(void) { return s_tick_seq; }
+uint64_t esplus_mono_ms(void);
 int esplus_video_sync_status(void)
 {
     int state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
