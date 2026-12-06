@@ -723,5 +723,7 @@
   "Force experimental WebGL VideoTexture rendering": "Forza il rendering sperimentale WebGL VideoTexture",
   "EMSS reports that the requested video MIME type is invalid. %1$s": "EMSS segnala che il tipo MIME video richiesto non è valido. %1$s",
   "An error occurred while creating the audio track for streaming.": "Si è verificato un errore durante la creazione della traccia audio per lo streaming.",
-  "An error occurred while creating the video track for streaming.": "Si è verificato un errore durante la creazione della traccia video per lo streaming."
+  "An error occurred while creating the video track for streaming.": "Si è verificato un errore durante la creazione della traccia video per lo streaming.",
+  "Synchronizing the stream startup...": "Sincronizzazione dell'avvio dello streaming...",
+  "Stream synchronization is still pending. Playback continues with limited timing correction.": "La sincronizzazione dello streaming è ancora in corso. La riproduzione continua con una correzione temporale limitata."
 }
