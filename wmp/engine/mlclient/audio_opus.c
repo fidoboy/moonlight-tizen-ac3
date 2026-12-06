@@ -1078,6 +1078,8 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     s_audio_accepting = 1;
     s_audio_rebuilding = 0;
     s_audio_closing = 0;
+    s_audio_catchup_paused = 0;
+    s_audio_catchup_was_accepting = 0;
     s_audio_rebuild_target_generation = 0;
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
     MLT_DIAG("audio renderer init ENTER audio_config=0x%x", audioConfig);
