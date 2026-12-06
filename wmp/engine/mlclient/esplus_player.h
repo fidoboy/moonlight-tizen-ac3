@@ -2,6 +2,7 @@
 #define ESPLUS_PLAYER_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "wmp_esplus_adapter.h"
 #include "esplus_idr_gate.h"
@@ -128,6 +129,10 @@ void VidEsplus_BeginSeek(void);
 void VidEsplus_EndSeek(int accepted);
 void VidEsplus_NotifyVideoReady(void);
 uint64_t VidEsplus_GetTransportGeneration(void);
+void EsplusDiag_RecordFirstGenIdr(
+    uint64_t gen,
+    int64_t pts_ms,
+    uint64_t accepted_mono_ms);
 void esplus_close(void);
 
 #endif
