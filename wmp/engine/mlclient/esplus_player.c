@@ -1882,13 +1882,13 @@ void esplus_sample_tick(uint64_t now_ms)
                 VidEsplus_EndSeek(0);
                 pthread_mutex_lock(&s_lock);
                 s_seek_call_in_flight = 0;
+                if (__atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == seek_seq) {
+                    __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+                }
                 if (s_active_seek_seq == seek_seq) {
                     s_seek_callback_fired = 0; /* Discard a synchronous callback on rejection. */
                     s_active_seek_seq = 0;
-                    if (__atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == seek_seq) {
-                        __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
-                        __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
-                    }
                     if (__atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING)
                         __atomic_store_n(&s_catchup_state, CATCHUP_FAILED, __ATOMIC_RELEASE);
                 }
@@ -1905,17 +1905,16 @@ void esplus_sample_tick(uint64_t now_ms)
                 diag_arm_seek_generation(seek_seq, prev_gen);
                 pthread_mutex_lock(&s_lock);
                 s_seek_call_in_flight = 0;
-                if (s_active_seek_seq == seek_seq) {
-                    if (s_seek_callback_fired &&
-                        __atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == seek_seq) {
-                        s_active_seek_seq = 0;
-                        __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
-                        __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
-                        __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
-                        __atomic_store_n(&s_catchup_completion_handled, 0, __ATOMIC_RELEASE);
-                        MLT_DIAG("catchup diag: seek_done definitive seq=%llu state=%d source=synchronous",
-                                 (unsigned long long)seek_seq, CATCHUP_COMPLETED);
-                    }
+                if (s_seek_callback_fired &&
+                    __atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == seek_seq) {
+                    if (s_active_seek_seq == seek_seq) s_active_seek_seq = 0;
+                    s_seek_callback_fired = 0;
+                    __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_catchup_completion_handled, 0, __ATOMIC_RELEASE);
+                    MLT_DIAG("catchup diag: seek_done definitive seq=%llu state=%d source=synchronous",
+                             (unsigned long long)seek_seq, CATCHUP_COMPLETED);
                 }
                 pthread_mutex_unlock(&s_lock);
                 MLT("catchup: seek accepted depth=%dms pts=%llu ms raw=%d; awaiting seek_done",
