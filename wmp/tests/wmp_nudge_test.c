@@ -13,6 +13,11 @@ static int test_seek_accepted = 1;
 static unsigned test_seek_calls;
 static unsigned test_begin_seek_calls;
 static unsigned test_end_seek_calls;
+static int test_audio_barrier_available = 1;
+static int test_seek_callback_synchronous;
+static unsigned test_audio_begin_calls;
+static unsigned test_audio_end_calls;
+static int test_audio_end_accepted;
 
 int __wrap_clock_gettime(clockid_t clock_id, struct timespec *value)
 {
@@ -43,7 +48,21 @@ int wmp_esplus_adapter_seek(wmp_esplus_adapter_t *adapter,
     (void)playing_time_ms;
     ++test_seek_calls;
     if (raw_status) *raw_status = 0;
+    if (test_seek_callback_synchronous)
+        on_seek_done((void *)(uintptr_t)s_player_generation);
     return test_seek_accepted;
+}
+
+int AudEsplus_BeginCatchupSeek(void)
+{
+    ++test_audio_begin_calls;
+    return test_audio_barrier_available;
+}
+
+void AudEsplus_EndCatchupSeek(int accepted)
+{
+    ++test_audio_end_calls;
+    test_audio_end_accepted = accepted;
 }
 
 void VidEsplus_BeginSeek(void) { ++test_begin_seek_calls; }
@@ -74,6 +93,11 @@ static void reset_test_state(void)
     s_diag_nudge_calc_log_ms = 0;
     s_catchup_state = CATCHUP_IDLE;
     s_catchup_completion_handled = 0;
+    s_seek_seq = 0;
+    s_active_seek_seq = 0;
+    s_seek_call_in_flight = 0;
+    s_seek_callback_fired = 0;
+    s_audio_enabled = 1;
     s_catchup_started_ms = 0;
     s_catchup_hits = 0;
     s_last_video_pts_ms = 0;
@@ -88,6 +112,11 @@ static void reset_test_state(void)
     test_clock_ns = 1000000000ull;
     test_playing_ms = 0;
     test_seek_accepted = 1;
+    test_seek_callback_synchronous = 0;
+    test_audio_barrier_available = 1;
+    test_audio_begin_calls = 0;
+    test_audio_end_calls = 0;
+    test_audio_end_accepted = -1;
     test_seek_calls = 0;
     test_begin_seek_calls = 0;
     test_end_seek_calls = 0;
@@ -217,6 +246,63 @@ static void test_sampler_saturation_exit_and_reset_counters(void)
     assert(s_nudge_sat_max_consecutive_samples == 8);
 }
 
+static void test_catchup_synchronous_callback_and_rejection(void)
+{
+    reset_test_state();
+    s_pl = (void *)1;
+    s_started = 1;
+    s_player_generation = 11;
+    s_last_video_pts_ms = 1000;
+    test_playing_ms = 100;
+    esplus_cfg.catchup_ms = 150;
+    test_seek_callback_synchronous = 1;
+
+    esplus_sample_tick(1000);
+    esplus_sample_tick(1150);
+    assert(test_seek_calls == 1);
+    assert(s_catchup_state == CATCHUP_COMPLETED);
+    assert(s_active_seek_seq == 0 && s_seek_call_in_flight == 0);
+    assert(test_audio_end_calls == 1 && test_audio_end_accepted == 1);
+
+    reset_test_state();
+    s_pl = (void *)1;
+    s_started = 1;
+    s_player_generation = 12;
+    s_last_video_pts_ms = 1000;
+    test_playing_ms = 100;
+    esplus_cfg.catchup_ms = 150;
+    test_seek_callback_synchronous = 1;
+    test_seek_accepted = 0;
+
+    esplus_sample_tick(1000);
+    esplus_sample_tick(1150);
+    assert(test_seek_calls == 1);
+    assert(s_catchup_state == CATCHUP_FAILED);
+    assert(s_active_seek_seq == 0 && s_seek_call_in_flight == 0);
+    assert(s_catchup_completion_handled == 0);
+    assert(test_audio_end_calls == 1 && test_audio_end_accepted == 0);
+}
+
+static void test_catchup_audio_barrier_failure_aborts_seek(void)
+{
+    reset_test_state();
+    s_pl = (void *)1;
+    s_started = 1;
+    s_player_generation = 13;
+    s_last_video_pts_ms = 1000;
+    test_playing_ms = 100;
+    esplus_cfg.catchup_ms = 150;
+    test_audio_barrier_available = 0;
+
+    esplus_sample_tick(1000);
+    esplus_sample_tick(1150);
+    assert(test_audio_begin_calls == 1);
+    assert(test_audio_end_calls == 0);
+    assert(test_seek_calls == 0);
+    assert(test_begin_seek_calls == 0 && test_end_seek_calls == 0);
+    assert(s_catchup_state == CATCHUP_FAILED);
+}
+
 static void test_catchup_resets_only_in_sampler_after_seek_done(void)
 {
     reset_test_state();
@@ -240,6 +326,8 @@ static void test_catchup_resets_only_in_sampler_after_seek_done(void)
     esplus_sample_tick(1150);
     assert(s_catchup_state == CATCHUP_PENDING);
     assert(test_seek_calls == 1 && test_begin_seek_calls == 1 && test_end_seek_calls == 1);
+    assert(test_audio_begin_calls == 1 && test_audio_end_calls == 1);
+    assert(test_audio_end_accepted == 1);
     assert(s_corr_us != 0 && s_base_n == NUDGE_BASE_TICKS);
 
     on_seek_done((void *)(uintptr_t)7);
@@ -263,6 +351,8 @@ int main(void)
     test_hysteresis_and_asymmetric_backoff();
     test_dynamic_and_global_limits();
     test_sampler_saturation_exit_and_reset_counters();
+    test_catchup_synchronous_callback_and_rejection();
+    test_catchup_audio_barrier_failure_aborts_seek();
     test_catchup_resets_only_in_sampler_after_seek_done();
     puts("NUDGE tests passed");
     return 0;
