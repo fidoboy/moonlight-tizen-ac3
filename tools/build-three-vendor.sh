@@ -11,7 +11,7 @@ trap 'rm -rf "$TMP"' EXIT
 command -v npm >/dev/null || { echo "::error::npm is required to build the pinned Three.js browser bundle." >&2; exit 1; }
 command -v node >/dev/null || { echo "::error::Node.js is required to build the pinned Three.js browser bundle." >&2; exit 1; }
 
-echo "Installing pinned Three.js r163 and esbuild; bundling only the symbols required by Vanta WAVES and CELLS."
+echo "Installing pinned full Three.js r163 and esbuild for the Ground tree-shaking isolation test."
 npm install --prefix "$TMP" --no-save --no-audit --no-fund --ignore-scripts \
   "three@$THREE_VERSION" "esbuild@$ESBUILD_VERSION"
 
@@ -23,6 +23,7 @@ test -s "$ESBUILD"
 
 node "$ESBUILD" "$THREE_ENTRY" \
   --bundle \
+  --tree-shaking=false \
   --format=iife \
   --global-name=THREE \
   --target=chrome69 \
@@ -34,4 +35,4 @@ if grep -Eq 'WebGL1Renderer|experimental-webgl' "$VENDOR/three-r163.min.js"; the
   echo "::error::Generated Three.js bundle contains a WebGL 1 renderer/context path." >&2
   exit 1
 fi
-echo "Generated reduced Three.js r163 classic browser bundle for Vanta WAVES and CELLS (Chromium 69)."
+echo "Generated full Three.js r163 classic browser bundle without tree shaking (Chromium 69)."
