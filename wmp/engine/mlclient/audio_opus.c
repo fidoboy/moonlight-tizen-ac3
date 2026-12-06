@@ -47,9 +47,13 @@ static uint64_t s_opus_eac3_next_pts_ns;
 
 static pthread_mutex_t s_audio_lifecycle_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t s_audio_lifecycle_cond = PTHREAD_COND_INITIALIZER;
+static pthread_mutex_t s_audio_metadata_drain_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_audio_metadata_drain_cond = PTHREAD_COND_INITIALIZER;
 static int s_audio_accepting;
 static int s_audio_rebuilding;
 static int s_audio_closing;
+static int s_audio_catchup_paused;
+static int s_audio_catchup_was_accepting;
 static unsigned s_audio_active_producers;
 static unsigned s_audio_rebuild_target_generation;
 /* Bridges ar_decodePlay() to the immediately following metadata callback.
@@ -93,6 +97,17 @@ static int audio_metadata_callback_pending_get(void)
         return 0;
 
     return pthread_getspecific(s_audio_metadata_callback_key) != NULL;
+}
+
+/* The producer count is finalized before a drain waiter starts. The metadata
+ * callback changes it while holding this dedicated mutex, preventing a lost
+ * wake between the waiter's count check and pthread_cond_wait(). */
+static void audio_metadata_callbacks_wait_drained(void)
+{
+    pthread_mutex_lock(&s_audio_metadata_drain_lock);
+    while (__atomic_load_n(&s_audio_metadata_callbacks_pending, __ATOMIC_ACQUIRE) != 0)
+        pthread_cond_wait(&s_audio_metadata_drain_cond, &s_audio_metadata_drain_lock);
+    pthread_mutex_unlock(&s_audio_metadata_drain_lock);
 }
 
 
@@ -822,7 +837,7 @@ int AudEsplus_GetActiveAudioCodec(void)
 int AudEsplus_BeginAudioRebuild(void)
 {
     pthread_mutex_lock(&s_audio_lifecycle_lock);
-    if (s_audio_closing || s_audio_rebuilding) {
+    if (s_audio_closing || s_audio_rebuilding || s_audio_catchup_paused) {
         pthread_mutex_unlock(&s_audio_lifecycle_lock);
         return 0;
     }
@@ -847,6 +862,74 @@ int AudEsplus_BeginAudioRebuild(void)
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
     audio_pending_clear("audio_rebuild");
     return 1;
+}
+
+int AudEsplus_BeginCatchupSeek(void)
+{
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    if (s_audio_closing || s_audio_rebuilding || s_audio_catchup_paused) {
+        pthread_mutex_unlock(&s_audio_lifecycle_lock);
+        return 0;
+    }
+
+    s_audio_catchup_paused = 1;
+    s_audio_catchup_was_accepting = s_audio_accepting;
+    s_audio_accepting = 0;
+    while (s_audio_active_producers != 0 && !s_audio_closing)
+        pthread_cond_wait(&s_audio_lifecycle_cond, &s_audio_lifecycle_lock);
+
+    if (s_audio_closing) {
+        s_audio_catchup_paused = 0;
+        s_audio_catchup_was_accepting = 0;
+        pthread_mutex_unlock(&s_audio_lifecycle_lock);
+        return 0;
+    }
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+
+    /* ar_decodePlay() has finished publishing all metadata tokens once the
+     * active-producer count reaches zero. Do not hold the lifecycle mutex
+     * while the paired metadata callbacks drain. */
+    audio_metadata_callbacks_wait_drained();
+
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    if (s_audio_closing || s_audio_rebuilding || !s_audio_catchup_paused) {
+        if (s_audio_catchup_paused) {
+            s_audio_catchup_paused = 0;
+            s_audio_catchup_was_accepting = 0;
+        }
+        pthread_mutex_unlock(&s_audio_lifecycle_lock);
+        return 0;
+    }
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+
+    /* Drop packets queued in the old playback epoch and reset FIFO PTS rebasing. */
+    audio_pending_clear("audio_catchup_seek");
+
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    if (s_audio_closing || s_audio_rebuilding || !s_audio_catchup_paused) {
+        if (s_audio_catchup_paused) {
+            s_audio_catchup_paused = 0;
+            s_audio_catchup_was_accepting = 0;
+        }
+        pthread_mutex_unlock(&s_audio_lifecycle_lock);
+        return 0;
+    }
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+    return 1;
+}
+
+void AudEsplus_EndCatchupSeek(int accepted)
+{
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    if (s_audio_catchup_paused) {
+        if (!s_audio_closing && !s_audio_rebuilding)
+            s_audio_accepting = s_audio_catchup_was_accepting;
+        s_audio_catchup_paused = 0;
+        s_audio_catchup_was_accepting = 0;
+        pthread_cond_broadcast(&s_audio_lifecycle_cond);
+    }
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+    (void)accepted; /* Both outcomes restore the pre-seek admission state. */
 }
 
 void AudEsplus_EndAudioRebuild(unsigned generation)
@@ -1191,7 +1274,6 @@ static void ar_stop(void)
 
 static void ar_cleanup(void)
 {
-    const struct timespec metadata_drain_delay = { 0, 1000000L };
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     s_audio_accepting = 0;
     s_audio_rebuilding = 0;
@@ -1202,9 +1284,8 @@ static void ar_cleanup(void)
         pthread_cond_wait(&s_audio_lifecycle_cond, &s_audio_lifecycle_lock);
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
     /* The legacy callback hands off a pending token to the immediately
-     * following metadata callback. Wait without making that callback lock. */
-    while (__atomic_load_n(&s_audio_metadata_callbacks_pending, __ATOMIC_ACQUIRE) != 0)
-        nanosleep(&metadata_drain_delay, NULL);
+     * following metadata callback. Drain it with a dedicated condition. */
+    audio_metadata_callbacks_wait_drained();
 #ifdef MLT_TRACE
     /* All metadata callbacks have exited; drain queued records before teardown. */
     audio_sample_metadata_trace_stop();
@@ -1429,8 +1510,14 @@ static void ar_decodePlayWithMetadata(char *data, int len,
         observer(data, len, metadata);
 
     if (pending) {
+        uint64_t previous;
         audio_metadata_callback_pending_set(0);
-        __atomic_fetch_sub(&s_audio_metadata_callbacks_pending, 1ull, __ATOMIC_RELEASE);
+        pthread_mutex_lock(&s_audio_metadata_drain_lock);
+        previous = __atomic_fetch_sub(&s_audio_metadata_callbacks_pending, 1ull,
+                                      __ATOMIC_ACQ_REL);
+        if (previous == 1)
+            pthread_cond_broadcast(&s_audio_metadata_drain_cond);
+        pthread_mutex_unlock(&s_audio_metadata_drain_lock);
     }
 }
 
