@@ -349,6 +349,7 @@ static void test_startup_fallback_releases_at_eight_seconds_with_pending_seek(vo
     reset_test_state();
     s_pl = (void *)1;
     s_started = 1;
+    s_player_generation = 19;
     s_startup_start_mono_ms = 1000;
     s_startup_sync_state = STARTUP_SYNC_IN_PROGRESS;
     s_native_seek_seq = 93;
