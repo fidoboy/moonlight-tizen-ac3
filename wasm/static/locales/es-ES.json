@@ -725,5 +725,7 @@
   "Play using WebAudio": "Reproducir mediante WebAudio",
   "EMSS reports that the requested video MIME type is invalid. %1$s": "EMSS indica que el tipo MIME de vídeo solicitado no es válido. %1$s",
   "An error occurred while creating the audio track for streaming.": "Se produjo un error al crear la pista de audio para la retransmisión.",
-  "An error occurred while creating the video track for streaming.": "Se produjo un error al crear la pista de vídeo para la retransmisión."
+  "An error occurred while creating the video track for streaming.": "Se produjo un error al crear la pista de vídeo para la retransmisión.",
+  "Synchronizing the stream startup...": "Sincronizando el inicio de la transmisión...",
+  "Stream synchronization is still pending. Playback continues with limited timing correction.": "La sincronización de la transmisión sigue pendiente. La reproducción continúa con una corrección temporal limitada."
 }
