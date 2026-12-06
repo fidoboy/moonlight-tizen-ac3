@@ -1585,8 +1585,7 @@ void esplus_sample_tick(uint64_t now_ms)
             if (__atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING) {
                 __atomic_store_n(&s_catchup_state, CATCHUP_FAILED, __ATOMIC_RELEASE);
                 s_active_seek_seq = 0;
-                /* Preserve native operation identity for a callback arriving after this timeout. */
-                s_seek_callback_fired = 0;
+                /* Preserve native operation identity and any provisional synchronous callback. */
                 MLT("catchup: seek_done timeout after %u ms; operation failed; native callback correlation retained",
                     CATCHUP_SEEK_TIMEOUT_MS);
             }
@@ -1885,9 +1884,9 @@ void esplus_sample_tick(uint64_t now_ms)
                 if (__atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == seek_seq) {
                     __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
                     __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+                    s_seek_callback_fired = 0; /* Rejection discards any provisional callback. */
                 }
                 if (s_active_seek_seq == seek_seq) {
-                    s_seek_callback_fired = 0; /* Discard a synchronous callback on rejection. */
                     s_active_seek_seq = 0;
                     if (__atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING)
                         __atomic_store_n(&s_catchup_state, CATCHUP_FAILED, __ATOMIC_RELEASE);
