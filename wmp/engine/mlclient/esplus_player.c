@@ -1680,6 +1680,14 @@ void esplus_sample_tick(uint64_t now_ms)
         uint64_t diag_obs_delay_ms = 0;
         uint64_t diag_elapsed_ms = 0;
 
+        /* MLT_DIAG compiles out in non-trace builds; keep strict -Werror builds clean. */
+        (void)diag_seq;
+        (void)diag_gen;
+        (void)diag_idr_pts_ms;
+        (void)diag_accepted_ms;
+        (void)diag_obs_delay_ms;
+        (void)diag_elapsed_ms;
+
         pthread_mutex_lock(&s_diag_lock);
         if (s_diag_idr_ready && !s_diag_idr_logged) {
             s_diag_idr_ready = 0;
@@ -1737,6 +1745,7 @@ void esplus_sample_tick(uint64_t now_ms)
                              depth_ms,
                              (unsigned long long)diag_elapsed_ms);
                 }
+                (void)depth_ms;
             } else {
                 MLT_DIAG("catchup diag: playback clock unavailable milestone=%s seq=%llu gen=%llu",
                          emit_idr ? "first_idr" : "post500",
