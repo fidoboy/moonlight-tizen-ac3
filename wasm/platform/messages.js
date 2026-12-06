@@ -318,11 +318,10 @@ function replaceKnownStatsLabels(text) {
 
 
 // Startup synchronization and connection-quality warnings share one existing overlay.
-var startupSyncWarningActive = false;
+var startupSyncWarningMessage = null;
 var connectionWarningMessage = null;
 function renderConnectionWarnings() {
-  var message = connectionWarningMessage ||
-    (startupSyncWarningActive ? 'Synchronizing the stream startup...' : null);
+  var message = connectionWarningMessage || startupSyncWarningMessage;
   if (message) {
     $('#connection-warnings').css('background', 'rgba(0, 0, 0, 0.5)');
     $('#connection-warnings').text(translateBackendMessage(message));
@@ -1929,7 +1928,7 @@ var sendMessage = function(method, params) {
     if (method === 'startRequest') {
       // A new session has not crossed the startup success boundary yet.
       window._streamTransitionHiddenForSession = false;
-      startupSyncWarningActive = false;
+      startupSyncWarningMessage = null;
       connectionWarningMessage = null;
       renderConnectionWarnings();
       streamTerminationTransitionActive = false;
@@ -3018,10 +3017,13 @@ function handleMessage(msg) {
     }
 
   } else if (msg.indexOf('StartupSyncMsg: ') === 0) {
-    startupSyncWarningActive = true;
+    startupSyncWarningMessage = msg.replace('StartupSyncMsg: ', '');
+    renderConnectionWarnings();
+  } else if (msg.indexOf('StartupSyncPendingMsg:') === 0) {
+    startupSyncWarningMessage = 'Stream synchronization is still pending. Playback continues with limited timing correction.';
     renderConnectionWarnings();
   } else if (msg.indexOf('StartupSyncDoneMsg:') === 0) {
-    startupSyncWarningActive = false;
+    startupSyncWarningMessage = null;
     renderConnectionWarnings();
   } else if (msg.indexOf('NoWarningMsg: ') === 0) {
     // Clear only the connection warning; keep startup synchronization visible if active.
