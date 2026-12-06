@@ -520,8 +520,7 @@ int esplus_video_ready(void)
     int ready = 0;
 
     pthread_mutex_lock(&s_lock);
-    if (s_pl && __atomic_load_n(&s_started, __ATOMIC_ACQUIRE) &&
-        __atomic_load_n(&esplus_stats.submitted, __ATOMIC_ACQUIRE) > 0) {
+    if (s_pl && __atomic_load_n(&s_started, __ATOMIC_ACQUIRE)) {
         int state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
         if (state == STARTUP_SYNC_IN_PROGRESS && s_startup_start_mono_ms &&
             now_ms >= s_startup_start_mono_ms &&
@@ -533,6 +532,7 @@ int esplus_video_ready(void)
             state = STARTUP_FALLBACK_RELEASED;
         }
         if (state == STARTUP_SYNC_IN_PROGRESS &&
+            __atomic_load_n(&esplus_stats.submitted, __ATOMIC_ACQUIRE) > 0 &&
             __atomic_load_n(&s_startup_idr_ready, __ATOMIC_ACQUIRE) &&
             !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) &&
             wmp_esplus_adapter_get_playing_time(&s_adapter, &playing_ms)) {
