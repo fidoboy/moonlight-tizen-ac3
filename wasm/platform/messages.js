@@ -317,6 +317,24 @@ function replaceKnownStatsLabels(text) {
 }
 
 
+// Startup synchronization and connection-quality warnings share one existing overlay.
+var startupSyncWarningActive = false;
+var connectionWarningMessage = null;
+function renderConnectionWarnings() {
+  var message = connectionWarningMessage ||
+    (startupSyncWarningActive ? 'Synchronizing the stream startup...' : null);
+  if (message) {
+    $('#connection-warnings').css('background', 'rgba(0, 0, 0, 0.5)');
+    $('#connection-warnings').text(translateBackendMessage(message));
+    fadeInUiElement('connection-warnings', 'inline-block');
+  } else {
+    fadeOutUiElement('connection-warnings', function() {
+      $('#connection-warnings').css('background', 'transparent');
+      $('#connection-warnings').text('');
+    });
+  }
+}
+
 // Ignore queued statistics messages after a stream has terminated.
 var performanceStatsStreamTerminated = false;
 // True when this session advertised CAPABILITY_SLOW_OPUS_DECODER to the host.
@@ -1911,6 +1929,9 @@ var sendMessage = function(method, params) {
     if (method === 'startRequest') {
       // A new session has not crossed the startup success boundary yet.
       window._streamTransitionHiddenForSession = false;
+      startupSyncWarningActive = false;
+      connectionWarningMessage = null;
+      renderConnectionWarnings();
       streamTerminationTransitionActive = false;
       h264TrackRejectionClosingMessage = null;
       videoTrackNotSupportedClosingMessage = null;
@@ -2996,17 +3017,20 @@ function handleMessage(msg) {
       }
     }
 
+  } else if (msg.indexOf('StartupSyncMsg: ') === 0) {
+    startupSyncWarningActive = true;
+    renderConnectionWarnings();
+  } else if (msg.indexOf('StartupSyncDoneMsg:') === 0) {
+    startupSyncWarningActive = false;
+    renderConnectionWarnings();
   } else if (msg.indexOf('NoWarningMsg: ') === 0) {
-    // Hide the connection warnings overlay
-    fadeOutUiElement('connection-warnings', function() {
-      $('#connection-warnings').css('background', 'transparent');
-      $('#connection-warnings').text('');
-    });
+    // Clear only the connection warning; keep startup synchronization visible if active.
+    connectionWarningMessage = null;
+    renderConnectionWarnings();
   } else if (msg.indexOf('WarningMsg: ') === 0) {
-    // Show the connection warnings overlay
-    $('#connection-warnings').css('background', 'rgba(0, 0, 0, 0.5)');
-    $('#connection-warnings').text(translateBackendMessage(msg.replace('WarningMsg: ', '')));
-    fadeInUiElement('connection-warnings', 'inline-block');
+    // Connection-quality warnings take priority over the transient startup notice.
+    connectionWarningMessage = msg.replace('WarningMsg: ', '');
+    renderConnectionWarnings();
   } else if (msg.indexOf('StatsStateMsg: ') === 0) {
     var nextStatsEnabled = msg.replace('StatsStateMsg: ', '').trim() === '1';
     // The first state event communicates the saved startup preference. Later
