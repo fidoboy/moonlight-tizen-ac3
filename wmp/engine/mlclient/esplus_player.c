@@ -32,6 +32,11 @@
 #include "esplus_stats.h"
 #include "mldiag.h"
 #include "mltrace.h"
+
+/* The isolated NUDGE harness links this file without video_esplus.c. */
+#if defined(__GNUC__)
+extern uint64_t VidEsplus_GetTransportGeneration(void) __attribute__((weak));
+#endif
 #ifdef WMP_ESPLUS_PACING_HARNESS
 extern void wmp_frame_pacer_test_before_reanchor_commit(void);
 #endif
@@ -141,14 +146,6 @@ static void *s_disp, *s_win;
 static int s_ecore;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t s_recovery_lock = PTHREAD_MUTEX_INITIALIZER;
-#ifdef WMP_ESPLUS_PACING_HARNESS
-/* The isolated player harness does not link video_esplus.c. Production builds
- * resolve this to the strong transport implementation in video_esplus.c. */
-__attribute__((weak)) uint64_t VidEsplus_GetTransportGeneration(void)
-{
-    return 0;
-}
-#endif
 static int opus_recovery_worker_start(void);
 static void esplus_close_internal(void);
 static void drain_audio_buffer_status_events(void);
@@ -1475,7 +1472,8 @@ static void diag_arm_seek_generation(uint64_t seek_seq, uint64_t prev_gen)
 
     /* Arm before reopening the transport so its first IDR cannot race past us. */
     VidEsplus_EndSeek(1);
-    actual_gen = VidEsplus_GetTransportGeneration();
+    actual_gen = VidEsplus_GetTransportGeneration
+        ? VidEsplus_GetTransportGeneration() : expected_gen;
     if (actual_gen != expected_gen) {
         pthread_mutex_lock(&s_diag_lock);
         if (s_diag_seek_seq == seek_seq && s_diag_expected_gen == expected_gen) {
@@ -1794,7 +1792,8 @@ void esplus_sample_tick(uint64_t now_ms)
             /* Never wait for the consumer while holding s_lock: esplus_submit()
              * takes that lock around the native submission. */
             VidEsplus_BeginSeek();
-            uint64_t prev_gen = VidEsplus_GetTransportGeneration();
+            uint64_t prev_gen = VidEsplus_GetTransportGeneration
+                ? VidEsplus_GetTransportGeneration() : 0;
             pthread_mutex_lock(&s_lock);
             if (s_active_seek_seq == seek_seq &&
                 __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING)
