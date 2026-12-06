@@ -2249,7 +2249,6 @@ static void on_buffer(wmp_esplus_stream_e stream, wmp_esplus_buffer_status_e sta
 }
 static void on_seek_done(void *context)
 {
-    int state_before;
     uint64_t seek_seq;
 
     if (context && (unsigned)(uintptr_t)context !=
@@ -2259,7 +2258,6 @@ static void on_seek_done(void *context)
     }
 
     pthread_mutex_lock(&s_lock);
-    state_before = __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE);
     seek_seq = __atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE);
     if (__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) && seek_seq != 0) {
         if (s_seek_call_in_flight) {
