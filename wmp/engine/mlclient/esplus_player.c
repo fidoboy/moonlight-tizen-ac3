@@ -497,6 +497,16 @@ int64_t esplus_correction_us(void)
     return __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
 }
 uint32_t esplus_sample_seq(void) { return s_tick_seq; }
+int esplus_video_sync_status(void)
+{
+    int state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
+    if (state == STARTUP_SYNC_IN_PROGRESS) return 0;
+    if (state == STARTUP_SYNCED) return 1;
+    if (state == STARTUP_FALLBACK_RELEASED)
+        return __atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) ? 2 : 3;
+    return 4;
+}
+
 int esplus_video_ready(void)
 {
 #ifdef WMP_ESPLUS_PACING_HARNESS
