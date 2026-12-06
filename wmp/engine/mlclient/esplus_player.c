@@ -2906,6 +2906,14 @@ int esplus_prepare(void)
             esplus_prepare_watchdog_arm_locked(ESPLUS_WATCHDOG_STAGE_AUDIO_REGISTRATION, ESPLUS_AUDIO_REGISTRATION_TIMEOUT_MS);
         __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
+        s_startup_start_mono_ms = 0;
+        __atomic_store_n(&s_startup_expected_gen, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
+        s_startup_clock_sample_ms = 0;
+        __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_CLOSED, __ATOMIC_RELEASE);
+        __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
         s_idr_t0 = esplus_mono_ms();
         s_idr_last = 0;
         s_idr_n = 0;
