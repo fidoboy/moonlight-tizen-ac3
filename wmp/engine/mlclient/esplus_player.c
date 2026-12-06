@@ -523,6 +523,7 @@ int esplus_video_ready(void)
         }
         if (state == STARTUP_SYNC_IN_PROGRESS &&
             __atomic_load_n(&s_startup_idr_ready, __ATOMIC_ACQUIRE) &&
+            !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) &&
             wmp_esplus_adapter_get_playing_time(&s_adapter, &playing_ms)) {
             if (!__atomic_load_n(&s_startup_clock_sample_valid, __ATOMIC_ACQUIRE)) {
                 s_startup_clock_sample_ms = playing_ms;
