@@ -1440,7 +1440,6 @@ void esplus_sample_tick(uint64_t now_ms)
         if (__atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING &&
             now_ms >= s_catchup_started_ms &&
             now_ms - s_catchup_started_ms >= CATCHUP_SEEK_TIMEOUT_MS) {
-            int expected = CATCHUP_PENDING;
             if (__atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING) {
                 __atomic_store_n(&s_catchup_state, CATCHUP_FAILED, __ATOMIC_RELEASE);
                 s_active_seek_seq = 0;
@@ -1448,7 +1447,6 @@ void esplus_sample_tick(uint64_t now_ms)
                 MLT("catchup: seek_done timeout after %u ms; operation failed",
                     CATCHUP_SEEK_TIMEOUT_MS);
             }
-            (void)expected;
         }
         /*
          * The IDR request is issued on acceptance so ESPlus can receive a
@@ -1640,8 +1638,8 @@ void esplus_sample_tick(uint64_t now_ms)
                     AudEsplus_EndCatchupSeek(0);
                 VidEsplus_EndSeek(0);
                 pthread_mutex_lock(&s_lock);
+                s_seek_call_in_flight = 0;
                 if (s_active_seek_seq == seek_seq) {
-                    s_seek_call_in_flight = 0;
                     s_seek_callback_fired = 0; /* Discard a synchronous callback on rejection. */
                     s_active_seek_seq = 0;
                     if (__atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING)
@@ -1659,8 +1657,8 @@ void esplus_sample_tick(uint64_t now_ms)
                     AudEsplus_EndCatchupSeek(1);
                 VidEsplus_EndSeek(1);
                 pthread_mutex_lock(&s_lock);
+                s_seek_call_in_flight = 0;
                 if (s_active_seek_seq == seek_seq) {
-                    s_seek_call_in_flight = 0;
                     if (s_seek_callback_fired &&
                         __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING) {
                         s_active_seek_seq = 0;
@@ -2139,6 +2137,10 @@ int esplus_create_open(void)
     __atomic_store_n(&s_need_idr, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_catchup_state, CATCHUP_IDLE, __ATOMIC_RELEASE);
     __atomic_store_n(&s_catchup_completion_handled, 0, __ATOMIC_RELEASE);
+    s_seek_seq = 0;
+    s_active_seek_seq = 0;
+    s_seek_call_in_flight = 0;
+    s_seek_callback_fired = 0;
     s_catchup_started_ms = 0;
     s_catchup_hits = 0;
     s_fps_t0 = 0;
@@ -3213,6 +3215,10 @@ static void esplus_close_internal(void)
     __atomic_store_n(&s_need_idr, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_catchup_state, CATCHUP_IDLE, __ATOMIC_RELEASE);
     __atomic_store_n(&s_catchup_completion_handled, 0, __ATOMIC_RELEASE);
+    s_seek_seq = 0;
+    s_active_seek_seq = 0;
+    s_seek_call_in_flight = 0;
+    s_seek_callback_fired = 0;
     s_catchup_started_ms = 0;
     s_catchup_hits = 0;
     s_fps_t0 = 0;
