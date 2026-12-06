@@ -665,7 +665,12 @@ static void *video_transport_consumer(void *unused)
                     (void)esplus_take_need_idr();
                 }
                 pthread_mutex_unlock(&s_video_transport_mutex);
-                if (!current_generation) {
+                if (current_generation) {
+                    EsplusDiag_RecordFirstGenIdr(
+                        entry.generation,
+                        (int64_t)(trace.pts_ns_effective / 1000000ull),
+                        trace.submit_accepted_mono_ms);
+                } else {
                     MLT_DIAG("IDR submit SUCCESS did not clear recovery gates: slot_generation=%llu current_generation=%llu transitioning=%d paused=%d stopping=%d",
                              (unsigned long long)entry.generation,
                              (unsigned long long)observed_generation,
