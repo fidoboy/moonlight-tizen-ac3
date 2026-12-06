@@ -256,6 +256,19 @@ static uint64_t s_seek_seq;
 static uint64_t s_active_seek_seq;
 static int s_seek_call_in_flight;
 static int s_seek_callback_fired;
+
+/* Catch-up seek diagnostics: never nest this lock with s_lock or transport locks. */
+static pthread_mutex_t s_diag_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t s_diag_seek_seq;
+static uint64_t s_diag_expected_gen;
+static int s_diag_waiting_idr;
+static int s_diag_idr_ready;
+static int s_diag_idr_logged;
+static int64_t s_diag_idr_pts_ms;
+static uint64_t s_diag_accepted_mono_ms;
+static int s_diag_post500_armed;
+static int s_diag_post500_done;
+
 static uint64_t s_catchup_started_ms;
 static int s_catchup_hits;
 static uint64_t s_stream_clock_origin_ns;
@@ -1419,6 +1432,66 @@ uint64_t esplus_mono_ms(void)
     return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
 }
 
+void EsplusDiag_RecordFirstGenIdr(
+    uint64_t gen,
+    int64_t pts_ms,
+    uint64_t accepted_mono_ms)
+{
+    pthread_mutex_lock(&s_diag_lock);
+    if (s_diag_waiting_idr && !s_diag_idr_ready && !s_diag_idr_logged &&
+        gen == s_diag_expected_gen) {
+        s_diag_idr_pts_ms = pts_ms;
+        s_diag_accepted_mono_ms = accepted_mono_ms;
+        s_diag_idr_ready = 1;
+        s_diag_waiting_idr = 0;
+    }
+    pthread_mutex_unlock(&s_diag_lock);
+}
+
+static void diag_arm_seek_generation(uint64_t seek_seq, uint64_t prev_gen)
+{
+    uint64_t expected_gen = prev_gen + 1;
+    uint64_t actual_gen;
+
+    pthread_mutex_lock(&s_diag_lock);
+    s_diag_seek_seq = seek_seq;
+    s_diag_expected_gen = expected_gen;
+    s_diag_waiting_idr = 1;
+    s_diag_idr_ready = 0;
+    s_diag_idr_logged = 0;
+    s_diag_idr_pts_ms = 0;
+    s_diag_accepted_mono_ms = 0;
+    s_diag_post500_armed = 0;
+    s_diag_post500_done = 0;
+    pthread_mutex_unlock(&s_diag_lock);
+
+    /* Arm before reopening the transport so its first IDR cannot race past us. */
+    VidEsplus_EndSeek(1);
+    actual_gen = VidEsplus_GetTransportGeneration();
+    if (actual_gen != expected_gen) {
+        pthread_mutex_lock(&s_diag_lock);
+        if (s_diag_seek_seq == seek_seq && s_diag_expected_gen == expected_gen) {
+            s_diag_waiting_idr = 0;
+            s_diag_idr_ready = 0;
+            s_diag_idr_logged = 0;
+            s_diag_idr_pts_ms = 0;
+            s_diag_accepted_mono_ms = 0;
+            s_diag_post500_armed = 0;
+            s_diag_post500_done = 0;
+        }
+        pthread_mutex_unlock(&s_diag_lock);
+        MLT_DIAG("catchup diag: generation validation failed seq=%llu expected_gen=%llu actual_gen=%llu",
+                 (unsigned long long)seek_seq,
+                 (unsigned long long)expected_gen,
+                 (unsigned long long)actual_gen);
+    } else {
+        MLT_DIAG("catchup diag: generation armed seq=%llu prev_gen=%llu target_gen=%llu",
+                 (unsigned long long)seek_seq,
+                 (unsigned long long)prev_gen,
+                 (unsigned long long)expected_gen);
+    }
+}
+
 /* Samples the native playback clock, adjusts PTS when nudge is enabled,
  * and performs a one-shot catch-up seek when sustained queue depth exceeds
  * the configured threshold. It does not make session-validity decisions. */
@@ -1595,6 +1668,84 @@ void esplus_sample_tick(uint64_t now_ms)
     }
     ++s_tick_seq;
     pthread_mutex_unlock(&s_lock);
+
+    /* Consume diagnostic milestones without nesting s_diag_lock and s_lock. */
+    {
+        int emit_idr = 0;
+        int emit_500 = 0;
+        uint64_t diag_seq = 0;
+        uint64_t diag_gen = 0;
+        int64_t diag_idr_pts_ms = 0;
+        uint64_t diag_accepted_ms = 0;
+        uint64_t diag_obs_delay_ms = 0;
+        uint64_t diag_elapsed_ms = 0;
+
+        pthread_mutex_lock(&s_diag_lock);
+        if (s_diag_idr_ready && !s_diag_idr_logged) {
+            s_diag_idr_ready = 0;
+            s_diag_idr_logged = 1;
+            s_diag_post500_armed = 1;
+            s_diag_post500_done = 0;
+            diag_seq = s_diag_seek_seq;
+            diag_gen = s_diag_expected_gen;
+            diag_idr_pts_ms = s_diag_idr_pts_ms;
+            diag_accepted_ms = s_diag_accepted_mono_ms;
+            diag_obs_delay_ms = now_ms >= diag_accepted_ms
+                ? now_ms - diag_accepted_ms : 0;
+            emit_idr = 1;
+        } else if (s_diag_post500_armed && !s_diag_post500_done &&
+                   now_ms >= s_diag_accepted_mono_ms &&
+                   now_ms - s_diag_accepted_mono_ms >= 500) {
+            s_diag_post500_armed = 0;
+            s_diag_post500_done = 1;
+            diag_seq = s_diag_seek_seq;
+            diag_gen = s_diag_expected_gen;
+            diag_accepted_ms = s_diag_accepted_mono_ms;
+            diag_elapsed_ms = now_ms - diag_accepted_ms;
+            emit_500 = 1;
+        }
+        pthread_mutex_unlock(&s_diag_lock);
+
+        if (emit_idr || emit_500) {
+            uint64_t last_video_pts_ms;
+            uint64_t play = 0;
+
+            pthread_mutex_lock(&s_lock);
+            last_video_pts_ms = s_last_video_pts_ms;
+            pthread_mutex_unlock(&s_lock);
+
+            if (wmp_esplus_adapter_get_playing_time(&s_adapter, &play)) {
+                int32_t depth_ms = (int32_t)(last_video_pts_ms - play);
+                if (emit_idr) {
+                    MLT_DIAG("catchup diag: first_idr seq=%llu gen=%llu idr_pts_ms=%lld last_video_pts_ms=%llu playing_ms=%llu depth_ms=%d accepted_mono_ms=%llu observed_mono_ms=%llu observation_delay_ms=%llu",
+                             (unsigned long long)diag_seq,
+                             (unsigned long long)diag_gen,
+                             (long long)diag_idr_pts_ms,
+                             (unsigned long long)last_video_pts_ms,
+                             (unsigned long long)play,
+                             depth_ms,
+                             (unsigned long long)diag_accepted_ms,
+                             (unsigned long long)now_ms,
+                             (unsigned long long)diag_obs_delay_ms);
+                }
+                if (emit_500) {
+                    MLT_DIAG("catchup diag: post500 seq=%llu gen=%llu last_video_pts_ms=%llu playing_ms=%llu depth_ms=%d elapsed_ms=%llu",
+                             (unsigned long long)diag_seq,
+                             (unsigned long long)diag_gen,
+                             (unsigned long long)last_video_pts_ms,
+                             (unsigned long long)play,
+                             depth_ms,
+                             (unsigned long long)diag_elapsed_ms);
+                }
+            } else {
+                MLT_DIAG("catchup diag: playback clock unavailable milestone=%s seq=%llu gen=%llu",
+                         emit_idr ? "first_idr" : "post500",
+                         (unsigned long long)diag_seq,
+                         (unsigned long long)diag_gen);
+            }
+        }
+    }
+
     if (do_catchup_seek) {
         int seek_raw = INT_MIN;
         int accepted;
@@ -1626,12 +1777,19 @@ void esplus_sample_tick(uint64_t now_ms)
             /* Never wait for the consumer while holding s_lock: esplus_submit()
              * takes that lock around the native submission. */
             VidEsplus_BeginSeek();
+            uint64_t prev_gen = VidEsplus_GetTransportGeneration();
             pthread_mutex_lock(&s_lock);
             if (s_active_seek_seq == seek_seq &&
                 __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING)
                 s_seek_call_in_flight = 1;
             pthread_mutex_unlock(&s_lock);
 
+            MLT_DIAG("catchup diag: seek_start seq=%llu prev_gen=%llu last_video_pts_ms=%llu playing_ms=%llu depth_ms=%d",
+                     (unsigned long long)seek_seq,
+                     (unsigned long long)prev_gen,
+                     (unsigned long long)catchup_seek_pts_ms,
+                     (unsigned long long)play,
+                     catchup_seek_depth_ms);
             accepted = wmp_esplus_adapter_seek(&s_adapter, catchup_seek_pts_ms, &seek_raw);
             if (!accepted) {
                 if (catchup_audio_enabled)
@@ -1655,7 +1813,7 @@ void esplus_sample_tick(uint64_t now_ms)
                 __atomic_store_n(&s_need_idr, 1, __ATOMIC_RELEASE);
                 if (catchup_audio_enabled)
                     AudEsplus_EndCatchupSeek(1);
-                VidEsplus_EndSeek(1);
+                diag_arm_seek_generation(seek_seq, prev_gen);
                 pthread_mutex_lock(&s_lock);
                 s_seek_call_in_flight = 0;
                 if (s_active_seek_seq == seek_seq) {
@@ -1663,6 +1821,8 @@ void esplus_sample_tick(uint64_t now_ms)
                         __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING) {
                         s_active_seek_seq = 0;
                         __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
+                        MLT_DIAG("catchup diag: seek_done definitive seq=%llu state=%d source=synchronous",
+                                 (unsigned long long)seek_seq, CATCHUP_COMPLETED);
                     }
                 }
                 pthread_mutex_unlock(&s_lock);
@@ -2015,11 +2175,15 @@ static void on_seek_done(void *context)
             /* The native callback may be synchronous. Defer completion until
              * the seek function's return value confirms acceptance. */
             s_seek_callback_fired = 1;
+            MLT_DIAG("catchup diag: seek_done provisional seq=%llu state=%d source=synchronous",
+                     (unsigned long long)seek_seq, state_before);
             MLT_DIAG("catchup: seek_done recorded provisionally seq=%llu",
                      (unsigned long long)seek_seq);
         } else {
             s_active_seek_seq = 0;
             __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
+            MLT_DIAG("catchup diag: seek_done definitive seq=%llu state=%d source=asynchronous",
+                     (unsigned long long)seek_seq, CATCHUP_COMPLETED);
             MLT("catchup: seek_done received; operation completed seq=%llu",
                 (unsigned long long)seek_seq);
         }
