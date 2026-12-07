@@ -9293,7 +9293,7 @@ function saveFramerate() {
   warnResolutionFramerate();
 }
 
-// ESPlusPlayer cannot sustain H.264 above 1080p at 60 FPS.
+// Keep the 30 FPS restriction only while VideoTexture mode is enabled.
 function updateH264FramerateConstraint() {
   var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   if (!preferences) return;
