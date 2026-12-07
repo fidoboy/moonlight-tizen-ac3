@@ -1345,7 +1345,7 @@ function handlePerformanceStatsSnapshotComplete(message, forceReveal) {
   if (!snapshot) snapshot = {};
   // The first real snapshot is the StatMsg payload plus its completion marker.
   // Graph samples are useful but are not a prerequisite for showing the panel.
-  if (!snapshot || !performanceStatsLayoutContract || performanceStatsSessionInfoText === null) return;
+  if (!snapshot || !performanceStatsLayoutContract) return;
 
   // Freeze the current Slow Opus value on the first presentation attempt.
   // Some hosts never send this optional status; its current value is definitive
@@ -3144,7 +3144,7 @@ function handleMessage(msg) {
       performanceStatsSessionInfoText = performanceStatsPendingSessionInfo.text;
       performanceStatsPendingSessionInfo = null;
     }
-    if (performanceStatsSessionInfoText !== null && performanceStatsPendingFirstReveal) {
+    if (performanceStatsPendingFirstReveal) {
       handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
     }
   } else if (msg.indexOf('StatsSessionInfoMsg: ') === 0) {
