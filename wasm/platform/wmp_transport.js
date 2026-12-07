@@ -567,6 +567,15 @@
         // the final error dialog for both ESPlusPlayer and EMSS.
         return;
       }
+      var audioProcessingEvent = message.event && String(message.event).match(
+        /^wmpAudioProcessing: (Hardware|Software)$/
+      );
+      if (audioProcessingEvent) {
+        if (typeof global.updatePerformanceStatsAudioProcessingRoute === 'function') {
+          global.updatePerformanceStatsAudioProcessingRoute(audioProcessingEvent[1]);
+        }
+        return;
+      }
       var audioInputCodecEvent = message.event && String(message.event).match(
         /^wmpAudioInputCodec: (OPUS|AC-3|E-AC-3)$/
       );
