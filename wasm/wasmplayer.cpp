@@ -2262,11 +2262,15 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
       registeredAudioCodec == kAudioTrackCodecOpus ? "OPUS" :
       registeredAudioCodec == kAudioTrackCodecAc3 ? "AC-3" :
       registeredAudioCodec == kAudioTrackCodecEac3 ? "E-AC-3" : "UNKNOWN");
-  const bool hardwareDecoderActive = (ac3Negotiated || eac3Negotiated)
-    ? g_Instance->m_DolbyHardwareActive.load()
-    : g_Instance->m_OpusHardwareActive.load();
-  const char* decodingMode = opusToDolbyFallback
-    ? "Software" : (hardwareDecoderActive ? "Hardware" : "Software");
+  const int activeDecodingMode = g_Instance->m_AudioTrackDecodingMode.load();
+  const bool dolbySoftwareDecode =
+    (ac3Negotiated || eac3Negotiated) &&
+    g_Instance->m_DolbySoftwareDecode.load();
+  const char* decodingMode = opusToDolbyFallback || dolbySoftwareDecode
+    ? "Software"
+    : activeDecodingMode == 1 ? "Hardware"
+    : activeDecodingMode == 2 ? "Software"
+    : "Unknown";
   const char* layout = channels == 2 ? "Stereo" :
     channels == 6 ? "5.1" : channels == 8 ? "7.1" : "-";
   const bool highQualityRequested = LiGetRequestedAudioQuality() == 1;
