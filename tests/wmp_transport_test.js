@@ -267,6 +267,20 @@ assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   messagesJs.includes('buildPerformanceStatsFixedRows') &&
   messagesJs.includes("setPerformanceStatsPill('game', window._confirmedGameMode);"),
   'JavaScript must reveal only after the session layout contract, reserve all rows, and keep Game Mode on the common indicator path');
+const statsLayoutInitializer = messagesJs.slice(
+  messagesJs.indexOf('function initializePerformanceStatsLayout()'),
+  messagesJs.indexOf('function renderPerformanceStatsText(')
+);
+const statsLayoutHandler = messagesJs.slice(
+  messagesJs.indexOf("msg.indexOf('StatsLayoutMsg: ') === 0"),
+  messagesJs.indexOf("msg.indexOf('StatsSessionInfoMsg: ') === 0")
+);
+assert.ok(statsLayoutInitializer.includes('ensurePerformanceStatsOverlayElements()') &&
+  statsLayoutInitializer.includes("buildPerformanceStatsFixedRows('')") &&
+  statsLayoutInitializer.includes('renderPerformanceStatsText(') &&
+  statsLayoutHandler.includes('initializePerformanceStatsLayout();'),
+  'the immutable layout contract must construct the fixed DOM immediately, before the overlay is requested');
+
 const inputCpp = fs.readFileSync(path.join(__dirname, '../wasm/input.cpp'), 'utf8');
 const wasmMain = fs.readFileSync(path.join(__dirname, '../wasm/main.cpp'), 'utf8');
 const streamUi = fs.readFileSync(path.join(__dirname, '../wasm/platform/index.js'), 'utf8');
