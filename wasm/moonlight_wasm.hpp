@@ -374,6 +374,8 @@ class MoonlightInstance {
   EmssReadyState m_EmssReadyState;
   std::atomic<bool> m_AudioStarted;
   std::atomic<bool> m_OpusPassthrough{false};
+  // Whether the active EMSS session uses the slow Opus decoder capability.
+  std::atomic<bool> m_SlowOpusDecoderActive{false};
   std::atomic<bool> m_OpusHardwareActive{false};
   std::atomic<bool> m_DolbyHardwareActive{false};
   std::atomic<bool> m_DolbySoftwareDecode{false};
