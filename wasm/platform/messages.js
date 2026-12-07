@@ -1904,11 +1904,9 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
       }
       if (modeMatch) {
         var mode = modeMatch[1];
-        if (initializeLayout) {
-          var iconClass = 'material-icons performance-stats-audio-mode-icon performance-stats-audio-mode-icon--' + mode.toLowerCase();
-          slot.modeIcon.className = iconClass;
-          setPerformanceStatsElementDisplay(slot.modeGroup, 'inline-block');
-        }
+        var iconClass = 'material-icons performance-stats-audio-mode-icon performance-stats-audio-mode-icon--' + mode.toLowerCase();
+        slot.modeIcon.className = iconClass;
+        setPerformanceStatsElementDisplay(slot.modeGroup, 'inline-block');
         var iconText = mode === 'Hardware' ? 'check_circle' : 'error';
         setPerformanceStatsTextNode(slot.modeIconText, iconText);
         setPerformanceStatsTextNode(slot.modeText, ' ' + mode + ']');
