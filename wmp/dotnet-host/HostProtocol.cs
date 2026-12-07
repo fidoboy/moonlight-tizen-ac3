@@ -1353,8 +1353,7 @@ namespace MoonlightWmpHost
         }
 
         private static string FormatSessionInfo(StartRequest request, EngineApi.StreamInfo stream,
-                                                int requestedAudioQuality, int hostReportedAudioQuality,
-                                                int activeAudioCodec)
+                                                int requestedAudioQuality, int hostReportedAudioQuality)
         {
             var text = new System.Text.StringBuilder(256);
             string codec;
@@ -1403,12 +1402,7 @@ namespace MoonlightWmpHost
                 ? (hostReportedAudioQuality == 1 ? "|HQG" :
                    (hostReportedAudioQuality < 0 ? "|HQ" : String.Empty))
                 : String.Empty;
-            string audioMode = activeAudioCodec >= 1 && activeAudioCodec <= 3
-                ? "[Hardware]" : (activeAudioCodec == 4 || activeAudioCodec == 5
-                    ? "[Software]" : null);
             text.Append("Audio stream: ").Append(audioCodec).Append(audioQualityMarker);
-            if (audioMode != null)
-                text.Append(' ').Append(audioMode);
             if (stream.AudioSampleRate != 0)
                 text.Append(" ").Append(stream.AudioSampleRate.ToString(CultureInfo.InvariantCulture)).Append(" Hz");
             text.Append(" (").Append(layout)
@@ -1861,16 +1855,14 @@ namespace MoonlightWmpHost
                     // Only publish a session snapshot after the registered video
                     // stream is known. Audio absence is definitive only when audio
                     // was explicitly disabled; otherwise wait for accepted audio metadata.
-                    int activeAudioCodec = _engine.GetActiveAudioCodec();
                     if (streamInfo.VideoFormat != 0 &&
-                        (request.AudioEnabled == 0 || activeAudioCodec != 0))
+                        (request.AudioEnabled == 0 || streamInfo.AudioCodec != 0))
                     {
                         string sessionInfo = "StatsSessionInfoMsg: v1|" +
                             request.SessionId.ToString(CultureInfo.InvariantCulture) + "|" +
                             (captureTiming.Supported != 0 ? "1|0\n" : "0|0\n") +
                             FormatSessionInfo(request, streamInfo,
-                                _engine.GetRequestedAudioQuality(), _engine.GetHostReportedAudioQuality(),
-                                activeAudioCodec);
+                                _engine.GetRequestedAudioQuality(), _engine.GetHostReportedAudioQuality());
                         if (sessionInfo != lastSessionInfoMessage &&
                             SendStatsEventIfEnabled(appId, remotePort, sessionInfo, null))
                             lastSessionInfoMessage = sessionInfo;
