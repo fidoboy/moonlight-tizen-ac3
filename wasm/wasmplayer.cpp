@@ -55,7 +55,6 @@ static constexpr int kAudioTrackCodecEac3 = 4;
 static constexpr std::chrono::milliseconds kMediaSetupTimeout{5000};
 
 static uint32_t s_VideoFormat = 0;
-static std::string s_H264LevelName;
 static uint32_t s_Width = 0;
 static uint32_t s_Height = 0;
 static uint32_t s_Framerate = 0;
@@ -124,20 +123,6 @@ static const H264LevelLimit* SelectH264Level(int width, int height, int frameRat
   return nullptr;
 }
 
-
-static const H264LevelLimit* FindH264Level(const std::string& levelName) {
-  for (const auto& level : kH264LevelLimits) {
-    std::string levelId = level.name;
-    for (char& character : levelId) {
-      if (character == '.') character = '_';
-    }
-    // Accept both the new transport-safe identifier and legacy dotted preferences.
-    if (levelId == levelName || level.name == levelName) {
-      return &level;
-    }
-  }
-  return nullptr;
-}
 
 static std::vector<unsigned char> s_DecodeBuffer;
 
@@ -770,8 +755,6 @@ bool MoonlightInstance::InitializeRenderingSurface(int width, int height) {
 }
 
 int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags) {
-  // Clear the previous session's level before selecting the codec for this stream.
-  s_H264LevelName.clear();
   // Bind the media source to the media element
   g_Instance->m_MediaElement.SetSrc(g_Instance->m_Source.get());
   g_Instance->m_SourceAttached = true;
@@ -1128,31 +1111,21 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
   {
     const char *mimetype = "video/mp4"; // MIME-type: Video MP4 Container
     std::string h264MimeType;
-    std::string h264LevelName;
     if (videoFormat & VIDEO_FORMAT_H264) {
-      const bool automaticLevel = g_Instance->m_H264Level == "Auto";
-      const auto* h264Level = automaticLevel
-        ? SelectH264Level(width, height, redrawRate)
-        : FindH264Level(g_Instance->m_H264Level);
+      const auto* h264Level = SelectH264Level(width, height, redrawRate);
       if (h264Level == nullptr) {
-        if (automaticLevel) {
-          ClLogMessage("H.264 stream dimensions or frame rate exceed the supported level range (%dx%d at %d FPS)\n",
-            width, height, redrawRate);
-        } else {
-          ClLogMessage("Invalid manual H.264 level selected: %s\n", g_Instance->m_H264Level.c_str());
-        }
+        ClLogMessage("Could not derive an H.264 MIME level for %dx%d at %d FPS\n",
+          width, height, redrawRate);
         return -1;
       }
-      h264LevelName = h264Level->name;
-      s_H264LevelName = h264LevelName;
 
       char codecString[64];
       std::snprintf(codecString, sizeof(codecString), "video/mp4; codecs=\"avc1.6400%02X\"",
         h264Level->levelIdc);
       h264MimeType = codecString;
       mimetype = h264MimeType.c_str();
-      ClLogMessage("Video codec profile selected: H.264 High Profile Level %s (%s, %dx%d at %d FPS)\n",
-        h264Level->name, automaticLevel ? "automatic" : "manual override", width, height, redrawRate);
+      ClLogMessage("Declaring H.264 High Profile Level %s in the EMSS MIME for %dx%d at %d FPS\n",
+        h264Level->name, width, height, redrawRate);
     } else if (videoFormat & VIDEO_FORMAT_H265) {
       mimetype = "video/mp4; codecs=\"hev1.1.6.L153.B0\""; // Video Codec: HEVC Main Level Profile 5.1
       /* NOTE: Depending on the capabilities of the TV, it may support higher-level codec profiles, such as:
@@ -1942,8 +1915,7 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
   std::string videoCodecStorage;
   switch (s_VideoFormat) {
     case VIDEO_FORMAT_H264:
-      videoCodecStorage = s_H264LevelName.empty() ? "H.264" : "H.264 L" + s_H264LevelName;
-      videoCodec = videoCodecStorage.c_str();
+      videoCodec = "H.264";
       break;
     case VIDEO_FORMAT_H265:
       videoCodec = "HEVC";
