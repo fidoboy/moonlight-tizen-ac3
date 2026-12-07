@@ -271,6 +271,21 @@ assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   emssPlayer.includes('slowOpusActive') &&
   messagesJs.includes("setPerformanceStatsPill('game', window._confirmedGameMode);"),
   'JavaScript must reveal only after the session layout contract, reserve all rows, and keep Game Mode on the common indicator path');
+const statsTransitionHandler = messagesJs.slice(
+  messagesJs.indexOf('function onPerformanceStatsStreamTransitionHidden()'),
+  messagesJs.indexOf('function preparePerformanceStatsFirstReveal()')
+);
+const statsManualToggle = messagesJs.slice(
+  messagesJs.indexOf('function togglePerformanceStatsOverlay()'),
+  messagesJs.indexOf('function onPerformanceStatsStreamTransitionHidden()')
+);
+assert.ok(statsTransitionHandler.includes('performanceStatsRequestTimer === null') &&
+  statsTransitionHandler.includes('window.setTimeout(function()') &&
+  statsTransitionHandler.includes('}, 1000);') &&
+  statsTransitionHandler.includes('requestPerformanceStatsOverlay();') &&
+  !statsTransitionHandler.includes('performanceStatsRevealNotBefore') &&
+  statsManualToggle.includes('window.clearTimeout(performanceStatsRequestTimer)'),
+  'automatic statistics collection must be requested one second after the transition is hidden, while manual toggling cancels the pending automatic request');
 const statsLayoutInitializer = messagesJs.slice(
   messagesJs.indexOf('function initializePerformanceStatsLayout()'),
   messagesJs.indexOf('function renderPerformanceStatsText(')
