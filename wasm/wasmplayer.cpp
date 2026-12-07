@@ -1945,7 +1945,7 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
   const bool opusToDolbyFallback = audioEnabled &&
     g_Instance->m_OpusToDolbyTranscode.load();
 
-  if (stats.receivedFps > 0 && std::isfinite(stats.receivedFps)) {
+  
     if (std::isfinite(stats.totalFps) && stats.totalFps >= 0) {
       append("Video FPS: %.2f\n", stats.totalFps);
     } else {
@@ -1999,9 +1999,9 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
     } else {
       append("Incoming bitrate from network: -\n");
     }
-  }
+  
 
-  if (stats.renderedFrames != 0) {
+  
     char rttBuffer[64];
     const char* rttString = "N/A";
     if (stats.lastRtt > 0) {
@@ -2034,7 +2034,7 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
       append("Average frame queue delay: -\n");
       append("Average renderer submit time: -\n");
     }
-  }
+  
 }
 
 void* MoonlightInstance::PerformanceStatsThreadFunc(void* context) {
