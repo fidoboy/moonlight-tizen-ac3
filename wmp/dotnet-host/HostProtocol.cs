@@ -1492,9 +1492,9 @@ namespace MoonlightWmpHost
                         : "-").Append("\n");
                 text.Append("Average renderer submit time: ")
                     .Append(stream.VideoFpsRendered > 0
-                        ? (stream.AverageRenderUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture)
+                        ? (stream.AverageRenderUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " ms"
                         : "-")
-                    .Append(" ms\n");
+                    .Append("\n");
             
 
             return text.ToString();
