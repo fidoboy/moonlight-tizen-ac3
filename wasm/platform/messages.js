@@ -160,6 +160,7 @@ const SyncFunctions = {
     window._negotiatedAudioInfo = null;
     window._esplusActiveAudioCodec = null;
     window._esplusActiveAudioInputCodec = null;
+    window._esplusAudioProcessingRoute = null;
     window._esplusAudioQuality = null;
     if (!activeStreamingEngine) {
       pendingStreamApiMessage = 'Could not determine the selected streaming engine. Select EMSS or ESPlusPlayer and try again.';
@@ -800,6 +801,30 @@ function updatePerformanceStatsAudioInputLabel(inputCodec, outputCodec) {
   setPerformanceStatsTextNode(slot.middleText, '');
   setPerformanceStatsTextNode(slot.suffixText, '');
 
+}
+function applyPerformanceStatsAudioProcessingRoute(text) {
+  var source = String(text || '');
+  var route = window._esplusAudioProcessingRoute;
+  if (route !== 'Hardware' && route !== 'Software') return source;
+  return source.replace(
+    /^(Audio stream:\\s*(?:OPUS|AC-3|E-AC-3|PCM))(?:\\s+\\[(?:Hardware|Software)\\])?/im,
+    '$1 [' + route + ']'
+  );
+}
+function updatePerformanceStatsAudioProcessingRoute(route) {
+  if (route !== 'Hardware' && route !== 'Software') return;
+  window._esplusAudioProcessingRoute = route;
+  if (typeof performanceStatsSessionInfoText === 'string') {
+    performanceStatsSessionInfoText = applyPerformanceStatsAudioProcessingRoute(
+      performanceStatsSessionInfoText
+    );
+  }
+  if (performanceStatsPresentationInitialized && performanceStatsOverlayElements) {
+    var combined = [performanceStatsSessionInfoText || '', performanceStatsLatestStatsText || '']
+      .filter(function(part) { return part !== ''; }).join('\\n');
+    renderPerformanceStatsText(performanceStatsOverlayElements.text,
+      translateBackendMessage(combined), combined);
+  }
 }
 function updatePerformanceStatsAudioCodecLabel(codec) {
   var displayCodec = codec === 'AC3' ? 'AC-3' :
@@ -1656,6 +1681,9 @@ function getPerformanceStatsRowId(sourceLine) {
 function renderPerformanceStatsText(textElement, text, sourceText) {
   var elements = performanceStatsOverlayElements;
   if (!elements || elements.text !== textElement) return;
+
+  sourceText = applyPerformanceStatsAudioProcessingRoute(sourceText);
+  text = applyPerformanceStatsAudioProcessingRoute(text);
 
   // A WMP fallback may become active before or after the first overlay render.
   // Always make the row reflect the codec currently submitted to ESPlusPlayer.
