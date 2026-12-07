@@ -115,13 +115,13 @@ typedef struct ml_engine_stream_info {
   uint32_t audio_input_channels, audio_transcode_latency_us;
   uint32_t video_bitrate_kbps, audio_bitrate_kbps, audio_output_bitrate_kbps;
   uint32_t network_rtt_ms, network_variance_ms;
-  uint32_t video_fps_received, video_fps_decoded, video_fps_rendered;
+  float video_fps_received, video_fps_decoded, video_fps_rendered;
   uint32_t network_dropped_percent_x100;
   uint32_t average_reassembly_us, average_decode_us, average_render_us;
   uint32_t host_latency_min_tenths_ms, host_latency_max_tenths_ms, host_latency_avg_tenths_ms;
   uint32_t video_dropped_frames_interval;
   uint32_t audio_fec_recovered, audio_fec_failed, audio_fec_out_of_order;
-  uint32_t video_fps_total;
+  float video_fps_total;
   int32_t encryption_status;
   uint32_t video_hdr_active; /* 1 only after ESPlus accepts an HDR-active HEVC Main10 packet. */
   uint32_t audio_input_codec; /* Original compressed input: 1=OPUS, 2=AC-3, 3=E-AC-3. */
