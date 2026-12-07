@@ -1499,6 +1499,11 @@ namespace MoonlightWmpHost
                     .Append(stream.VideoFpsDecoded > 0
                         ? (stream.AverageDecodeUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " ms"
                         : "-").Append("\n");
+                text.Append("Average frame queue delay: ")
+                    .Append(stream.FrameQueueDelaySampleCount > 0
+                        ? (stream.AverageFrameQueueDelayUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " ms"
+                        : "-")
+                    .Append("\n");
                 text.Append("Average renderer submit time: ")
                     .Append(stream.VideoFpsRendered > 0
                         ? (stream.AverageRenderUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " ms"
