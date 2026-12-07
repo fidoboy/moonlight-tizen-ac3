@@ -3143,6 +3143,7 @@ function handleMessage(msg) {
         layoutContract.sessionId !== performanceStatsSessionId ||
         layoutContract.engine !== (window._activeStreamingEngine === 'ESPLUSPLAYER' ? 'WMP' : 'EMSS') ||
         typeof layoutContract.audioEnabled !== 'boolean' ||
+        typeof layoutContract.slowOpusActive !== 'boolean' ||
         typeof layoutContract.captureTimingSupported !== 'boolean' ||
         !Array.isArray(layoutContract.rows) ||
         layoutContract.rows.join('|') !== expectedLayoutRows.join('|') ||
@@ -3153,6 +3154,8 @@ function handleMessage(msg) {
         !Array.isArray(layoutContract.auxiliary) ||
         layoutContract.auxiliary.join('|') !== 'separatorBeforeFramesMissing|encryptionStatus') return;
     performanceStatsLayoutContract = layoutContract;
+    window._slowOpusDecoderActive = layoutContract.slowOpusActive;
+    performanceStatsSlowOpusStatusReady = true;
     performanceStatsCaptureTimingSupported = layoutContract.captureTimingSupported === true;
     initializePerformanceStatsLayout();
     if (performanceStatsPendingSessionInfo &&
