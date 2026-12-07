@@ -1722,7 +1722,7 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     setPerformanceStatsPill('softdec', !hardware && software);
   }
 
-  var lines = String(text || '').split('\\n');
+  var lines = String(text || '').split('\n');
   var rows = elements.textRows;
   var renderedById = Object.create(null);
   var sourceById = Object.create(null);
@@ -1773,7 +1773,7 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     var valueText = hasLabel ? line.slice(slot.valueStart).trim() : line;
 
     var fec = slot.kind === 'fec'
-      ? sourceLine.match(/^Audio FEC: (\\d+) recovered · (\\d+) failed · (\\d+) out-of-order$/)
+      ? sourceLine.match(/^Audio FEC: (\d+) recovered · (\d+) failed · (\d+) out-of-order$/)
       : null;
     if (fec) {
       var recovered = Number(fec[1]), failed = Number(fec[2]), outOfOrder = Number(fec[3]);
@@ -1793,16 +1793,16 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     setPerformanceStatsTextNode(slot.suffixText, '');
 
     if (slot.kind === 'audio') {
-      var token = valueText.match(/^(\\S+)([\\s\\S]*)$/);
-      var marker = token && token[1].match(/\\|HQ(G)?$/);
+      var token = valueText.match(/^(\S+)([\s\S]*)$/);
+      var marker = token && token[1].match(/\|HQ(G)?$/);
       var hasHq = !!marker;
       var confirmed = !!(marker && marker[1] === 'G');
-      if (hasHq) valueText = token[1].replace(/\\|HQG?$/, '') + token[2];
-      var modeMatch = valueText.match(/\\[(Hardware|Software)\\]/);
+      if (hasHq) valueText = token[1].replace(/\|HQG?$/, '') + token[2];
+      var modeMatch = valueText.match(/\[(Hardware|Software)\]/);
       var modeStart = modeMatch ? modeMatch.index : -1;
       var prefix = modeStart >= 0 ? valueText.slice(0, modeStart) : valueText;
       var suffix = modeStart >= 0 ? valueText.slice(modeStart + modeMatch[0].length) : '';
-      var prefixToken = prefix.match(/^(\\S+)([\\s\\S]*)$/);
+      var prefixToken = prefix.match(/^(\S+)([\s\S]*)$/);
       if (hasHq && prefixToken) {
         setPerformanceStatsTextNode(slot.prefixText, prefixToken[1]);
         setPerformanceStatsTextNode(slot.middleText, prefixToken[2]);
