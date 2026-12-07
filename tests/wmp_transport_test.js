@@ -14,6 +14,7 @@ const hostProtocol = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/Ho
 const engineApiCs = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/EngineApi.cs'), 'utf8');
 const engineAvoc = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_avoc.c'), 'utf8');
 const engineApi = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_api.c'), 'utf8');
+const engineApiHeader = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/mlengine.h'), 'utf8');
 const esplusPlayer = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/esplus_player.c'), 'utf8');
 const videoEsplus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/video_esplus.c'), 'utf8');
 const messagesJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
@@ -352,13 +353,15 @@ assert.ok(queueDelayMeasurement.includes('entry.collect_stats') &&
   videoEsplus.includes('entry.enqueue_mono_ns = video_pacing_now_ns()'),
   'WMP must measure transport-queue residence at dequeue, before frame pacing');
 
-assert.ok(engineApi.includes('out->average_frame_queue_delay_us') &&
+assert.ok(engineApiHeader.includes('uint32_t average_frame_queue_delay_us;') &&
+  engineApiHeader.includes('uint32_t frame_queue_delay_sample_count;') &&
+  engineApi.includes('out->average_frame_queue_delay_us') &&
   engineApi.includes('out->frame_queue_delay_sample_count') &&
   engineApiCs.includes('AverageFrameQueueDelayUs') &&
   engineApiCs.includes('FrameQueueDelaySampleCount') &&
   hostProtocol.includes('Average frame queue delay:') &&
   hostProtocol.includes('stream.FrameQueueDelaySampleCount > 0'),
-  'WMP must expose the measured queue-delay average through the native ABI and stats text');
+  'WMP must expose the measured queue-delay average consistently through the native and managed ABI and stats text');
 const statsMenuAction = streamUi.slice(
   streamUi.indexOf("id: 'streamMenuToggleStats'"),
   streamUi.indexOf("id: 'streamMenuDisconnect'")
