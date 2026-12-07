@@ -2106,6 +2106,7 @@ function handleMessage(msg) {
   // Avoid console I/O for recurring statistics messages, especially when their overlay is hidden.
   if (msg.indexOf('StatMsg: ') !== 0 &&
       msg.indexOf('StatsSessionInfoMsg: ') !== 0 &&
+      msg.indexOf('StatsLayoutMsg: ') !== 0 &&
       msg.indexOf('GraphMsg: ') !== 0 &&
       msg.indexOf('HostLatencyMsg: ') !== 0 &&
       msg.indexOf('ProgressMsg: ') !== 0 &&
