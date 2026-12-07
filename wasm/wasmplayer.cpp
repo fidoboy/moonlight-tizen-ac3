@@ -570,6 +570,10 @@ void MoonlightInstance::VideoTrackListener::OnTrackOpen() {
   ClLogMessage("VIDEO ElementaryMediaTrack::OnTrackOpen\n");
   {
     std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
+    if (m_Instance->m_VideoBootstrapCancelled.load(std::memory_order_acquire)) {
+      ClLogMessage("VIDEO ElementaryMediaTrack::OnTrackOpen ignored after bootstrap cancellation\\n");
+      return;
+    }
     m_Instance->m_VideoStarted = true;
     m_Instance->m_EmssVideoStateChanged.notify_all();
   }
@@ -1378,8 +1382,11 @@ void MoonlightInstance::VidDecStop(void) {
     return;
   }
 
-  g_Instance->m_VideoBootstrapCancelled.store(true, std::memory_order_release);
-  g_Instance->m_VideoStarted.store(false, std::memory_order_release);
+  {
+    std::lock_guard<std::mutex> lock(g_Instance->m_Mutex);
+    g_Instance->m_VideoBootstrapCancelled.store(true, std::memory_order_release);
+    g_Instance->m_VideoStarted.store(false, std::memory_order_release);
+  }
   g_Instance->m_EmssStateChanged.notify_all();
   g_Instance->m_EmssAudioStateChanged.notify_all();
   g_Instance->m_EmssVideoStateChanged.notify_all();
