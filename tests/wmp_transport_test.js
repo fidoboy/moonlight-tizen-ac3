@@ -281,6 +281,15 @@ const statMessageHandler = messagesJs.slice(
   messagesJs.indexOf("} else if (msg.indexOf('StatMsg: ') === 0) {"),
   messagesJs.indexOf("} else if (msg.indexOf('HostLatencyMsg: ') === 0) {")
 );
+assert.ok(!hostProtocol.includes('if (stream.VideoFpsReceived > 0)') &&
+  !hostProtocol.includes('if (stream.VideoFpsRendered > 0)') &&
+  hostProtocol.includes('Video FPS: ') &&
+  hostProtocol.includes('VideoFpsRendered > 0'),
+  'WMP must publish its statistics rows at zero FPS and use unavailable markers for render timing');
+assert.ok(!wasmPlayer.includes('if (stats.receivedFps > 0 && std::isfinite(stats.receivedFps))') &&
+  !wasmPlayer.includes('if (stats.renderedFrames != 0)') &&
+  wasmPlayer.includes('Average frame queue delay: -'),
+  'EMSS must publish its statistics rows before the first received/rendered frame and mark unavailable timing values');
 const statsMenuAction = streamUi.slice(
   streamUi.indexOf("id: 'streamMenuToggleStats'"),
   streamUi.indexOf("id: 'streamMenuDisconnect'")
