@@ -1440,6 +1440,8 @@ void MoonlightInstance::TryPublishPerformanceStatsLayout() {
     std::to_string(m_StatsLayoutSessionId) +
     ",\"complete\":true,\"engine\":\"EMSS\",\"audioEnabled\":" +
     (m_AudioBackend != AudioBackend::Disabled ? "true" : "false") +
+    ",\"slowOpusActive\":" +
+    (m_SlowOpusDecoderActive.load(std::memory_order_relaxed) ? "true" : "false") +
     ",\"captureTimingSupported\":" +
     (captureTimingSupported ? "true" : "false") +
     ",\"rows\":[\"videoStream\",\"audioStream\",\"audioInput\",\"videoFps\",\"audioBitrate\",\"audioInputBitrate\",\"audioTranscode\",\"dolbyDecode\",\"audioDelay\",\"audioFec\",\"frameRates\",\"incomingBitrate\",\"framesMissing\",\"networkLatency\",\"decodingTime\",\"frameQueueDelay\",\"rendererSubmitTime\",\"captureTiming\"]," +
