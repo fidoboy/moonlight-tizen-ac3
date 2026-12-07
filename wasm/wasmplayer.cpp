@@ -1978,16 +1978,13 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
     registeredAudioCodec == kAudioTrackCodecEac3 ? "E-AC-3" : "UNKNOWN";
   const char* layout = channels == 2 ? "Stereo" :
     channels == 6 ? "5.1" : channels == 8 ? "7.1" : "-";
-  const int activeDecodingMode = g_Instance->m_AudioTrackDecodingMode.load();
-  const char* decodingMode = activeDecodingMode == 1 ? "Hardware" :
-    activeDecodingMode == 2 ? "Software" : "Unknown";
   const bool highQualityRequested = LiGetRequestedAudioQuality() == 1;
   const int hostReportedQuality = LiGetHostReportedAudioQuality();
   const char* qualityMarker = highQualityRequested
     ? (hostReportedQuality == 1 ? "|HQG" : (hostReportedQuality < 0 ? "|HQ" : ""))
     : "";
-  append("Audio stream: %s%s [%s] (%s, %d channels)\n",
-    audioCodec, qualityMarker, decodingMode, layout, channels);
+  append("Audio stream: %s%s (%s, %d channels)\n",
+    audioCodec, qualityMarker, layout, channels);
   const bool inputIsAc3 = LiIsAc3AudioNegotiated();
   const bool inputIsEac3 = LiIsEac3AudioNegotiated();
   const int inputCodec = inputIsEac3 ? kAudioTrackCodecEac3 :
@@ -2037,11 +2034,11 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
             stats.receivedAudioBitrateKbps >= 0) {
           append("Audio input bitrate: %.0f kbps\n", stats.receivedAudioBitrateKbps);
         } else {
-          append("Audio input bitrate: -\n");
+          append("Audio input bitrate: - kbps\n");
         }
       }
     } else if (audioEnabled) {
-      append("Audio bitrate: -\n");
+      append("Audio bitrate: - kbps\n");
     }
     if (opusToDolbyFallback) {
       append("Audio transcode: %.2f ms avg\n",
