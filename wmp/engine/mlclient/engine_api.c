@@ -613,10 +613,10 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
   combined_decode_us = interval_decode_us + g_stream_info_prev_decode_us;
   combined_render_us = interval_render_us + g_stream_info_prev_render_us;
   if (combined_elapsed != 0) {
-    out->video_fps_received = (uint32_t)((combined_received * 1000ull) / combined_elapsed);
-    out->video_fps_decoded = (uint32_t)((combined_decoded * 1000ull) / combined_elapsed);
-    out->video_fps_rendered = (uint32_t)((combined_rendered * 1000ull) / combined_elapsed);
-    out->video_fps_total = (uint32_t)((combined_total_frames * 1000ull) / combined_elapsed);
+    out->video_fps_received = (float)(((double)combined_received * 1000.0) / (double)combined_elapsed);
+    out->video_fps_decoded = (float)(((double)combined_decoded * 1000.0) / (double)combined_elapsed);
+    out->video_fps_rendered = (float)(((double)combined_rendered * 1000.0) / (double)combined_elapsed);
+    out->video_fps_total = (float)(((double)combined_total_frames * 1000.0) / (double)combined_elapsed);
   }
   if (combined_total_frames != 0)
     out->network_dropped_percent_x100 =
