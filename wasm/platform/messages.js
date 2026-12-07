@@ -962,10 +962,17 @@ function createPerformanceStatsTextRow(textElement, rowId) {
 function ensurePerformanceStatsOverlayElements() {
   var container = document.getElementById('performance-stats');
   if (!container) return null;
-  if (performanceStatsOverlayElements && performanceStatsOverlayElements.container === container &&
-      performanceStatsOverlayElements.text.parentNode === container) return performanceStatsOverlayElements;
+  if (performanceStatsOverlayElements) {
+    // The DOM is immutable after its initial construction. If another path has
+    // detached or replaced part of it, do not clear or rebuild the visible overlay.
+    if (performanceStatsOverlayElements.container === container &&
+        performanceStatsOverlayElements.text.parentNode === container) {
+      return performanceStatsOverlayElements;
+    }
+    return null;
+  }
 
-  // One-time construction before the first reveal. Runtime updates reuse these nodes.
+  // This is the only construction pass for the lifetime of the stream.
   container.textContent = '';
   var pillsRow = document.createElement('div');
   pillsRow.className = 'performance-stats-pills';
