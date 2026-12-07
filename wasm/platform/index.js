@@ -8068,12 +8068,6 @@ function startGame(host, appID) {
 
       // Resolve mandatory codec dependencies before deriving this session's bitrate
       // or constructing the host request. Do not let an in-flight UI refresh race startup.
-      if (persistedCodec === 'H264' && persistedResolutionHeight > 1080 &&
-          String(streamSettings.frameRate) !== '30') {
-        streamSettings.frameRate = '30';
-        persistedPreferences.frameRate = '30';
-        requiredPreferenceWrites.push(storeData('frameRate', '30', null));
-      }
       // A TV capability query is relevant to this stream only when HDR is enabled
       // in the saved preferences. Do not query AVInfo for an HDR-disabled stream.
       if (persistedHdrEnabled && isHdrCapable === null) {
@@ -9308,6 +9302,7 @@ function updateH264FramerateConstraint() {
   var forceVideoTextureInput = document.getElementById('forceVideoTextureSwitch');
   var forceVideoTextureEnabled = !!(forceVideoTextureInput && forceVideoTextureInput.checked);
   // H.264 itself no longer imposes a 30 FPS limit.
+  var mustForce30Fps = forceVideoTextureEnabled;
   var framerateButton = $('#selectFramerate');
   var currentFrameRate = String(preferences.frameRate == null ? '60' : preferences.frameRate);
 
