@@ -262,7 +262,7 @@ assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   messagesJs.includes("function togglePerformanceStatsOverlay()") &&
   messagesJs.includes("performanceStatsInitialPreference === true") &&
   messagesJs.includes('function preparePerformanceStatsFirstReveal()') &&
-  !messagesJs.includes('performanceStatsFirstRevealTimeout = window.setTimeout') &&
+  !messagesJs.includes('performanceStatsFirstRevealTimeout') &&
   messagesJs.includes('performanceStatsLayoutContract') &&
   messagesJs.includes('buildPerformanceStatsFixedRows') &&
   messagesJs.includes("setPerformanceStatsPill('game', window._confirmedGameMode);"),
