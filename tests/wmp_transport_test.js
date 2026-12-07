@@ -266,7 +266,7 @@ assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   messagesJs.includes('performanceStatsLayoutContract') &&
   messagesJs.includes('buildPerformanceStatsFixedRows') &&
   messagesJs.includes("setPerformanceStatsPill('game', window._confirmedGameMode);"),
-  'JavaScript must own the two overlay request paths, enforce the three-second deadline, and keep Game Mode on the common indicator path');
+  'JavaScript must reveal only after the session layout contract, reserve all rows, and keep Game Mode on the common indicator path');
 const inputCpp = fs.readFileSync(path.join(__dirname, '../wasm/input.cpp'), 'utf8');
 const wasmMain = fs.readFileSync(path.join(__dirname, '../wasm/main.cpp'), 'utf8');
 const streamUi = fs.readFileSync(path.join(__dirname, '../wasm/platform/index.js'), 'utf8');
