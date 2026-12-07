@@ -116,8 +116,10 @@ bool VideoTextureRenderer::InitializeSurface(int width, int height) {
   if (SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3) != 0 ||
       SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0) != 0 ||
       SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1) != 0 ||
-      SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0) != 0 ||
-      SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0) != 0) {
+      SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24) != 0 ||
+      SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0) != 0 ||
+      SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1) != 0 ||
+      SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4) != 0) {
     emscripten_log(EM_LOG_ERROR, "[VideoTexture] Could not configure the GLES 3 context: %s", SDL_GetError());
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
     m_SdlInitialized = false;
