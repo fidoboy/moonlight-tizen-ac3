@@ -1956,7 +1956,6 @@ namespace MoonlightWmpHost
             bool startupTimedOut = false;
             DateTime startupDeadline = DateTime.MaxValue;
             int lastAudioCodec = -1;
-            int lastAudioInputCodec = -1;
             int lastAudioProcessingRoute = -1;
             string diagnostic = null;
             int terminationCode = 0;
@@ -2136,7 +2135,6 @@ namespace MoonlightWmpHost
                                     inputCodec == 3 ? "E-AC-3" : null;
                                 if (inputCodecName != null)
                                     Event(appId, remotePort, "wmpAudioInputCodec: " + inputCodecName, null);
-                                lastAudioInputCodec = (int)inputCodec;
                             }
                             else
                             {
