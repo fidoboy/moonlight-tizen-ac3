@@ -692,8 +692,7 @@ function schedulePerformanceStatsFirstRevealTimeout() {
   if (performanceStatsSlowOpusStatusReady) {
     var slowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');
     if (slowOpusIndicator) {
-      setPerformanceStatsElementDisplay(slowOpusIndicator,
-        window._slowOpusDecoderActive ? 'table' : 'none');
+      slowOpusIndicator.style.visibility = window._slowOpusDecoderActive ? 'visible' : 'hidden';
     }
   }
   // Tizen's network lookup is asynchronous. Start it as soon as the overlay is
@@ -1004,7 +1003,8 @@ function ensurePerformanceStatsOverlayElements() {
   slowOpusIndicator.textContent = 'SLOW OPUS ACTIVE';
   slowOpusIndicator.setAttribute('aria-label',
     'The learned slow Opus decoder preference is active for this session');
-  slowOpusIndicator.style.display = window._slowOpusDecoderActive === true ? 'table' : 'none';
+  slowOpusIndicator.style.display = 'table';
+  slowOpusIndicator.style.visibility = window._slowOpusDecoderActive === true ? 'visible' : 'hidden';
 
   var engineElement = document.createElement('div');
   engineElement.className = 'performance-stats-row performance-stats-engine';
@@ -1062,7 +1062,7 @@ function ensurePerformanceStatsOverlayElements() {
   captureCanvas.id = 'performance-stats-capture-graph';
   captureCanvas.setAttribute('role', 'img');
   captureCanvas.setAttribute('aria-label', t('Host-client latency'));
-  captureCanvas.style.display = 'none';
+  captureCanvas.style.display = 'block';
   captureCanvas.style.width = '0px';
   captureCanvas.style.minWidth = '100%';
   captureCanvas.style.height = PERFORMANCE_STATS_CAPTURE_GRAPH_HEIGHT + 'px';
@@ -1542,8 +1542,18 @@ function drawCaptureTimingLatencyGraph(elements, width) {
   if (performanceStatsCaptureTimingPresentationState === 'unsupported') return;
   if (performanceStatsCaptureTimingSupported === null) return;
   if (performanceStatsCaptureTimingSupported !== true) {
-    setPerformanceStatsElementDisplay(canvas, 'none');
+    setPerformanceStatsElementDisplay(canvas, 'block');
     setPerformanceStatsElementDisplay(waiting, 'none');
+    width = Number.isFinite(width) ? width : getPerformanceStatsOverlayCanvasWidth(elements);
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== PERFORMANCE_STATS_CAPTURE_GRAPH_HEIGHT) canvas.height = PERFORMANCE_STATS_CAPTURE_GRAPH_HEIGHT;
+    var unsupportedContext = canvas.getContext('2d');
+    if (unsupportedContext) {
+      unsupportedContext.clearRect(0, 0, canvas.width, canvas.height);
+      unsupportedContext.fillStyle = 'rgba(255,255,255,0.75)';
+      unsupportedContext.font = '12px sans-serif';
+      unsupportedContext.fillText(t('Host-client latency unavailable'), 4, 12);
+    }
     performanceStatsCaptureTimingPresentationState = 'unsupported';
     return;
   }
@@ -1638,16 +1648,16 @@ function updatePerformanceStatsCaptureTimingRow(textElement) {
   // update its value, but a late capability result cannot change panel height.
   if (!performanceStatsCaptureTimingRowPresentationInitialized) {
     performanceStatsCaptureTimingRowPresentationInitialized = true;
-    performanceStatsCaptureTimingRowVisible = performanceStatsCaptureTimingSupported === true;
-    setPerformanceStatsElementDisplay(elements.captureTimingRow,
-      performanceStatsCaptureTimingRowVisible ? '' : 'none');
+    // The slot is reserved in every contract. Unsupported or not-yet-measured
+    // capture timing is represented by a placeholder, never by removing a row.
+    performanceStatsCaptureTimingRowVisible = true;
+    setPerformanceStatsElementDisplay(elements.captureTimingRow, '');
   }
-  if (performanceStatsCaptureTimingRowVisible) {
-    setPerformanceStatsTextNode(elements.captureTimingValueText,
+  setPerformanceStatsTextNode(elements.captureTimingValueText,
+    performanceStatsCaptureTimingSupported === true &&
       Number.isFinite(performanceStatsCaptureTimingLatest)
         ? String(Math.round(performanceStatsCaptureTimingLatest)) + ' ms'
         : '—');
-  }
 }
 
 // Initialize row structure once. Later messages update value text nodes and
@@ -1916,7 +1926,7 @@ function beginPerformanceStatsStream() {
   performanceStatsGameModeStatusReady = false;
   performanceStatsSlowOpusStatusReady = false;
   var slowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');
-  if (slowOpusIndicator) slowOpusIndicator.style.display = 'none';
+  if (slowOpusIndicator) slowOpusIndicator.style.visibility = 'hidden';
   resetPerformanceStatsGraph();
   return performanceStatsSessionId;
 }
