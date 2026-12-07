@@ -1822,7 +1822,7 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     var sourceLine = sourceById[slot.id] || '';
     var line = renderedById[slot.id] || '';
     setPerformanceStatsElementDisplay(slot.separator,
-      sourceLine.indexOf('Frames missing from stream:') === 0 && !!line ? '' : 'none');
+      slot.id === 'framesMissing' ? '' : 'none');
     if (initializeLayout) {
       if (!line) {
         slot.kind = slot.id === 'audioStream' ? 'audio' :
