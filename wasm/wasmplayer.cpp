@@ -1443,7 +1443,7 @@ void MoonlightInstance::TryPublishPerformanceStatsLayout() {
     ",\"captureTimingSupported\":" +
     (captureTimingSupported ? "true" : "false") +
     ",\"rows\":[\"videoStream\",\"audioStream\",\"audioInput\",\"videoFps\",\"audioBitrate\",\"audioInputBitrate\",\"audioTranscode\",\"dolbyDecode\",\"audioDelay\",\"audioFec\",\"frameRates\",\"incomingBitrate\",\"framesMissing\",\"networkLatency\",\"decodingTime\",\"frameQueueDelay\",\"rendererSubmitTime\",\"captureTiming\"]," +
-    "\"indicators\":[\"slowOpus\",\"engine\",\"pills\"]," +
+    "\"indicators\":[\"slowOpus\",\"engine\",\"emss\",\"wmp\",\"h264\",\"hevc\",\"av1\",\"hdr\",\"opus\",\"dd\",\"ddplus\",\"pcm\",\"harddec\",\"softdec\",\"stereo\",\"51\",\"71\",\"wifi\",\"eth\",\"game\"]," +
     "\"graphs\":[\"network\",\"hostLatency\",\"captureTiming\"]," +
     "\"auxiliary\":[\"separatorBeforeFramesMissing\",\"encryptionStatus\"]}";
   PostToJsAsync(layoutMessage);
