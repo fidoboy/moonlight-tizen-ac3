@@ -1435,19 +1435,65 @@ void MoonlightInstance::TryPublishPerformanceStatsLayout() {
   const bool captureTimingSupported =
     LiGetCaptureTimingInfo(&captureTimingInfo) && captureTimingInfo.supported;
 
+  const bool audioEnabled = m_AudioBackend != AudioBackend::Disabled;
+  const int registeredAudioCodec = m_AudioTrackCodec.load(std::memory_order_acquire);
+  const bool audioTrackRegistered = registeredAudioCodec != kAudioTrackCodecUnknown;
+  const bool opusToDolbyFallback = audioEnabled &&
+    m_OpusToDolbyTranscode.load(std::memory_order_acquire);
+  const bool inputIsAc3 = LiIsAc3AudioNegotiated();
+  const bool inputIsEac3 = LiIsEac3AudioNegotiated();
+  const int inputCodec = inputIsEac3 ? kAudioTrackCodecEac3 :
+    inputIsAc3 ? kAudioTrackCodecAc3 : kAudioTrackCodecOpus;
+  const bool audioInputPresent = audioEnabled && audioTrackRegistered &&
+    inputCodec != registeredAudioCodec;
+
+  std::vector<std::string> layoutRows = {
+    "videoStream"
+  };
+  if (audioEnabled && audioTrackRegistered) {
+    layoutRows.push_back("audioStream");
+    if (audioInputPresent) {
+      layoutRows.push_back("audioInput");
+    }
+  }
+  layoutRows.push_back("videoFps");
+  if (audioEnabled) {
+    layoutRows.push_back("audioBitrate");
+    if (opusToDolbyFallback) {
+      layoutRows.push_back("audioInputBitrate");
+      layoutRows.push_back("audioTranscode");
+    }
+    layoutRows.push_back("audioFec");
+  }
+  layoutRows.insert(layoutRows.end(), {
+    "frameRates", "incomingBitrate", "framesMissing", "networkLatency",
+    "decodingTime", "frameQueueDelay", "rendererSubmitTime"
+  });
+  if (captureTimingSupported) {
+    layoutRows.push_back("captureTiming");
+  }
+
+  std::string rowsJson = "[";
+  for (size_t i = 0; i < layoutRows.size(); ++i) {
+    if (i != 0) rowsJson += ",";
+    rowsJson += "\\\"" + layoutRows[i] + "\\\"";
+  }
+  rowsJson += "]";
+
   const std::string layoutMessage =
-    std::string("StatsLayoutMsg: {\"version\":1,\"sessionId\":") +
+    std::string("StatsLayoutMsg: {\\"version\\":1,\\"sessionId\\":") +
     std::to_string(m_StatsLayoutSessionId) +
-    ",\"complete\":true,\"engine\":\"EMSS\",\"audioEnabled\":" +
-    (m_AudioBackend != AudioBackend::Disabled ? "true" : "false") +
-    ",\"slowOpusActive\":" +
+    ",\\"complete\\":true,\\"engine\\":\\"EMSS\\",\\"audioEnabled\\":" +
+    (audioEnabled ? "true" : "false") +
+    ",\\"slowOpusActive\\":" +
     (m_SlowOpusDecoderActive.load(std::memory_order_relaxed) ? "true" : "false") +
-    ",\"captureTimingSupported\":" +
+    ",\\"captureTimingSupported\\":" +
     (captureTimingSupported ? "true" : "false") +
-    ",\"rows\":[\"videoStream\",\"audioStream\",\"audioInput\",\"videoFps\",\"audioBitrate\",\"audioInputBitrate\",\"audioTranscode\",\"dolbyDecode\",\"audioDelay\",\"audioFec\",\"frameRates\",\"incomingBitrate\",\"framesMissing\",\"networkLatency\",\"decodingTime\",\"frameQueueDelay\",\"rendererSubmitTime\",\"captureTiming\"]," +
-    "\"indicators\":[\"slowOpus\",\"engine\",\"emss\",\"wmp\",\"h264\",\"hevc\",\"av1\",\"hdr\",\"opus\",\"dd\",\"ddplus\",\"pcm\",\"harddec\",\"softdec\",\"stereo\",\"51\",\"71\",\"wifi\",\"eth\",\"game\"]," +
-    "\"graphs\":[\"network\",\"hostLatency\",\"captureTiming\"]," +
-    "\"auxiliary\":[\"separatorBeforeFramesMissing\",\"encryptionStatus\"]}";
+    ",\\"rows\\":" + rowsJson +
+    ",\\"indicators\\":[\\"slowOpus\\",\\"engine\\",\\"emss\\",\\"wmp\\",\\"h264\\",\\"hevc\\",\\"av1\\",\\"hdr\\",\\"opus\\",\\"dd\\",\\"ddplus\\",\\"pcm\\",\\"harddec\\",\\"softdec\\",\\"stereo\\",\\"51\\",\\"71\\",\\"wifi\\",\\"eth\\",\\"game\\"]," +
+    "\\"graphs\\":[\\"network\\",\\"hostLatency\\"" +
+    (captureTimingSupported ? ",\\"captureTiming\\"" : "") + "]," +
+    "\\"auxiliary\\":[\\"separatorBeforeFramesMissing\\",\\"encryptionStatus\\"]}";
   PostToJsAsync(layoutMessage);
 }
 
