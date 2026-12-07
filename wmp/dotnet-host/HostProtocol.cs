@@ -2060,16 +2060,16 @@ namespace MoonlightWmpHost
                 layoutCaptureTiming.StructSize = Marshal.SizeOf(typeof(EngineApi.CaptureTimingInfo));
                 if (_engine.GetCaptureTimingInfo(ref layoutCaptureTiming) != 0)
                     layoutCaptureTiming = new EngineApi.CaptureTimingInfo();
-                string layoutMessage = "StatsLayoutMsg: {\\"version\\":1,\\"sessionId\\":" +
+                string layoutMessage = "StatsLayoutMsg: {\"version\":1,\"sessionId\":" +
                     request.SessionId.ToString(CultureInfo.InvariantCulture) +
-                    ",\\"complete\\":true,\\"engine\\":\\"WMP\\",\\"audioEnabled\\":" +
+                    ",\"complete\":true,\"engine\":\"WMP\",\"audioEnabled\":" +
                     (request.AudioEnabled != 0 ? "true" : "false") +
-                    ",\\"captureTimingSupported\\":" +
+                    ",\"captureTimingSupported\":" +
                     (layoutCaptureTiming.Supported != 0 ? "true" : "false") +
-                    ",\\"rows\\":[\\"videoStream\\",\\"audioStream\\",\\"audioInput\\",\\"videoFps\\",\\"audioBitrate\\",\\"audioInputBitrate\\",\\"audioTranscode\\",\\"dolbyDecode\\",\\"audioDelay\\",\\"audioFec\\",\\"frameRates\\",\\"incomingBitrate\\",\\"framesMissing\\",\\"networkLatency\\",\\"decodingTime\\",\\"frameQueueDelay\\",\\"rendererSubmitTime\\",\\"captureTiming\\"]," +
-                    "\\"indicators\\":[\\"slowOpus\\",\\"engine\\",\\"pills\\"]," +
-                    "\\"graphs\\":[\\"network\\",\\"hostLatency\\",\\"captureTiming\\"]," +
-                    "\\"auxiliary\\":[\\"separatorBeforeFramesMissing\\",\\"encryptionStatus\\"]}";
+                    ",\"rows\":[\"videoStream\",\"audioStream\",\"audioInput\",\"videoFps\",\"audioBitrate\",\"audioInputBitrate\",\"audioTranscode\",\"dolbyDecode\",\"audioDelay\",\"audioFec\",\"frameRates\",\"incomingBitrate\",\"framesMissing\",\"networkLatency\",\"decodingTime\",\"frameQueueDelay\",\"rendererSubmitTime\",\"captureTiming\"]," +
+                    "\"indicators\":[\"slowOpus\",\"engine\",\"pills\"]," +
+                    "\"graphs\":[\"network\",\"hostLatency\",\"captureTiming\"]," +
+                    "\"auxiliary\":[\"separatorBeforeFramesMissing\",\"encryptionStatus\"]}";
                 Event(appId, remotePort, layoutMessage, null);
                 Event(appId, remotePort, "Connection Established", null);
                 Event(appId, remotePort, "StartupSyncMsg: Synchronizing the stream startup...", null);
