@@ -55,7 +55,7 @@ function getSelectedStreamingEngine(args) {
   return activeEngine === 'ESPLUSPLAYER' ? 'ESPLUSPLAYER' : 'EMSS';
 }
 
-function startESPlusPlayerSession(args) {
+function startESPlusPlayerSession(args, sessionId) {
   window._esplusStartupAudioHandoverRequested = false;
   if (!window.ESPlusPlayerTransport || typeof window.ESPlusPlayerTransport.startStream !== 'function') {
     pendingStreamApiMessage = 'ESPlusPlayer native transport is unavailable.';
@@ -91,7 +91,8 @@ function startESPlusPlayerSession(args) {
     fullRange: args[27],
     gameMode: !!args[28],
     disableWarnings: args[29] === true || args[29] === 1 || args[29] === 'true',
-    performanceStats: Number(args[30]) !== 0
+    performanceStats: Number(args[30]) !== 0,
+    sessionId: sessionId
   };
 
   if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) {
@@ -142,7 +143,7 @@ const SyncFunctions = {
   'startRequest': (...args) => {
     // Reset overlay state for every new session, including sessions started after
     // a previous stream set performanceStatsStreamTerminated.
-    beginPerformanceStatsStream();
+    var activeStatsSessionId = beginPerformanceStatsStream();
 
     // Use only the explicitly selected engine. An unknown/unavailable preference
     // must fail closed; it must never be interpreted as permission to use EMSS.
@@ -166,7 +167,7 @@ const SyncFunctions = {
       return {type: 'resolve', ret: null};
     }
     if (activeStreamingEngine === 'ESPLUSPLAYER') {
-      startESPlusPlayerSession(args);
+      startESPlusPlayerSession(args, activeStatsSessionId);
       return {type: 'resolve', ret: null};
     }
     const dolbyChannelLayout = args[31] || 'Back';
@@ -181,7 +182,7 @@ const SyncFunctions = {
     if (typeof Module.setDolbyChannelLayout === 'function') {
       Module.setDolbyChannelLayout(dolbyChannelLayout);
     }
-    return Module.startStream(...args.slice(0, 31), h264Level, selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, forceVideoTexture);
+    return Module.startStream(...args.slice(0, 31), h264Level, selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, forceVideoTexture, activeStatsSessionId);
   },
   // no parameters
   'stopRequest': (...args) => {
@@ -1852,7 +1853,14 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
   if (initializeLayout) performanceStatsPresentationInitialized = true;
   updatePerformanceStatsCaptureTimingRow(textElement);
 }
+var performanceStatsSessionSequence = 0;
+var performanceStatsSessionId = 0;
+var performanceStatsLayoutContract = null;
+
 function beginPerformanceStatsStream() {
+  performanceStatsSessionSequence = performanceStatsSessionSequence >= 2147483646 ? 1 : performanceStatsSessionSequence + 1;
+  performanceStatsSessionId = performanceStatsSessionSequence;
+  performanceStatsLayoutContract = null;
   performanceStatsStreamTerminated = false;
   resetPerformanceStatsPills();
   performanceStatsEnabled = false;
@@ -1870,6 +1878,7 @@ function beginPerformanceStatsStream() {
   var slowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');
   if (slowOpusIndicator) slowOpusIndicator.style.display = 'none';
   resetPerformanceStatsGraph();
+  return performanceStatsSessionId;
 }
 
 function replaceKnownWolErrorLabels(text) {
