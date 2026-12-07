@@ -3181,12 +3181,6 @@ function handleMessage(msg) {
         if (slowOpusIndicator) {
           slowOpusIndicator.style.visibility = window._slowOpusDecoderActive ? 'visible' : 'hidden';
         }
-      } else if (sessionInfoHeader[0] === '0' || sessionInfoHeader[0] === '1') {
-        // Legacy session metadata is accepted only for the current unversioned layout path.
-        performanceStatsCaptureTimingSupported = sessionInfoHeader[0] === '1';
-        window._slowOpusDecoderActive = sessionInfoHeader[1] === '1';
-        performanceStatsSlowOpusStatusReady = true;
-        performanceStatsSessionInfoText = sessionInfoPayload.slice(sessionInfoNewline + 1);
       } else {
         return;
       }
