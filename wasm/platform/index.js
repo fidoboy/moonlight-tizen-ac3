@@ -1314,7 +1314,6 @@ function attachListeners() {
   $('#playHostAudioSwitch').on('click', savePlayHostAudio);
   $('#decryptHostAudioSwitch').on('click', saveDecryptHostAudio);
   $('.videoCodecMenu li').on('click', saveVideoCodec);
-  $('.h264LevelMenu li').on('click', saveH264Level);
   $('#hdrModeSwitch').on('click', saveHdrMode);
   $('#fullRangeSwitch').on('click', saveFullRange);
   $('#gameModeSwitch').on('click', saveGameMode);
@@ -1363,7 +1362,6 @@ function attachListeners() {
   registerMenu('selectDolbyChannelLayout', Views.SelectDolbyChannelLayoutMenu);
   registerMenu('selectAudioJitter', Views.SelectAudioJitterMenu);
   registerMenu('selectCodec', Views.SelectCodecMenu);
-  registerMenu('selectH264Level', Views.SelectH264LevelMenu);
   registerMenu('selectPerformanceStatsPosition', Views.SelectPerformanceStatsPositionMenu);
   registerMenu('selectPerformanceStatsOpacity', Views.SelectPerformanceStatsOpacityMenu, true);
   registerMenu('selectConfigSummaryPosition', Views.ConfigSummaryPositionMenu);
@@ -1426,7 +1424,6 @@ function loadConfigSummarySettings(callback) {
       finished = true;
       updateConfigSummaryBar();
       updateHdrControlState();
-      updateH264LevelControlState();
       callback();
     }
   }
@@ -8132,16 +8129,12 @@ function startGame(host, appID) {
       var continuousAudio = true;
       var decryptHostAudio = streamSettings.decryptHostAudio;
       var videoCodec = streamSettings.videoCodec;
-      var h264Level = streamSettings.h264Level;
       var hdrMode = streamSettings.hdrMode;
       var fullRange = streamSettings.fullRange;
       var gameMode = streamSettings.gameMode;
       var disableWarnings = streamSettings.disableWarnings;
       var performanceStats = streamSettings.performanceStats;
       var dolbyChannelLayout = streamSettings.dolbyChannelLayout;
-
-      // Keep H.264 level identifiers transport-safe and compatible with older saved preferences.
-      h264Level = normalizeH264LevelId(h264Level);
 
       rikey = generateRemoteInputKey();
       rikeyid = generateRemoteInputKeyId();
@@ -8166,7 +8159,6 @@ function startGame(host, appID) {
       '\n Play host audio: ' + playHostAudio + 
       '\n Decrypt host audio: ' + decryptHostAudio + 
       '\n Video codec: ' + videoCodec + 
-      '\n H.264 level: ' + h264Level + 
       '\n Video HDR mode: ' + hdrMode + 
       '\n Full color range: ' + fullRange + 
       '\n Game Mode: ' + gameMode + 
@@ -8338,7 +8330,6 @@ function startGame(host, appID) {
             audioBackend, audioConfig, opticalOutputEnabled, audioSync, audioJitter, playHostAudio, decryptHostAudio, videoCodec, hdrMode, fullRange,
             gameMode, disableWarnings, performanceStats,
             dolbyChannelLayout,
-            h264Level,
             selectHoldStreamMenu,
             mouseEmulationStick,
             streamSettings.streamingEngine,
@@ -8421,7 +8412,6 @@ function startGame(host, appID) {
           audioBackend, audioConfig, opticalOutputEnabled, audioSync, audioJitter, playHostAudio, decryptHostAudio, videoCodec, hdrMode, fullRange,
           gameMode, disableWarnings, performanceStats,
           dolbyChannelLayout,
-          h264Level,
           selectHoldStreamMenu,
           mouseEmulationStick,
           streamSettings.streamingEngine,
@@ -10991,32 +10981,6 @@ function saveVideoCodec() {
 
   updateVideoCodec(this, chosenVideoCodec);
   updateHdrControlState();
-  updateH264LevelControlState();
-}
-
-function normalizeH264LevelId(value) {
-  const level = value == null ? 'Auto' : String(value).trim();
-  return level === 'Auto' ? 'Auto' : level.replace(/\./g, '_');
-}
-
-function saveH264Level() {
-  var chosenLevel = normalizeH264LevelId($(this).data('value'));
-  $('#selectH264Level').text($(this).text())
-    .attr('data-value', chosenLevel).data('value', chosenLevel);
-  console.log('%c[index.js, saveH264Level]', 'color: green;', 'Saving H.264 level override: ' + chosenLevel);
-  storeData('h264Level', chosenLevel, null);
-}
-
-function updateH264LevelControlState() {
-  const button = document.getElementById('selectH264Level');
-  if (!button) return;
-
-  const preferences = configSummarySnapshot && configSummarySnapshot.preferences;
-  if (!preferences) return;
-  const enabled = preferences.videoCodec === 'H264';
-  button.disabled = !enabled;
-  button.setAttribute('aria-disabled', String(!enabled));
-  button.classList.toggle('is-disabled', !enabled);
 }
 
 function updateHdrControlState() {
@@ -12010,7 +11974,7 @@ function readStoredPreferences() {
   if (persistedPreferencesReady) return Promise.resolve(persistedPreferences);
   return new Promise(function(resolve, reject) {
     try {
-      var transaction = db.transaction(storeName, 'readonly');
+      var transaction = db.transaction(storeName, 'readwrite');
       var objectStore = transaction.objectStore(storeName);
       var values = {};
       var failed = false;
@@ -12028,6 +11992,11 @@ function readStoredPreferences() {
         if (!cursor) return;
 
         var key = String(cursor.key);
+        if (key === 'h264Level') {
+          cursor.delete();
+          cursor.continue();
+          return;
+        }
         if (NON_PREFERENCE_DATA_KEYS.indexOf(key) === -1) {
           try {
             var storedValue = cursor.value != null ? JSON.parse(cursor.value) : null;
@@ -12097,7 +12066,7 @@ var CONFIG_SUMMARY_PREFERENCE_KEYS = [
   'resolution', 'frameRate', 'bitrate', 'framePacing', 'optimizeGames',
   'rumbleFeedback', 'mouseEmulation', 'mouseEmulationStick', 'selectHoldStreamMenu', 'flipABfaceButtons',
   'flipXYfaceButtons', 'audioPlaybackMode', 'audioConfig', 'ac3AudioMode', 'audioSync',
-  'audioJitter', 'playHostAudio', 'decryptHostAudio', 'videoCodec', 'h264Level',
+  'audioJitter', 'playHostAudio', 'decryptHostAudio', 'videoCodec',
   'hdrMode', 'fullRange', 'gameMode', 'disableWarnings', 'performanceStats',
   'dolbyChannelLayout', 'streamingEngine', 'optimizeBitrate', 'showConfigSummaryBar', 'performanceStatsPosition', 'streamTransitionBackground', 'colorTheme', 'quitAppAfterDisconnect'
 ];
@@ -12142,9 +12111,6 @@ function refreshPersistedSettingDependencies() {
   if (typeof updateH264FramerateConstraint === 'function') {
     updateH264FramerateConstraint();
   }
-  if (typeof updateH264LevelControlState === 'function') {
-    updateH264LevelControlState();
-  }
   if (typeof updatePerformanceStatsPositionAvailability === 'function') {
     var statsValue = preferences.performanceStats;
     updatePerformanceStatsPositionAvailability(statsValue === true || statsValue === 'true' || statsValue === 1);
@@ -12165,7 +12131,7 @@ function readStreamingSettingsSnapshot() {
       flipXYfaceButtons: false, audioPlaybackMode: 'EMSS_OPUS_HARDWARE', audioConfig: 'Stereo',
       ac3AudioMode: false, forceVideoTexture: false, audioSync: false, audioJitter: 100,
       playHostAudio: false, decryptHostAudio: false, videoCodec: 'H264',
-      h264Level: 'Auto', hdrMode: false, fullRange: false, gameMode: gameModeDefault,
+      hdrMode: false, fullRange: false, gameMode: gameModeDefault,
       disableWarnings: false, performanceStats: false,
       dolbyChannelLayout: 'Back',
       streamingEngine: 'EMSS', optimizeBitrate: true,
@@ -12256,7 +12222,6 @@ function readStreamingSettingsSnapshot() {
       playHostAudio: boolValue(values.playHostAudio, false) ? 1 : 0,
       decryptHostAudio: boolValue(values.decryptHostAudio, false) ? 1 : 0,
       videoCodec: values.videoCodec || 'H264',
-      h264Level: normalizeH264LevelId(values.h264Level),
       hdrMode: boolValue(values.hdrMode, false) ? 1 : 0,
       fullRange: boolValue(values.fullRange, false) ? 1 : 0,
       gameMode: boolValue(values.gameMode, gameModeDefault) ? 1 : 0,
@@ -12679,21 +12644,7 @@ function loadUserDataCb() {
         }
       });
     }
-    updateH264LevelControlState();
     updateH264FramerateConstraint();
-  });
-
-  console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored H.264 level preference.');
-  getData('h264Level', function(previousValue) {
-    const savedLevel = previousValue && previousValue.h264Level;
-    const selectedLevel = normalizeH264LevelId(savedLevel);
-    $('.h264LevelMenu li').each(function() {
-      if ($(this).data('value') === selectedLevel) {
-        $('#selectH264Level').text($(this).text())
-          .attr('data-value', selectedLevel).data('value', selectedLevel);
-      }
-    });
-    updateH264LevelControlState();
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored hdrMode preferences.');
@@ -14106,11 +14057,6 @@ function updateConfigSummaryBar(snapshot) {
   var formattedBitrate = hasValidBitrate ? bitrateValue.toFixed(1).replace(/\.0$/, '') : '';
   var bitrate = hasValidBitrate ? formattedBitrate + ' Mbps' : '';
   var codec = storedText('videoCodec', 'H264').replace(/^H\.264$/i, 'H264');
-  if (/^H264$/i.test(codec)) {
-    var h264Level = storedText('h264Level', 'Auto');
-    var displayH264Level = /^Auto$/i.test(h264Level) ? 'auto' : 'L' + h264Level.replace(/_/g, '.');
-    codec = 'H264 (' + displayH264Level + ')';
-  }
   var audioDisabled = snapshot.audioBackend === 'Disabled';
   var audioValue = snapshot.audioConfig || 'Stereo';
   var audio = audioDisabled ? 'off' :
