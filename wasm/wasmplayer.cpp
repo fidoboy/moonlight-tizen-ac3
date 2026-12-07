@@ -1475,10 +1475,10 @@ int MoonlightInstance::VidDecSetup(int videoFormat, int width, int height, int r
   s_LastAudioFecStats = {};
   s_AudioFecStatsBaselineValid = false;
 
-  m_VideoBootstrapCancelled.store(false, std::memory_order_release);
-  m_VideoStarted.store(false, std::memory_order_release);
-  m_VideoBootstrapThreadStarted.store(false, std::memory_order_release);
-  m_StatsLayoutVideoReady.store(false, std::memory_order_release);
+  g_Instance->m_VideoBootstrapCancelled.store(false, std::memory_order_release);
+  g_Instance->m_VideoStarted.store(false, std::memory_order_release);
+  g_Instance->m_VideoBootstrapThreadStarted.store(false, std::memory_order_release);
+  g_Instance->m_StatsLayoutVideoReady.store(false, std::memory_order_release);
 
   // Base source and audio setup remain synchronous. Video registration waits for the first IDR/SPS.
   int initVidDec = StartupVidDecSetup(videoFormat, width, height, redrawRate, context, drFlags);
