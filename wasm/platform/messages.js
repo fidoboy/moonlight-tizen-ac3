@@ -1729,7 +1729,6 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     setPerformanceStatsPill('harddec', hardware);
     setPerformanceStatsPill('softdec', !hardware && software);
   }
-  }
 
   var lines = String(text || '').split('\n');
   var rows = elements.textRows;
