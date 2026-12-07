@@ -2145,8 +2145,9 @@ void* MoonlightInstance::PerformanceStatsThreadFunc(void* context) {
       const bool captureTimingSupported =
         LiGetCaptureTimingInfo(&captureTimingInfo) && captureTimingInfo.supported;
       const std::string sessionInfoMessage =
-        std::string("StatsSessionInfoMsg: ") +
-        (captureTimingSupported ? "1\n" : "0\n") +
+        std::string("StatsSessionInfoMsg: v1|") +
+        std::to_string(instance->m_StatsLayoutSessionId) + "|" +
+        (captureTimingSupported ? "1|0\n" : "0|0\n") +
         sessionInfo;
       if (!postIfCurrent(sessionInfoMessage)) continue;
       instance->m_PerformanceStatsSessionInfoSent.store(true, std::memory_order_relaxed);
