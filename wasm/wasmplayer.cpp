@@ -2032,10 +2032,13 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
       ? stats.receivedAudioOutputBitrateKbps : stats.receivedAudioBitrateKbps;
     if (audioEnabled && std::isfinite(audioBitrate) && audioBitrate >= 0) {
       append("Audio bitrate: %.0f kbps\n", audioBitrate);
-      if (opusToDolbyFallback &&
-          std::isfinite(stats.receivedAudioBitrateKbps) &&
-          stats.receivedAudioBitrateKbps >= 0) {
-        append("Audio input bitrate: %.0f kbps\n", stats.receivedAudioBitrateKbps);
+      if (opusToDolbyFallback) {
+        if (std::isfinite(stats.receivedAudioBitrateKbps) &&
+            stats.receivedAudioBitrateKbps >= 0) {
+          append("Audio input bitrate: %.0f kbps\n", stats.receivedAudioBitrateKbps);
+        } else {
+          append("Audio input bitrate: -\n");
+        }
       }
     } else if (audioEnabled) {
       append("Audio bitrate: -\n");
