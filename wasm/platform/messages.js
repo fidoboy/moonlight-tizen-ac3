@@ -834,7 +834,10 @@ function applyPerformanceStatsAudioProcessingRouteToRenderedText(text, sourceTex
 function updatePerformanceStatsAudioProcessingRoute(route) {
   if (route !== 'Hardware' && route !== 'Software') return;
   window._esplusAudioProcessingRoute = route;
-  // The audio-row marker is the sole source for both decoder pills and label.
+  // The route may be resolved after the first overlay render. Keep the
+  // decoder pills synchronized independently of the one-time text layout.
+  setPerformanceStatsPill('harddec', route === 'Hardware');
+  setPerformanceStatsPill('softdec', route === 'Software');
   if (typeof performanceStatsSessionInfoText === 'string') {
     performanceStatsSessionInfoText = applyPerformanceStatsAudioProcessingRoute(
       performanceStatsSessionInfoText
