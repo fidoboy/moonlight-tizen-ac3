@@ -1678,8 +1678,12 @@ function buildPerformanceStatsFixedRows(sourceText) {
     if (!definition) return;
     var found = '';
     for (var i = 0; i < sourceLines.length && !found; i++) {
-      if (definition.prefixes.some(function(prefix) { return sourceLines[i].indexOf(prefix) === 0; })) {
-        found = sourceLines[i];
+      for (var prefixIndex = 0; prefixIndex < definition.prefixes.length; prefixIndex++) {
+        var prefix = definition.prefixes[prefixIndex];
+        if (sourceLines[i].indexOf(prefix) === 0) {
+          found = definition.label + ':' + sourceLines[i].slice(prefix.length);
+          break;
+        }
       }
     }
     if (!found) found = definition.label + ': -';
