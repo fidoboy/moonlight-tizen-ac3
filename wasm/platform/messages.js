@@ -1046,11 +1046,14 @@ function ensurePerformanceStatsOverlayElements() {
   captureWaiting.appendChild(captureWaitingText);
   var encryptionStatusSlot = document.createElement('div');
   encryptionStatusSlot.className = 'performance-stats-encryption-slot';
+  encryptionStatusSlot.style.height = '1.3em';
   encryptionStatusSlot.style.minHeight = '1.3em';
   encryptionStatusSlot.style.marginTop = '12px';
+  encryptionStatusSlot.style.overflow = 'hidden';
   var encryptionStatus = document.createElement('div');
   encryptionStatus.id = 'performanceStatsEncryptionStatus';
   encryptionStatus.style.margin = '0';
+  encryptionStatus.style.whiteSpace = 'nowrap';
   encryptionStatus.className = 'stream-encryption-status performance-stats-encryption-status';
   encryptionStatus.setAttribute('aria-live', 'polite');
   var encryptionIcon = document.createElement('i');
