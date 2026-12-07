@@ -1785,6 +1785,8 @@ namespace MoonlightWmpHost
             DateTime nextStatsMessage = DateTime.UtcNow;
             uint lastReportedPlayerErrors = 0;
             string lastSessionInfoMessage = null;
+            int lastSessionRequestedAudioQuality = Int32.MinValue;
+            int lastSessionHostReportedAudioQuality = Int32.MinValue;
             WaitHandle[] waitHandles = new WaitHandle[] { stop, StatsStateChanged };
             while (true)
             {
@@ -1858,14 +1860,27 @@ namespace MoonlightWmpHost
                     if (streamInfo.VideoFormat != 0 &&
                         (request.AudioEnabled == 0 || streamInfo.AudioCodec != 0))
                     {
-                        string sessionInfo = "StatsSessionInfoMsg: v1|" +
-                            request.SessionId.ToString(CultureInfo.InvariantCulture) + "|" +
-                            (captureTiming.Supported != 0 ? "1|0\n" : "0|0\n") +
-                            FormatSessionInfo(request, streamInfo,
-                                _engine.GetRequestedAudioQuality(), _engine.GetHostReportedAudioQuality());
-                        if (sessionInfo != lastSessionInfoMessage &&
-                            SendStatsEventIfEnabled(appId, remotePort, sessionInfo, null))
-                            lastSessionInfoMessage = sessionInfo;
+                        // Stream metadata is immutable after registration. Build and
+                        // publish its snapshot once; only audio-quality negotiation may
+                        // justify a later refresh of the HQ marker.
+                        int requestedAudioQuality = _engine.GetRequestedAudioQuality();
+                        int hostReportedAudioQuality = _engine.GetHostReportedAudioQuality();
+                        if (lastSessionInfoMessage == null ||
+                            requestedAudioQuality != lastSessionRequestedAudioQuality ||
+                            hostReportedAudioQuality != lastSessionHostReportedAudioQuality)
+                        {
+                            string sessionInfo = "StatsSessionInfoMsg: v1|" +
+                                request.SessionId.ToString(CultureInfo.InvariantCulture) + "|" +
+                                (captureTiming.Supported != 0 ? "1|0\n" : "0|0\n") +
+                                FormatSessionInfo(request, streamInfo,
+                                    requestedAudioQuality, hostReportedAudioQuality);
+                            if (SendStatsEventIfEnabled(appId, remotePort, sessionInfo, null))
+                            {
+                                lastSessionInfoMessage = sessionInfo;
+                                lastSessionRequestedAudioQuality = requestedAudioQuality;
+                                lastSessionHostReportedAudioQuality = hostReportedAudioQuality;
+                            }
+                        }
                     }
 
                     lock (Gate) collectStats = _statsEnabled;
@@ -2097,22 +2112,24 @@ namespace MoonlightWmpHost
                         break;
                     }
 
-                    int audioCodec = _engine.GetActiveAudioCodec();
-                    if (audioCodec != lastAudioCodec)
+                    int audioCodec = lastAudioCodec;
+                    if (lastAudioCodec < 0 ||
+                        (request.AudioEnabled != 0 && lastAudioCodec == 0))
                     {
-                        string codec = audioCodec == 3 || audioCodec == 5 ? "E-AC-3" :
-                            audioCodec == 2 ? "AC-3" :
-                            audioCodec == 1 ? "OPUS" :
-                            audioCodec == 4 || audioCodec == 6 || audioCodec == 7 ? "PCM" : "PENDING";
-                        Event(appId, remotePort, "wmpAudioCodec: " + codec, null);
-                        lastAudioCodec = audioCodec;
-
-                        if (audioCodec != 0 && lastAudioInputCodec < 0)
+                        if (request.AudioEnabled == 0)
                         {
+                            audioCodec = 0;
+                        }
+                        else
+                        {
+                            // Wait for the registered stream metadata, then latch it.
+                            // The registered codec and input codec cannot change later.
                             var audioStreamInfo = new EngineApi.StreamInfo();
                             audioStreamInfo.StructSize = Marshal.SizeOf(typeof(EngineApi.StreamInfo));
-                            if (_engine.GetStreamInfo(ref audioStreamInfo) == 0)
+                            if (_engine.GetStreamInfo(ref audioStreamInfo) == 0 &&
+                                audioStreamInfo.AudioCodec != 0)
                             {
+                                audioCodec = (int)audioStreamInfo.AudioCodec;
                                 uint inputCodec = audioStreamInfo.AudioInputCodec;
                                 string inputCodecName = inputCodec == 1 ? "OPUS" :
                                     inputCodec == 2 ? "AC-3" :
@@ -2121,7 +2138,20 @@ namespace MoonlightWmpHost
                                     Event(appId, remotePort, "wmpAudioInputCodec: " + inputCodecName, null);
                                 lastAudioInputCodec = (int)inputCodec;
                             }
+                            else
+                            {
+                                audioCodec = 0;
+                            }
                         }
+                    }
+                    if (audioCodec != lastAudioCodec)
+                    {
+                        string codec = audioCodec == 3 || audioCodec == 5 ? "E-AC-3" :
+                            audioCodec == 2 ? "AC-3" :
+                            audioCodec == 1 ? "OPUS" :
+                            audioCodec == 4 || audioCodec == 6 || audioCodec == 7 ? "PCM" : "PENDING";
+                        Event(appId, remotePort, "wmpAudioCodec: " + codec, null);
+                        lastAudioCodec = audioCodec;
                     }
 
                     int audioProcessingRoute = _engine.GetAudioProcessingRoute();
