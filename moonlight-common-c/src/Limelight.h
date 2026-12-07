@@ -1063,8 +1063,6 @@ void LiDiscardVideoFrame(VIDEO_FRAME_HANDLE handle);
 bool LiPublishVideoBootstrapFrame(VIDEO_FRAME_HANDLE handle, PDECODE_UNIT decodeUnit);
 // Cancel the bootstrap gate and discard its frame if the gate still owns it.
 void LiCancelVideoBootstrap(void);
-// Destroy bootstrap synchronization after all video threads have stopped.
-void LiDestroyVideoBootstrap(void);
 
 // Report a fatal native video-renderer failure from an asynchronous renderer callback.
 // The normal connection termination callback is dispatched by Common C on its own thread.
