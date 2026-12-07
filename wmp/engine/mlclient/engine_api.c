@@ -391,6 +391,8 @@ int ml_engine_start(const char *host, int appId, const char *pin,
 void ml_engine_set_performance_stats_enabled(int enabled) {
   esplus_set_performance_stats_enabled(enabled);
   LiSetPerformanceStatsEnabled(enabled != 0);
+  __atomic_store_n(&esplus_stats.frame_queue_delay_window_total_us, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&esplus_stats.frame_queue_delay_window_count, 0, __ATOMIC_RELAXED);
   g_stream_info_last_time_ms = 0;
   g_stream_info_last_video_bytes = 0;
   g_stream_info_last_audio_bytes = 0;
@@ -515,12 +517,24 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
   out->host_latency_min_tenths_ms = 0;
   out->host_latency_max_tenths_ms = 0;
   out->host_latency_avg_tenths_ms = 0;
+  out->average_frame_queue_delay_us = 0;
+  out->frame_queue_delay_sample_count = 0;
 
   // Ambilight and other session consumers need the immutable stream metadata
   // above even when the statistics overlay is disabled. Skip all overlay-only
   // sampling and rolling calculations unless the overlay is currently requested.
   if (!__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
     return 0;
+
+  {
+    uint64_t queue_total_us = __atomic_exchange_n(
+        &esplus_stats.frame_queue_delay_window_total_us, 0, __ATOMIC_RELAXED);
+    uint32_t queue_count = __atomic_exchange_n(
+        &esplus_stats.frame_queue_delay_window_count, 0, __ATOMIC_RELAXED);
+    out->frame_queue_delay_sample_count = queue_count;
+    if (queue_count != 0)
+      out->average_frame_queue_delay_us = (uint32_t)(queue_total_us / queue_count);
+  }
 
   clock_gettime(CLOCK_MONOTONIC, &ts);
   now_ms = (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
@@ -691,11 +705,11 @@ int ml_engine_get_capture_timing_info(ml_engine_capture_timing_info *out) {
   if (!out || out->struct_size < (int32_t)sizeof(*out)) return GS_INVALID;
   out->supported = out->synchronized = out->sample_count = 0;
   out->min_latency_us = out->max_latency_us = out->average_latency_us = 0;
-  if (!__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
-    return 0;
   if (!LiGetCaptureTimingInfo(&timing) || !timing.supported) return 0;
   out->supported = 1;
   out->synchronized = timing.synchronized ? 1u : 0u;
+  if (!__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
+    return 0;
   total_us = __atomic_exchange_n(&esplus_stats.capture_timing_window_total_us, 0, __ATOMIC_RELAXED);
   count = __atomic_exchange_n(&esplus_stats.capture_timing_window_count, 0, __ATOMIC_RELAXED);
   min_us = __atomic_exchange_n(&esplus_stats.capture_timing_window_min_us, UINT64_MAX, __ATOMIC_RELAXED);
