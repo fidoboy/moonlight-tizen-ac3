@@ -2098,6 +2098,7 @@
         });
       }
       requestParameters.debugMode = global.DEBUG_MODE === true;
+      requestParameters.sessionId = Number(parameters && parameters.sessionId) || 0;
       requestParameters.deferExitUntilReleased = !!global._directSmartHubLaunch;
       startupDiagnosticTerminalEventSeen = false;
       startupDiagnosticFinalSnapshotRequested = false;
