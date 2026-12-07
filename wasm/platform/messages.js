@@ -546,7 +546,7 @@ function revealPerformanceStatsOverlayWhenReady() {
   if (!overlay) return;
 
   var text = overlay.querySelector('.performance-stats-text');
-  if (!performanceStatsFirstRevealForced && (!text || !text.textContent.trim())) return;
+  if (!text || !text.textContent.trim()) return;
 
   performanceStatsPendingFirstReveal = false;
   performanceStatsFirstRevealAt = 0;
@@ -630,7 +630,7 @@ function requestPerformanceStatsOverlay() {
     overlay.style.background = getPerformanceStatsOverlayBackground();
   }
 
-  schedulePerformanceStatsFirstRevealTimeout();
+  preparePerformanceStatsFirstReveal();
   setPerformanceStatsCollectionEnabled(true);
 }
 
@@ -676,7 +676,7 @@ function onPerformanceStatsStreamTransitionHidden() {
   }
 }
 
-function schedulePerformanceStatsFirstRevealTimeout() {
+function preparePerformanceStatsFirstReveal() {
   if (performanceStatsFirstRevealTimeout !== null || performanceStatsFirstRevealCompleted ||
       performanceStatsStreamTerminated) return;
 
@@ -705,30 +705,7 @@ function schedulePerformanceStatsFirstRevealTimeout() {
     });
   }
 
-  performanceStatsFirstRevealTimeout = window.setTimeout(function() {
-    performanceStatsFirstRevealTimeout = null;
-    if (!performanceStatsPendingFirstReveal || performanceStatsFirstRevealCompleted ||
-        performanceStatsStreamTerminated) return;
-
-    // Missing snapshot markers, negotiated status messages, HQ confirmation,
-    // or platform network information must not suppress the diagnostics panel.
-    performanceStatsFirstRevealForced = true;
-    performanceStatsSnapshotComplete = true;
-    if (window._activeStreamingEngine === 'EMSS') {
-      performanceStatsGameModeStatusReady = true;
-    }
-    performanceStatsSlowOpusStatusReady = true;
-    performanceStatsNetworkStatusReady = true;
-    if (!performanceStatsPendingSnapshot) performanceStatsPendingSnapshot = {};
-    handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1', true);
-
-    // Last-resort fallback may bypass missing data, but it must go through
-    // the same transition-layer guard as the normal reveal path.
-    if (!performanceStatsFirstRevealCompleted) {
-      performanceStatsInitialSnapshotReady = true;
-      revealPerformanceStatsOverlayWhenReady();
-    }
-  }, 3000);
+  // The native layout contract and matching session metadata are the only readiness barrier.
 }
 
 function cancelPendingPerformanceStatsFirstReveal() {
