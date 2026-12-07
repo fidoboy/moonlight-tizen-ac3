@@ -1897,8 +1897,13 @@ static int VidDecSubmit(PDECODE_UNIT du)
 
     if (collect_stats && __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
         __atomic_fetch_add(&esplus_stats.video_bytes_received, (uint64_t)offset, __ATOMIC_RELAXED);
-    if (collect_stats && __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE) &&
-        (__atomic_load_n(&esplus_stats.video_format, __ATOMIC_RELAXED) & VIDEO_FORMAT_MASK_H264))
+    /*
+     * H.264 level is stream metadata, not an overlay statistic. The SPS may
+     * arrive in the initial IDR before performance-stat collection is enabled,
+     * so inspect video access units independently of collect_stats.
+     */
+    if ((s_video_format & VIDEO_FORMAT_MASK_H264) &&
+        __atomic_load_n(&esplus_stats.h264_level_idc, __ATOMIC_RELAXED) == 0)
         capture_h264_level(payload->data, offset);
     if (collect_stats && __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE)) {
         uint64_t decode_end_us = LiGetMicroseconds();
