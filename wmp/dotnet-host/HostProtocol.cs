@@ -1452,7 +1452,7 @@ namespace MoonlightWmpHost
                     text.Append(stream.AudioTranscodeLatencyUs > 0
                         ? (stream.AudioTranscodeLatencyUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture)
                         : "-");
-                    text.Append(" ms avg\\n");
+                    text.Append(" ms avg\n");
                 }
                 else if (stream.AudioCodec == 4 && stream.AudioInputCodec == 1)
                 {
