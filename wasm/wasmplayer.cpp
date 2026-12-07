@@ -1972,20 +1972,10 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
 
   const int registeredAudioCodec = g_Instance->m_AudioTrackCodec.load();
   const int channels = g_Instance->m_AudioTrackChannels.load();
-  const bool opusToDolbyFallback = g_Instance->m_OpusToDolbyTranscode.load();
-  const bool ac3Negotiated = LiIsAc3AudioNegotiated();
-  const bool eac3Negotiated = LiIsEac3AudioNegotiated();
-  const char* audioCodec = opusToDolbyFallback
-    ? (kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3")
-    : (registeredAudioCodec == kAudioTrackCodecPcm ? "PCM" :
-      registeredAudioCodec == kAudioTrackCodecOpus ? "OPUS" :
-      registeredAudioCodec == kAudioTrackCodecAc3 ? "AC-3" :
-      registeredAudioCodec == kAudioTrackCodecEac3 ? "E-AC-3" : "UNKNOWN");
-  const bool hardwareDecoderActive = (ac3Negotiated || eac3Negotiated)
-    ? g_Instance->m_DolbyHardwareActive.load()
-    : g_Instance->m_OpusHardwareActive.load();
-  const char* decodingMode = opusToDolbyFallback
-    ? "Software" : (hardwareDecoderActive ? "Hardware" : "Software");
+  const char* audioCodec = registeredAudioCodec == kAudioTrackCodecPcm ? "PCM" :
+    registeredAudioCodec == kAudioTrackCodecOpus ? "OPUS" :
+    registeredAudioCodec == kAudioTrackCodecAc3 ? "AC-3" :
+    registeredAudioCodec == kAudioTrackCodecEac3 ? "E-AC-3" : "UNKNOWN";
   const char* layout = channels == 2 ? "Stereo" :
     channels == 6 ? "5.1" : channels == 8 ? "7.1" : "-";
   const bool highQualityRequested = LiGetRequestedAudioQuality() == 1;
@@ -1993,10 +1983,10 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
   const char* qualityMarker = highQualityRequested
     ? (hostReportedQuality == 1 ? "|HQG" : (hostReportedQuality < 0 ? "|HQ" : ""))
     : "";
-  append("Audio stream: %s%s [%s] (%s, %d channels)\n",
-    audioCodec, qualityMarker, decodingMode, layout, channels);
-  const bool inputIsAc3 = ac3Negotiated;
-  const bool inputIsEac3 = eac3Negotiated;
+  append("Audio stream: %s%s (%s, %d channels)\n",
+    audioCodec, qualityMarker, layout, channels);
+  const bool inputIsAc3 = LiIsAc3AudioNegotiated();
+  const bool inputIsEac3 = LiIsEac3AudioNegotiated();
   const int inputCodec = inputIsEac3 ? kAudioTrackCodecEac3 :
     inputIsAc3 ? kAudioTrackCodecAc3 : kAudioTrackCodecOpus;
   if (registeredAudioCodec != kAudioTrackCodecUnknown &&
