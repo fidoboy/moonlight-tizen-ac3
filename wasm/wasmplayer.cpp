@@ -1979,8 +1979,11 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
     }
 
     char receivedFps[24], decodedFps[24], renderedFps[24];
-    snprintf(receivedFps, sizeof(receivedFps), "%.2f",
-      std::isfinite(stats.receivedFps) && stats.receivedFps >= 0 ? stats.receivedFps : 0.0);
+    if (!std::isfinite(stats.receivedFps) || stats.receivedFps < 0) {
+      snprintf(receivedFps, sizeof(receivedFps), "-");
+    } else {
+      snprintf(receivedFps, sizeof(receivedFps), "%.2f", stats.receivedFps);
+    }
     if (!std::isfinite(stats.decodedFps) || stats.decodedFps < 0) {
       snprintf(decodedFps, sizeof(decodedFps), "-");
     } else {
