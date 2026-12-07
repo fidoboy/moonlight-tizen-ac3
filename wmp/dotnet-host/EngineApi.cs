@@ -67,9 +67,9 @@ namespace MoonlightWmpHost
             public uint AudioOutputBitrateKbps;
             public uint NetworkRttMs;
             public uint NetworkVarianceMs;
-            public uint VideoFpsReceived;
-            public uint VideoFpsDecoded;
-            public uint VideoFpsRendered;
+            public float VideoFpsReceived;
+            public float VideoFpsDecoded;
+            public float VideoFpsRendered;
             public uint NetworkDroppedPercentX100;
             public uint AverageReassemblyUs;
             public uint AverageDecodeUs;
@@ -81,7 +81,7 @@ namespace MoonlightWmpHost
             public uint AudioFecRecovered;
             public uint AudioFecFailed;
             public uint AudioFecOutOfOrder;
-            public uint VideoFpsTotal;
+            public float VideoFpsTotal;
             public int EncryptionStatus;
             public uint VideoHdrActive;
             public uint AudioInputCodec;
