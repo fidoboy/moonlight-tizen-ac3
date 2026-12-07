@@ -58,6 +58,8 @@ static uint32_t s_VideoFormat = 0;
 static uint32_t s_Width = 0;
 static uint32_t s_Height = 0;
 static uint32_t s_Framerate = 0;
+// Packed SPS codec identifier: profile_idc, constraint flags, level_idc.
+static std::atomic<uint32_t> s_H264CodecId{0};
 
 static std::vector<unsigned char> s_DecodeBuffer;
 
@@ -1374,6 +1376,13 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
     return nullptr;
   }
 
+  if (s_VideoFormat & VIDEO_FORMAT_H264) {
+    const uint32_t codecId =
+      (static_cast<uint32_t>(profileIdc) << 16) |
+      (static_cast<uint32_t>(constraintFlags) << 8) |
+      static_cast<uint32_t>(levelIdc);
+    s_H264CodecId.store(codecId, std::memory_order_release);
+  }
   instance->m_StatsLayoutVideoReady.store(true, std::memory_order_release);
   instance->TryPublishPerformanceStatsLayout();
   ClLogMessage("First IDR transferred to the EMSS decoder thread\n");
@@ -1416,6 +1425,7 @@ int MoonlightInstance::VidDecSetup(int videoFormat, int width, int height, int r
 
   // Set the video format, video resolution and video frame rate based on the input parameters
   s_VideoFormat = videoFormat;
+  s_H264CodecId.store(0, std::memory_order_release);
   s_Width = width;
   s_Height = height;
   s_Framerate = redrawRate;
@@ -1997,6 +2007,31 @@ void MoonlightInstance::AddVideoStats(VIDEO_STATS& src, VIDEO_STATS& dst) {
   }
 }
 
+static const char* GetH264LevelName(uint8_t levelIdc, uint8_t constraintFlags) {
+  switch (levelIdc) {
+    case 10: return "1.0";
+    case 11: return (constraintFlags & 0x10) != 0 ? "1b" : "1.1";
+    case 12: return "1.2";
+    case 13: return "1.3";
+    case 20: return "2.0";
+    case 21: return "2.1";
+    case 22: return "2.2";
+    case 30: return "3.0";
+    case 31: return "3.1";
+    case 32: return "3.2";
+    case 40: return "4.0";
+    case 41: return "4.1";
+    case 42: return "4.2";
+    case 50: return "5.0";
+    case 51: return "5.1";
+    case 52: return "5.2";
+    case 60: return "6.0";
+    case 61: return "6.1";
+    case 62: return "6.2";
+    default: return nullptr;
+  }
+}
+
 void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
   if (output == nullptr || length <= 0) return;
   output[0] = '\0';
@@ -2013,11 +2048,28 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
     return true;
   };
 
+  std::string videoCodecStorage;
   const char* videoCodec = "UNKNOWN";
   switch (s_VideoFormat) {
-    case VIDEO_FORMAT_H264:
-      videoCodec = "H.264";
+    case VIDEO_FORMAT_H264: {
+      videoCodecStorage = "H.264";
+      const uint32_t codecId = s_H264CodecId.load(std::memory_order_acquire);
+      if (codecId != 0) {
+        const uint8_t constraintFlags = static_cast<uint8_t>((codecId >> 8) & 0xFF);
+        const uint8_t levelIdc = static_cast<uint8_t>(codecId & 0xFF);
+        const char* levelName = GetH264LevelName(levelIdc, constraintFlags);
+        if (levelName != nullptr) {
+          videoCodecStorage += " L";
+          videoCodecStorage += levelName;
+        } else {
+          char unknownLevel[32];
+          snprintf(unknownLevel, sizeof(unknownLevel), " (level_idc 0x%02X)", levelIdc);
+          videoCodecStorage += unknownLevel;
+        }
+      }
+      videoCodec = videoCodecStorage.c_str();
       break;
+    }
     case VIDEO_FORMAT_H265:
       videoCodec = "HEVC";
       break;
