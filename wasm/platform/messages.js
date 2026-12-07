@@ -1578,14 +1578,12 @@ function drawCaptureTimingLatencyGraph(elements, width) {
 function updatePerformanceStatsCaptureTimingRow(textElement) {
   var elements = performanceStatsOverlayElements;
   if (!elements || (textElement && elements.text !== textElement) ||
-      !performanceStatsPresentationInitialized) return;
+      !performanceStatsPresentationInitialized || !elements.captureTimingRow) return;
 
-  // Decide row presence once, with the initial presentation. Later samples may
-  // update its value, but a late capability result cannot change panel height.
+  // Capture timing is a structural row only when the session contract declares
+  // the capability. Its value may remain pending without changing row presence.
   if (!performanceStatsCaptureTimingRowPresentationInitialized) {
     performanceStatsCaptureTimingRowPresentationInitialized = true;
-    // The slot is reserved in every contract. Unsupported or not-yet-measured
-    // capture timing is represented by a placeholder, never by removing a row.
     performanceStatsCaptureTimingRowVisible = true;
     setPerformanceStatsElementDisplay(elements.captureTimingRow, '');
   }
