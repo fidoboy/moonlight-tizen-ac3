@@ -606,7 +606,6 @@ function requestPerformanceStatsOverlay() {
   performanceStatsInitialSnapshotReady = false;
   performanceStatsSnapshotComplete = false;
   performanceStatsPendingSnapshot = null;
-  performanceStatsFirstRevealForced = false;
   performanceStatsFirstRevealRequestReady = true;
 
   var overlay = document.getElementById('performance-stats');
