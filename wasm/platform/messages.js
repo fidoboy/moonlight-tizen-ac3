@@ -1341,9 +1341,10 @@ function handlePerformanceStatsGraphMessage(message) {
 }
 
 function handlePerformanceStatsSnapshotComplete() {
-  if (performanceStatsStreamTerminated) return;
+  if (performanceStatsStreamTerminated || !performanceStatsSnapshotComplete) return;
 
-  // The first backend snapshot is the readiness barrier for the initial reveal.
+  // Only the backend snapshot marker can release the initial reveal. Layout and
+  // session metadata may arrive earlier and are not evidence that rows are populated.
   if (!performanceStatsPendingFirstReveal || performanceStatsFirstRevealCompleted ||
       !performanceStatsFirstRevealRequestReady) return;
 
