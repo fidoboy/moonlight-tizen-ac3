@@ -375,7 +375,6 @@ static void test_opus_passthrough(const audio_test_layout_t *layout)
     make_opus_config(&opus, layout->channels);
     g_ac3 = 0;
     g_eac3 = 0;
-    test_audio_processing_route_classification();
     AudEsplus_SetDolbyPassthroughEnabled(0);
     AudEsplus_FillCallbacks(&callbacks);
     assert((callbacks.capabilities & CAPABILITY_DIRECT_SUBMIT) != 0);
@@ -573,6 +572,7 @@ int main(void)
     OPUS_MULTISTREAM_CONFIGURATION opus;
     size_t i;
 
+    test_audio_processing_route_classification();
     AudEsplus_SetDolbyPassthroughEnabled(0);
     AudEsplus_FillCallbacks(&callbacks);
     assert((callbacks.capabilities & CAPABILITY_DIRECT_SUBMIT) != 0);
