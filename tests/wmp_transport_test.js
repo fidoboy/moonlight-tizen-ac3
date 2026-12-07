@@ -1136,10 +1136,11 @@ vm.runInNewContext(source, {
   const stopRequestStart = messagesSource.indexOf("'stopRequest':", startRequestStart);
   const startRequestHandler = messagesSource.slice(startRequestStart, stopRequestStart);
   assert.ok(startRequestStart >= 0 && stopRequestStart > startRequestStart &&
+    startRequestHandler.includes('var activeStatsSessionId = beginPerformanceStatsStream();') &&
     startRequestHandler.includes('const activeStreamingEngine = getSelectedStreamingEngine(args);') &&
     startRequestHandler.includes("if (activeStreamingEngine === 'ESPLUSPLAYER')") &&
-    startRequestHandler.includes('startESPlusPlayerSession(args);'),
-    'startRequest must route an ESPlusPlayer selection into the native WMP transport');
+    startRequestHandler.includes('startESPlusPlayerSession(args, activeStatsSessionId);'),
+    'startRequest must route an ESPlusPlayer selection into the native WMP transport with the active statistics session ID');
 
   assert.ok(indexSource.includes('window._streamStartupSettingsSnapshot = streamSettings;') &&
     indexSource.includes('var selectedEngine = window._streamStartupSettingsSnapshot'),
