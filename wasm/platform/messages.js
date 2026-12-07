@@ -811,6 +811,21 @@ function applyPerformanceStatsAudioProcessingRoute(text) {
     '$1 [' + route + ']'
   );
 }
+function applyPerformanceStatsAudioProcessingRouteToRenderedText(text, sourceText) {
+  var route = window._esplusAudioProcessingRoute;
+  if (route !== 'Hardware' && route !== 'Software') return String(text || '');
+  var sourceLines = String(sourceText || '').split('\n');
+  var renderedLines = String(text || '').split('\n');
+  for (var i = 0; i < sourceLines.length && i < renderedLines.length; i++) {
+    if (sourceLines[i].indexOf('Audio stream:') !== 0) continue;
+    renderedLines[i] = renderedLines[i].replace(
+      /(OPUS|AC-3|E-AC-3|PCM)(?:\\s+\\[(?:Hardware|Software)\\])?/,
+      '$1 [' + route + ']'
+    );
+    break;
+  }
+  return renderedLines.join('\n');
+}
 function updatePerformanceStatsAudioProcessingRoute(route) {
   if (route !== 'Hardware' && route !== 'Software') return;
   window._esplusAudioProcessingRoute = route;
@@ -1684,6 +1699,7 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
 
   sourceText = applyPerformanceStatsAudioProcessingRoute(sourceText);
   text = applyPerformanceStatsAudioProcessingRoute(text);
+  text = applyPerformanceStatsAudioProcessingRouteToRenderedText(text, sourceText);
 
   // A WMP fallback may become active before or after the first overlay render.
   // Always make the row reflect the codec currently submitted to ESPlusPlayer.
