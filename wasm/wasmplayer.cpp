@@ -571,13 +571,16 @@ void MoonlightInstance::VideoTrackListener::OnTrackOpen() {
   {
     std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
     if (m_Instance->m_VideoBootstrapCancelled.load(std::memory_order_acquire)) {
-      ClLogMessage("VIDEO ElementaryMediaTrack::OnTrackOpen ignored after bootstrap cancellation\\n");
+      ClLogMessage("VIDEO ElementaryMediaTrack::OnTrackOpen ignored after bootstrap cancellation\n");
       return;
     }
     m_Instance->m_VideoStarted = true;
     m_Instance->m_EmssVideoStateChanged.notify_all();
   }
 
+  if (m_Instance->m_VideoBootstrapCancelled.load(std::memory_order_acquire)) {
+    return;
+  }
   m_Instance->StartVideoTextureIfReady();
   LiRequestIdrFrame();
 }
