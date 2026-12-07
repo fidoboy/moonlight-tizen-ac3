@@ -3159,6 +3159,10 @@ function handleMessage(msg) {
       performanceStatsSlowOpusStatusReady = true;
       performanceStatsSessionInfoText = performanceStatsPendingSessionInfo.text;
       performanceStatsPendingSessionInfo = null;
+      var initialSlowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');
+      if (initialSlowOpusIndicator) {
+        initialSlowOpusIndicator.style.visibility = window._slowOpusDecoderActive ? 'visible' : 'hidden';
+      }
     }
     if (performanceStatsPendingFirstReveal) {
       handlePerformanceStatsSnapshotComplete();
