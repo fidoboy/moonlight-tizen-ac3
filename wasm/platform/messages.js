@@ -408,7 +408,6 @@ var performanceStatsSessionInfoText = null;
 var performanceStatsLatestStatsText = null;
 var performanceStatsPendingSessionInfo = null;
 var performanceStatsRevealTimer = null;
-var performanceStatsRequestTimer = null;
 var performanceStatsFirstRevealRequestReady = false;
 var performanceStatsOverlayElements = null;
 var performanceStatsOverlayCanvasWidth = null;
@@ -479,10 +478,7 @@ function resetPerformanceStatsGraph() {
     window.clearTimeout(performanceStatsRevealTimer);
     performanceStatsRevealTimer = null;
   }
-  if (performanceStatsRequestTimer !== null) {
-    window.clearTimeout(performanceStatsRequestTimer);
-    performanceStatsRequestTimer = null;
-  }
+
 }
 
 /**
@@ -657,26 +653,15 @@ function hidePerformanceStatsOverlay() {
 
 function togglePerformanceStatsOverlay() {
   if (performanceStatsOverlayTransition !== 'idle') return;
-  if (performanceStatsRequestTimer !== null) {
-    window.clearTimeout(performanceStatsRequestTimer);
-    performanceStatsRequestTimer = null;
-  }
+
   if (performanceStatsCollectionRequested) hidePerformanceStatsOverlay();
   else requestPerformanceStatsOverlay();
 }
 
 // Called only after the startup transition has completely disappeared.
 function onPerformanceStatsStreamTransitionHidden() {
-  if (performanceStatsInitialPreference === true && performanceStatsRequestTimer === null &&
-      !performanceStatsCollectionRequested) {
-    var requestSessionId = performanceStatsSessionId;
-    performanceStatsRequestTimer = window.setTimeout(function() {
-      performanceStatsRequestTimer = null;
-      if (performanceStatsSessionId !== requestSessionId ||
-          performanceStatsInitialPreference !== true ||
-          performanceStatsStreamTerminated ||
-          window._streamTransitionHiddenForSession === false ||
-          performanceStatsCollectionRequested) return;
+  if (performanceStatsInitialPreference === true) {
+    window.setTimeout(function() {
       requestPerformanceStatsOverlay();
     }, 1000);
   }
@@ -684,7 +669,6 @@ function onPerformanceStatsStreamTransitionHidden() {
     revealPerformanceStatsOverlayWhenReady();
   }
 }
-
 function preparePerformanceStatsFirstReveal() {
   if (performanceStatsFirstRevealCompleted || performanceStatsStreamTerminated) return;
 
