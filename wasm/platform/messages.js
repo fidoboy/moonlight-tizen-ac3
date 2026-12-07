@@ -1770,18 +1770,18 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
   var decoderLine = sourceLines.filter(function(line) { return line.indexOf('Decoding mode:') === 0; })[0] || '';
 
   if (videoLine) {
-    setPerformanceStatsPill('h264', /H\\.?264/i.test(videoLine));
-    setPerformanceStatsPill('hevc', /HEVC|H\\.?265/i.test(videoLine));
+    setPerformanceStatsPill('h264', /H\.?264/i.test(videoLine));
+    setPerformanceStatsPill('hevc', /HEVC|H\.?265/i.test(videoLine));
     setPerformanceStatsPill('av1', /AV1/i.test(videoLine));
     setPerformanceStatsPill('hdr', /HDR/i.test(videoLine));
   }
 
   if (decoderLine) {
-    setPerformanceStatsPill('harddec', /Decoding mode:\\s*Hardware/i.test(decoderLine));
-    setPerformanceStatsPill('softdec', /Decoding mode:\\s*Software/i.test(decoderLine));
+    setPerformanceStatsPill('harddec', /Decoding mode:\s*Hardware/i.test(decoderLine));
+    setPerformanceStatsPill('softdec', /Decoding mode:\s*Software/i.test(decoderLine));
   }
 
-  var audioCodec = audioLine.match(/Audio stream:\\s*(OPUS|AC-3|E-AC-3|PCM)/i);
+  var audioCodec = audioLine.match(/Audio stream:\s*(OPUS|AC-3|E-AC-3|PCM)/i);
   if (audioCodec) {
     var codec = audioCodec[1].toUpperCase();
     setPerformanceStatsPill('opus', codec === 'OPUS');
@@ -1790,7 +1790,7 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     setPerformanceStatsPill('pcm', codec === 'PCM');
   }
 
-  var audioLayout = audioLine.match(/\\((Stereo|5\\.1|7\\.1)(?:,\\s*\\d+\\s*channels?)(?:,\\s*[\\d.]+\\s*kbps)?\\)/i);
+  var audioLayout = audioLine.match(/\((Stereo|5\.1|7\.1)(?:,\s*\d+\s*channels?)(?:,\s*[\d.]+\s*kbps)?\)/i);
   if (audioLayout) {
     setPerformanceStatsPill('stereo', audioLayout[1] === 'Stereo');
     setPerformanceStatsPill('51', audioLayout[1] === '5.1');
@@ -1798,8 +1798,8 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
   }
 
   if (audioLine) {
-    var hardware = /\\[\\s*Hardware\\s*\\]/i.test(audioLine);
-    var software = /\\[\\s*Software\\s*\\]/i.test(audioLine);
+    var hardware = /\[\s*Hardware\s*\]/i.test(audioLine);
+    var software = /\[\s*Software\s*\]/i.test(audioLine);
     if (hardware || software) {
       setPerformanceStatsPill('harddec', hardware);
       setPerformanceStatsPill('softdec', !hardware && software);
