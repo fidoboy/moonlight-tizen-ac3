@@ -1420,8 +1420,7 @@ namespace MoonlightWmpHost
             var text = new System.Text.StringBuilder(512);
 
             // Match EMSS: publish the video block only after received frames exist.
-            if (stream.VideoFpsReceived > 0)
-            {
+            
                 text.Append("Video FPS: ")
                     .Append(stream.VideoFpsTotal > 0
                         ? stream.VideoFpsTotal.ToString("0.00", CultureInfo.InvariantCulture)
@@ -1474,11 +1473,10 @@ namespace MoonlightWmpHost
                         ? (stream.VideoBitrateKbps / 1000.0).ToString("0.00", CultureInfo.InvariantCulture)
                         : "-")
                     .Append(stream.VideoBitrateKbps > 0 ? " Mbps\n" : "\n");
-            }
+            
 
             // EMSS publishes renderer/latency statistics only after a frame rendered.
-            if (stream.VideoFpsRendered > 0)
-            {
+            
                 text.Append("Frames missing from stream: ")
                     .Append((stream.NetworkDroppedPercentX100 / 100.0).ToString("0.00", CultureInfo.InvariantCulture))
                     .Append("%\n");
@@ -1495,9 +1493,11 @@ namespace MoonlightWmpHost
                         ? (stream.AverageDecodeUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " ms"
                         : "-").Append("\n");
                 text.Append("Average renderer submit time: ")
-                    .Append((stream.AverageRenderUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture))
+                    .Append(stream.VideoFpsRendered > 0
+                        ? (stream.AverageRenderUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture)
+                        : "-")
                     .Append(" ms\n");
-            }
+            
 
             return text.ToString();
         }
