@@ -261,8 +261,10 @@ assert.ok(!engineApi.includes('g_avoc_cloud_game_mode_request_sent') &&
 assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   messagesJs.includes("function togglePerformanceStatsOverlay()") &&
   messagesJs.includes("performanceStatsInitialPreference === true") &&
-  messagesJs.includes("performanceStatsFirstRevealTimeout = window.setTimeout") &&
-  !messagesJs.includes("}, 1500);") &&
+  messagesJs.includes('function preparePerformanceStatsFirstReveal()') &&
+  !messagesJs.includes('performanceStatsFirstRevealTimeout = window.setTimeout') &&
+  messagesJs.includes('performanceStatsLayoutContract') &&
+  messagesJs.includes('buildPerformanceStatsFixedRows') &&
   messagesJs.includes("setPerformanceStatsPill('game', window._confirmedGameMode);"),
   'JavaScript must own the two overlay request paths, enforce the three-second deadline, and keep Game Mode on the common indicator path');
 const inputCpp = fs.readFileSync(path.join(__dirname, '../wasm/input.cpp'), 'utf8');
@@ -321,12 +323,20 @@ const wmpStartupProperties = [
   'gfeVer', 'rtspUrl', 'codecMode', 'framePacing', 'debugMode',
   'audioEnabled', 'audioConfig', 'opticalOutputEnabled', 'audioSyncEnabled',
   'videoCodec', 'hdr', 'fullRange', 'gameMode', 'disableWarnings',
-  'performanceStats'
+  'performanceStats', 'sessionId'
 ];
 wmpStartupProperties.forEach(function(name) {
   assert.ok(new RegExp('\\b' + name + '\\s*:').test(messagesJs),
     'messages.js must provide the WMP startup property "' + name + '"');
 });
+assert.ok(messagesJs.includes("layoutContract.sessionId !== performanceStatsSessionId") &&
+  messagesJs.includes("!performanceStatsLayoutContract") &&
+  hostProtocol.includes("StatsLayoutMsg: {") &&
+  hostProtocol.includes("request.SessionId.ToString(CultureInfo.InvariantCulture)") &&
+  emssPlayer.includes("TryPublishPerformanceStatsLayout") &&
+  emssPlayer.includes("m_StatsLayoutVideoReady.store(true") &&
+  emssMain.includes("uint32_t statsSessionId"),
+  'both native engines must publish a session-correlated immutable layout contract after setup');
 assert.ok(wmpTransport.includes('requestParameters[key] = parameters[key]') &&
   wmpTransport.includes("return request('start_session', requestParameters)") &&
   wmpTransport.includes("if (key !== 'mouseEmulationStick')"),
@@ -656,6 +666,8 @@ vm.runInNewContext(source, {
   assert.strictEqual(startMessage.arg_debugMode, 'true',
     'Debug Mode must be forwarded to the native service for Common C diagnostic gating');
   assert.strictEqual(startMessage.arg_opticalOutputEnabled, 'true');
+  assert.ok(Number(startMessage.arg_sessionId) > 0,
+    'the WMP native start request must carry a per-stream statistics identity');
   assert.strictEqual(startMessage.arg_mouseEmulation, 'true',
     'the native transport must receive the mouse emulation preference');
   assert.strictEqual(startMessage.arg_mouseEmulationStick, undefined,
