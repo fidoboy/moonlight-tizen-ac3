@@ -1059,7 +1059,8 @@ void LiWakeWaitForVideoFrame(void);
 void LiCompleteVideoFrame(VIDEO_FRAME_HANDLE handle, int drStatus);
 // Release a queued frame without applying renderer-result side effects.
 void LiDiscardVideoFrame(VIDEO_FRAME_HANDLE handle);
-// Publish the initial frame and release the decoder-thread bootstrap gate.
+// On success, ownership of the frame handle transfers to the common decoder gate.
+// On failure, ownership remains with the caller.
 bool LiPublishVideoBootstrapFrame(VIDEO_FRAME_HANDLE handle, PDECODE_UNIT decodeUnit);
 // Cancel the bootstrap gate and discard its frame if the gate still owns it.
 void LiCancelVideoBootstrap(void);
