@@ -830,10 +830,131 @@ static bool ExtractHevcSpsCodecString(PDECODE_UNIT unit, std::string& codec) {
   return false;
 }
 
+
+class Av1Bits {
+  const uint8_t* p; size_t n; size_t bit = 0;
+public:
+  Av1Bits(const uint8_t* data, size_t size) : p(data), n(size) {}
+  bool read(unsigned count, uint32_t& v) {
+    if (count > 32 || bit > n*8 || count > n*8-bit) return false;
+    v=0; for(unsigned i=0;i<count;++i,++bit) v=(v<<1)|((p[bit/8]>>(7-bit%8))&1);
+    return true;
+  }
+  bool skip(unsigned count) { uint32_t v; while(count>32){if(!read(32,v))return false;count-=32;} return read(count,v); }
+  bool flag(bool& v) { uint32_t b; if(!read(1,b))return false; v=b!=0; return true; }
+  bool uvlc(uint32_t& v) {
+    unsigned z=0; uint32_t b=0;
+    while(z<32){if(!read(1,b))return false;if(b)break;++z;}
+    if(z==32){v=UINT32_MAX;return true;}
+    uint32_t suffix=0; if(z&&!read(z,suffix))return false;
+    v=((1u<<z)-1u)+suffix; return true;
+  }
+};
+
+static bool ReadAv1Leb(const std::vector<uint8_t>& d,size_t& pos,size_t& value) {
+  value=0;
+  for(unsigned i=0;i<8;++i){if(pos>=d.size())return false;uint8_t b=d[pos++];
+    if(i==7&&(b&0xFE))return false;
+    value|=static_cast<size_t>(b&0x7F)<<(i*7);
+    if(!(b&0x80))return true;
+  }
+  return false;
+}
+
+static bool ParseAv1SequenceHeader(const uint8_t* p,size_t n,std::string& codec) {
+  Av1Bits b(p,n); uint32_t profile=0,level=0,tier=0;
+  bool still=false,reduced=false;
+  if(!b.read(3,profile)||profile>2||!b.flag(still)||!b.flag(reduced))return false;
+  bool decoderModel=false,initialDelay=false; uint32_t delayLen=0;
+  if(reduced){if(!b.read(5,level))return false;if(level>7&&!b.read(1,tier))return false;}
+  else {
+    bool timing=false;
+    if(!b.flag(timing))return false;
+    if(timing){
+      uint32_t ignored=0;bool equal=false;
+      if(!b.skip(64)||!b.flag(equal)||(equal&&!b.uvlc(ignored))||!b.flag(decoderModel))return false;
+      if(decoderModel){if(!b.read(5,delayLen)||!b.skip(42))return false;++delayLen;}
+    }
+    if(!b.flag(initialDelay))return false;
+    uint32_t count=0;if(!b.read(5,count))return false;
+    for(uint32_t i=0;i<=count;++i){
+      uint32_t op=0,l=0;bool present=false;
+      if(!b.read(12,op)||!b.read(5,l))return false;
+      if(i==0){level=l;if(level>7&&!b.read(1,tier))return false;}
+      else if(l>7&&!b.skip(1))return false;
+      if(decoderModel){if(!b.flag(present)||(present&&!b.skip(delayLen*2+1)))return false;}
+      if(initialDelay){if(!b.flag(present)||(present&&!b.skip(4)))return false;}
+    }
+  }
+  uint32_t wb=0,hb=0;
+  if(!b.read(4,wb)||!b.read(4,hb)||!b.skip(wb+1)||!b.skip(hb+1))return false;
+  if(!reduced){bool ids=false;if(!b.flag(ids)||(ids&&!b.skip(7)))return false;}
+  bool use128=false,filter=false,edge=false;
+  if(!b.flag(use128)||!b.flag(filter)||!b.flag(edge))return false;
+  bool order=false;
+  if(!reduced){
+    bool ii=false,mc=false,wm=false,df=false;
+    if(!b.flag(ii)||!b.flag(mc)||!b.flag(wm)||!b.flag(df)||!b.flag(order))return false;
+    if(order&&!b.skip(2))return false;
+    bool choose=false;uint32_t force=0;
+    if(!b.flag(choose)||(!choose&&!b.read(1,force)))return false;
+    if(force){bool chooseInt=false;if(!b.flag(chooseInt)||(!chooseInt&&!b.skip(1)))return false;}
+    if(order&&!b.skip(3))return false;
+  }
+  if(!b.skip(3))return false;
+  bool high=false,twelve=false,mono=false;
+  if(!b.flag(high))return false;
+  if(profile==2&&high&&!b.flag(twelve))return false;
+  uint32_t depth=twelve?12:(high?10:8);
+  if(profile!=1&&!b.flag(mono))return false;
+  bool desc=false;uint32_t prim=2,transfer=2,matrix=2;
+  if(!b.flag(desc)||(desc&&(!b.read(8,prim)||!b.read(8,transfer)||!b.read(8,matrix))))return false;
+  uint32_t sx=0,sy=0,position=0;
+  if(mono){if(!b.skip(1))return false;sx=sy=1;if(!b.skip(1))return false;}
+  else if(prim==1&&transfer==13&&matrix==0){if(!b.skip(1)||!b.skip(1))return false;}
+  else {
+    if(!b.skip(1))return false;
+    if(profile==0)sx=sy=1;
+    else if(profile==1)sx=sy=0;
+    else if(depth==12){if(!b.read(1,sx)||(sx&&!b.read(1,sy)))return false;}
+    else {sx=1;sy=0;}
+    if(sx&&sy&&!b.read(2,position))return false;
+    if(!b.skip(1))return false;
+  }
+  char out[96];
+  std::snprintf(out,sizeof(out),"av01.%u.%02u%c.%02u.%u.%u%u%u",
+    profile,level,tier?'H':'M',depth,mono?1u:0u,sx,sy,position);
+  codec=out; return true;
+}
+
+static bool ExtractAv1SequenceHeaderCodecString(PDECODE_UNIT unit,std::string& codec) {
+  if(!unit||!unit->bufferList)return false;
+  std::vector<uint8_t> data;
+  for(PLENTRY e=unit->bufferList;e;e=e->next){
+    if(!e->data||e->length<=0)continue;
+    const auto* p=reinterpret_cast<const uint8_t*>(e->data);
+    data.insert(data.end(),p,p+e->length);
+  }
+  size_t pos=0;
+  while(pos<data.size()){
+    uint8_t h=data[pos++];
+    if((h&0x80)||(h&1))return false;
+    uint8_t type=(h>>3)&15;bool ext=(h&4)!=0,hasSize=(h&2)!=0;
+    if(ext){if(pos>=data.size())return false;++pos;}
+    size_t size=data.size()-pos;
+    if(hasSize&&!ReadAv1Leb(data,pos,size))return false;
+    if(size>data.size()-pos)return false;
+    if(type==1)return ParseAv1SequenceHeader(data.data()+pos,size,codec);
+    pos+=size;if(!hasSize)break;
+  }
+  return false;
+}
+
 int MoonlightInstance::StartupEmssVideoTrack(
   int videoFormat, int width, int height, int redrawRate,
   uint8_t h264ProfileIdc, uint8_t h264ConstraintFlags, uint8_t h264LevelIdc,
-  const std::string& hevcCodecString
+  const std::string& hevcCodecString,
+  const std::string& av1CodecString
 ) {
   const auto emssVersionInfo = samsung::wasm::EmssVersionInfo::Create();
   const bool supportsAsyncAddTrack = emssVersionInfo.has_decoding_mode;
@@ -842,6 +963,7 @@ int MoonlightInstance::StartupEmssVideoTrack(
     const char *mimetype = "video/mp4"; // MIME-type: Video MP4 Container
     std::string h264MimeType;
     std::string hevcMimeType;
+    std::string av1MimeType;
     if (videoFormat & VIDEO_FORMAT_H264) {
       if (h264LevelIdc == 0) {
         ClLogMessage("The first H.264 IDR did not provide a valid SPS codec identifier\n");
@@ -864,16 +986,14 @@ int MoonlightInstance::StartupEmssVideoTrack(
       hevcMimeType = std::string("video/mp4; codecs=\"") + hevcCodecString + "\"";
       mimetype = hevcMimeType.c_str();
       ClLogMessage("Declaring HEVC SPS codec identifier %s in EMSS MIME\n", hevcCodecString.c_str());
-    } else if (videoFormat & VIDEO_FORMAT_AV1_MAIN8) {
-      mimetype = "video/mp4; codecs=\"av01.0.13M.08\""; // Video Codec: AV1 Main Level Profile 5.1
-      /* NOTE: Depending on the capabilities of the TV, it may support higher-level codec profiles, such as:
-      5.2 (av01.0.14M.08); */
-      ClLogMessage("Video codec profile selected: AV1 Main Level Profile 5.1\n");
-    } else if (videoFormat & VIDEO_FORMAT_AV1_MAIN10) {
-      mimetype = "video/mp4; codecs=\"av01.0.13M.10\""; // Video Codec: AV1 Main10 Level Profile 5.1
-      /* NOTE: Depending on the capabilities of the TV, it may support higher-level codec profiles, such as:
-      5.2 (av01.0.14M.10); */
-      ClLogMessage("Video codec profile selected: AV1 Main10 Level Profile 5.1\n");
+    } else if (videoFormat & (VIDEO_FORMAT_AV1_MAIN8 | VIDEO_FORMAT_AV1_MAIN10)) {
+      if (av1CodecString.empty()) {
+        ClLogMessage("The first AV1 frame did not provide a valid Sequence Header OBU\n");
+        return -1;
+      }
+      av1MimeType = std::string("video/mp4; codecs=\"") + av1CodecString + "\"";
+      mimetype = av1MimeType.c_str();
+      ClLogMessage("Declaring AV1 Sequence Header codec identifier %s in EMSS MIME\n", av1CodecString.c_str());
     } else {
       ClLogMessage("Failed to select video codec profile (videoFormat=0x%x)\n", videoFormat);
       return -1;
@@ -1425,6 +1545,7 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
   uint8_t constraintFlags = 0;
   uint8_t levelIdc = 0;
   std::string hevcCodecString;
+  std::string av1CodecString;
   if ((s_VideoFormat & VIDEO_FORMAT_H264) &&
       !ExtractH264SpsCodecParameters(decodeUnit, profileIdc, constraintFlags, levelIdc)) {
     ClLogMessage("Unable to extract profile_idc, constraint flags and level_idc from the first H.264 SPS\n");
@@ -1441,10 +1562,18 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
     return nullptr;
   }
 
+  if ((s_VideoFormat & (VIDEO_FORMAT_AV1_MAIN8 | VIDEO_FORMAT_AV1_MAIN10)) &&
+      !ExtractAv1SequenceHeaderCodecString(decodeUnit, av1CodecString)) {
+    ClLogMessage("Unable to extract codec parameters from the AV1 Sequence Header OBU\n");
+    LiDiscardVideoFrame(frameHandle);
+    LiReportVideoRendererError();
+    return nullptr;
+  }
+
   const int setupResult = StartupEmssVideoTrack(
     s_VideoFormat, static_cast<int>(s_Width), static_cast<int>(s_Height),
     static_cast<int>(s_Framerate), profileIdc, constraintFlags, levelIdc,
-    hevcCodecString);
+    hevcCodecString, av1CodecString);
   if (setupResult != 0) {
     LiDiscardVideoFrame(frameHandle);
     if (!instance->m_VideoBootstrapCancelled.load(std::memory_order_acquire)) {
