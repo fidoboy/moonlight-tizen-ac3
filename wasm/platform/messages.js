@@ -812,7 +812,7 @@ function applyPerformanceStatsAudioProcessingRoute(text) {
   var route = window._esplusAudioProcessingRoute;
   if (route !== 'Hardware' && route !== 'Software') return source;
   return source.replace(
-    /^(Audio stream:\s*(?:OPUS|AC-3|E-AC-3|PCM))(?:\s+\[(?:Hardware|Software)\])?/im,
+    /^(Audio stream:\s*(?:OPUS|AC-3|E-AC-3|PCM)(?:\|HQG?)?)(?:\s+\[(?:Hardware|Software)\])?/im,
     '$1 [' + route + ']'
   );
 }
@@ -824,8 +824,8 @@ function applyPerformanceStatsAudioProcessingRouteToRenderedText(text, sourceTex
   for (var i = 0; i < sourceLines.length && i < renderedLines.length; i++) {
     if (sourceLines[i].indexOf('Audio stream:') !== 0) continue;
     renderedLines[i] = renderedLines[i].replace(
-      /(OPUS|AC-3|E-AC-3|PCM)(?:\s+\[(?:Hardware|Software)\])?/,
-      '$1 [' + route + ']'
+      /(OPUS|AC-3|E-AC-3|PCM)(\|HQG?)?(?:\s+\[(?:Hardware|Software)\])?/,
+      '$1$2 [' + route + ']'
     );
     break;
   }
