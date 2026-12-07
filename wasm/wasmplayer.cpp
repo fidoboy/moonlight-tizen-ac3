@@ -854,7 +854,7 @@ public:
 static bool ReadAv1Leb(const std::vector<uint8_t>& d,size_t& pos,size_t& value) {
   value=0;
   for(unsigned i=0;i<8;++i){if(pos>=d.size())return false;uint8_t b=d[pos++];
-    if(i==7&&(b&0xFE))return false;
+    if((i==7&&(b&0xFE))||(sizeof(size_t)==4&&i>=5&&(b&0x7F)))return false;
     value|=static_cast<size_t>(b&0x7F)<<(i*7);
     if(!(b&0x80))return true;
   }
@@ -872,9 +872,10 @@ static bool ParseAv1SequenceHeader(const uint8_t* p,size_t n,std::string& codec)
     if(!b.flag(timing))return false;
     if(timing){
       uint32_t ignored=0;bool equal=false;
-      if(!b.skip(64)||!b.flag(equal)||(equal&&!b.uvlc(ignored))||!b.flag(decoderModel))return false;
-      if(decoderModel){if(!b.read(5,delayLen)||!b.skip(42))return false;++delayLen;}
+      if(!b.skip(64)||!b.flag(equal)||(equal&&!b.uvlc(ignored)))return false;
     }
+    if(!b.flag(decoderModel))return false;
+    if(decoderModel){if(!b.read(5,delayLen)||!b.skip(42))return false;++delayLen;}
     if(!b.flag(initialDelay))return false;
     uint32_t count=0;if(!b.read(5,count))return false;
     for(uint32_t i=0;i<=count;++i){
@@ -911,7 +912,7 @@ static bool ParseAv1SequenceHeader(const uint8_t* p,size_t n,std::string& codec)
   if(!b.flag(desc)||(desc&&(!b.read(8,prim)||!b.read(8,transfer)||!b.read(8,matrix))))return false;
   uint32_t sx=0,sy=0,position=0;
   if(mono){if(!b.skip(1))return false;sx=sy=1;if(!b.skip(1))return false;}
-  else if(prim==1&&transfer==13&&matrix==0){if(!b.skip(1)||!b.skip(1))return false;}
+  else if(prim==1&&transfer==13&&matrix==0){if(!b.skip(1))return false;}
   else {
     if(!b.skip(1))return false;
     if(profile==0)sx=sy=1;
@@ -922,7 +923,7 @@ static bool ParseAv1SequenceHeader(const uint8_t* p,size_t n,std::string& codec)
     if(!b.skip(1))return false;
   }
   char out[96];
-  std::snprintf(out,sizeof(out),"av01.%u.%02u%c.%02u.%u.%u%u%u",
+  std::snprintf(out,sizeof(out),"av01.%u.%02u%c.%02u.%u.%u%u%u.%02u",
     profile,level,tier?'H':'M',depth,mono?1u:0u,sx,sy,position);
   codec=out; return true;
 }
