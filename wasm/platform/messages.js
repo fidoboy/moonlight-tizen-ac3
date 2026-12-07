@@ -3238,7 +3238,7 @@ function handleMessage(msg) {
     }
   } else if (msg.indexOf('StatsSnapshotMsg: ') === 0) {
     if (!performanceStatsStreamTerminated && performanceStatsCollectionRequested) {
-      handlePerformanceStatsSnapshotComplete(msg);
+      handlePerformanceStatsSnapshotComplete();
     }
   } else if (msg.indexOf('controllerRumble: ') === 0) {
     const eventData = msg.split(' ')[1].split(',');
