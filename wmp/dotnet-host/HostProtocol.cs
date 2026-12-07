@@ -1419,7 +1419,6 @@ namespace MoonlightWmpHost
         {
             var text = new System.Text.StringBuilder(512);
 
-            // Match EMSS: publish the video block only after received frames exist.
             
                 text.Append("Video FPS: ")
                     .Append(stream.VideoFpsTotal > 0
@@ -1475,7 +1474,6 @@ namespace MoonlightWmpHost
                     .Append(stream.VideoBitrateKbps > 0 ? " Mbps\n" : "\n");
             
 
-            // EMSS publishes renderer/latency statistics only after a frame rendered.
             
                 text.Append("Frames missing from stream: ")
                     .Append((stream.NetworkDroppedPercentX100 / 100.0).ToString("0.00", CultureInfo.InvariantCulture))
