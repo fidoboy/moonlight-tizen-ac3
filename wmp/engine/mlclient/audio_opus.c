@@ -829,9 +829,9 @@ static void opus_software_decoder_init(const POPUS_MULTISTREAM_CONFIGURATION con
 
 int AudEsplus_GetActiveAudioCodec(void)
 {
-    /* The public overlay/API reports the codec registered on the active player,
-     * not the codec tag attached to the most recently submitted packet. */
-    return (int)__atomic_load_n(&esplus_stats.audio_codec, __ATOMIC_RELAXED);
+    /* Report the route whose packet ESPlus has actually accepted. Zero remains
+     * pending until the first successful submit for the current player. */
+    return __atomic_load_n(&s_audio_codec_active, __ATOMIC_ACQUIRE);
 }
 
 int AudEsplus_BeginAudioRebuild(void)
@@ -859,6 +859,7 @@ int AudEsplus_BeginAudioRebuild(void)
         pthread_mutex_unlock(&s_audio_lifecycle_lock);
         return 0;
     }
+    __atomic_store_n(&s_audio_codec_active, 0, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
     audio_pending_clear("audio_rebuild");
     return 1;
