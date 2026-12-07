@@ -404,6 +404,7 @@ var performanceStatsCollectionRequested = false;
 var performanceStatsOverlayTransition = 'idle';
 var performanceStatsPendingSnapshot = null;
 var performanceStatsSessionInfoText = null;
+var performanceStatsLatestStatsText = null;
 var performanceStatsFirstRevealAt = 0;
 var performanceStatsRevealTimer = null;
 var performanceStatsFirstRevealTimeout = null;
@@ -1888,6 +1889,8 @@ function beginPerformanceStatsStream() {
   performanceStatsSessionSequence = performanceStatsSessionSequence >= 2147483646 ? 1 : performanceStatsSessionSequence + 1;
   performanceStatsSessionId = performanceStatsSessionSequence;
   performanceStatsLayoutContract = null;
+  performanceStatsSessionInfoText = null;
+  performanceStatsLatestStatsText = null;
   performanceStatsStreamTerminated = false;
   resetPerformanceStatsPills();
   performanceStatsEnabled = false;
@@ -3128,7 +3131,7 @@ function handleMessage(msg) {
   } else if (msg.indexOf('StatsSessionInfoMsg: ') === 0) {
     // A one-time metadata event may already be queued when the overlay is hidden.
     // Cache it for the next reveal, but never mutate the frozen/visible layout.
-    if (performanceStatsStreamTerminated || performanceStatsPresentationInitialized) return;
+    if (performanceStatsStreamTerminated) return;
     var sessionInfoPayload = msg.replace('StatsSessionInfoMsg: ', '');
     var sessionInfoNewline = sessionInfoPayload.indexOf('\n');
     if (sessionInfoNewline >= 0) {
@@ -3148,11 +3151,20 @@ function handleMessage(msg) {
     }
     if (performanceStatsLayoutContract && performanceStatsPendingFirstReveal) {
       handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
+    } else if (performanceStatsPresentationInitialized && performanceStatsOverlayVisible) {
+      var refreshedSessionText = [performanceStatsSessionInfoText || '', performanceStatsLatestStatsText || '']
+        .filter(function(part) { return part !== ''; }).join('\n');
+      var refreshedStatsElements = ensurePerformanceStatsOverlayElements();
+      if (refreshedStatsElements) {
+        renderPerformanceStatsText(refreshedStatsElements.text,
+          translateBackendMessage(refreshedSessionText), refreshedSessionText);
+      }
     }
   } else if (msg.indexOf('StatMsg: ') === 0) {
     if (performanceStatsStreamTerminated || !performanceStatsCollectionRequested) return;
     var sourceStatsText = msg.replace('StatMsg: ', '');
     if (!sourceStatsText) return;
+    performanceStatsLatestStatsText = sourceStatsText;
     if (performanceStatsPendingFirstReveal) {
       if (!performanceStatsPendingSnapshot) performanceStatsPendingSnapshot = {};
       performanceStatsPendingSnapshot.statsText = sourceStatsText;
