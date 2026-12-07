@@ -9305,12 +9305,9 @@ function updateH264FramerateConstraint() {
   if (!preferences) return;
 
   // Derive the constraint exclusively from committed preferences.
-  var resolution = String(preferences.resolution || '1280:720').split(':');
-  var height = parseInt(resolution[1], 10) || 0;
-  var isH264 = String(preferences.videoCodec || 'H264') === 'H264';
   var forceVideoTextureInput = document.getElementById('forceVideoTextureSwitch');
   var forceVideoTextureEnabled = !!(forceVideoTextureInput && forceVideoTextureInput.checked);
-  var mustForce30Fps = forceVideoTextureEnabled || (isH264 && height > 1080);
+  // H.264 itself no longer imposes a 30 FPS limit.
   var framerateButton = $('#selectFramerate');
   var currentFrameRate = String(preferences.frameRate == null ? '60' : preferences.frameRate);
 
@@ -9320,7 +9317,7 @@ function updateH264FramerateConstraint() {
       .attr('data-value', '30').data('value', '30');
     // Persist the enforced value; the committed snapshot is updated by storeData.
     storeData('frameRate', '30', null).catch(function(error) {
-      console.error('%c[index.js, updateH264FramerateConstraint]', 'color: red;', 'Could not persist the H.264 frame-rate limit:', error);
+      console.error('%c[index.js, updateH264FramerateConstraint]', 'color: red;', 'Could not persist the VideoTexture frame-rate limit:', error);
     });
   } else if (mustForce30Fps) {
     var selectedThirtyFpsOption = $('.videoFramerateMenu li[data-value="30"]').first();
