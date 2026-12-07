@@ -1419,7 +1419,7 @@ namespace MoonlightWmpHost
 
             
                 text.Append("Video FPS: ")
-                    .Append(stream.VideoFpsTotal > 0
+                    .Append(stream.VideoFpsTotal >= 0
                         ? stream.VideoFpsTotal.ToString("0.00", CultureInfo.InvariantCulture)
                         : "-")
                     .Append("\n");
