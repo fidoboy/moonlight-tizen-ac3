@@ -191,6 +191,9 @@ namespace MoonlightWmpHost
         internal delegate int ActiveAudioCodecFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int AudioProcessingRouteFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int AudioQualityFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -274,6 +277,7 @@ namespace MoonlightWmpHost
         internal readonly GamepadArrivalFn GamepadArrival;
         internal readonly GamepadStateFn GamepadState;
         internal readonly ActiveAudioCodecFn GetActiveAudioCodec;
+        internal readonly AudioProcessingRouteFn GetAudioProcessingRoute;
         internal readonly AudioQualityFn GetRequestedAudioQuality;
         internal readonly AudioQualityFn GetHostReportedAudioQuality;
         internal readonly TakeOpusSoftwareDecodeAverageUsFn TakeOpusSoftwareDecodeAverageUs;
@@ -334,6 +338,8 @@ namespace MoonlightWmpHost
             GamepadState = Bind<GamepadStateFn>(resolve, "ml_engine_gamepad_state");
             GetActiveAudioCodec = Bind<ActiveAudioCodecFn>(
                 resolve, "ml_engine_get_active_audio_codec");
+            GetAudioProcessingRoute = Bind<AudioProcessingRouteFn>(
+                resolve, "ml_engine_get_audio_processing_route");
             GetRequestedAudioQuality = Bind<AudioQualityFn>(
                 resolve, "ml_engine_get_requested_audio_quality");
             GetHostReportedAudioQuality = Bind<AudioQualityFn>(
