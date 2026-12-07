@@ -194,6 +194,7 @@ namespace MoonlightWmpHost
             internal int DisableWarnings;
             internal int DebugMode;
             internal int DeferExitUntilReleased;
+            internal uint SessionId;
         }
 
         internal static bool NotifySupervisorStartupWatchdog(int timeoutSeconds)
@@ -488,7 +489,9 @@ namespace MoonlightWmpHost
             value.VideoCodec = Arg(bundle, "videoCodec");
             value.AudioConfig = Arg(bundle, "audioConfig");
 
-            if (!TryBool(Arg(bundle, "audioEnabled"), out value.AudioEnabled))
+            if (!TryUInt(Arg(bundle, "sessionId"), out value.SessionId) || value.SessionId == 0)
+                invalidField = "sessionId";
+            else if (!TryBool(Arg(bundle, "audioEnabled"), out value.AudioEnabled))
                 invalidField = "audioEnabled";
             else if (String.IsNullOrEmpty(value.Host)) invalidField = "host";
             else if (!IsHexKey(value.Rikey)) invalidField = "rikey";
