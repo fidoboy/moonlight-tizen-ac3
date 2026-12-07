@@ -1884,7 +1884,7 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
       var hasHq = !!marker;
       var confirmed = !!(marker && marker[1] === 'G');
       valueText = valueText.replace(/\|HQG?/g, '');
-      var modeMatch = valueText.match(/\[(Hardware|Software)\]/);
+      var modeMatch = valueText.match(/\[(Hardware|Software|Unknown)\]/);
       var modeStart = modeMatch ? modeMatch.index : -1;
       var prefix = modeStart >= 0 ? valueText.slice(0, modeStart) : valueText;
       var suffix = modeStart >= 0 ? valueText.slice(modeStart + modeMatch[0].length) : '';
@@ -1904,7 +1904,8 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
         var iconClass = 'material-icons performance-stats-audio-mode-icon performance-stats-audio-mode-icon--' + mode.toLowerCase();
         slot.modeIcon.className = iconClass;
         setPerformanceStatsElementDisplay(slot.modeGroup, 'inline-block');
-        var iconText = mode === 'Hardware' ? 'check_circle' : 'error';
+        var iconText = mode === 'Hardware' ? 'check_circle' :
+          (mode === 'Software' ? 'error' : 'help_outline');
         setPerformanceStatsTextNode(slot.modeIconText, iconText);
         setPerformanceStatsTextNode(slot.modeText, ' ' + mode + ']');
         setPerformanceStatsTextNode(slot.suffixText, suffix);
