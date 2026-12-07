@@ -1476,7 +1476,7 @@ void MoonlightInstance::TryPublishPerformanceStatsLayout() {
   std::string rowsJson = "[";
   for (size_t i = 0; i < layoutRows.size(); ++i) {
     if (i != 0) rowsJson += ",";
-    rowsJson += "\\\"" + layoutRows[i] + "\\\"";
+    rowsJson += "\"" + layoutRows[i] + "\"";
   }
   rowsJson += "]";
 
