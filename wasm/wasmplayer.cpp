@@ -1993,7 +1993,7 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
   const char* qualityMarker = highQualityRequested
     ? (hostReportedQuality == 1 ? "|HQG" : (hostReportedQuality < 0 ? "|HQ" : ""))
     : "";
-  append("Audio stream: %s%s [%s] (%s, %d channels)\\n",
+  append("Audio stream: %s%s [%s] (%s, %d channels)\n",
     audioCodec, qualityMarker, decodingMode, layout, channels);
   const bool inputIsAc3 = ac3Negotiated;
   const bool inputIsEac3 = eac3Negotiated;
