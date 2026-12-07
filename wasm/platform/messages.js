@@ -3116,13 +3116,28 @@ function handleMessage(msg) {
       console.warn('[messages.js] Ignoring malformed statistics layout contract:', layoutError);
       return;
     }
+    var expectedLayoutRows = [
+      'videoStream', 'audioStream', 'audioInput', 'videoFps', 'audioBitrate',
+      'audioInputBitrate', 'audioTranscode', 'dolbyDecode', 'audioDelay',
+      'audioFec', 'frameRates', 'incomingBitrate', 'framesMissing',
+      'networkLatency', 'decodingTime', 'frameQueueDelay', 'rendererSubmitTime',
+      'captureTiming'
+    ];
     if (!layoutContract || layoutContract.version !== 1 ||
         layoutContract.complete !== true ||
+        !Number.isInteger(layoutContract.sessionId) ||
         layoutContract.sessionId !== performanceStatsSessionId ||
+        layoutContract.engine !== (window._activeStreamingEngine === 'ESPLUSPLAYER' ? 'WMP' : 'EMSS') ||
+        typeof layoutContract.audioEnabled !== 'boolean' ||
+        typeof layoutContract.captureTimingSupported !== 'boolean' ||
         !Array.isArray(layoutContract.rows) ||
+        layoutContract.rows.join('|') !== expectedLayoutRows.join('|') ||
         !Array.isArray(layoutContract.indicators) ||
+        layoutContract.indicators.join('|') !== 'slowOpus|engine|pills' ||
         !Array.isArray(layoutContract.graphs) ||
-        !Array.isArray(layoutContract.auxiliary)) return;
+        layoutContract.graphs.join('|') !== 'network|hostLatency|captureTiming' ||
+        !Array.isArray(layoutContract.auxiliary) ||
+        layoutContract.auxiliary.join('|') !== 'separatorBeforeFramesMissing|encryptionStatus') return;
     performanceStatsLayoutContract = layoutContract;
     performanceStatsCaptureTimingSupported = layoutContract.captureTimingSupported === true;
     if (performanceStatsPendingSessionInfo &&
