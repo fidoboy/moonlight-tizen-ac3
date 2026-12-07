@@ -148,7 +148,7 @@ int ml_engine_video_ready(void);
 int ml_engine_video_sync_status(void);
 /* 1 once the effective ESPlus start() call has completed. */
 int ml_engine_video_start_completed(void);
-/* Registered output codec: 0=unknown, 1=OPUS, 2=AC-3, 3=E-AC-3, 4=PCM. */
+/* Active audio route after ESPlus accepts a packet: 0=pending, 1=direct OPUS, 2=direct AC-3, 3=direct E-AC-3, 4=software decode to PCM, 5=software OPUS-to-E-AC-3 transcode. */
 int ml_engine_get_active_audio_codec(void);
 /* Requested quality: 0=normal, 1=HQ. Host-reported quality: 0=normal, 1=HQ, -1=unknown. */
 int ml_engine_get_requested_audio_quality(void);
