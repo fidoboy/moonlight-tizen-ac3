@@ -408,7 +408,6 @@ var performanceStatsLatestStatsText = null;
 var performanceStatsPendingSessionInfo = null;
 var performanceStatsFirstRevealAt = 0;
 var performanceStatsRevealTimer = null;
-var performanceStatsFirstRevealTimeout = null;
 var performanceStatsFirstRevealRequestReady = false;
 var performanceStatsFirstRevealForced = false;
 var performanceStatsOverlayElements = null;
@@ -479,10 +478,6 @@ function resetPerformanceStatsGraph() {
   performanceStatsFirstRevealAt = 0;
   performanceStatsFirstRevealForced = false;
   performanceStatsFirstRevealRequestReady = false;
-  if (performanceStatsFirstRevealTimeout !== null) {
-    window.clearTimeout(performanceStatsFirstRevealTimeout);
-    performanceStatsFirstRevealTimeout = null;
-  }
   if (performanceStatsRevealTimer !== null) {
     window.clearTimeout(performanceStatsRevealTimer);
     performanceStatsRevealTimer = null;
@@ -553,10 +548,6 @@ function revealPerformanceStatsOverlayWhenReady() {
   performanceStatsPendingFirstReveal = false;
   performanceStatsFirstRevealAt = 0;
   performanceStatsFirstRevealCompleted = true;
-  if (performanceStatsFirstRevealTimeout !== null) {
-    window.clearTimeout(performanceStatsFirstRevealTimeout);
-    performanceStatsFirstRevealTimeout = null;
-  }
   performanceStatsOverlayVisible = true;
   overlay.style.visibility = 'visible';
   fadeInUiElement(overlay, 'inline-block', function() {
@@ -679,8 +670,7 @@ function onPerformanceStatsStreamTransitionHidden() {
 }
 
 function preparePerformanceStatsFirstReveal() {
-  if (performanceStatsFirstRevealTimeout !== null || performanceStatsFirstRevealCompleted ||
-      performanceStatsStreamTerminated) return;
+  if (performanceStatsFirstRevealCompleted || performanceStatsStreamTerminated) return;
 
   if (!performanceStatsFirstRevealRequestReady) return;
 
@@ -716,10 +706,6 @@ function preparePerformanceStatsFirstReveal() {
 
 function cancelPendingPerformanceStatsFirstReveal() {
   if (performanceStatsFirstRevealCompleted) return;
-  if (performanceStatsFirstRevealTimeout !== null) {
-    window.clearTimeout(performanceStatsFirstRevealTimeout);
-    performanceStatsFirstRevealTimeout = null;
-  }
   performanceStatsFirstRevealRequestReady = false;
   performanceStatsFirstRevealForced = false;
   performanceStatsPendingFirstReveal = false;
