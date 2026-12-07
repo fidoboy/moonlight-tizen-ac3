@@ -1821,6 +1821,8 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     if (slot.id === 'captureTiming') continue;
     var sourceLine = sourceById[slot.id] || '';
     var line = renderedById[slot.id] || '';
+    setPerformanceStatsElementDisplay(slot.separator,
+      sourceLine.indexOf('Frames missing from stream:') === 0 && !!line ? '' : 'none');
     if (initializeLayout) {
       if (!line) {
         slot.kind = slot.id === 'audioStream' ? 'audio' :
