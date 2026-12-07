@@ -278,7 +278,7 @@ function replaceKnownStageLabels(text) {
 
   let translated = text.replace(/\bStarting\b/g, t('Starting'));
   stageLabels.forEach((label, i) => {
-    const escapedLabel = label.replace(/[.*+?^${}()|[\]\]/g, '\\$&');
+    const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     translated = translated.replace(new RegExp(escapedLabel, 'gi'), translatedStageLabels[i]);
   });
 
@@ -1944,7 +1944,7 @@ function replaceKnownWolErrorLabels(text) {
 
   let translated = text;
   wolErrorLabels.forEach((label, i) => {
-    const escapedLabel = label.replace(/[.*+?^${}()|[\]\]/g, '\\$&');
+    const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     translated = translated.replace(new RegExp(escapedLabel, 'gi'), translatedWolErrorLabels[i]);
   });
 
