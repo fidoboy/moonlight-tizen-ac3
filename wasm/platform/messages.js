@@ -1681,6 +1681,18 @@ function buildPerformanceStatsFixedRows(sourceText) {
   return {source:fixedSource.join('\n'), text:fixedText.join('\n')};
 }
 
+function initializePerformanceStatsLayout() {
+  if (!performanceStatsLayoutContract || performanceStatsPresentationInitialized) return;
+  var elements = ensurePerformanceStatsOverlayElements();
+  if (!elements) return;
+
+  // Build every reserved row immediately from the immutable contract. Values
+  // remain placeholders until session metadata and live statistics arrive.
+  var fixedRows = buildPerformanceStatsFixedRows('');
+  if (!fixedRows) return;
+  renderPerformanceStatsText(elements.text, fixedRows.text, fixedRows.source);
+}
+
 function renderPerformanceStatsText(textElement, text, sourceText) {
   var elements = performanceStatsOverlayElements;
   if (!elements || elements.text !== textElement) return;
@@ -3142,6 +3154,7 @@ function handleMessage(msg) {
         layoutContract.auxiliary.join('|') !== 'separatorBeforeFramesMissing|encryptionStatus') return;
     performanceStatsLayoutContract = layoutContract;
     performanceStatsCaptureTimingSupported = layoutContract.captureTimingSupported === true;
+    initializePerformanceStatsLayout();
     if (performanceStatsPendingSessionInfo &&
         performanceStatsPendingSessionInfo.sessionId === performanceStatsSessionId) {
       performanceStatsCaptureTimingSupported = performanceStatsPendingSessionInfo.captureTimingSupported;
