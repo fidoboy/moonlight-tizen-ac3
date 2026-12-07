@@ -1912,7 +1912,6 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
   };
 
   const char* videoCodec = "UNKNOWN";
-  std::string videoCodecStorage;
   switch (s_VideoFormat) {
     case VIDEO_FORMAT_H264:
       videoCodec = "H.264";
