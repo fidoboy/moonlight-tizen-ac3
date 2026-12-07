@@ -556,6 +556,12 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
     PostToJs("Selecting the fallback audio backend to: AUDIO_BACKEND_EMSS");
   }
 
+  // With audio explicitly disabled, LiStartConnectionEx may omit AudDecInit entirely.
+  // Treat that configuration as the completed audio side of the layout barrier.
+  if (m_AudioBackend == AudioBackend::Disabled) {
+    m_StatsLayoutAudioReady.store(true, std::memory_order_release);
+  }
+
   // Initialize the audio configuration with default value
   m_StreamConfig.audioConfiguration = 0;
   // Handle setting of audio configuration values ​​based on the selected audio
