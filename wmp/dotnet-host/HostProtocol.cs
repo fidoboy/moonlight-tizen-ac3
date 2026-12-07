@@ -1446,10 +1446,14 @@ namespace MoonlightWmpHost
                     text.Append("Audio transcode: ")
                         .Append((stream.AudioTranscodeLatencyUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture))
                         .Append(" ms avg\n");
-                else if ((stream.AudioCodec == 6 || stream.AudioCodec == 7) && stream.AudioTranscodeLatencyUs > 0)
-                    text.Append("Dolby decode: ")
-                        .Append((stream.AudioTranscodeLatencyUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture))
-                        .Append(" ms avg\n");
+                else if (stream.AudioCodec == 6 || stream.AudioCodec == 7)
+                {
+                    text.Append("Dolby decode: ");
+                    text.Append(stream.AudioTranscodeLatencyUs > 0
+                        ? (stream.AudioTranscodeLatencyUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture)
+                        : "-");
+                    text.Append(" ms avg\\n");
+                }
                 else if (stream.AudioCodec == 4 && stream.AudioInputCodec == 1)
                 {
                     text.Append("Audio delay: ");
