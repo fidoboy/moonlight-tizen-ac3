@@ -2406,7 +2406,8 @@ bool MoonlightInstance::WaitFor(std::condition_variable* variable, std::function
 }
 
 int MoonlightInstance::MediaSetupWaitFailed(const char* step) {
-  if (g_Instance->m_ConnectionCancelled) {
+  if (g_Instance->m_ConnectionCancelled ||
+      g_Instance->m_VideoBootstrapCancelled.load(std::memory_order_acquire)) {
     ClLogMessage("Connection cancelled during %s wait\n", step);
     return -1;
   }
