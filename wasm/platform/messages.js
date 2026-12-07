@@ -1895,7 +1895,7 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
       if (!marker) marker = token && token[1].match(/\|HQ(G)?$/);
       var hasHq = !!marker;
       var confirmed = !!(marker && marker[1] === 'G');
-      if (token) valueText = token[1].replace(/\|HQG?$/, '') + token[2];
+      valueText = valueText.replace(/\|HQG?/g, '');
       var modeMatch = valueText.match(/\[(Hardware|Software)\]/);
       var modeStart = modeMatch ? modeMatch.index : -1;
       var prefix = modeStart >= 0 ? valueText.slice(0, modeStart) : valueText;
