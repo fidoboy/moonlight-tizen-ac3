@@ -1607,6 +1607,30 @@ function initializePerformanceStatsLayout() {
   if (!elements) return;
 }
 
+function getPerformanceStatsRowLabel(rowId) {
+  var labels = {
+    videoStream: 'Video stream:',
+    audioStream: 'Audio stream:',
+    audioInput: 'Audio input:',
+    videoFps: 'Video FPS:',
+    audioBitrate: 'Audio bitrate:',
+    audioInputBitrate: 'Audio input bitrate:',
+    audioTranscode: 'Audio transcode:',
+    dolbyDecode: 'Dolby decode:',
+    audioDelay: 'Audio delay:',
+    audioFec: 'Audio FEC:',
+    frameRates: 'Frame rates:',
+    incomingBitrate: 'Incoming bitrate from network:',
+    framesMissing: 'Frames missing from stream:',
+    networkLatency: 'Average network latency:',
+    decodingTime: window._activeStreamingEngine === 'ESPLUSPLAYER'
+      ? 'Average processing time:' : 'Average decoding time:',
+    frameQueueDelay: 'Average frame queue delay:',
+    rendererSubmitTime: 'Average renderer submit time:',
+    captureTiming: 'Host-client latency:'
+  };
+  return labels[rowId] ? t(labels[rowId]) : '';
+}
 function getPerformanceStatsRowId(sourceLine) {
   var label = String(sourceLine || '').split(':', 1)[0];
   switch (label) {
@@ -1748,7 +1772,8 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
         setPerformanceStatsElementDisplay(slot.separator, 'none');
         setPerformanceStatsElementDisplay(slot.row, '');
         setPerformanceStatsElementDisplay(slot.label, '');
-        setPerformanceStatsTextNode(slot.labelText, '');
+        setPerformanceStatsTextNode(slot.labelText, getPerformanceStatsRowLabel(slot.id));
+        setPerformanceStatsTextNode(slot.prefixText, '-');
         continue;
       }
       setPerformanceStatsElementDisplay(slot.separator,
@@ -1770,7 +1795,8 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     }
 
     var hasLabel = slot.hasLabel === true;
-    var valueText = hasLabel ? line.slice(slot.valueStart).trim() : line;
+    var currentColon = line.indexOf(':');
+    var valueText = hasLabel ? (currentColon >= 0 ? line.slice(currentColon + 1).trim() : line) : line;
 
     var fec = slot.kind === 'fec'
       ? sourceLine.match(/^Audio FEC: (\d+) recovered · (\d+) failed · (\d+) out-of-order$/)
