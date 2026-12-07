@@ -333,6 +333,10 @@ assert.ok(messagesJs.includes("layoutContract.sessionId !== performanceStatsSess
   messagesJs.includes("!performanceStatsLayoutContract") &&
   hostProtocol.includes("StatsLayoutMsg: {") &&
   hostProtocol.includes("request.SessionId.ToString(CultureInfo.InvariantCulture)") &&
+  hostProtocol.includes('TryUInt(Arg(bundle, "sessionId"), out value.SessionId)') &&
+  hostProtocol.includes('StatsSessionInfoMsg: v1|') &&
+  emssPlayer.includes('StatsSessionInfoMsg: v1|') &&
+  messagesJs.includes("sessionInfoHeader[0] === 'v1'") &&
   emssPlayer.includes("TryPublishPerformanceStatsLayout") &&
   emssPlayer.includes("m_StatsLayoutVideoReady.store(true") &&
   emssMain.includes("uint32_t statsSessionId"),
