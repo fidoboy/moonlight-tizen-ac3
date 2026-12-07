@@ -265,6 +265,10 @@ assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   !messagesJs.includes('performanceStatsFirstRevealTimeout') &&
   messagesJs.includes('performanceStatsLayoutContract') &&
   messagesJs.includes('buildPerformanceStatsFixedRows') &&
+  messagesJs.includes('initializePerformanceStatsLayout()') &&
+  messagesJs.includes("layoutContract.indicators.join('|')") &&
+  hostProtocol.includes('slowOpusActive') &&
+  emssPlayer.includes('slowOpusActive') &&
   messagesJs.includes("setPerformanceStatsPill('game', window._confirmedGameMode);"),
   'JavaScript must reveal only after the session layout contract, reserve all rows, and keep Game Mode on the common indicator path');
 const statsLayoutInitializer = messagesJs.slice(
