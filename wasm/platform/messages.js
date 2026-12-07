@@ -421,7 +421,6 @@ var performanceStatsNetworkLookupStarted = false;
 var performanceStatsNetworkStatusReady = false;
 var performanceStatsGameModeStatusReady = false;
 var performanceStatsSlowOpusStatusReady = false;
-var PERFORMANCE_STATS_TEXT_ROW_CAPACITY = 64;
 
 // Keep the existing 70% panel opacity as the default for older installations.
 if (window._performanceStatsOverlayOpacity == null) {
@@ -892,7 +891,7 @@ function setPerformanceStatsElementDisplay(element, display) {
 function setPerformanceStatsTextNode(node, value) {
   if (node && node.nodeValue !== value) node.nodeValue = value;
 }
-function createPerformanceStatsTextRow(textElement) {
+function createPerformanceStatsTextRow(textElement, rowId) {
   var separator = document.createElement('div');
   separator.className = 'performance-stats-separator';
   separator.setAttribute('aria-hidden', 'true');
@@ -939,7 +938,7 @@ function createPerformanceStatsTextRow(textElement) {
   row.appendChild(label);
   row.appendChild(value);
   textElement.appendChild(row);
-  return {separator:separator,row:row,label:label,labelText:labelText,value:value,
+  return {id:rowId,separator:separator,row:row,label:label,labelText:labelText,value:value,
     prefixText:prefixText,hq:hq,middleText:middleText,hdr:hdr,modeGroup:modeGroup,
     modeIcon:modeIcon,modeIconText:modeIconText,modeText:modeText,suffixText:suffixText};
 }
@@ -986,23 +985,24 @@ function ensurePerformanceStatsOverlayElements() {
   var textElement = document.createElement('div');
   textElement.className = 'performance-stats-text';
   var textRows = [];
-  for (var rowIndex = 0; rowIndex < PERFORMANCE_STATS_TEXT_ROW_CAPACITY; rowIndex++) {
-    textRows.push(createPerformanceStatsTextRow(textElement));
+  var textRowsById = Object.create(null);
+  var declaredRows = performanceStatsLayoutContract && Array.isArray(performanceStatsLayoutContract.rows)
+    ? performanceStatsLayoutContract.rows : [];
+  declaredRows.forEach(function(rowId) {
+    var slot = createPerformanceStatsTextRow(textElement, rowId);
+    textRows.push(slot);
+    textRowsById[rowId] = slot;
+  });
+  var captureTimingRow = textRowsById.captureTiming ? textRowsById.captureTiming.row : null;
+  if (captureTimingRow) captureTimingRow.id = 'performance-stats-capture-timing-row';
+  var captureTimingValueText = captureTimingRow
+    ? textRowsById.captureTiming.prefixText : null;
+  if (textRowsById.captureTiming) {
+    textRowsById.captureTiming.hasLabel = true;
+    textRowsById.captureTiming.valueStart = 0;
+    setPerformanceStatsTextNode(textRowsById.captureTiming.labelText, t('Host-client latency:'));
+    setPerformanceStatsElementDisplay(textRowsById.captureTiming.label, '');
   }
-  var captureTimingRow = document.createElement('div');
-  captureTimingRow.id = 'performance-stats-capture-timing-row';
-  captureTimingRow.className = 'performance-stats-row';
-  captureTimingRow.style.display = 'none';
-  var captureTimingLabel = document.createElement('span');
-  captureTimingLabel.className = 'performance-stats-label';
-  captureTimingLabel.textContent = t('Host-client latency:');
-  var captureTimingValue = document.createElement('span');
-  captureTimingValue.className = 'performance-stats-value';
-  var captureTimingValueText = document.createTextNode('');
-  captureTimingValue.appendChild(captureTimingValueText);
-  captureTimingRow.appendChild(captureTimingLabel);
-  captureTimingRow.appendChild(captureTimingValue);
-  textElement.appendChild(captureTimingRow);
 
   var canvas = document.createElement('canvas');
   canvas.id = 'performance-stats-graph';
@@ -1083,8 +1083,8 @@ function ensurePerformanceStatsOverlayElements() {
   setPerformanceStatsTextNode(engineValueText, activeEngine === 'ESPLUSPLAYER'
     ? t('Native') : activeEngine === 'EMSS' ? 'EMSS' : '');
   performanceStatsOverlayElements = {
-    container:container,text:textElement,textRows:textRows,captureTimingRow:captureTimingRow,
-    captureTimingValueText:captureTimingValueText,canvas:canvas,hostCanvas:hostCanvas,
+    container:container,text:textElement,textRows:textRows,textRowsById:textRowsById,
+    captureTimingRow:captureTimingRow,captureTimingValueText:captureTimingValueText,canvas:canvas,hostCanvas:hostCanvas,
     captureCanvas:captureCanvas,captureWaiting:captureWaiting,encryptionStatus:encryptionStatus,
     encryptionStatusSlot:encryptionStatusSlot,
     engineLabelText:engineLabelText,engineValueText:engineValueText,
