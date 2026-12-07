@@ -1421,6 +1421,32 @@ void MoonlightInstance::VidDecCleanup(void) {
   s_DecodeBuffer.shrink_to_fit();
 }
 
+void MoonlightInstance::TryPublishPerformanceStatsLayout() {
+  if (!m_StatsLayoutAudioReady.load(std::memory_order_acquire) ||
+      !m_StatsLayoutVideoReady.load(std::memory_order_acquire) ||
+      m_StatsLayoutSessionId == 0 ||
+      m_StatsLayoutSent.exchange(true, std::memory_order_acq_rel)) {
+    return;
+  }
+
+  CAPTURE_TIMING_INFO captureTimingInfo = {};
+  const bool captureTimingSupported =
+    LiGetCaptureTimingInfo(&captureTimingInfo) && captureTimingInfo.supported;
+
+  const std::string layoutMessage =
+    std::string("StatsLayoutMsg: {\\"version\\":1,\\"sessionId\\":") +
+    std::to_string(m_StatsLayoutSessionId) +
+    ",\\"complete\\":true,\\"engine\\":\\"EMSS\\",\\"audioEnabled\\":" +
+    (m_AudioBackend != AudioBackend::Disabled ? "true" : "false") +
+    ",\\"captureTimingSupported\\":" +
+    (captureTimingSupported ? "true" : "false") +
+    ",\\"rows\\":[\\"videoStream\\",\\"audioStream\\",\\"audioInput\\",\\"videoFps\\",\\"audioBitrate\\",\\"audioInputBitrate\\",\\"audioTranscode\\",\\"dolbyDecode\\",\\"audioDelay\\",\\"audioFec\\",\\"frameRates\\",\\"incomingBitrate\\",\\"framesMissing\\",\\"networkLatency\\",\\"decodingTime\\",\\"frameQueueDelay\\",\\"rendererSubmitTime\\",\\"captureTiming\\"]," +
+    "\\"indicators\\":[\\"slowOpus\\",\\"engine\\",\\"pills\\"]," +
+    "\\"graphs\\":[\\"network\\",\\"hostLatency\\",\\"captureTiming\\"]," +
+    "\\"auxiliary\\":[\\"separatorBeforeFramesMissing\\",\\"encryptionStatus\\"]}";
+  PostToJsAsync(layoutMessage);
+}
+
 bool MoonlightInstance::TryBeginPerformanceStatsCallback() {
   constexpr uint32_t kEnabled = 0x80000000u;
   constexpr uint32_t kActiveMask = 0x7fffffffu;
