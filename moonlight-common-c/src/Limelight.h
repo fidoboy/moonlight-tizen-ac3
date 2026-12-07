@@ -286,6 +286,11 @@ typedef struct _DECODE_UNIT {
 // supports reference frame invalidation for AV1 streams. This flag is only valid on video renderers.
 #define CAPABILITY_REFERENCE_FRAME_INVALIDATION_AV1 0x40
 
+// The renderer performs an initial stream bootstrap before the decoder thread
+// may consume queued frames. This capability is intended for asynchronous
+// renderers that publish the bootstrap frame with LiPublishVideoBootstrapFrame().
+#define CAPABILITY_VIDEO_BOOTSTRAP 0x80
+
 // If set in the video renderer capabilities field, this macro specifies that the renderer
 // supports slicing to increase decoding performance. The parameter specifies the desired
 // number of slices per frame. This capability is only valid on video renderers.
@@ -1050,6 +1055,14 @@ bool LiWaitForNextVideoFrame(VIDEO_FRAME_HANDLE* frameHandle, PDECODE_UNIT* deco
 bool LiPollNextVideoFrame(VIDEO_FRAME_HANDLE* frameHandle, PDECODE_UNIT* decodeUnit);
 void LiWakeWaitForVideoFrame(void);
 void LiCompleteVideoFrame(VIDEO_FRAME_HANDLE handle, int drStatus);
+// Release a queued frame without applying renderer-result side effects.
+void LiDiscardVideoFrame(VIDEO_FRAME_HANDLE handle);
+// Publish the initial frame and release the decoder-thread bootstrap gate.
+bool LiPublishVideoBootstrapFrame(VIDEO_FRAME_HANDLE handle, PDECODE_UNIT decodeUnit);
+// Cancel the bootstrap gate and discard its frame if the gate still owns it.
+void LiCancelVideoBootstrap(void);
+// Destroy bootstrap synchronization after all video threads have stopped.
+void LiDestroyVideoBootstrap(void);
 
 // Report a fatal native video-renderer failure from an asynchronous renderer callback.
 // The normal connection termination callback is dispatched by Common C on its own thread.
