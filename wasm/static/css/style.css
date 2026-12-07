@@ -3318,7 +3318,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #performance-stats .performance-stats-audio-hq {
     display: inline-block;
     margin-left: 2px;
-    color: inherit;
+    color: #fff;
     font-size: 0.68em;
     font-weight: 700;
     line-height: 1;
