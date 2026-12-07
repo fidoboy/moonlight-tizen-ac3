@@ -819,7 +819,7 @@ function applyPerformanceStatsAudioProcessingRouteToRenderedText(text, sourceTex
   for (var i = 0; i < sourceLines.length && i < renderedLines.length; i++) {
     if (sourceLines[i].indexOf('Audio stream:') !== 0) continue;
     renderedLines[i] = renderedLines[i].replace(
-      /(OPUS|AC-3|E-AC-3|PCM)(?:\\s+\\[(?:Hardware|Software)\\])?/,
+      /(OPUS|AC-3|E-AC-3|PCM)(?:\s+\[(?:Hardware|Software)\])?/,
       '$1 [' + route + ']'
     );
     break;
