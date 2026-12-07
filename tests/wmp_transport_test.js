@@ -333,6 +333,32 @@ assert.ok(!emssPlayer.includes('if (stats.receivedFps > 0 && std::isfinite(stats
   !emssPlayer.includes('if (stats.renderedFrames != 0)') &&
   emssPlayer.includes('Average frame queue delay: -'),
   'EMSS must publish its statistics rows before the first received/rendered frame and mark unavailable timing values');
+
+const captureTimingApiStart = engineApi.indexOf('int ml_engine_get_capture_timing_info(');
+const captureTimingApiEnd = engineApi.indexOf('\nint ml_engine_last_error', captureTimingApiStart);
+const captureTimingApi = engineApi.slice(captureTimingApiStart, captureTimingApiEnd);
+assert.ok(captureTimingApi.includes('LiGetCaptureTimingInfo(&timing)') &&
+  captureTimingApi.indexOf('LiGetCaptureTimingInfo(&timing)') <
+    captureTimingApi.indexOf('if (!__atomic_load_n(&esplus_performance_stats_enabled') &&
+  captureTimingApi.includes('out->supported = 1'),
+  'WMP capture-timing capability must be reported independently of overlay collection');
+
+const queueDelayMeasurementStart = videoEsplus.indexOf('Measure residence at dequeue');
+const queueDelayMeasurementEnd = videoEsplus.indexOf('Snapshot the pacer cancellation epoch', queueDelayMeasurementStart);
+const queueDelayMeasurement = videoEsplus.slice(queueDelayMeasurementStart, queueDelayMeasurementEnd);
+assert.ok(queueDelayMeasurement.includes('entry.collect_stats') &&
+  queueDelayMeasurement.includes('video_pacing_now_ns()') &&
+  queueDelayMeasurement.includes('frame_queue_delay_window_total_us') &&
+  videoEsplus.includes('entry.enqueue_mono_ns = video_pacing_now_ns()'),
+  'WMP must measure transport-queue residence at dequeue, before frame pacing');
+
+assert.ok(engineApi.includes('out->average_frame_queue_delay_us') &&
+  engineApi.includes('out->frame_queue_delay_sample_count') &&
+  engineApiCs.includes('AverageFrameQueueDelayUs') &&
+  engineApiCs.includes('FrameQueueDelaySampleCount') &&
+  hostProtocol.includes('Average frame queue delay:') &&
+  hostProtocol.includes('stream.FrameQueueDelaySampleCount > 0'),
+  'WMP must expose the measured queue-delay average through the native ABI and stats text');
 const statsMenuAction = streamUi.slice(
   streamUi.indexOf("id: 'streamMenuToggleStats'"),
   streamUi.indexOf("id: 'streamMenuDisconnect'")
