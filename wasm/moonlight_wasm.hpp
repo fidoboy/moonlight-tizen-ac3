@@ -135,7 +135,7 @@ class MoonlightInstance {
     bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
     std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
     std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-    std::string h264Level, bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, bool forceVideoTexture, uint32_t statsSessionId);
+    bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, bool forceVideoTexture, uint32_t statsSessionId);
   void SetDolbyChannelLayout(const std::string& channelLayout);
   std::string GetNegotiatedAudioInfo() const;
   MessageResult StopStream();
@@ -310,7 +310,6 @@ class MoonlightInstance {
   bool m_PlayHostAudioEnabled;
   bool m_DecryptHostAudioEnabled;
   bool m_HdrModeEnabled;
-  std::string m_H264Level {"Auto"};
   bool m_FullRangeEnabled;
   bool m_GameModeEnabled;
   bool m_DisableWarningsEnabled;
@@ -426,7 +425,7 @@ MessageResult startStream(std::string host, int httpPort, std::string width, std
   bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
   std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
   std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-  std::string h264Level, bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, bool forceVideoTexture, uint32_t statsSessionId);
+  bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, bool forceVideoTexture, uint32_t statsSessionId);
 MessageResult stopStream();
 
 MessageResult cancelRequest();
