@@ -1410,6 +1410,8 @@ int MoonlightInstance::VidDecSetup(int videoFormat, int width, int height, int r
     return initVidDec;
   }
 
+  g_Instance->m_StatsLayoutVideoReady.store(true, std::memory_order_release);
+  g_Instance->TryPublishPerformanceStatsLayout();
   return DR_OK;
 }
 
