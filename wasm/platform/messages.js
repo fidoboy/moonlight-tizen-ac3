@@ -1630,61 +1630,13 @@ function updatePerformanceStatsCaptureTimingRow(textElement) {
 
 // Initialize row structure once. Later messages update value text nodes and
 // the FEC severity class only; they never change row visibility or placement.
-function buildPerformanceStatsFixedRows(sourceText) {
-  if (!performanceStatsLayoutContract || !Array.isArray(performanceStatsLayoutContract.rows)) return null;
-  var definitions = {
-    videoStream: {label:'Video stream', prefixes:['Video stream:']},
-    audioStream: {label:'Audio stream', prefixes:['Audio stream:']},
-    audioInput: {label:'Audio input', prefixes:['Audio input:']},
-    videoFps: {label:'Video FPS', prefixes:['Video FPS:']},
-    audioBitrate: {label:'Audio bitrate', prefixes:['Audio bitrate:']},
-    audioInputBitrate: {label:'Audio input bitrate', prefixes:['Audio input bitrate:']},
-    audioTranscode: {label:'Audio transcode', prefixes:['Audio transcode:']},
-    dolbyDecode: {label:'Dolby decode', prefixes:['Dolby decode:']},
-    audioDelay: {label:'Audio delay', prefixes:['Audio delay:']},
-    audioFec: {label:'Audio FEC', prefixes:['Audio FEC:']},
-    frameRates: {label:'Frame rates', prefixes:['Frame rates:']},
-    incomingBitrate: {label:'Incoming bitrate from network', prefixes:['Incoming bitrate from network:']},
-    framesMissing: {label:'Frames missing from stream', prefixes:['Frames missing from stream:']},
-    networkLatency: {label:'Average network latency', prefixes:['Average network latency:']},
-    decodingTime: {label:'Average decoding time', prefixes:['Average decoding time:', 'Average processing time:']},
-    frameQueueDelay: {label:'Average frame queue delay', prefixes:['Average frame queue delay:']},
-    rendererSubmitTime: {label:'Average renderer submit time', prefixes:['Average renderer submit time:']}
-  };
-  var sourceLines = String(sourceText || '').split('\n');
-  var fixedSource = [];
-  var fixedText = [];
-  performanceStatsLayoutContract.rows.forEach(function(key) {
-    if (key === 'captureTiming') return;
-    var definition = definitions[key];
-    if (!definition) return;
-    var found = '';
-    for (var i = 0; i < sourceLines.length && !found; i++) {
-      for (var prefixIndex = 0; prefixIndex < definition.prefixes.length; prefixIndex++) {
-        var prefix = definition.prefixes[prefixIndex];
-        if (sourceLines[i].indexOf(prefix) === 0) {
-          found = definition.label + ':' + sourceLines[i].slice(prefix.length);
-          break;
-        }
-      }
-    }
-    if (!found) found = definition.label + ': -';
-    fixedSource.push(found);
-    fixedText.push(translateBackendMessage(found));
-  });
-  return {source:fixedSource.join('\n'), text:fixedText.join('\n')};
-}
-
 function initializePerformanceStatsLayout() {
-  if (!performanceStatsLayoutContract || performanceStatsPresentationInitialized) return;
+  if (!performanceStatsLayoutContract) return;
+  // Construct the complete overlay DOM once the session contract is confirmed.
+  // Do not render placeholder text here: the first real statistics message must
+  // initialize row semantics, indicators, HQ/HDR markers, and original row order.
   var elements = ensurePerformanceStatsOverlayElements();
   if (!elements) return;
-
-  // Build every reserved row immediately from the immutable contract. Values
-  // remain placeholders until session metadata and live statistics arrive.
-  var fixedRows = buildPerformanceStatsFixedRows('');
-  if (!fixedRows) return;
-  renderPerformanceStatsText(elements.text, fixedRows.text, fixedRows.source);
 }
 
 function renderPerformanceStatsText(textElement, text, sourceText) {
@@ -1745,15 +1697,10 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     performanceStatsSessionInfoText = sourceText;
   }
 
-  var fixedRows = buildPerformanceStatsFixedRows(sourceText);
-  if (fixedRows) {
-    sourceText = fixedRows.source;
-    text = fixedRows.text;
-  }
   var initializeLayout = !performanceStatsPresentationInitialized;
   var sourceLines = String(sourceText || '').split('\n');
 
-  {
+  if (initializeLayout) {
     var videoLine = sourceLines.filter(function(line) { return line.indexOf('Video stream:') === 0; })[0] || '';
     var audioLine = sourceLines.filter(function(line) { return line.indexOf('Audio stream:') === 0; })[0] || '';
     var decoderLine = sourceLines.filter(function(line) { return line.indexOf('Decoding mode:') === 0; })[0] || '';
@@ -1781,6 +1728,7 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     var software = /\[\s*Software\s*\]/i.test(audioLine);
     setPerformanceStatsPill('harddec', hardware);
     setPerformanceStatsPill('softdec', !hardware && software);
+  }
   }
 
   var lines = String(text || '').split('\n');
