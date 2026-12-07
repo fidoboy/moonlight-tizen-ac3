@@ -1894,12 +1894,11 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
       if (hasHq && prefixToken) {
         setPerformanceStatsTextNode(slot.prefixText, prefixToken[1]);
         setPerformanceStatsTextNode(slot.middleText, prefixToken[2]);
-        if (initializeLayout) {
-          var hqClass = 'performance-stats-audio-hq' + (confirmed ? ' performance-stats-audio-hq--confirmed' : '');
-          slot.hq.className = hqClass;
-          setPerformanceStatsElementDisplay(slot.hq, '');
-        }
+        var hqClass = 'performance-stats-audio-hq' + (confirmed ? ' performance-stats-audio-hq--confirmed' : '');
+        slot.hq.className = hqClass;
+        setPerformanceStatsElementDisplay(slot.hq, '');
       } else {
+        setPerformanceStatsElementDisplay(slot.hq, 'none');
         setPerformanceStatsTextNode(slot.prefixText, prefix);
       }
       if (modeMatch) {
