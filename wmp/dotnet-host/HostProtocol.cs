@@ -1464,8 +1464,10 @@ namespace MoonlightWmpHost
 
             
                 text.Append("Frames missing from stream: ")
-                    .Append((stream.NetworkDroppedPercentX100 / 100.0).ToString("0.00", CultureInfo.InvariantCulture))
-                    .Append("%\n");
+                    .Append(stream.VideoFpsReceived != 0
+                        ? (stream.NetworkDroppedPercentX100 / 100.0).ToString("0.00", CultureInfo.InvariantCulture) + "%"
+                        : "-")
+                    .Append("\n");
 
                 text.Append("Average network latency: ");
                 if (stream.NetworkRttMs != 0)
