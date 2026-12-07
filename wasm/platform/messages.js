@@ -35,11 +35,11 @@ function markStreamingEngineVideoReady() {
 }
 
 function getSelectedStreamingEngine(args) {
-  // Protocol callers pass args[35]. Startup/cleanup helpers without protocol
+  // Protocol callers pass args[34]. Startup/cleanup helpers without protocol
   // arguments resolve the same effective engine from the current launch snapshot,
   // then the direct-launch snapshot or last confirmed active session.
-  if (args && args.length > 35 && args[35] != null) {
-    return normalizeStreamingEngine(args[35]);
+  if (args && args.length > 34 && args[34] != null) {
+    return normalizeStreamingEngine(args[34]);
   }
 
   var snapshot = window._streamStartupSettingsSnapshot ||
@@ -78,13 +78,13 @@ function startESPlusPlayerSession(args, sessionId) {
     // args[12] comes from streamSettings.framePacing in the persisted snapshot.
     framePacing: args[12] === true || args[12] === 1 || args[12] === 'true',
     debugMode: typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE === true,
-    audioEnabled: (args[18] === 'ESPLUSPLAYER' || args[18] === 'WMP') && args[36] !== 'DISABLED',
+    audioEnabled: (args[18] === 'ESPLUSPLAYER' || args[18] === 'WMP') && args[35] !== 'DISABLED',
     mouseEmulation: args[15] === true || args[15] === 1 || args[15] === 'true',
-    mouseEmulationStick: args[34] === 'left' ? 'left' : 'right',
-    selectHoldStreamMenu: args[33] === true || args[33] === 1 || args[33] === 'true',
+    mouseEmulationStick: args[33] === 'left' ? 'left' : 'right',
+    selectHoldStreamMenu: args[32] === true || args[32] === 1 || args[32] === 'true',
     audioConfig: args[19],
     opticalOutputEnabled: !!args[20],
-    audioPlaybackMode: args[36] || 'WMP_DIRECT',
+    audioPlaybackMode: args[35] || 'WMP_DIRECT',
     audioSyncEnabled: args[21] === true || args[21] === 1 || args[21] === 'true',
     videoCodec: args[25],
     hdr: args[26],
@@ -138,7 +138,7 @@ const SyncFunctions = {
   /* host, httpPort, width, height, fps, bitrate, rikey, rikeyid, appversion, gfeversion, rtspurl, serverCodecModeSupport,
   framePacing, optimizeGames, rumbleFeedback, mouseEmulation, flipABfaceButtons, flipXYfaceButtons, audioBackend,
   audioConfig, opticalOutputEnabled, audioSync, audioJitter, playHostAudio, decryptHostAudio, videoCodec, hdrMode,
-  fullRange, gameMode, disableWarnings, performanceStats, dolbyChannelLayout, h264Level,
+  fullRange, gameMode, disableWarnings, performanceStats, dolbyChannelLayout,
   selectHoldStreamMenu, mouseEmulationStick, persistedStreamingEngine, audioPlaybackMode, forceVideoTexture */
   'startRequest': (...args) => {
     // Reset overlay state for every new session, including sessions started after
@@ -172,18 +172,14 @@ const SyncFunctions = {
       return {type: 'resolve', ret: null};
     }
     const dolbyChannelLayout = args[31] || 'Back';
-    const rawH264Level = args[32];
-    const h264Level = rawH264Level == null || rawH264Level === ''
-      ? 'Auto'
-      : String(rawH264Level).replace(/\./g, '_');
-    const selectHoldStreamMenu = !!args[33];
-    const mouseEmulationStick = args[34] === 'left' ? 'left' : 'right';
-    const audioPlaybackMode = typeof args[36] === 'string' ? args[36] : 'EMSS_OPUS_HARDWARE';
-    const forceVideoTexture = args[37] === true || args[37] === 1 || args[37] === 'true';
+    const selectHoldStreamMenu = !!args[32];
+    const mouseEmulationStick = args[33] === 'left' ? 'left' : 'right';
+    const audioPlaybackMode = typeof args[35] === 'string' ? args[35] : 'EMSS_OPUS_HARDWARE';
+    const forceVideoTexture = args[36] === true || args[36] === 1 || args[36] === 'true';
     if (typeof Module.setDolbyChannelLayout === 'function') {
       Module.setDolbyChannelLayout(dolbyChannelLayout);
     }
-    return Module.startStream(...args.slice(0, 31), h264Level, selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, forceVideoTexture, activeStatsSessionId);
+    return Module.startStream(...args.slice(0, 31), selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, forceVideoTexture, activeStatsSessionId);
   },
   // no parameters
   'stopRequest': (...args) => {
@@ -3034,12 +3030,11 @@ function handleMessage(msg) {
     if (window._streamStartupFailureHandled) return;
     var h264TrackDetails = msg.replace('H264TrackRejectedMsg: ', '').split(',');
     if (h264TrackDetails.length === 4 && h264TrackDetails.every(function(value) { return value.trim() !== ''; })) {
-      var h264Level = h264TrackDetails[0].trim();
       var h264Width = h264TrackDetails[1].trim();
       var h264Height = h264TrackDetails[2].trim();
       var h264FrameRate = h264TrackDetails[3].trim();
-      h264TrackRejectionClosingMessage = t('The TV does not support the selected H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Try a different manual H.264 level, reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.', h264Level, h264Width, h264Height, h264FrameRate);
-      $('#loadingSpinnerMessage').text(t('The TV rejected H.264 Level %1$s (%2$s×%3$s at %4$s FPS).', h264Level, h264Width, h264Height, h264FrameRate));
+      h264TrackRejectionClosingMessage = t('The TV does not support the H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.', h264TrackDetails[0].trim(), h264Width, h264Height, h264FrameRate);
+      $('#loadingSpinnerMessage').text(h264TrackRejectionClosingMessage);
     } else {
       h264TrackRejectionClosingMessage = t('The TV rejected the H.264 video configuration.');
       $('#loadingSpinnerMessage').text(h264TrackRejectionClosingMessage);
