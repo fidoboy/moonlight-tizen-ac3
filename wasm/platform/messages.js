@@ -821,7 +821,7 @@ function updatePerformanceStatsAudioProcessingRoute(route) {
   }
   if (performanceStatsPresentationInitialized && performanceStatsOverlayElements) {
     var combined = [performanceStatsSessionInfoText || '', performanceStatsLatestStatsText || '']
-      .filter(function(part) { return part !== ''; }).join('\\n');
+      .filter(function(part) { return part !== ''; }).join('\n');
     renderPerformanceStatsText(performanceStatsOverlayElements.text,
       translateBackendMessage(combined), combined);
   }
