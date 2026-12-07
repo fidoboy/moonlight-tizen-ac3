@@ -406,10 +406,8 @@ var performanceStatsPendingSnapshot = null;
 var performanceStatsSessionInfoText = null;
 var performanceStatsLatestStatsText = null;
 var performanceStatsPendingSessionInfo = null;
-var performanceStatsFirstRevealAt = 0;
 var performanceStatsRevealTimer = null;
 var performanceStatsFirstRevealRequestReady = false;
-var performanceStatsFirstRevealForced = false;
 var performanceStatsOverlayElements = null;
 var performanceStatsOverlayCanvasWidth = null;
 var performanceStatsOverlayBackground = null;
@@ -475,8 +473,6 @@ function resetPerformanceStatsGraph() {
   performanceStatsSnapshotComplete = false;
   performanceStatsPendingSnapshot = null;
   performanceStatsSessionInfoText = null;
-  performanceStatsFirstRevealAt = 0;
-  performanceStatsFirstRevealForced = false;
   performanceStatsFirstRevealRequestReady = false;
   if (performanceStatsRevealTimer !== null) {
     window.clearTimeout(performanceStatsRevealTimer);
