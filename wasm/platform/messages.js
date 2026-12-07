@@ -1779,18 +1779,11 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
   // can arrive after the first statistics snapshot and after layout initialization.
   var videoLine = sourceLines.filter(function(line) { return line.indexOf('Video stream:') === 0; })[0] || '';
   var audioLine = sourceLines.filter(function(line) { return line.indexOf('Audio stream:') === 0; })[0] || '';
-  var decoderLine = sourceLines.filter(function(line) { return line.indexOf('Decoding mode:') === 0; })[0] || '';
-
   if (videoLine) {
     setPerformanceStatsPill('h264', /H\.?264/i.test(videoLine));
     setPerformanceStatsPill('hevc', /HEVC|H\.?265/i.test(videoLine));
     setPerformanceStatsPill('av1', /AV1/i.test(videoLine));
     setPerformanceStatsPill('hdr', /HDR/i.test(videoLine));
-  }
-
-  if (decoderLine) {
-    setPerformanceStatsPill('harddec', /Decoding mode:\s*Hardware/i.test(decoderLine));
-    setPerformanceStatsPill('softdec', /Decoding mode:\s*Software/i.test(decoderLine));
   }
 
   var audioCodec = audioLine.match(/Audio stream:\s*(OPUS|AC-3|E-AC-3|PCM)/i);
@@ -1809,14 +1802,12 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     setPerformanceStatsPill('71', audioLayout[1] === '7.1');
   }
 
-  if (audioLine) {
-    var hardware = /\[\s*Hardware\s*\]/i.test(audioLine);
-    var software = /\[\s*Software\s*\]/i.test(audioLine);
-    if (hardware || software) {
-      setPerformanceStatsPill('harddec', hardware);
-      setPerformanceStatsPill('softdec', !hardware && software);
-    }
-  }
+  // The audio-stream marker is the single source for both decoder pills
+  // and the [Hardware]/[Software] label rendered in the audio row.
+  var hardware = /\[\s*Hardware\s*\]/i.test(audioLine);
+  var software = /\[\s*Software\s*\]/i.test(audioLine);
+  setPerformanceStatsPill('harddec', hardware);
+  setPerformanceStatsPill('softdec', software);
 
   var lines = String(text || '').split('\n');
   var rows = elements.textRows;
