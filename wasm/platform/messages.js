@@ -687,7 +687,7 @@ function preparePerformanceStatsFirstReveal() {
   if (!performanceStatsNetworkLookupStarted) {
     updatePerformanceStatsNetworkPills(function() {
       if (performanceStatsSnapshotComplete && performanceStatsPendingFirstReveal) {
-        handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
+        handlePerformanceStatsSnapshotComplete();
       }
     });
   }
@@ -695,7 +695,7 @@ function preparePerformanceStatsFirstReveal() {
   // Layout may have arrived before the user requested the overlay. Reuse that
   // session contract; opening the overlay must not ask the backend to resend it.
   if (performanceStatsLayoutContract) {
-    handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
+    handlePerformanceStatsSnapshotComplete();
   }
 }
 
@@ -1300,7 +1300,7 @@ function handlePerformanceStatsGraphMessage(message) {
     if (!performanceStatsPendingSnapshot) performanceStatsPendingSnapshot = {};
     performanceStatsPendingSnapshot.graphSample = sample;
     if (performanceStatsSnapshotComplete && performanceStatsPendingSnapshot.statsText) {
-      handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
+      handlePerformanceStatsSnapshotComplete();
     }
     return;
   }
@@ -1320,7 +1320,7 @@ function handlePerformanceStatsGraphMessage(message) {
   }
 }
 
-function handlePerformanceStatsSnapshotComplete(message, forceReveal) {
+function handlePerformanceStatsSnapshotComplete() {
   if (performanceStatsStreamTerminated) return;
 
   // Layout readiness is established by the native per-session contract, not by
@@ -1331,17 +1331,11 @@ function handlePerformanceStatsSnapshotComplete(message, forceReveal) {
 
   var snapshot = performanceStatsPendingSnapshot;
   if (!snapshot) snapshot = {};
-  // The first real snapshot is the StatMsg payload plus its completion marker.
-  // Graph samples are useful but are not a prerequisite for showing the panel.
+  // The contract reserves all rows and graphs; the first measured values are optional.
   if (!snapshot || !performanceStatsLayoutContract) return;
 
-  // Freeze the current Slow Opus value on the first presentation attempt.
-  // Some hosts never send this optional status; its current value is definitive
-  // for this session and must not delay the overlay.
-  performanceStatsSlowOpusStatusReady = true;
-
-  // The initial indicator values are resolved when the first reveal is
-  // scheduled, independently of the arrival order of statistics messages.
+  // The immutable layout contract carries the initial indicator state. Optional
+  // statistics values may arrive later without affecting the reserved structure.
   performanceStatsPendingSnapshot = null;
 
   try {
@@ -2862,7 +2856,7 @@ function handleMessage(msg) {
   } else if (msg === 'Connection Established') {
     if (streamTerminationTransitionActive) return;
     if (performanceStatsSnapshotComplete && performanceStatsPendingFirstReveal) {
-      handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
+      handlePerformanceStatsSnapshotComplete();
     }
     if (window._activeStreamingEngine === 'ESPLUSPLAYER' &&
         typeof isBitrateOptimizationEnabled === 'function' && isBitrateOptimizationEnabled() &&
@@ -3110,7 +3104,7 @@ function handleMessage(msg) {
     performanceStatsGameModeStatusReady = true;
     setPerformanceStatsPill('game', window._confirmedGameMode);
     if (performanceStatsSnapshotComplete && performanceStatsPendingFirstReveal) {
-      handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
+      handlePerformanceStatsSnapshotComplete();
     }
   } else if (msg.indexOf('EncryptionStatusMsg: ') === 0) {
     var encryptionStatusValue = Number(msg.replace('EncryptionStatusMsg: ', '').trim());
@@ -3167,7 +3161,7 @@ function handleMessage(msg) {
       performanceStatsPendingSessionInfo = null;
     }
     if (performanceStatsPendingFirstReveal) {
-      handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
+      handlePerformanceStatsSnapshotComplete();
     }
   } else if (msg.indexOf('StatsSessionInfoMsg: ') === 0) {
     // A one-time metadata event may already be queued when the overlay is hidden.
@@ -3204,7 +3198,7 @@ function handleMessage(msg) {
       return;
     }
     if (performanceStatsLayoutContract && performanceStatsPendingFirstReveal) {
-      handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
+      handlePerformanceStatsSnapshotComplete();
     } else if (performanceStatsPresentationInitialized && performanceStatsOverlayVisible) {
       var refreshedSessionText = [performanceStatsSessionInfoText || '', performanceStatsLatestStatsText || '']
         .filter(function(part) { return part !== ''; }).join('\n');
@@ -3223,7 +3217,7 @@ function handleMessage(msg) {
       if (!performanceStatsPendingSnapshot) performanceStatsPendingSnapshot = {};
       performanceStatsPendingSnapshot.statsText = sourceStatsText;
       if (performanceStatsSnapshotComplete) {
-        handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
+        handlePerformanceStatsSnapshotComplete();
       }
     } else if (performanceStatsOverlayVisible) {
       var statsElements = ensurePerformanceStatsOverlayElements();
