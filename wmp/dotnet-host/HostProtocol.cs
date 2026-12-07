@@ -1377,11 +1377,7 @@ namespace MoonlightWmpHost
             text.Append("Video stream: ")
                 .Append(stream.VideoWidth.ToString(CultureInfo.InvariantCulture)).Append('x')
                 .Append(stream.VideoHeight.ToString(CultureInfo.InvariantCulture));
-            if (stream.VideoFps != 0)
-                text.Append(" (").Append(stream.VideoFps.ToString(CultureInfo.InvariantCulture)).Append(" FPS");
-            else
-                text.Append(" (");
-            text.Append(", Codec: ").Append(codec).Append(")\n");
+            text.Append(" (Codec: ").Append(codec).Append(")\n");
 
             if (request.AudioEnabled == 0 || stream.AudioCodec == 0)
             {
@@ -1403,8 +1399,6 @@ namespace MoonlightWmpHost
                    (hostReportedAudioQuality < 0 ? "|HQ" : String.Empty))
                 : String.Empty;
             text.Append("Audio stream: ").Append(audioCodec).Append(audioQualityMarker);
-            if (stream.AudioSampleRate != 0)
-                text.Append(" ").Append(stream.AudioSampleRate.ToString(CultureInfo.InvariantCulture)).Append(" Hz");
             text.Append(" (").Append(layout)
                 .Append(", ").Append(stream.AudioChannels.ToString(CultureInfo.InvariantCulture))
                 .Append(" channels)\n");
@@ -1446,23 +1440,6 @@ namespace MoonlightWmpHost
                     text.Append("Audio transcode: ")
                         .Append((stream.AudioTranscodeLatencyUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture))
                         .Append(" ms avg\n");
-                else if (stream.AudioCodec == 6 || stream.AudioCodec == 7)
-                {
-                    text.Append("Dolby decode: ");
-                    text.Append(stream.AudioTranscodeLatencyUs > 0
-                        ? (stream.AudioTranscodeLatencyUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture)
-                        : "-");
-                    text.Append(" ms avg\n");
-                }
-                else if (stream.AudioCodec == 4 && stream.AudioInputCodec == 1)
-                {
-                    text.Append("Audio delay: ");
-                    text.Append(opusSoftwareDecodeAverageUs > 0
-                        ? (opusSoftwareDecodeAverageUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture)
-                        : "-");
-                    text.Append(" ms\n");
-                }
-
                 if (request.AudioEnabled != 0)
                     text.Append("Audio FEC: ")
                         .Append(stream.AudioFecRecovered.ToString(CultureInfo.InvariantCulture)).Append(" recovered · ")
@@ -1470,7 +1447,8 @@ namespace MoonlightWmpHost
                         .Append(stream.AudioFecOutOfOrder.ToString(CultureInfo.InvariantCulture)).Append(" out-of-order\n");
 
                 text.Append("Frame rates: ")
-                    .Append(stream.VideoFpsReceived.ToString("0.00", CultureInfo.InvariantCulture)).Append(" Recv | ")
+                    .Append(stream.VideoFpsReceived > 0
+                        ? stream.VideoFpsReceived.ToString("0.00", CultureInfo.InvariantCulture) : "-").Append(" Recv | ")
                     .Append(stream.VideoFpsDecoded > 0
                         ? stream.VideoFpsDecoded.ToString("0.00", CultureInfo.InvariantCulture) : "-").Append(" Dec | ")
                     .Append(stream.VideoFpsRendered > 0
@@ -1495,7 +1473,7 @@ namespace MoonlightWmpHost
                 else
                     text.Append("N/A\n");
 
-                text.Append("Average processing time: ")
+                text.Append("Average decoding time: ")
                     .Append(stream.VideoFpsDecoded > 0
                         ? (stream.AverageDecodeUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " ms"
                         : "-").Append("\n");
