@@ -1367,6 +1367,13 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
     return nullptr;
   }
 
+  if (s_VideoFormat & VIDEO_FORMAT_H264) {
+    const uint32_t codecId =
+      (static_cast<uint32_t>(profileIdc) << 16) |
+      (static_cast<uint32_t>(constraintFlags) << 8) |
+      static_cast<uint32_t>(levelIdc);
+    s_H264CodecId.store(codecId, std::memory_order_release);
+  }
   if (!LiPublishVideoBootstrapFrame(frameHandle, decodeUnit)) {
     LiDiscardVideoFrame(frameHandle);
     if (!instance->m_VideoBootstrapCancelled.load(std::memory_order_acquire)) {
@@ -1376,13 +1383,6 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
     return nullptr;
   }
 
-  if (s_VideoFormat & VIDEO_FORMAT_H264) {
-    const uint32_t codecId =
-      (static_cast<uint32_t>(profileIdc) << 16) |
-      (static_cast<uint32_t>(constraintFlags) << 8) |
-      static_cast<uint32_t>(levelIdc);
-    s_H264CodecId.store(codecId, std::memory_order_release);
-  }
   instance->m_StatsLayoutVideoReady.store(true, std::memory_order_release);
   instance->TryPublishPerformanceStatsLayout();
   ClLogMessage("First IDR transferred to the EMSS decoder thread\n");
