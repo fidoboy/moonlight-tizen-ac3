@@ -278,7 +278,7 @@ function replaceKnownStageLabels(text) {
 
   let translated = text.replace(/\bStarting\b/g, t('Starting'));
   stageLabels.forEach((label, i) => {
-    const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapedLabel = label.replace(/[.*+?^${}()|[\]\]/g, '\\$&');
     translated = translated.replace(new RegExp(escapedLabel, 'gi'), translatedStageLabels[i]);
   });
 
@@ -807,7 +807,7 @@ function applyPerformanceStatsAudioProcessingRoute(text) {
   var route = window._esplusAudioProcessingRoute;
   if (route !== 'Hardware' && route !== 'Software') return source;
   return source.replace(
-    /^(Audio stream:\s*(?:OPUS|AC-3|E-AC-3|PCM))(?:\s+\\[(?:Hardware|Software)\\])?/im,
+    /^(Audio stream:\s*(?:OPUS|AC-3|E-AC-3|PCM))(?:\s+\[(?:Hardware|Software)\])?/im,
     '$1 [' + route + ']'
   );
 }
@@ -1944,7 +1944,7 @@ function replaceKnownWolErrorLabels(text) {
 
   let translated = text;
   wolErrorLabels.forEach((label, i) => {
-    const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapedLabel = label.replace(/[.*+?^${}()|[\]\]/g, '\\$&');
     translated = translated.replace(new RegExp(escapedLabel, 'gi'), translatedWolErrorLabels[i]);
   });
 
