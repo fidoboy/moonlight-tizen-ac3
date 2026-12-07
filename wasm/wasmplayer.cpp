@@ -742,7 +742,7 @@ static bool ExtractH264SpsCodecParameters(
     levelIdc = bytes[nalOffset + 3];
 
     // The low two bits are reserved_zero_2bits in the SPS constraint byte.
-    return levelIdc != 0 && (constraintFlags & 0x03) == 0;
+    return profileIdc != 0 && levelIdc != 0 && (constraintFlags & 0x03) == 0;
   }
 
   return false;
