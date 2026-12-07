@@ -1478,6 +1478,7 @@ int MoonlightInstance::VidDecSetup(int videoFormat, int width, int height, int r
   m_VideoBootstrapCancelled.store(false, std::memory_order_release);
   m_VideoStarted.store(false, std::memory_order_release);
   m_VideoBootstrapThreadStarted.store(false, std::memory_order_release);
+  m_StatsLayoutVideoReady.store(false, std::memory_order_release);
 
   // Base source and audio setup remain synchronous. Video registration waits for the first IDR/SPS.
   int initVidDec = StartupVidDecSetup(videoFormat, width, height, redrawRate, context, drFlags);
@@ -2319,7 +2320,8 @@ void* MoonlightInstance::PerformanceStatsThreadFunc(void* context) {
       : 0.0f;
 
     if (!snapshotIsCurrent()) continue;
-    if (!instance->m_PerformanceStatsSessionInfoSent.load(std::memory_order_relaxed)) {
+    if (!instance->m_PerformanceStatsSessionInfoSent.load(std::memory_order_relaxed) &&
+        instance->m_StatsLayoutVideoReady.load(std::memory_order_acquire)) {
       char sessionInfo[1024] = {};
       FormatVideoSessionInfo(sessionInfo, sizeof(sessionInfo));
       CAPTURE_TIMING_INFO captureTimingInfo = {};
