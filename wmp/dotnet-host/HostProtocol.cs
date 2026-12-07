@@ -1428,8 +1428,8 @@ namespace MoonlightWmpHost
                 {
                     uint displayedAudioBitrate = stream.AudioCodec == 5
                         ? stream.AudioOutputBitrateKbps : stream.AudioBitrateKbps;
-                    text.Append("Audio bitrate: ").Append(displayedAudioBitrate != 0
-                        ? displayedAudioBitrate.ToString(CultureInfo.InvariantCulture) : "-")
+                    text.Append("Audio bitrate: ")
+                        .Append(displayedAudioBitrate.ToString(CultureInfo.InvariantCulture))
                         .Append(" kbps\n");
                     if (stream.AudioCodec == 5)
                         text.Append("Audio input bitrate: ")
