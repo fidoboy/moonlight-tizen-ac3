@@ -46,6 +46,9 @@ typedef struct {
   volatile uint64_t capture_timing_window_total_us;
   volatile uint64_t capture_timing_window_min_us, capture_timing_window_max_us;
   volatile uint32_t capture_timing_window_count;
+  /* Time spent waiting in WMP's asynchronous video transport queue. */
+  volatile uint64_t frame_queue_delay_window_total_us;
+  volatile uint32_t frame_queue_delay_window_count;
 } esplus_stats_t;
 
 enum { ESPLUS_LAT_OFF, ESPLUS_LAT_NUDGE, ESPLUS_LAT_ARRIVAL };
