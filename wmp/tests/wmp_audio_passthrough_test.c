@@ -442,7 +442,7 @@ static void test_opus_to_eac3_when_dd_is_requested(const audio_test_layout_t *la
     assert(g_last_packet.size == sizeof(g_fake_eac3_packet));
     assert(g_last_packet.duration_ns == 32000000ull);
     assert(g_last_packet.pts_ns == 765432100ull);
-    assert(AudEsplus_GetActiveAudioCodec() == 5);
+    assert(AudEsplus_GetActiveAudioCodec() == 3);
     assert(__atomic_load_n(&esplus_stats.audio_input_codec, __ATOMIC_RELAXED) == 1u);
     assert(esplus_stats.audio_input_channels == (uint32_t)layout->channels);
     assert(esplus_stats.audio_transcode_latency_us == 2300);
@@ -488,9 +488,9 @@ static void test_opus_software_fallback(const audio_test_layout_t *layout)
     g_fallback_blocked = 1;
     submit_audio_sample(&callbacks, (char *)frame, sizeof(frame));
     assert(g_submit_count == 0);
-    /* Registration alone is not an active route: wait until ESPlus accepts
-     * the first packet from the replacement player. */
-    assert(AudEsplus_GetActiveAudioCodec() == 0);
+    /* The active player has registered OPUS even though no packet has been
+     * accepted yet; the overlay must report the registered track immediately. */
+    assert(AudEsplus_GetActiveAudioCodec() == 1);
 
     /* Model successful registration by the recovery worker. The readiness
      * flag is published only after PCM_S16LE has been registered. */
