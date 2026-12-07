@@ -375,6 +375,7 @@ static void test_opus_passthrough(const audio_test_layout_t *layout)
     make_opus_config(&opus, layout->channels);
     g_ac3 = 0;
     g_eac3 = 0;
+    test_audio_processing_route_classification();
     AudEsplus_SetDolbyPassthroughEnabled(0);
     AudEsplus_FillCallbacks(&callbacks);
     assert((callbacks.capabilities & CAPABILITY_DIRECT_SUBMIT) != 0);
@@ -548,6 +549,22 @@ static void test_opus_to_eac3_unsupported_layout_rejects_audio(void)
     assert(g_audio_info.mime_type == 0);
     assert(g_submit_count == 0);
     assert(AudEsplus_GetActiveAudioCodec() == 0);
+}
+
+static void test_audio_processing_route_classification(void)
+{
+    int candidate;
+    __atomic_store_n(&s_audio_codec_candidate, 0, __ATOMIC_RELEASE);
+    assert(AudEsplus_GetAudioProcessingRoute() == 0);
+    for (candidate = 1; candidate <= 3; ++candidate) {
+        __atomic_store_n(&s_audio_codec_candidate, candidate, __ATOMIC_RELEASE);
+        assert(AudEsplus_GetAudioProcessingRoute() == 1);
+    }
+    for (candidate = 4; candidate <= 5; ++candidate) {
+        __atomic_store_n(&s_audio_codec_candidate, candidate, __ATOMIC_RELEASE);
+        assert(AudEsplus_GetAudioProcessingRoute() == 2);
+    }
+    __atomic_store_n(&s_audio_codec_candidate, 0, __ATOMIC_RELEASE);
 }
 
 int main(void)
