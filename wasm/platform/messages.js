@@ -1916,7 +1916,7 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
       var hdrIndex = valueText.indexOf('HDR');
       if (hdrIndex >= 0) {
         setPerformanceStatsTextNode(slot.prefixText, valueText.slice(0, hdrIndex));
-        if (initializeLayout) setPerformanceStatsElementDisplay(slot.hdr, 'inline');
+        setPerformanceStatsElementDisplay(slot.hdr, 'inline');
         setPerformanceStatsTextNode(slot.suffixText, valueText.slice(hdrIndex + 3));
       }
     }
