@@ -8062,7 +8062,6 @@ function startGame(host, appID) {
       var persistedPreferences = streamSettings.preferences || {};
       var requiredPreferenceWrites = [];
       var persistedCodec = String(persistedPreferences.videoCodec || streamSettings.videoCodec || 'H264');
-      var persistedResolutionParts = String(persistedPreferences.resolution || streamSettings.resolution || '1280:720').split(':');
       var persistedHdrEnabled = persistedPreferences.hdrMode === true ||
         persistedPreferences.hdrMode === 'true' || persistedPreferences.hdrMode === 1;
 
