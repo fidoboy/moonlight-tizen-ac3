@@ -1015,7 +1015,7 @@ int MoonlightInstance::StartupEmssVideoTrack(
         if (!g_Instance->WaitFor(&g_Instance->m_EmssVideoTrackAdded, [] {
           return g_Instance->m_VideoTrackAddCompleted;
         }, kMediaSetupTimeout)) {
-          return MediaSetupWaitFailed("video track registration");
+          return 2; // Fatal setup wait failure; do not retry an unresolved AddTrack.
         }
 
         int operationResult;
@@ -1064,6 +1064,7 @@ int MoonlightInstance::StartupEmssVideoTrack(
     }
 
     EmssOperationResult lastAddResult = EmssOperationResult::kNotSupported;
+    int fatalSetupError = 0;
     std::string lastAttemptMimeType;
     int lastAttemptFramerate = redrawRate;
     bool trackAdded = false;
@@ -1100,8 +1101,9 @@ int MoonlightInstance::StartupEmssVideoTrack(
             attemptMimeType.c_str(), width, height, attemptFramerate);
           break;
         }
-        if (attemptResult < 0) {
-          return attemptResult;
+        if (attemptResult == 2) {
+          fatalSetupError = MediaSetupWaitFailed("video track registration");
+          return fatalSetupError;
         }
 
         ClLogMessage(
