@@ -1464,7 +1464,7 @@ namespace MoonlightWmpHost
 
             
                 text.Append("Frames missing from stream: ")
-                    .Append(stream.VideoFpsReceived != 0
+                    .Append(stream.VideoFpsReceived > 0 && stream.NetworkDroppedPercentX100 >= 0 && stream.NetworkDroppedPercentX100 <= 10000
                         ? (stream.NetworkDroppedPercentX100 / 100.0).ToString("0.00", CultureInfo.InvariantCulture) + "%"
                         : "-")
                     .Append("\n");
