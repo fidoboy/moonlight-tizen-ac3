@@ -769,7 +769,8 @@ function updatePerformanceStatsNetworkPills(onComplete) {
   }
 }
 function updatePerformanceStatsAudioInputLabel(inputCodec, outputCodec) {
-  // The first presentation fixes the visible row composition for this session.
+  // Row membership is fixed by the session contract; negotiated codec events
+  // may update an already-declared Audio input row but cannot add or remove one.
   if (performanceStatsPresentationInitialized) return;
   var inputLabel = inputCodec === 'AC3' ? 'AC-3' :
     (inputCodec === 'EAC3' ? 'E-AC-3' : inputCodec);
@@ -792,46 +793,13 @@ function updatePerformanceStatsAudioInputLabel(inputCodec, outputCodec) {
   }
 
   var elements = performanceStatsOverlayElements;
-  if (!elements || !elements.textRows) return;
-  var slot = null;
-  for (var i = 0; i < elements.textRows.length; i++) {
-    if (elements.textRows[i].kind === 'audioInput') {
-      slot = elements.textRows[i];
-      break;
-    }
-  }
-  if (!slot && showInput) {
-    for (var j = 0; j < elements.textRows.length; j++) {
-      if (elements.textRows[j].kind === 'empty') {
-        slot = elements.textRows[j];
-        break;
-      }
-    }
-  }
-  if (!slot) return;
-
-  if (!showInput) {
-    slot.kind = 'empty';
-    slot.hasLabel = false;
-    setPerformanceStatsElementDisplay(slot.separator, 'none');
-    setPerformanceStatsElementDisplay(slot.row, 'none');
-    return;
-  }
-
-  slot.kind = 'audioInput';
-  slot.hasLabel = true;
-  slot.valueStart = 0;
-  slot.row.className = 'performance-stats-row';
-  setPerformanceStatsElementDisplay(slot.separator, 'none');
-  setPerformanceStatsElementDisplay(slot.row, '');
-  setPerformanceStatsElementDisplay(slot.label, '');
-  setPerformanceStatsElementDisplay(slot.hq, 'none');
-  setPerformanceStatsElementDisplay(slot.hdr, 'none');
-  setPerformanceStatsElementDisplay(slot.modeGroup, 'none');
+  var slot = elements && elements.textRowsById ? elements.textRowsById.audioInput : null;
+  if (!slot || !showInput) return;
   setPerformanceStatsTextNode(slot.labelText, t('Audio input:'));
   setPerformanceStatsTextNode(slot.prefixText, inputLabel);
   setPerformanceStatsTextNode(slot.middleText, '');
   setPerformanceStatsTextNode(slot.suffixText, '');
+
 }
 function updatePerformanceStatsAudioCodecLabel(codec) {
   var displayCodec = codec === 'AC3' ? 'AC-3' :
@@ -1639,6 +1607,30 @@ function initializePerformanceStatsLayout() {
   if (!elements) return;
 }
 
+function getPerformanceStatsRowId(sourceLine) {
+  var label = String(sourceLine || '').split(':', 1)[0];
+  switch (label) {
+    case 'Video stream': return 'videoStream';
+    case 'Audio stream': return 'audioStream';
+    case 'Audio input': return 'audioInput';
+    case 'Video FPS': return 'videoFps';
+    case 'Audio bitrate': return 'audioBitrate';
+    case 'Audio input bitrate': return 'audioInputBitrate';
+    case 'Audio transcode': return 'audioTranscode';
+    case 'Dolby decode': return 'dolbyDecode';
+    case 'Audio delay': return 'audioDelay';
+    case 'Audio FEC': return 'audioFec';
+    case 'Frame rates': return 'frameRates';
+    case 'Incoming bitrate from network': return 'incomingBitrate';
+    case 'Frames missing from stream': return 'framesMissing';
+    case 'Average network latency': return 'networkLatency';
+    case 'Average decoding time':
+    case 'Average processing time': return 'decodingTime';
+    case 'Average frame queue delay': return 'frameQueueDelay';
+    case 'Average renderer submit time': return 'rendererSubmitTime';
+    default: return null;
+  }
+}
 function renderPerformanceStatsText(textElement, text, sourceText) {
   var elements = performanceStatsOverlayElements;
   if (!elements || elements.text !== textElement) return;
@@ -1730,31 +1722,45 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     setPerformanceStatsPill('softdec', !hardware && software);
   }
 
-  var lines = String(text || '').split('\n');
+  var lines = String(text || '').split('\\n');
   var rows = elements.textRows;
+  var renderedById = Object.create(null);
+  var sourceById = Object.create(null);
+  for (var lineIndex = 0; lineIndex < sourceLines.length; lineIndex++) {
+    var rowId = getPerformanceStatsRowId(sourceLines[lineIndex]);
+    if (!rowId || !elements.textRowsById[rowId]) continue;
+    sourceById[rowId] = sourceLines[lineIndex];
+    renderedById[rowId] = lines[lineIndex] || '';
+  }
   for (var i = 0; i < rows.length; i++) {
     var slot = rows[i];
-    var line = i < lines.length ? lines[i] : '';
-    var sourceLine = sourceLines[i] || '';
+    if (slot.id === 'captureTiming') continue;
+    var sourceLine = sourceById[slot.id] || '';
+    var line = renderedById[slot.id] || '';
     if (initializeLayout) {
       if (!line) {
-        slot.kind = 'empty';
-        slot.hasLabel = false;
+        slot.kind = slot.id === 'audioStream' ? 'audio' :
+          (slot.id === 'audioInput' ? 'audioInput' :
+            (slot.id === 'videoStream' ? 'video' :
+              (slot.id === 'audioFec' ? 'fec' : 'other')));
+        slot.hasLabel = true;
         slot.valueStart = 0;
         setPerformanceStatsElementDisplay(slot.separator, 'none');
-        setPerformanceStatsElementDisplay(slot.row, 'none');
+        setPerformanceStatsElementDisplay(slot.row, '');
+        setPerformanceStatsElementDisplay(slot.label, '');
+        setPerformanceStatsTextNode(slot.labelText, '');
         continue;
       }
       setPerformanceStatsElementDisplay(slot.separator,
-        sourceLine.indexOf('Frames missing from stream:') === 0 ? '' : 'none');
+        slot.id === 'framesMissing' ? '' : 'none');
       setPerformanceStatsElementDisplay(slot.row, '');
       var initialColon = line.indexOf(':');
       slot.hasLabel = initialColon > 0;
       slot.valueStart = initialColon + 1;
-      slot.kind = sourceLine.indexOf('Audio FEC:') === 0 ? 'fec' :
-        (sourceLine.indexOf('Audio stream:') === 0 ? 'audio' :
-          (sourceLine.indexOf('Audio input:') === 0 ? 'audioInput' :
-            (sourceLine.indexOf('Video stream:') === 0 ? 'video' : 'other')));
+      slot.kind = slot.id === 'audioFec' ? 'fec' :
+        (slot.id === 'audioStream' ? 'audio' :
+          (slot.id === 'audioInput' ? 'audioInput' :
+            (slot.id === 'videoStream' ? 'video' : 'other')));
       var initialClass = slot.hasLabel ? 'performance-stats-row' : 'performance-stats-message';
       setPerformanceStatsElementDisplay(slot.label, slot.hasLabel ? '' : 'none');
       slot.row.className = initialClass;
@@ -1767,7 +1773,7 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     var valueText = hasLabel ? line.slice(slot.valueStart).trim() : line;
 
     var fec = slot.kind === 'fec'
-      ? sourceLine.match(/^Audio FEC: (\d+) recovered · (\d+) failed · (\d+) out-of-order$/)
+      ? sourceLine.match(/^Audio FEC: (\\d+) recovered · (\\d+) failed · (\\d+) out-of-order$/)
       : null;
     if (fec) {
       var recovered = Number(fec[1]), failed = Number(fec[2]), outOfOrder = Number(fec[3]);
@@ -1787,18 +1793,16 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     setPerformanceStatsTextNode(slot.suffixText, '');
 
     if (slot.kind === 'audio') {
-      var token = valueText.match(/^(\S+)([\s\S]*)$/);
-      var marker = token && token[1].match(/\|HQ(G)?$/);
+      var token = valueText.match(/^(\\S+)([\\s\\S]*)$/);
+      var marker = token && token[1].match(/\\|HQ(G)?$/);
       var hasHq = !!marker;
       var confirmed = !!(marker && marker[1] === 'G');
-      if (hasHq) valueText = token[1].replace(/\|HQG?$/, '') + token[2];
-      // WMP/ESPlusPlayer does not expose an effective decoder-mode property.
-      // Leave the mode absent rather than inferring Hardware from the lack of a label.
-      var modeMatch = valueText.match(/\[(Hardware|Software)\]/);
+      if (hasHq) valueText = token[1].replace(/\\|HQG?$/, '') + token[2];
+      var modeMatch = valueText.match(/\\[(Hardware|Software)\\]/);
       var modeStart = modeMatch ? modeMatch.index : -1;
       var prefix = modeStart >= 0 ? valueText.slice(0, modeStart) : valueText;
       var suffix = modeStart >= 0 ? valueText.slice(modeStart + modeMatch[0].length) : '';
-      var prefixToken = prefix.match(/^(\S+)([\s\S]*)$/);
+      var prefixToken = prefix.match(/^(\\S+)([\\s\\S]*)$/);
       if (hasHq && prefixToken) {
         setPerformanceStatsTextNode(slot.prefixText, prefixToken[1]);
         setPerformanceStatsTextNode(slot.middleText, prefixToken[2]);
