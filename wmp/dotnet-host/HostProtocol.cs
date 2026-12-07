@@ -1943,6 +1943,7 @@ namespace MoonlightWmpHost
             DateTime nextDiagnosticLog = DateTime.UtcNow.AddSeconds(1);
             DateTime nextStatsMessage = DateTime.UtcNow;
             bool encryptionStatusPublished = false;
+            bool statsLayoutPublished = false;
             ManualResetEvent statsStop = new ManualResetEvent(false);
             Thread statsThread = null;
 
@@ -2055,25 +2056,8 @@ namespace MoonlightWmpHost
                     return;
                 }
 
-                // The native start call returns only after the video and configured audio
-                // registrations have been accepted. Publish the immutable overlay layout
-                // now, independently of whether statistics collection is enabled.
-                var layoutCaptureTiming = new EngineApi.CaptureTimingInfo();
-                layoutCaptureTiming.StructSize = Marshal.SizeOf(typeof(EngineApi.CaptureTimingInfo));
-                if (_engine.GetCaptureTimingInfo(ref layoutCaptureTiming) != 0)
-                    layoutCaptureTiming = new EngineApi.CaptureTimingInfo();
-                string layoutMessage = "StatsLayoutMsg: {\"version\":1,\"sessionId\":" +
-                    request.SessionId.ToString(CultureInfo.InvariantCulture) +
-                    ",\"complete\":true,\"engine\":\"WMP\",\"audioEnabled\":" +
-                    (request.AudioEnabled != 0 ? "true" : "false") +
-                    ",\"slowOpusActive\":false" +
-                    ",\"captureTimingSupported\":" +
-                    (layoutCaptureTiming.Supported != 0 ? "true" : "false") +
-                    ",\"rows\":[\"videoStream\",\"audioStream\",\"audioInput\",\"videoFps\",\"audioBitrate\",\"audioInputBitrate\",\"audioTranscode\",\"dolbyDecode\",\"audioDelay\",\"audioFec\",\"frameRates\",\"incomingBitrate\",\"framesMissing\",\"networkLatency\",\"decodingTime\",\"frameQueueDelay\",\"rendererSubmitTime\",\"captureTiming\"]," +
-                    "\"indicators\":[\"slowOpus\",\"engine\",\"emss\",\"wmp\",\"h264\",\"hevc\",\"av1\",\"hdr\",\"opus\",\"dd\",\"ddplus\",\"pcm\",\"harddec\",\"softdec\",\"stereo\",\"51\",\"71\",\"wifi\",\"eth\",\"game\"]," +
-                    "\"graphs\":[\"network\",\"hostLatency\",\"captureTiming\"]," +
-                    "\"auxiliary\":[\"separatorBeforeFramesMissing\",\"encryptionStatus\"]}";
-                Event(appId, remotePort, layoutMessage, null);
+                // The layout is published later, once both video readiness and the
+                // effective audio codec are known. Keep startup independent of stats collection.
                 Event(appId, remotePort, "Connection Established", null);
                 Event(appId, remotePort, "StartupSyncMsg: Synchronizing the stream startup...", null);
 
@@ -2179,6 +2163,81 @@ namespace MoonlightWmpHost
                         statsThread.Name = "WMP-PerformanceStats";
                         statsThread.Start();
                     }
+                    if (videoReady && !statsLayoutPublished &&
+                        (request.AudioEnabled == 0 || audioCodec != 0))
+                    {
+                        var layoutStreamInfo = new EngineApi.StreamInfo();
+                        layoutStreamInfo.StructSize = Marshal.SizeOf(typeof(EngineApi.StreamInfo));
+                        if (_engine.GetStreamInfo(ref layoutStreamInfo) == 0 &&
+                            layoutStreamInfo.VideoFormat != 0 &&
+                            (request.AudioEnabled == 0 || layoutStreamInfo.AudioCodec != 0))
+                        {
+                            bool layoutAudioEnabled = request.AudioEnabled != 0;
+                            int outputCodec = (int)layoutStreamInfo.AudioCodec;
+                            string outputCodecName = outputCodec == 1 ? "OPUS" :
+                                outputCodec == 2 ? "AC-3" :
+                                outputCodec == 3 || outputCodec == 5 ? "E-AC-3" :
+                                outputCodec == 4 || outputCodec == 6 || outputCodec == 7 ? "PCM" : null;
+                            string inputCodecName = layoutStreamInfo.AudioInputCodec == 1 ? "OPUS" :
+                                layoutStreamInfo.AudioInputCodec == 2 ? "AC-3" :
+                                layoutStreamInfo.AudioInputCodec == 3 ? "E-AC-3" : null;
+                            var layoutRows = new List<string>();
+                            layoutRows.Add("videoStream");
+                            if (layoutAudioEnabled)
+                            {
+                                layoutRows.Add("audioStream");
+                                if (inputCodecName != null && inputCodecName != outputCodecName)
+                                    layoutRows.Add("audioInput");
+                            }
+                            layoutRows.Add("videoFps");
+                            if (layoutAudioEnabled)
+                            {
+                                if (outputCodecName != null)
+                                    layoutRows.Add("audioBitrate");
+                                if (outputCodec == 5)
+                                {
+                                    layoutRows.Add("audioInputBitrate");
+                                    layoutRows.Add("audioTranscode");
+                                }
+                                else if (outputCodec == 6 || outputCodec == 7)
+                                    layoutRows.Add("dolbyDecode");
+                                else if (outputCodec == 4 && layoutStreamInfo.AudioInputCodec == 1)
+                                    layoutRows.Add("audioDelay");
+                                layoutRows.Add("audioFec");
+                            }
+                            layoutRows.Add("frameRates");
+                            layoutRows.Add("incomingBitrate");
+                            layoutRows.Add("framesMissing");
+                            layoutRows.Add("networkLatency");
+                            layoutRows.Add("decodingTime");
+                            layoutRows.Add("frameQueueDelay");
+                            layoutRows.Add("rendererSubmitTime");
+
+                            var layoutCaptureTiming = new EngineApi.CaptureTimingInfo();
+                            layoutCaptureTiming.StructSize = Marshal.SizeOf(typeof(EngineApi.CaptureTimingInfo));
+                            if (_engine.GetCaptureTimingInfo(ref layoutCaptureTiming) != 0)
+                                layoutCaptureTiming = new EngineApi.CaptureTimingInfo();
+                            bool captureTimingSupported = layoutCaptureTiming.Supported != 0;
+                            if (captureTimingSupported)
+                                layoutRows.Add("captureTiming");
+
+                            string layoutMessage = "StatsLayoutMsg: {\"version\":1,\"sessionId\":" +
+                                request.SessionId.ToString(CultureInfo.InvariantCulture) +
+                                ",\"complete\":true,\"engine\":\"WMP\",\"audioEnabled\":" +
+                                (layoutAudioEnabled ? "true" : "false") +
+                                ",\"slowOpusActive\":false" +
+                                ",\"captureTimingSupported\":" +
+                                (captureTimingSupported ? "true" : "false") +
+                                ",\"rows\":[\"" + string.Join("\",\"", layoutRows.ToArray()) + "\"]," +
+                                "\"indicators\":[\"slowOpus\",\"engine\",\"emss\",\"wmp\",\"h264\",\"hevc\",\"av1\",\"hdr\",\"opus\",\"dd\",\"ddplus\",\"pcm\",\"harddec\",\"softdec\",\"stereo\",\"51\",\"71\",\"wifi\",\"eth\",\"game\"]," +
+                                "\"graphs\":[\"network\",\"hostLatency\"" +
+                                (captureTimingSupported ? ",\"captureTiming\"" : "") + "]," +
+                                "\"auxiliary\":[\"separatorBeforeFramesMissing\",\"encryptionStatus\"]}";
+                            Event(appId, remotePort, layoutMessage, null);
+                            statsLayoutPublished = true;
+                        }
+                    }
+
                     if (videoReady)
                     {
                         int startupSyncStatus = _engine.VideoSyncStatus();
