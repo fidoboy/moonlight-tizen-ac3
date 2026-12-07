@@ -3145,6 +3145,8 @@ function handleMessage(msg) {
     if (performanceStatsPendingSessionInfo &&
         performanceStatsPendingSessionInfo.sessionId === performanceStatsSessionId) {
       performanceStatsCaptureTimingSupported = performanceStatsPendingSessionInfo.captureTimingSupported;
+      window._slowOpusDecoderActive = performanceStatsPendingSessionInfo.slowOpusActive;
+      performanceStatsSlowOpusStatusReady = true;
       performanceStatsSessionInfoText = performanceStatsPendingSessionInfo.text;
       performanceStatsPendingSessionInfo = null;
     }
@@ -3165,16 +3167,25 @@ function handleMessage(msg) {
         performanceStatsPendingSessionInfo = {
           sessionId: metadataSessionId,
           captureTimingSupported: sessionInfoHeader[2] === '1',
+          slowOpusActive: sessionInfoHeader[3] === '1',
           text: sessionInfoPayload.slice(sessionInfoNewline + 1)
         };
         if (!performanceStatsLayoutContract ||
             performanceStatsLayoutContract.sessionId !== performanceStatsSessionId) return;
         performanceStatsCaptureTimingSupported = performanceStatsPendingSessionInfo.captureTimingSupported;
+        window._slowOpusDecoderActive = performanceStatsPendingSessionInfo.slowOpusActive;
+        performanceStatsSlowOpusStatusReady = true;
         performanceStatsSessionInfoText = performanceStatsPendingSessionInfo.text;
         performanceStatsPendingSessionInfo = null;
+        var slowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');
+        if (slowOpusIndicator) {
+          slowOpusIndicator.style.visibility = window._slowOpusDecoderActive ? 'visible' : 'hidden';
+        }
       } else if (sessionInfoHeader[0] === '0' || sessionInfoHeader[0] === '1') {
         // Legacy session metadata is accepted only for the current unversioned layout path.
         performanceStatsCaptureTimingSupported = sessionInfoHeader[0] === '1';
+        window._slowOpusDecoderActive = sessionInfoHeader[1] === '1';
+        performanceStatsSlowOpusStatusReady = true;
         performanceStatsSessionInfoText = sessionInfoPayload.slice(sessionInfoNewline + 1);
       } else {
         return;
