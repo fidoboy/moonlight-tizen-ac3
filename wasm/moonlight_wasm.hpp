@@ -200,6 +200,10 @@ class MoonlightInstance {
 
   static int VidDecSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags);
   static int StartupVidDecSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags);
+  static int StartupEmssVideoTrack(int videoFormat, int width, int height, int redrawRate,
+    uint8_t h264ProfileIdc, uint8_t h264ConstraintFlags, uint8_t h264LevelIdc);
+  static void* VideoBootstrapThreadFunc(void* context);
+  static void VidDecStop(void);
   static void VidDecCleanup(void);
   static int VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
   static void AddVideoStats(VIDEO_STATS& src, VIDEO_STATS& dst);
@@ -385,6 +389,9 @@ class MoonlightInstance {
   std::atomic<bool> m_OpusToDolbyTranscode{false};
   std::atomic<double> m_OpusDolbyTranscodeLatencyMs{0.0};
   std::atomic<bool> m_VideoStarted;
+  std::atomic<bool> m_VideoBootstrapCancelled{false};
+  std::atomic<bool> m_VideoBootstrapThreadStarted{false};
+  pthread_t m_VideoBootstrapThread{0};
   std::atomic<bool> m_MediaCanPlay{false};
   std::atomic<bool> m_VideoTextureStartRequested{false};
   std::atomic<bool> m_ConnectionCancelled;
