@@ -2064,6 +2064,7 @@ namespace MoonlightWmpHost
                     request.SessionId.ToString(CultureInfo.InvariantCulture) +
                     ",\"complete\":true,\"engine\":\"WMP\",\"audioEnabled\":" +
                     (request.AudioEnabled != 0 ? "true" : "false") +
+                    ",\"slowOpusActive\":false" +
                     ",\"captureTimingSupported\":" +
                     (layoutCaptureTiming.Supported != 0 ? "true" : "false") +
                     ",\"rows\":[\"videoStream\",\"audioStream\",\"audioInput\",\"videoFps\",\"audioBitrate\",\"audioInputBitrate\",\"audioTranscode\",\"dolbyDecode\",\"audioDelay\",\"audioFec\",\"frameRates\",\"incomingBitrate\",\"framesMissing\",\"networkLatency\",\"decodingTime\",\"frameQueueDelay\",\"rendererSubmitTime\",\"captureTiming\"]," +
