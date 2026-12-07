@@ -2052,6 +2052,24 @@ namespace MoonlightWmpHost
                     return;
                 }
 
+                // The native start call returns only after the video and configured audio
+                // registrations have been accepted. Publish the immutable overlay layout
+                // now, independently of whether statistics collection is enabled.
+                var layoutCaptureTiming = new EngineApi.CaptureTimingInfo();
+                layoutCaptureTiming.StructSize = Marshal.SizeOf(typeof(EngineApi.CaptureTimingInfo));
+                if (_engine.GetCaptureTimingInfo(ref layoutCaptureTiming) != 0)
+                    layoutCaptureTiming = new EngineApi.CaptureTimingInfo();
+                string layoutMessage = "StatsLayoutMsg: {\\"version\\":1,\\"sessionId\\":" +
+                    request.SessionId.ToString(CultureInfo.InvariantCulture) +
+                    ",\\"complete\\":true,\\"engine\\":\\"WMP\\",\\"audioEnabled\\":" +
+                    (request.AudioEnabled != 0 ? "true" : "false") +
+                    ",\\"captureTimingSupported\\":" +
+                    (layoutCaptureTiming.Supported != 0 ? "true" : "false") +
+                    ",\\"rows\\":[\\"videoStream\\",\\"audioStream\\",\\"audioInput\\",\\"videoFps\\",\\"audioBitrate\\",\\"audioInputBitrate\\",\\"audioTranscode\\",\\"dolbyDecode\\",\\"audioDelay\\",\\"audioFec\\",\\"frameRates\\",\\"incomingBitrate\\",\\"framesMissing\\",\\"networkLatency\\",\\"decodingTime\\",\\"frameQueueDelay\\",\\"rendererSubmitTime\\",\\"captureTiming\\"]," +
+                    "\\"indicators\\":[\\"slowOpus\\",\\"engine\\",\\"pills\\"]," +
+                    "\\"graphs\\":[\\"network\\",\\"hostLatency\\",\\"captureTiming\\"]," +
+                    "\\"auxiliary\\":[\\"separatorBeforeFramesMissing\\",\\"encryptionStatus\\"]}";
+                Event(appId, remotePort, layoutMessage, null);
                 Event(appId, remotePort, "Connection Established", null);
                 Event(appId, remotePort, "StartupSyncMsg: Synchronizing the stream startup...", null);
 
