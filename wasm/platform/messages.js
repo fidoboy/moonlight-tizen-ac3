@@ -1349,21 +1349,17 @@ function handlePerformanceStatsGraphMessage(message) {
 function handlePerformanceStatsSnapshotComplete(message, forceReveal) {
   if (performanceStatsStreamTerminated) return;
 
-  var hasValues = message.replace('StatsSnapshotMsg: ', '').trim() === '1';
-  if (!hasValues && !forceReveal) return;
-
-  // The native marker may arrive before the first StatMsg. Latch completion
-  // and wait for the first payload instead of discarding the initial snapshot.
+  // Layout readiness is established by the native per-session contract, not by
+  // a first statistics sample or a timeout-driven forced reveal.
   performanceStatsSnapshotComplete = true;
   if (!performanceStatsPendingFirstReveal || performanceStatsFirstRevealCompleted ||
       !performanceStatsFirstRevealRequestReady) return;
 
   var snapshot = performanceStatsPendingSnapshot;
-  if (!snapshot && forceReveal) snapshot = {};
+  if (!snapshot) snapshot = {};
   // The first real snapshot is the StatMsg payload plus its completion marker.
   // Graph samples are useful but are not a prerequisite for showing the panel.
-  if (!snapshot || (!forceReveal &&
-      (!snapshot.statsText || !performanceStatsLayoutContract || performanceStatsSessionInfoText === null))) return;
+  if (!snapshot || !performanceStatsLayoutContract || performanceStatsSessionInfoText === null) return;
 
   // Freeze the current Slow Opus value on the first presentation attempt.
   // Some hosts never send this optional status; its current value is definitive
@@ -3119,7 +3115,7 @@ function handleMessage(msg) {
     } else {
       return;
     }
-    if (performanceStatsSnapshotComplete && performanceStatsPendingFirstReveal) {
+    if (performanceStatsLayoutContract && performanceStatsPendingFirstReveal) {
       handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
     }
   } else if (msg.indexOf('StatMsg: ') === 0) {
