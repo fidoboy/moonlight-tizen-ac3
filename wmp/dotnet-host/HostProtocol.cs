@@ -1450,10 +1450,14 @@ namespace MoonlightWmpHost
                     text.Append("Dolby decode: ")
                         .Append((stream.AudioTranscodeLatencyUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture))
                         .Append(" ms avg\n");
-                else if (stream.AudioCodec == 4 && opusSoftwareDecodeAverageUs > 0)
-                    text.Append("Audio delay: ")
-                        .Append((opusSoftwareDecodeAverageUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture))
-                        .Append(" ms\n");
+                else if (stream.AudioCodec == 4 && stream.AudioInputCodec == 1)
+                {
+                    text.Append("Audio delay: ");
+                    text.Append(opusSoftwareDecodeAverageUs > 0
+                        ? (opusSoftwareDecodeAverageUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture)
+                        : "-");
+                    text.Append(" ms\n");
+                }
 
                 if (request.AudioEnabled != 0)
                     text.Append("Audio FEC: ")
