@@ -894,30 +894,27 @@ int MoonlightInstance::StartupEmssVideoTrack(
   const bool supportsAsyncAddTrack = emssVersionInfo.has_decoding_mode;
 
   {
-    const char *mimetype = "video/mp4"; // MIME-type: Video MP4 Container
+    const char* baseMimeType = "video/mp4";
     std::string hevcMimeType;
     std::string av1MimeType;
-    if (videoFormat & VIDEO_FORMAT_H264) {
+    const bool isH264 = (videoFormat & VIDEO_FORMAT_H264) != 0;
+    const char* videoCodecName =
+      isH264 ? "H.264" :
+      (videoFormat & (VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10)) ? "HEVC" :
+      (videoFormat & (VIDEO_FORMAT_AV1_MAIN8 | VIDEO_FORMAT_AV1_MAIN10)) ? "AV1" : "unknown";
+
+    if (isH264) {
       if (h264LevelIdc == 0) {
         ClLogMessage("The first H.264 IDR did not provide a valid SPS codec identifier\n");
         return -1;
       }
-
-      char codecString[64];
-      std::snprintf(codecString, sizeof(codecString),
-        "video/mp4; codecs=\"avc1.%02X%02X%02X\"",
-        h264ProfileIdc, h264ConstraintFlags, h264LevelIdc);
-      h264MimeType = codecString;
-      mimetype = h264MimeType.c_str();
-      ClLogMessage("Declaring H.264 SPS profile_idc=0x%02X constraint_flags=0x%02X level_idc=0x%02X in EMSS MIME\n",
-        h264ProfileIdc, h264ConstraintFlags, h264LevelIdc);
     } else if (videoFormat & (VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10)) {
       if (hevcCodecString.empty()) {
         ClLogMessage("The first HEVC IDR did not provide a valid SPS profile_tier_level\n");
         return -1;
       }
       hevcMimeType = std::string("video/mp4; codecs=\"") + hevcCodecString + "\"";
-      mimetype = hevcMimeType.c_str();
+      baseMimeType = hevcMimeType.c_str();
       ClLogMessage("Declaring HEVC SPS codec identifier %s in EMSS MIME\n", hevcCodecString.c_str());
     } else if (videoFormat & (VIDEO_FORMAT_AV1_MAIN8 | VIDEO_FORMAT_AV1_MAIN10)) {
       if (av1CodecString.empty()) {
@@ -925,25 +922,21 @@ int MoonlightInstance::StartupEmssVideoTrack(
         return -1;
       }
       av1MimeType = std::string("video/mp4; codecs=\"") + av1CodecString + "\"";
-      mimetype = av1MimeType.c_str();
+      baseMimeType = av1MimeType.c_str();
       ClLogMessage("Declaring AV1 Sequence Header codec identifier %s in EMSS MIME\n", av1CodecString.c_str());
-    } else {
+    } else if (!isH264) {
       ClLogMessage("Failed to select video codec profile (videoFormat=0x%x)\n", videoFormat);
       return -1;
     }
 
-    ClLogMessage("Using mimeType %s\n", mimetype);
-    const char* videoCodecName =
-      (videoFormat & VIDEO_FORMAT_H264) ? "H.264" :
-      (videoFormat & (VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10)) ? "HEVC" :
-      (videoFormat & (VIDEO_FORMAT_AV1_MAIN8 | VIDEO_FORMAT_AV1_MAIN10)) ? "AV1" : "unknown";
-
-    auto reportVideoTrackAddFailure = [&](EmssOperationResult result) -> int {
+    auto reportVideoTrackAddFailure = [&](EmssOperationResult result,
+                                          const char* failedMimeType,
+                                          int failedFramerate) -> int {
       const int operationResult = static_cast<int>(result);
       if (result == EmssOperationResult::kNotSupported) {
         PostToJs(std::string("VideoTrackNotSupportedMsg: ") + videoCodecName + "|" +
-          mimetype + "|" + std::to_string(width) + "|" + std::to_string(height) + "|" +
-          std::to_string(redrawRate) + "|" + std::to_string(operationResult));
+          failedMimeType + "|" + std::to_string(width) + "|" + std::to_string(height) + "|" +
+          std::to_string(failedFramerate) + "|" + std::to_string(operationResult));
         return ERROR_VIDEO_TRACK_NOT_SUPPORTED;
       }
 
@@ -965,102 +958,171 @@ int MoonlightInstance::StartupEmssVideoTrack(
       }
       if (invalidConfigResult) {
         PostToJs(std::string("VideoTrackConfigInvalidMsg: ") + invalidConfigResult + "|" +
-          videoCodecName + "|" + mimetype + "|" + std::to_string(width) + "|" +
-          std::to_string(height) + "|" + std::to_string(redrawRate) + "|" +
+          videoCodecName + "|" + failedMimeType + "|" + std::to_string(width) + "|" +
+          std::to_string(height) + "|" + std::to_string(failedFramerate) + "|" +
           std::to_string(operationResult));
       } else {
         PostToJs(std::string("VideoTrackAddFailedMsg: ") + videoCodecName + "|" +
-          mimetype + "|" + std::to_string(width) + "|" + std::to_string(height) + "|" +
-          std::to_string(redrawRate) + "|" + std::to_string(operationResult));
+          failedMimeType + "|" + std::to_string(width) + "|" + std::to_string(height) + "|" +
+          std::to_string(failedFramerate) + "|" + std::to_string(operationResult));
       }
       return ERROR_VIDEO_TRACK_ADD_FAILED;
     };
-    const samsung::wasm::ElementaryVideoTrackConfig videoTrackConfig {
-      mimetype, // MIME-type: Selected Video Format
-      {}, // Extradata: Empty
-      samsung::wasm::DecodingMode::kHardware, // Decoding mode: Hardware
-      static_cast<uint32_t>(width), // Video resolution: Width
-      static_cast<uint32_t>(height), // Video resolution: Height
-      static_cast<uint32_t>(redrawRate), // Framerate: Numerator
-      1, // Framerate: Denominator
+
+    auto tryAddVideoTrack = [&](const char* mimeType, int framerate,
+                                EmssOperationResult& addResult) -> int {
+      const samsung::wasm::ElementaryVideoTrackConfig videoTrackConfig {
+        mimeType,
+        {},
+        samsung::wasm::DecodingMode::kHardware,
+        static_cast<uint32_t>(width),
+        static_cast<uint32_t>(height),
+        static_cast<uint32_t>(framerate),
+        1,
+      };
+
+      if (supportsAsyncAddTrack) {
+        {
+          std::lock_guard<std::mutex> lock(g_Instance->m_Mutex);
+          g_Instance->m_VideoTrackAddCompleted = false;
+          g_Instance->m_VideoTrackAddResult = -1;
+        }
+
+        auto request = g_Instance->m_Source->AddTrack(
+          videoTrackConfig,
+          [instance = g_Instance](
+            EmssOperationResult result,
+            samsung::wasm::ElementaryMediaTrack track
+          ) {
+            {
+              std::lock_guard<std::mutex> lock(instance->m_Mutex);
+              instance->m_VideoTrackAddResult = static_cast<int>(result);
+              if (result == EmssOperationResult::kSuccess) {
+                instance->m_VideoTrack = std::move(track);
+                instance->m_VideoTrack.SetListener(&instance->m_VideoTrackListener);
+              }
+              instance->m_VideoTrackAddCompleted = true;
+            }
+            instance->m_EmssVideoTrackAdded.notify_all();
+          }
+        );
+
+        if (!request) {
+          addResult = request.operation_result;
+          return 1;
+        }
+
+        if (!g_Instance->WaitFor(&g_Instance->m_EmssVideoTrackAdded, [] {
+          return g_Instance->m_VideoTrackAddCompleted;
+        }, kMediaSetupTimeout)) {
+          return MediaSetupWaitFailed("video track registration");
+        }
+
+        int operationResult;
+        {
+          std::lock_guard<std::mutex> lock(g_Instance->m_Mutex);
+          operationResult = g_Instance->m_VideoTrackAddResult;
+        }
+        addResult = static_cast<EmssOperationResult>(operationResult);
+        return addResult == EmssOperationResult::kSuccess ? 0 : 1;
+      }
+
+      auto result = g_Instance->m_Source->AddTrack(videoTrackConfig);
+      addResult = result.operation_result;
+      if (!result) {
+        return 1;
+      }
+      g_Instance->m_VideoTrack = std::move(*result);
+      g_Instance->m_VideoTrack.SetListener(&g_Instance->m_VideoTrackListener);
+      return 0;
     };
 
-
-
-    if (supportsAsyncAddTrack) {
-      {
-        std::lock_guard<std::mutex> lock(g_Instance->m_Mutex);
-        g_Instance->m_VideoTrackAddCompleted = false;
-        g_Instance->m_VideoTrackAddResult = -1;
-      }
-
-      auto add_track_request = g_Instance->m_Source->AddTrack(
-        videoTrackConfig,
-        [instance = g_Instance](
-          EmssOperationResult result,
-          samsung::wasm::ElementaryMediaTrack track
-        ) {
-          {
-            std::lock_guard<std::mutex> lock(instance->m_Mutex);
-            instance->m_VideoTrackAddResult = static_cast<int>(result);
-            if (result == EmssOperationResult::kSuccess) {
-              instance->m_VideoTrack = std::move(track);
-              instance->m_VideoTrack.SetListener(&instance->m_VideoTrackListener);
-            }
-            instance->m_VideoTrackAddCompleted = true;
-          }
-          instance->m_EmssVideoTrackAdded.notify_all();
+    std::vector<int> framerateAttempts = { redrawRate };
+    if (isH264) {
+      // The settings menu exposes 30 and 60 FPS by default, plus 90/120/144
+      // when "Unlock all FPS" is enabled. Try only choices below the request.
+      static constexpr int kAvailableFramerates[] = { 144, 120, 90, 60, 30 };
+      for (const int candidate : kAvailableFramerates) {
+        if (candidate < redrawRate) {
+          framerateAttempts.push_back(candidate);
         }
-      );
-
-      if (!add_track_request) {
-        const int operationResult = static_cast<int>(add_track_request.operation_result);
-        ClLogMessage(
-          "EMSS rejected the asynchronous video track registration request "
-          "(OperationResult=%d; %s, %dx%d at %d FPS)\n",
-          operationResult, mimetype, width, height, redrawRate);
-        return reportVideoTrackAddFailure(add_track_request.operation_result);
-      }
-
-      if (!g_Instance->WaitFor(&g_Instance->m_EmssVideoTrackAdded, [] {
-        return g_Instance->m_VideoTrackAddCompleted;
-      }, kMediaSetupTimeout)) {
-        return MediaSetupWaitFailed("video track registration");
-      }
-
-      int operationResult;
-      {
-        std::lock_guard<std::mutex> lock(g_Instance->m_Mutex);
-        operationResult = g_Instance->m_VideoTrackAddResult;
-      }
-      if (operationResult != static_cast<int>(EmssOperationResult::kSuccess)) {
-        ClLogMessage(
-          "EMSS rejected the asynchronous video track (OperationResult=%d; %s, %dx%d at %d FPS)\n",
-          operationResult, mimetype, width, height, redrawRate);
-        return reportVideoTrackAddFailure(static_cast<EmssOperationResult>(operationResult));
-      }
-    } else {
-      ClLogMessage(
-        "WASM Player asynchronous AddTrack unavailable; using synchronous video track registration "
-        "(failure reason cannot be identified; reporting generic track-creation failure)\n");
-      auto add_track_result = g_Instance->m_Source->AddTrack(videoTrackConfig);
-      if (add_track_result) {
-        g_Instance->m_VideoTrack = std::move(*add_track_result);
-        g_Instance->m_VideoTrack.SetListener(&g_Instance->m_VideoTrackListener);
-      } else {
-        ClLogMessage(
-          "Synchronous video track creation failed (OperationResult=%d; %s, %dx%d at %d FPS)\n",
-          static_cast<int>(add_track_result.operation_result),
-          mimetype, width, height, redrawRate);
-        PostToJs(std::string("VideoTrackAddFailedMsg: ") + videoCodecName + "|" +
-          mimetype + "|" + std::to_string(width) + "|" + std::to_string(height) + "|" +
-          std::to_string(redrawRate) + "|" +
-          std::to_string(static_cast<int>(add_track_result.operation_result)));
-        return ERROR_VIDEO_TRACK_ADD_FAILED;
       }
     }
-  }
 
+    std::vector<uint8_t> levelAttempts = { h264LevelIdc };
+    if (isH264) {
+      // Standard H.264 level_idc values, ordered from highest to lowest.
+      static constexpr uint8_t kH264LevelsDescending[] = {
+        0x42, 0x41, 0x40, 0x34, 0x33, 0x32, 0x2A, 0x29, 0x28,
+        0x1F, 0x1E, 0x16, 0x15, 0x14, 0x0D, 0x0C, 0x0B, 0x0A
+      };
+      for (const uint8_t candidate : kH264LevelsDescending) {
+        if (candidate < h264LevelIdc) {
+          levelAttempts.push_back(candidate);
+        }
+      }
+    }
+
+    EmssOperationResult lastAddResult = EmssOperationResult::kNotSupported;
+    std::string lastAttemptMimeType;
+    int lastAttemptFramerate = redrawRate;
+    bool trackAdded = false;
+
+    // First attempt is always the exact SPS codec identifier and requested FPS.
+    // After rejection, try every lower level at that FPS before lowering FPS.
+    for (const int attemptFramerate : framerateAttempts) {
+      const size_t levelsToTry = isH264 ? levelAttempts.size() : 1;
+      for (size_t levelIndex = 0; levelIndex < levelsToTry; ++levelIndex) {
+        const uint8_t attemptLevel = isH264 ? levelAttempts[levelIndex] : h264LevelIdc;
+        std::string attemptMimeType;
+        if (isH264) {
+          char codecString[64];
+          std::snprintf(codecString, sizeof(codecString),
+            "video/mp4; codecs=\"avc1.%02X%02X%02X\"",
+            h264ProfileIdc, h264ConstraintFlags, attemptLevel);
+          attemptMimeType = codecString;
+        } else {
+          attemptMimeType = baseMimeType;
+        }
+
+        lastAttemptMimeType = attemptMimeType;
+        lastAttemptFramerate = attemptFramerate;
+        ClLogMessage(
+          "Trying EMSS video track: %s, %dx%d at %d FPS\n",
+          attemptMimeType.c_str(), width, height, attemptFramerate);
+
+        const int attemptResult = tryAddVideoTrack(
+          attemptMimeType.c_str(), attemptFramerate, lastAddResult);
+        if (attemptResult == 0) {
+          trackAdded = true;
+          ClLogMessage(
+            "EMSS accepted video track: %s, %dx%d at %d FPS\n",
+            attemptMimeType.c_str(), width, height, attemptFramerate);
+          break;
+        }
+        if (attemptResult < 0) {
+          return attemptResult;
+        }
+
+        ClLogMessage(
+          "EMSS rejected video track: %s, %dx%d at %d FPS (OperationResult=%d); trying next combination\n",
+          attemptMimeType.c_str(), width, height, attemptFramerate,
+          static_cast<int>(lastAddResult));
+      }
+      if (trackAdded) {
+        break;
+      }
+    }
+
+    if (!trackAdded) {
+      ClLogMessage(
+        "EMSS rejected every video-track registration attempt; last attempt was %s at %d FPS (OperationResult=%d)\n",
+        lastAttemptMimeType.c_str(), lastAttemptFramerate,
+        static_cast<int>(lastAddResult));
+      return reportVideoTrackAddFailure(
+        lastAddResult, lastAttemptMimeType.c_str(), lastAttemptFramerate);
+    }
+  }
 
   ClLogMessage("Inb4 source open\n");
   g_Instance->m_Source->Open([](EmssOperationResult){});
