@@ -3075,13 +3075,27 @@ function handleMessage(msg) {
       console.warn('[messages.js] Ignoring malformed statistics layout contract:', layoutError);
       return;
     }
-    var expectedLayoutRows = [
+    var allowedLayoutRows = [
       'videoStream', 'audioStream', 'audioInput', 'videoFps', 'audioBitrate',
       'audioInputBitrate', 'audioTranscode', 'dolbyDecode', 'audioDelay',
       'audioFec', 'frameRates', 'incomingBitrate', 'framesMissing',
       'networkLatency', 'decodingTime', 'frameQueueDelay', 'rendererSubmitTime',
       'captureTiming'
     ];
+    var layoutRowsValid = !!layoutContract && Array.isArray(layoutContract.rows) &&
+      layoutContract.rows.length > 0 &&
+      layoutContract.rows.every(function(rowId, index, rows) {
+        return allowedLayoutRows.indexOf(rowId) !== -1 && rows.indexOf(rowId) === index;
+      }) &&
+      layoutContract.rows.indexOf('videoStream') !== -1 &&
+      layoutContract.rows.indexOf('videoFps') !== -1 &&
+      layoutContract.rows.indexOf('frameRates') !== -1 &&
+      layoutContract.rows.indexOf('incomingBitrate') !== -1 &&
+      layoutContract.rows.indexOf('framesMissing') !== -1 &&
+      layoutContract.rows.indexOf('networkLatency') !== -1 &&
+      layoutContract.rows.indexOf('decodingTime') !== -1 &&
+      layoutContract.rows.indexOf('rendererSubmitTime') !== -1 &&
+      (layoutContract.rows.indexOf('captureTiming') !== -1) === layoutContract.captureTimingSupported;
     if (!layoutContract || layoutContract.version !== 1 ||
         layoutContract.complete !== true ||
         !Number.isInteger(layoutContract.sessionId) ||
@@ -3090,12 +3104,12 @@ function handleMessage(msg) {
         typeof layoutContract.audioEnabled !== 'boolean' ||
         typeof layoutContract.slowOpusActive !== 'boolean' ||
         typeof layoutContract.captureTimingSupported !== 'boolean' ||
-        !Array.isArray(layoutContract.rows) ||
-        layoutContract.rows.join('|') !== expectedLayoutRows.join('|') ||
+        !layoutRowsValid ||
         !Array.isArray(layoutContract.indicators) ||
         layoutContract.indicators.join('|') !== 'slowOpus|engine|emss|wmp|h264|hevc|av1|hdr|opus|dd|ddplus|pcm|harddec|softdec|stereo|51|71|wifi|eth|game' ||
         !Array.isArray(layoutContract.graphs) ||
-        layoutContract.graphs.join('|') !== 'network|hostLatency|captureTiming' ||
+        layoutContract.graphs.join('|') !== (layoutContract.captureTimingSupported
+          ? 'network|hostLatency|captureTiming' : 'network|hostLatency') ||
         !Array.isArray(layoutContract.auxiliary) ||
         layoutContract.auxiliary.join('|') !== 'separatorBeforeFramesMissing|encryptionStatus') return;
     performanceStatsLayoutContract = layoutContract;
