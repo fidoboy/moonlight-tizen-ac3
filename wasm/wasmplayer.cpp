@@ -106,7 +106,7 @@ static const H264LevelLimit* SelectH264Level(int width, int height, int frameRat
 
   for (const auto& level : kH264LevelLimits) {
     // Automatic selection is limited to the practical TV range: Level 3.1 through 5.2.
-    // Keep the full table intact because manual overrides may still select other levels.
+    // The EMSS MIME declaration is restricted to the practical TV range: Level 3.1 through 5.2.
     if (level.levelIdc < 31 || level.levelIdc > 52) {
       continue;
     }
