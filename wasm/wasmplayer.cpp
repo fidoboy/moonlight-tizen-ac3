@@ -1481,19 +1481,19 @@ void MoonlightInstance::TryPublishPerformanceStatsLayout() {
   rowsJson += "]";
 
   const std::string layoutMessage =
-    std::string("StatsLayoutMsg: {\\"version\\":1,\\"sessionId\\":") +
+    std::string("StatsLayoutMsg: {\"version\":1,\"sessionId\":") +
     std::to_string(m_StatsLayoutSessionId) +
-    ",\\"complete\\":true,\\"engine\\":\\"EMSS\\",\\"audioEnabled\\":" +
+    ",\"complete\":true,\"engine\":\"EMSS\",\"audioEnabled\":" +
     (audioEnabled ? "true" : "false") +
-    ",\\"slowOpusActive\\":" +
+    ",\"slowOpusActive\":" +
     (m_SlowOpusDecoderActive.load(std::memory_order_relaxed) ? "true" : "false") +
-    ",\\"captureTimingSupported\\":" +
+    ",\"captureTimingSupported\":" +
     (captureTimingSupported ? "true" : "false") +
-    ",\\"rows\\":" + rowsJson +
-    ",\\"indicators\\":[\\"slowOpus\\",\\"engine\\",\\"emss\\",\\"wmp\\",\\"h264\\",\\"hevc\\",\\"av1\\",\\"hdr\\",\\"opus\\",\\"dd\\",\\"ddplus\\",\\"pcm\\",\\"harddec\\",\\"softdec\\",\\"stereo\\",\\"51\\",\\"71\\",\\"wifi\\",\\"eth\\",\\"game\\"]," +
-    "\\"graphs\\":[\\"network\\",\\"hostLatency\\"" +
-    (captureTimingSupported ? ",\\"captureTiming\\"" : "") + "]," +
-    "\\"auxiliary\\":[\\"separatorBeforeFramesMissing\\",\\"encryptionStatus\\"]}";
+    ",\"rows\":" + rowsJson +
+    ",\"indicators\":[\"slowOpus\",\"engine\",\"emss\",\"wmp\",\"h264\",\"hevc\",\"av1\",\"hdr\",\"opus\",\"dd\",\"ddplus\",\"pcm\",\"harddec\",\"softdec\",\"stereo\",\"51\",\"71\",\"wifi\",\"eth\",\"game\"]," +
+    "\"graphs\":[\"network\",\"hostLatency\"" +
+    (captureTimingSupported ? ",\"captureTiming\"" : "") + "]," +
+    "\"auxiliary\":[\"separatorBeforeFramesMissing\",\"encryptionStatus\"]}";
   PostToJsAsync(layoutMessage);
 }
 
