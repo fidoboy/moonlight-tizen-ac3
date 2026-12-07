@@ -1390,6 +1390,10 @@ void MoonlightInstance::VidDecStop(void) {
     g_Instance->m_VideoBootstrapCancelled.store(true, std::memory_order_release);
     g_Instance->m_VideoStarted.store(false, std::memory_order_release);
   }
+  // Cancel the common decoder gate before joining the bootstrap worker. This
+  // closes the publish-vs-stop race for an IDR already extracted by bootstrap.
+  LiCancelVideoBootstrap();
+
   g_Instance->m_EmssStateChanged.notify_all();
   g_Instance->m_EmssAudioStateChanged.notify_all();
   g_Instance->m_EmssVideoStateChanged.notify_all();
