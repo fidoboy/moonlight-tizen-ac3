@@ -895,7 +895,6 @@ int MoonlightInstance::StartupEmssVideoTrack(
 
   {
     const char *mimetype = "video/mp4"; // MIME-type: Video MP4 Container
-    std::string h264MimeType;
     std::string hevcMimeType;
     std::string av1MimeType;
     if (videoFormat & VIDEO_FORMAT_H264) {
