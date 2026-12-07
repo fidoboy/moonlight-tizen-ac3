@@ -1942,6 +1942,7 @@ namespace MoonlightWmpHost
             DateTime startupDeadline = DateTime.MaxValue;
             int lastAudioCodec = -1;
             int lastAudioInputCodec = -1;
+            int lastAudioProcessingRoute = -1;
             string diagnostic = null;
             int terminationCode = 0;
             DateTime nextDiagnosticLog = DateTime.UtcNow.AddSeconds(1);
@@ -2121,6 +2122,16 @@ namespace MoonlightWmpHost
                                 lastAudioInputCodec = (int)inputCodec;
                             }
                         }
+                    }
+
+                    int audioProcessingRoute = _engine.GetAudioProcessingRoute();
+                    if (audioProcessingRoute != lastAudioProcessingRoute)
+                    {
+                        if (audioProcessingRoute == 1)
+                            Event(appId, remotePort, "wmpAudioProcessing: Hardware", null);
+                        else if (audioProcessingRoute == 2)
+                            Event(appId, remotePort, "wmpAudioProcessing: Software", null);
+                        lastAudioProcessingRoute = audioProcessingRoute;
                     }
 
                     int nativeVideoReady = _engine.VideoReady();
