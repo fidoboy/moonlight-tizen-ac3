@@ -291,8 +291,12 @@ const statsRenderer = messagesJs.slice(
 assert.ok(!statsRenderer.includes('buildPerformanceStatsFixedRows') &&
   statsRenderer.includes('var lines = String(text || \'\').split(\'\\n\');') &&
   statsRenderer.includes('if (initializeLayout) {') &&
-  statsRenderer.includes("var marker = token && token[1].match(/\\|HQ(G)?$/);"),
-  'statistics rendering must preserve native message order and initialize indicators/HQ from the first real session text');
+  statsRenderer.includes("var sourceToken = sourceValueText.match(/^(\\S+)([\\s\\S]*)$/);") &&
+  statsRenderer.includes("var marker = sourceToken && sourceToken[1].match(/\\|HQ(G)?$/);") &&
+  statsRenderer.includes("if (!marker) marker = token && token[1].match(/\\|HQ(G)?$/);") &&
+  statsRenderer.includes("var hqClass = 'performance-stats-audio-hq' + (confirmed ? ' performance-stats-audio-hq--confirmed' : '');") &&
+  statsRenderer.includes("setPerformanceStatsElementDisplay(slot.hq, '');"),
+  'statistics rendering must preserve native message order and detect HQ from original session text, falling back to rendered text while updating the HQ marker');
 
 const inputCpp = fs.readFileSync(path.join(__dirname, '../wasm/input.cpp'), 'utf8');
 const wasmMain = fs.readFileSync(path.join(__dirname, '../wasm/main.cpp'), 'utf8');
