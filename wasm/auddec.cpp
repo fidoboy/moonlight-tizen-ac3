@@ -407,8 +407,8 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
   }
 
   g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
-    g_Instance->TryPublishPerformanceStatsLayout();
-    return 0;
+  g_Instance->TryPublishPerformanceStatsLayout();
+  return 0;
 }
 
 void MoonlightInstance::AudDecCleanup(void) {
