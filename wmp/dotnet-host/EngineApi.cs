@@ -85,6 +85,8 @@ namespace MoonlightWmpHost
             public int EncryptionStatus;
             public uint VideoHdrActive;
             public uint AudioInputCodec;
+            public uint AverageFrameQueueDelayUs;
+            public uint FrameQueueDelaySampleCount;
         }
 
         // Layout mirrors wmp/service/src/wmp_esplus_abi.h. Function pointers are
