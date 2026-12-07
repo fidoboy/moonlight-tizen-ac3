@@ -1886,11 +1886,8 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     setPerformanceStatsTextNode(slot.suffixText, '');
 
     if (slot.kind === 'audio') {
-      var sourceValueText = sourceLine;
-      var sourceColon = sourceValueText.indexOf(':');
-      if (sourceColon >= 0) sourceValueText = sourceValueText.slice(sourceColon + 1).trim();
-      var sourceToken = sourceValueText.match(/^(\S+)([\s\S]*)$/);
-      var marker = sourceToken && sourceToken[1].match(/\|HQ(G)?$/);
+      var valueToken = valueText.match(/^(\S+)([\s\S]*)$/);
+      var marker = valueToken && valueToken[1].match(/\|HQ(G)?$/);
       var hasHq = !!marker;
       var confirmed = !!(marker && marker[1] === 'G');
       valueText = valueText.replace(/\|HQG?/g, '');
