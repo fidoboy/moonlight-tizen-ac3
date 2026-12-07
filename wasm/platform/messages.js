@@ -1363,7 +1363,7 @@ function handlePerformanceStatsSnapshotComplete(message, forceReveal) {
   // The first real snapshot is the StatMsg payload plus its completion marker.
   // Graph samples are useful but are not a prerequisite for showing the panel.
   if (!snapshot || (!forceReveal &&
-      (!snapshot.statsText || performanceStatsSessionInfoText === null))) return;
+      (!snapshot.statsText || !performanceStatsLayoutContract || performanceStatsSessionInfoText === null))) return;
 
   // Freeze the current Slow Opus value on the first presentation attempt.
   // Some hosts never send this optional status; its current value is definitive
@@ -3076,6 +3076,28 @@ function handleMessage(msg) {
         renderStreamEncryptionStatus(currentStreamEncryptionStatus);
       }
     }
+  } else if (msg.indexOf('StatsLayoutMsg: ') === 0) {
+    if (performanceStatsStreamTerminated || performanceStatsLayoutContract) return;
+    var layoutPayload = msg.slice('StatsLayoutMsg: '.length);
+    var layoutContract;
+    try {
+      layoutContract = JSON.parse(layoutPayload);
+    } catch (layoutError) {
+      console.warn('[messages.js] Ignoring malformed statistics layout contract:', layoutError);
+      return;
+    }
+    if (!layoutContract || layoutContract.version !== 1 ||
+        layoutContract.complete !== true ||
+        layoutContract.sessionId !== performanceStatsSessionId ||
+        !Array.isArray(layoutContract.rows) ||
+        !Array.isArray(layoutContract.indicators) ||
+        !Array.isArray(layoutContract.graphs) ||
+        !Array.isArray(layoutContract.auxiliary)) return;
+    performanceStatsLayoutContract = layoutContract;
+    performanceStatsCaptureTimingSupported = layoutContract.captureTimingSupported === true;
+    if (performanceStatsSnapshotComplete && performanceStatsPendingFirstReveal) {
+      handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
+    }
   } else if (msg.indexOf('StatsSessionInfoMsg: ') === 0) {
     // A one-time metadata event may already be queued when the overlay is hidden.
     // Cache it for the next reveal, but never mutate the frozen/visible layout.
@@ -3083,14 +3105,19 @@ function handleMessage(msg) {
     var sessionInfoPayload = msg.replace('StatsSessionInfoMsg: ', '');
     var sessionInfoNewline = sessionInfoPayload.indexOf('\n');
     if (sessionInfoNewline >= 0) {
-      var sessionInfoFlags = sessionInfoPayload.slice(0, sessionInfoNewline).trim().split('|');
-      if (sessionInfoFlags[0] === '0' || sessionInfoFlags[0] === '1') {
-        performanceStatsCaptureTimingSupported = sessionInfoFlags[0] === '1';
+      var sessionInfoHeader = sessionInfoPayload.slice(0, sessionInfoNewline).trim().split('|');
+      if (sessionInfoHeader[0] === 'v1') {
+        if (Number(sessionInfoHeader[1]) !== performanceStatsSessionId ||
+            !performanceStatsLayoutContract ||
+            performanceStatsLayoutContract.sessionId !== performanceStatsSessionId) return;
+        performanceStatsCaptureTimingSupported = sessionInfoHeader[2] === '1';
+      } else if (sessionInfoHeader[0] === '0' || sessionInfoHeader[0] === '1') {
+        // Legacy EMSS metadata remains accepted until its native layout event is wired.
+        performanceStatsCaptureTimingSupported = sessionInfoHeader[0] === '1';
       }
       performanceStatsSessionInfoText = sessionInfoPayload.slice(sessionInfoNewline + 1);
     } else {
-      performanceStatsCaptureTimingSupported = false;
-      performanceStatsSessionInfoText = sessionInfoPayload;
+      return;
     }
     if (performanceStatsSnapshotComplete && performanceStatsPendingFirstReveal) {
       handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
