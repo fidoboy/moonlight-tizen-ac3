@@ -408,6 +408,7 @@ var performanceStatsSessionInfoText = null;
 var performanceStatsLatestStatsText = null;
 var performanceStatsPendingSessionInfo = null;
 var performanceStatsRevealTimer = null;
+var performanceStatsRevealNotBefore = 0;
 var performanceStatsFirstRevealRequestReady = false;
 var performanceStatsOverlayElements = null;
 var performanceStatsOverlayCanvasWidth = null;
@@ -472,6 +473,7 @@ function resetPerformanceStatsGraph() {
   performanceStatsInitialSnapshotReady = false;
   performanceStatsSnapshotComplete = false;
   performanceStatsPendingSnapshot = null;
+  performanceStatsRevealNotBefore = 0;
   performanceStatsSessionInfoText = null;
   performanceStatsFirstRevealRequestReady = false;
   if (performanceStatsRevealTimer !== null) {
@@ -531,6 +533,16 @@ function revealPerformanceStatsOverlayWhenReady() {
         performanceStatsRevealTimer = null;
         revealPerformanceStatsOverlayWhenReady();
       }, 50);
+    }
+    return;
+  }
+
+  if (performanceStatsRevealNotBefore > Date.now()) {
+    if (performanceStatsRevealTimer === null) {
+      performanceStatsRevealTimer = window.setTimeout(function() {
+        performanceStatsRevealTimer = null;
+        revealPerformanceStatsOverlayWhenReady();
+      }, performanceStatsRevealNotBefore - Date.now());
     }
     return;
   }
@@ -658,7 +670,12 @@ function togglePerformanceStatsOverlay() {
 
 // Called only after the startup transition has completely disappeared.
 function onPerformanceStatsStreamTransitionHidden() {
-  if (performanceStatsInitialPreference === true) requestPerformanceStatsOverlay();
+  if (performanceStatsInitialPreference === true) {
+    if (performanceStatsRevealNotBefore === 0) {
+      performanceStatsRevealNotBefore = Date.now() + 1000;
+    }
+    requestPerformanceStatsOverlay();
+  }
   if (performanceStatsCollectionRequested && performanceStatsInitialSnapshotReady) {
     revealPerformanceStatsOverlayWhenReady();
   }
