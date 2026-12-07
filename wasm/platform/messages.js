@@ -1347,9 +1347,7 @@ function handlePerformanceStatsGraphMessage(message) {
 function handlePerformanceStatsSnapshotComplete() {
   if (performanceStatsStreamTerminated) return;
 
-  // Layout readiness is established by the native per-session contract, not by
-  // a first statistics sample or a timeout-driven forced reveal.
-  performanceStatsSnapshotComplete = true;
+  // The first backend snapshot is the readiness barrier for the initial reveal.
   if (!performanceStatsPendingFirstReveal || performanceStatsFirstRevealCompleted ||
       !performanceStatsFirstRevealRequestReady) return;
 
@@ -3307,6 +3305,7 @@ function handleMessage(msg) {
     }
   } else if (msg.indexOf('StatsSnapshotMsg: ') === 0) {
     if (!performanceStatsStreamTerminated && performanceStatsCollectionRequested) {
+      performanceStatsSnapshotComplete = true;
       handlePerformanceStatsSnapshotComplete();
     }
   } else if (msg.indexOf('controllerRumble: ') === 0) {
