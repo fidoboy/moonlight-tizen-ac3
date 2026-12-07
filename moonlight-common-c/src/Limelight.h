@@ -1049,7 +1049,9 @@ unsigned int LiTestClientConnectivity(const char* testServer, unsigned short ref
 // must call LiCompleteVideoFrame() to notify that processing is completed. The same DR_* status values
 // from drSubmitDecodeUnit() must be passed to LiCompleteVideoFrame() as the drStatus argument.
 //
-// In order to safely use these functions, you must set CAPABILITY_PULL_RENDERER on the video decoder.
+// A renderer that owns the complete decode loop must set CAPABILITY_PULL_RENDERER.
+// A renderer with CAPABILITY_VIDEO_BOOTSTRAP may use LiWaitForNextVideoFrame() once
+// from its bootstrap worker while the common decoder thread is held at the bootstrap gate.
 typedef void* VIDEO_FRAME_HANDLE;
 bool LiWaitForNextVideoFrame(VIDEO_FRAME_HANDLE* frameHandle, PDECODE_UNIT* decodeUnit);
 bool LiPollNextVideoFrame(VIDEO_FRAME_HANDLE* frameHandle, PDECODE_UNIT* decodeUnit);
