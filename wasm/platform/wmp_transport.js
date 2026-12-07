@@ -547,7 +547,7 @@
       }
       // Forward performance samples to the WebApp overlay, but keep their
       // high-frequency payloads out of the transport diagnostic log.
-      var isPerformanceStatsSample = /^(StatMsg: |StatsSessionInfoMsg: |GraphMsg: |HostLatencyMsg: |ProgressMsg: )/.test(String(message.event || ''));
+      var isPerformanceStatsSample = /^(StatMsg: |StatsSessionInfoMsg: |StatsLayoutMsg: |GraphMsg: |HostLatencyMsg: |ProgressMsg: )/.test(String(message.event || ''));
       if (!isPerformanceStatsSample) {
         debugLog('native event received', {
           event: message.event || null,
@@ -1333,6 +1333,7 @@
   }
 
   var nativeGamepadMask = 0;
+  var fallbackStatsSessionId = 0;
   // The browser gamepad API is polled every 5 ms. Forwarding every tiny axis
   // fluctuation through Tizen MessagePort can build a queue in the ServiceApp.
   // Keep button transitions immediate, but coalesce analog state to 60 Hz.
@@ -2098,7 +2099,7 @@
         });
       }
       requestParameters.debugMode = global.DEBUG_MODE === true;
-      requestParameters.sessionId = Number(parameters && parameters.sessionId) || 0;
+      requestParameters.sessionId = Number(parameters && parameters.sessionId) || (fallbackStatsSessionId = fallbackStatsSessionId >= 2147483646 ? 1 : fallbackStatsSessionId + 1);
       requestParameters.deferExitUntilReleased = !!global._directSmartHubLaunch;
       startupDiagnosticTerminalEventSeen = false;
       startupDiagnosticFinalSnapshotRequested = false;
