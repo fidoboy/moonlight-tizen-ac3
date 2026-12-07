@@ -2147,7 +2147,8 @@ void* MoonlightInstance::PerformanceStatsThreadFunc(void* context) {
       const std::string sessionInfoMessage =
         std::string("StatsSessionInfoMsg: v1|") +
         std::to_string(instance->m_StatsLayoutSessionId) + "|" +
-        (captureTimingSupported ? "1|0\n" : "0|0\n") +
+        (captureTimingSupported ? "1|" : "0|") +
+        (instance->m_SlowOpusDecoderActive.load(std::memory_order_relaxed) ? "1\n" : "0\n") +
         sessionInfo;
       if (!postIfCurrent(sessionInfoMessage)) continue;
       instance->m_PerformanceStatsSessionInfoSent.store(true, std::memory_order_relaxed);
