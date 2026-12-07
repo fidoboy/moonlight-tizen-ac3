@@ -135,7 +135,7 @@ class MoonlightInstance {
     bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
     std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
     std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-    std::string h264Level, bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, bool forceVideoTexture);
+    bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, bool forceVideoTexture, uint32_t statsSessionId);
   void SetDolbyChannelLayout(const std::string& channelLayout);
   std::string GetNegotiatedAudioInfo() const;
   MessageResult StopStream();
@@ -200,11 +200,17 @@ class MoonlightInstance {
 
   static int VidDecSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags);
   static int StartupVidDecSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags);
+  static int StartupEmssVideoTrack(int videoFormat, int width, int height, int redrawRate,
+    uint8_t h264ProfileIdc, uint8_t h264ConstraintFlags, uint8_t h264LevelIdc,
+    const std::string& hevcCodecString, const std::string& av1CodecString);
+  static void* VideoBootstrapThreadFunc(void* context);
+  static void VidDecStop(void);
   static void VidDecCleanup(void);
   static int VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
   static void AddVideoStats(VIDEO_STATS& src, VIDEO_STATS& dst);
   static void FormatVideoSessionInfo(char* output, int length);
   static void FormatVideoStats(VIDEO_STATS& stats, char* output, int length);
+  void TryPublishPerformanceStatsLayout();
   bool TryBeginPerformanceStatsCallback();
   void EndPerformanceStatsCallback();
   void DisableAndDrainPerformanceStatsCallbacks();
@@ -309,7 +315,6 @@ class MoonlightInstance {
   bool m_PlayHostAudioEnabled;
   bool m_DecryptHostAudioEnabled;
   bool m_HdrModeEnabled;
-  std::string m_H264Level {"Auto"};
   bool m_FullRangeEnabled;
   bool m_GameModeEnabled;
   bool m_DisableWarningsEnabled;
@@ -321,6 +326,10 @@ class MoonlightInstance {
   std::condition_variable m_PerformanceStatsCallbacksDrained;
   std::atomic<uint32_t> m_PerformanceStatsGeneration{0};
   std::atomic<bool> m_PerformanceStatsSessionInfoSent{false};
+  uint32_t m_StatsLayoutSessionId{0};
+  std::atomic<bool> m_StatsLayoutAudioReady{false};
+  std::atomic<bool> m_StatsLayoutVideoReady{false};
+  std::atomic<bool> m_StatsLayoutSent{false};
   pthread_t m_PerformanceStatsThread{0};
   bool m_PerformanceStatsThreadStarted{false};
   bool m_PerformanceStatsThreadStop{false};
@@ -369,6 +378,8 @@ class MoonlightInstance {
   EmssReadyState m_EmssReadyState;
   std::atomic<bool> m_AudioStarted;
   std::atomic<bool> m_OpusPassthrough{false};
+  // Whether the active EMSS session uses the slow Opus decoder capability.
+  std::atomic<bool> m_SlowOpusDecoderActive{false};
   std::atomic<bool> m_OpusHardwareActive{false};
   std::atomic<bool> m_DolbyHardwareActive{false};
   std::atomic<bool> m_DolbySoftwareDecode{false};
@@ -379,6 +390,9 @@ class MoonlightInstance {
   std::atomic<bool> m_OpusToDolbyTranscode{false};
   std::atomic<double> m_OpusDolbyTranscodeLatencyMs{0.0};
   std::atomic<bool> m_VideoStarted;
+  std::atomic<bool> m_VideoBootstrapCancelled{false};
+  std::atomic<bool> m_VideoBootstrapThreadStarted{false};
+  pthread_t m_VideoBootstrapThread{0};
   std::atomic<bool> m_MediaCanPlay{false};
   std::atomic<bool> m_VideoTextureStartRequested{false};
   std::atomic<bool> m_ConnectionCancelled;
@@ -419,7 +433,7 @@ MessageResult startStream(std::string host, int httpPort, std::string width, std
   bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
   std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
   std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-  std::string h264Level, bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, bool forceVideoTexture);
+  bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, bool forceVideoTexture, uint32_t statsSessionId);
 MessageResult stopStream();
 
 MessageResult cancelRequest();

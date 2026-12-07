@@ -194,6 +194,7 @@ namespace MoonlightWmpHost
             internal int DisableWarnings;
             internal int DebugMode;
             internal int DeferExitUntilReleased;
+            internal uint SessionId;
         }
 
         internal static bool NotifySupervisorStartupWatchdog(int timeoutSeconds)
@@ -488,7 +489,9 @@ namespace MoonlightWmpHost
             value.VideoCodec = Arg(bundle, "videoCodec");
             value.AudioConfig = Arg(bundle, "audioConfig");
 
-            if (!TryBool(Arg(bundle, "audioEnabled"), out value.AudioEnabled))
+            if (!TryUInt(Arg(bundle, "sessionId"), out value.SessionId) || value.SessionId == 0)
+                invalidField = "sessionId";
+            else if (!TryBool(Arg(bundle, "audioEnabled"), out value.AudioEnabled))
                 invalidField = "audioEnabled";
             else if (String.IsNullOrEmpty(value.Host)) invalidField = "host";
             else if (!IsHexKey(value.Rikey)) invalidField = "rikey";
@@ -1367,18 +1370,15 @@ namespace MoonlightWmpHost
                     : ((stream.VideoFormat & 0xAA00u) != 0 ? "HEVC 10-bit SDR" : "HEVC");
             else if ((stream.VideoFormat & 0xF000u) != 0)
                 codec = (stream.VideoFormat & 0xAA00u) != 0
-                    ? "AV1 10-bit SDR" : "AV1";
+                    ? (stream.VideoHdrActive != 0 ? "AV1 10-bit HDR" : "AV1 10-bit SDR")
+                    : "AV1";
             else
                 codec = "UNKNOWN";
 
             text.Append("Video stream: ")
                 .Append(stream.VideoWidth.ToString(CultureInfo.InvariantCulture)).Append('x')
                 .Append(stream.VideoHeight.ToString(CultureInfo.InvariantCulture));
-            if (stream.VideoFps != 0)
-                text.Append(" (").Append(stream.VideoFps.ToString(CultureInfo.InvariantCulture)).Append(" FPS");
-            else
-                text.Append(" (");
-            text.Append(", Codec: ").Append(codec).Append(")\n");
+            text.Append(" (Codec: ").Append(codec).Append(")\n");
 
             if (request.AudioEnabled == 0 || stream.AudioCodec == 0)
             {
@@ -1400,8 +1400,6 @@ namespace MoonlightWmpHost
                    (hostReportedAudioQuality < 0 ? "|HQ" : String.Empty))
                 : String.Empty;
             text.Append("Audio stream: ").Append(audioCodec).Append(audioQualityMarker);
-            if (stream.AudioSampleRate != 0)
-                text.Append(" ").Append(stream.AudioSampleRate.ToString(CultureInfo.InvariantCulture)).Append(" Hz");
             text.Append(" (").Append(layout)
                 .Append(", ").Append(stream.AudioChannels.ToString(CultureInfo.InvariantCulture))
                 .Append(" channels)\n");
@@ -1421,7 +1419,7 @@ namespace MoonlightWmpHost
 
             
                 text.Append("Video FPS: ")
-                    .Append(stream.VideoFpsTotal > 0
+                    .Append(stream.VideoFpsTotal >= 0
                         ? stream.VideoFpsTotal.ToString("0.00", CultureInfo.InvariantCulture)
                         : "-")
                     .Append("\n");
@@ -1430,12 +1428,12 @@ namespace MoonlightWmpHost
                 {
                     uint displayedAudioBitrate = stream.AudioCodec == 5
                         ? stream.AudioOutputBitrateKbps : stream.AudioBitrateKbps;
-                    text.Append("Audio bitrate: ").Append(displayedAudioBitrate != 0
-                        ? displayedAudioBitrate.ToString(CultureInfo.InvariantCulture) : "-")
+                    text.Append("Audio bitrate: ")
+                        .Append(displayedAudioBitrate.ToString(CultureInfo.InvariantCulture))
                         .Append(" kbps\n");
                     if (stream.AudioCodec == 5)
-                        text.Append("Audio input bitrate: ").Append(stream.AudioBitrateKbps != 0
-                            ? stream.AudioBitrateKbps.ToString(CultureInfo.InvariantCulture) : "-")
+                        text.Append("Audio input bitrate: ")
+                            .Append(stream.AudioBitrateKbps.ToString(CultureInfo.InvariantCulture))
                             .Append(" kbps\n");
                 }
 
@@ -1443,41 +1441,31 @@ namespace MoonlightWmpHost
                     text.Append("Audio transcode: ")
                         .Append((stream.AudioTranscodeLatencyUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture))
                         .Append(" ms avg\n");
-                else if ((stream.AudioCodec == 6 || stream.AudioCodec == 7) && stream.AudioTranscodeLatencyUs > 0)
-                    text.Append("Dolby decode: ")
-                        .Append((stream.AudioTranscodeLatencyUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture))
-                        .Append(" ms avg\n");
-                else if (stream.AudioCodec == 4 && opusSoftwareDecodeAverageUs > 0)
-                    text.Append("Audio delay: ")
-                        .Append((opusSoftwareDecodeAverageUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture))
-                        .Append(" ms\n");
-
-                if (request.AudioEnabled == 0)
-                    text.Append("Audio FEC: -\n");
-                else
+                if (request.AudioEnabled != 0)
                     text.Append("Audio FEC: ")
                         .Append(stream.AudioFecRecovered.ToString(CultureInfo.InvariantCulture)).Append(" recovered · ")
                         .Append(stream.AudioFecFailed.ToString(CultureInfo.InvariantCulture)).Append(" failed · ")
                         .Append(stream.AudioFecOutOfOrder.ToString(CultureInfo.InvariantCulture)).Append(" out-of-order\n");
 
                 text.Append("Frame rates: ")
-                    .Append(stream.VideoFpsReceived.ToString("0.00", CultureInfo.InvariantCulture)).Append(" Recv | ")
-                    .Append(stream.VideoFpsDecoded > 0
+                    .Append(stream.VideoFpsReceived >= 0
+                        ? stream.VideoFpsReceived.ToString("0.00", CultureInfo.InvariantCulture) : "-").Append(" Recv | ")
+                    .Append(stream.VideoFpsDecoded >= 0
                         ? stream.VideoFpsDecoded.ToString("0.00", CultureInfo.InvariantCulture) : "-").Append(" Dec | ")
-                    .Append(stream.VideoFpsRendered > 0
+                    .Append(stream.VideoFpsRendered >= 0
                         ? stream.VideoFpsRendered.ToString("0.00", CultureInfo.InvariantCulture) : "-").Append(" Accepted\n");
 
                 text.Append("Incoming bitrate from network: ")
-                    .Append(stream.VideoBitrateKbps > 0
-                        ? (stream.VideoBitrateKbps / 1000.0).ToString("0.00", CultureInfo.InvariantCulture)
-                        : "-")
-                    .Append(stream.VideoBitrateKbps > 0 ? " Mbps\n" : "\n");
+                    .Append((stream.VideoBitrateKbps / 1000.0).ToString("0.00", CultureInfo.InvariantCulture))
+                    .Append(" Mbps\n");
             
 
             
                 text.Append("Frames missing from stream: ")
-                    .Append((stream.NetworkDroppedPercentX100 / 100.0).ToString("0.00", CultureInfo.InvariantCulture))
-                    .Append("%\n");
+                    .Append(stream.VideoFpsReceived > 0 && stream.NetworkDroppedPercentX100 >= 0 && stream.NetworkDroppedPercentX100 <= 10000
+                        ? (stream.NetworkDroppedPercentX100 / 100.0).ToString("0.00", CultureInfo.InvariantCulture) + "%"
+                        : "-")
+                    .Append("\n");
 
                 text.Append("Average network latency: ");
                 if (stream.NetworkRttMs != 0)
@@ -1486,10 +1474,15 @@ namespace MoonlightWmpHost
                 else
                     text.Append("N/A\n");
 
-                text.Append("Average processing time: ")
+                text.Append("Average decoding time: ")
                     .Append(stream.VideoFpsDecoded > 0
                         ? (stream.AverageDecodeUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " ms"
                         : "-").Append("\n");
+                text.Append("Average frame queue delay: ")
+                    .Append(stream.FrameQueueDelaySampleCount > 0
+                        ? (stream.AverageFrameQueueDelayUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " ms"
+                        : "-")
+                    .Append("\n");
                 text.Append("Average renderer submit time: ")
                     .Append(stream.VideoFpsRendered > 0
                         ? (stream.AverageRenderUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " ms"
@@ -1776,6 +1769,8 @@ namespace MoonlightWmpHost
             DateTime nextStatsMessage = DateTime.UtcNow;
             uint lastReportedPlayerErrors = 0;
             string lastSessionInfoMessage = null;
+            int lastSessionRequestedAudioQuality = Int32.MinValue;
+            int lastSessionHostReportedAudioQuality = Int32.MinValue;
             WaitHandle[] waitHandles = new WaitHandle[] { stop, StatsStateChanged };
             while (true)
             {
@@ -1849,13 +1844,27 @@ namespace MoonlightWmpHost
                     if (streamInfo.VideoFormat != 0 &&
                         (request.AudioEnabled == 0 || streamInfo.AudioCodec != 0))
                     {
-                        string sessionInfo = "StatsSessionInfoMsg: " +
-                            (captureTiming.Supported != 0 ? "1|0\n" : "0|0\n") +
-                            FormatSessionInfo(request, streamInfo,
-                                _engine.GetRequestedAudioQuality(), _engine.GetHostReportedAudioQuality());
-                        if (sessionInfo != lastSessionInfoMessage &&
-                            SendStatsEventIfEnabled(appId, remotePort, sessionInfo, null))
-                            lastSessionInfoMessage = sessionInfo;
+                        // Stream metadata is immutable after registration. Build and
+                        // publish its snapshot once; only audio-quality negotiation may
+                        // justify a later refresh of the HQ marker.
+                        int requestedAudioQuality = _engine.GetRequestedAudioQuality();
+                        int hostReportedAudioQuality = _engine.GetHostReportedAudioQuality();
+                        if (lastSessionInfoMessage == null ||
+                            requestedAudioQuality != lastSessionRequestedAudioQuality ||
+                            hostReportedAudioQuality != lastSessionHostReportedAudioQuality)
+                        {
+                            string sessionInfo = "StatsSessionInfoMsg: v1|" +
+                                request.SessionId.ToString(CultureInfo.InvariantCulture) + "|" +
+                                (captureTiming.Supported != 0 ? "1|0\n" : "0|0\n") +
+                                FormatSessionInfo(request, streamInfo,
+                                    requestedAudioQuality, hostReportedAudioQuality);
+                            if (SendStatsEventIfEnabled(appId, remotePort, sessionInfo, null))
+                            {
+                                lastSessionInfoMessage = sessionInfo;
+                                lastSessionRequestedAudioQuality = requestedAudioQuality;
+                                lastSessionHostReportedAudioQuality = hostReportedAudioQuality;
+                            }
+                        }
                     }
 
                     lock (Gate) collectStats = _statsEnabled;
@@ -1931,12 +1940,13 @@ namespace MoonlightWmpHost
             bool startupTimedOut = false;
             DateTime startupDeadline = DateTime.MaxValue;
             int lastAudioCodec = -1;
-            int lastAudioInputCodec = -1;
+            int lastAudioProcessingRoute = -1;
             string diagnostic = null;
             int terminationCode = 0;
             DateTime nextDiagnosticLog = DateTime.UtcNow.AddSeconds(1);
             DateTime nextStatsMessage = DateTime.UtcNow;
             bool encryptionStatusPublished = false;
+            bool statsLayoutPublished = false;
             ManualResetEvent statsStop = new ManualResetEvent(false);
             Thread statsThread = null;
 
@@ -2049,6 +2059,8 @@ namespace MoonlightWmpHost
                     return;
                 }
 
+                // The layout is published later, once both video readiness and the
+                // effective audio codec are known. Keep startup independent of stats collection.
                 Event(appId, remotePort, "Connection Established", null);
                 Event(appId, remotePort, "StartupSyncMsg: Synchronizing the stream startup...", null);
 
@@ -2083,7 +2095,37 @@ namespace MoonlightWmpHost
                         break;
                     }
 
-                    int audioCodec = _engine.GetActiveAudioCodec();
+                    int audioCodec = lastAudioCodec;
+                    if (lastAudioCodec < 0 ||
+                        (request.AudioEnabled != 0 && lastAudioCodec == 0))
+                    {
+                        if (request.AudioEnabled == 0)
+                        {
+                            audioCodec = 0;
+                        }
+                        else
+                        {
+                            // Wait for the registered stream metadata, then latch it.
+                            // The registered codec and input codec cannot change later.
+                            var audioStreamInfo = new EngineApi.StreamInfo();
+                            audioStreamInfo.StructSize = Marshal.SizeOf(typeof(EngineApi.StreamInfo));
+                            if (_engine.GetStreamInfo(ref audioStreamInfo) == 0 &&
+                                audioStreamInfo.AudioCodec != 0)
+                            {
+                                audioCodec = (int)audioStreamInfo.AudioCodec;
+                                uint inputCodec = audioStreamInfo.AudioInputCodec;
+                                string inputCodecName = inputCodec == 1 ? "OPUS" :
+                                    inputCodec == 2 ? "AC-3" :
+                                    inputCodec == 3 ? "E-AC-3" : null;
+                                if (inputCodecName != null)
+                                    Event(appId, remotePort, "wmpAudioInputCodec: " + inputCodecName, null);
+                            }
+                            else
+                            {
+                                audioCodec = 0;
+                            }
+                        }
+                    }
                     if (audioCodec != lastAudioCodec)
                     {
                         string codec = audioCodec == 3 || audioCodec == 5 ? "E-AC-3" :
@@ -2092,22 +2134,16 @@ namespace MoonlightWmpHost
                             audioCodec == 4 || audioCodec == 6 || audioCodec == 7 ? "PCM" : "PENDING";
                         Event(appId, remotePort, "wmpAudioCodec: " + codec, null);
                         lastAudioCodec = audioCodec;
+                    }
 
-                        if (audioCodec != 0 && lastAudioInputCodec < 0)
-                        {
-                            var audioStreamInfo = new EngineApi.StreamInfo();
-                            audioStreamInfo.StructSize = Marshal.SizeOf(typeof(EngineApi.StreamInfo));
-                            if (_engine.GetStreamInfo(ref audioStreamInfo) == 0)
-                            {
-                                uint inputCodec = audioStreamInfo.AudioInputCodec;
-                                string inputCodecName = inputCodec == 1 ? "OPUS" :
-                                    inputCodec == 2 ? "AC-3" :
-                                    inputCodec == 3 ? "E-AC-3" : null;
-                                if (inputCodecName != null)
-                                    Event(appId, remotePort, "wmpAudioInputCodec: " + inputCodecName, null);
-                                lastAudioInputCodec = (int)inputCodec;
-                            }
-                        }
+                    int audioProcessingRoute = _engine.GetAudioProcessingRoute();
+                    if (audioProcessingRoute != lastAudioProcessingRoute)
+                    {
+                        if (audioProcessingRoute == 1)
+                            Event(appId, remotePort, "wmpAudioProcessing: Hardware", null);
+                        else if (audioProcessingRoute == 2)
+                            Event(appId, remotePort, "wmpAudioProcessing: Software", null);
+                        lastAudioProcessingRoute = audioProcessingRoute;
                     }
 
                     int nativeVideoReady = _engine.VideoReady();
@@ -2154,6 +2190,81 @@ namespace MoonlightWmpHost
                         statsThread.Name = "WMP-PerformanceStats";
                         statsThread.Start();
                     }
+                    if (videoReady && !statsLayoutPublished &&
+                        (request.AudioEnabled == 0 || audioCodec != 0))
+                    {
+                        var layoutStreamInfo = new EngineApi.StreamInfo();
+                        layoutStreamInfo.StructSize = Marshal.SizeOf(typeof(EngineApi.StreamInfo));
+                        if (_engine.GetStreamInfo(ref layoutStreamInfo) == 0 &&
+                            layoutStreamInfo.VideoFormat != 0 &&
+                            (request.AudioEnabled == 0 || layoutStreamInfo.AudioCodec != 0))
+                        {
+                            bool layoutAudioEnabled = request.AudioEnabled != 0;
+                            int outputCodec = (int)layoutStreamInfo.AudioCodec;
+                            string outputCodecName = outputCodec == 1 ? "OPUS" :
+                                outputCodec == 2 ? "AC-3" :
+                                outputCodec == 3 || outputCodec == 5 ? "E-AC-3" :
+                                outputCodec == 4 || outputCodec == 6 || outputCodec == 7 ? "PCM" : null;
+                            string inputCodecName = layoutStreamInfo.AudioInputCodec == 1 ? "OPUS" :
+                                layoutStreamInfo.AudioInputCodec == 2 ? "AC-3" :
+                                layoutStreamInfo.AudioInputCodec == 3 ? "E-AC-3" : null;
+                            var layoutRows = new List<string>();
+                            layoutRows.Add("videoStream");
+                            if (layoutAudioEnabled)
+                            {
+                                layoutRows.Add("audioStream");
+                                if (inputCodecName != null && inputCodecName != outputCodecName)
+                                    layoutRows.Add("audioInput");
+                            }
+                            layoutRows.Add("videoFps");
+                            if (layoutAudioEnabled)
+                            {
+                                if (outputCodecName != null)
+                                    layoutRows.Add("audioBitrate");
+                                if (outputCodec == 5)
+                                {
+                                    layoutRows.Add("audioInputBitrate");
+                                    layoutRows.Add("audioTranscode");
+                                }
+                                else if (outputCodec == 6 || outputCodec == 7)
+                                    layoutRows.Add("dolbyDecode");
+                                else if (outputCodec == 4 && layoutStreamInfo.AudioInputCodec == 1)
+                                    layoutRows.Add("audioDelay");
+                                layoutRows.Add("audioFec");
+                            }
+                            layoutRows.Add("frameRates");
+                            layoutRows.Add("incomingBitrate");
+                            layoutRows.Add("framesMissing");
+                            layoutRows.Add("networkLatency");
+                            layoutRows.Add("decodingTime");
+                            layoutRows.Add("frameQueueDelay");
+                            layoutRows.Add("rendererSubmitTime");
+
+                            var layoutCaptureTiming = new EngineApi.CaptureTimingInfo();
+                            layoutCaptureTiming.StructSize = Marshal.SizeOf(typeof(EngineApi.CaptureTimingInfo));
+                            if (_engine.GetCaptureTimingInfo(ref layoutCaptureTiming) != 0)
+                                layoutCaptureTiming = new EngineApi.CaptureTimingInfo();
+                            bool captureTimingSupported = layoutCaptureTiming.Supported != 0;
+                            if (captureTimingSupported)
+                                layoutRows.Add("captureTiming");
+
+                            string layoutMessage = "StatsLayoutMsg: {\"version\":1,\"sessionId\":" +
+                                request.SessionId.ToString(CultureInfo.InvariantCulture) +
+                                ",\"complete\":true,\"engine\":\"WMP\",\"audioEnabled\":" +
+                                (layoutAudioEnabled ? "true" : "false") +
+                                ",\"slowOpusActive\":false" +
+                                ",\"captureTimingSupported\":" +
+                                (captureTimingSupported ? "true" : "false") +
+                                ",\"rows\":[\"" + string.Join("\",\"", layoutRows.ToArray()) + "\"]," +
+                                "\"indicators\":[\"slowOpus\",\"engine\",\"emss\",\"wmp\",\"h264\",\"hevc\",\"av1\",\"hdr\",\"opus\",\"dd\",\"ddplus\",\"pcm\",\"harddec\",\"softdec\",\"stereo\",\"51\",\"71\",\"wifi\",\"eth\",\"game\"]," +
+                                "\"graphs\":[\"network\",\"hostLatency\"" +
+                                (captureTimingSupported ? ",\"captureTiming\"" : "") + "]," +
+                                "\"auxiliary\":[\"separatorBeforeFramesMissing\",\"encryptionStatus\"]}";
+                            Event(appId, remotePort, layoutMessage, null);
+                            statsLayoutPublished = true;
+                        }
+                    }
+
                     if (videoReady)
                     {
                         int startupSyncStatus = _engine.VideoSyncStatus();

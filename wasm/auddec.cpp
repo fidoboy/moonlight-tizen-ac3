@@ -263,6 +263,8 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
   // Skip creating the Opus decoder when the audio output is disabled, as every audio packet is discarded
   if (s_AudioBackend == AudioBackend::Disabled) {
     ClLogMessage("Audio output is disabled, so the audio stream will be discarded\n");
+    g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
+    g_Instance->TryPublishPerformanceStatsLayout();
     return 0;
   }
 
@@ -305,6 +307,8 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
       kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3", outputChannels,
       opusConfig->samplesPerFrame, inputPacketDurationMs,
       outputFrameSamples, outputFrameDurationMs);
+    g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
+    g_Instance->TryPublishPerformanceStatsLayout();
     return 0;
   }
 
@@ -330,6 +334,8 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
       LiIsEac3AudioNegotiated() ? "E-AC-3" : "AC-3",
       static_cast<int>(s_channelCount),
       g_Instance->m_DolbySoftwareDecode.load() ? "enabled" : "disabled");
+    g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
+    g_Instance->TryPublishPerformanceStatsLayout();
     return 0;
   }
 
@@ -400,6 +406,8 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
     ClLogMessage("Selected the EMSS audio backend\n");
   }
 
+  g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
+  g_Instance->TryPublishPerformanceStatsLayout();
   return 0;
 }
 

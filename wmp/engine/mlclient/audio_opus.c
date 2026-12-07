@@ -834,6 +834,16 @@ int AudEsplus_GetActiveAudioCodec(void)
     return (int)__atomic_load_n(&esplus_stats.audio_codec, __ATOMIC_RELAXED);
 }
 
+/* 0=unknown, 1=hardware/direct, 2=software processing. The candidate is
+ * selected during ESPlus registration and changes if OPUS falls back to PCM. */
+int AudEsplus_GetAudioProcessingRoute(void)
+{
+    int candidate = __atomic_load_n(&s_audio_codec_candidate, __ATOMIC_ACQUIRE);
+    if (candidate >= 1 && candidate <= 3) return 1;
+    if (candidate == 4 || candidate == 5) return 2;
+    return 0;
+}
+
 int AudEsplus_BeginAudioRebuild(void)
 {
     pthread_mutex_lock(&s_audio_lifecycle_lock);

@@ -14,6 +14,7 @@ const hostProtocol = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/Ho
 const engineApiCs = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/EngineApi.cs'), 'utf8');
 const engineAvoc = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_avoc.c'), 'utf8');
 const engineApi = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_api.c'), 'utf8');
+const engineApiHeader = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/mlengine.h'), 'utf8');
 const esplusPlayer = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/esplus_player.c'), 'utf8');
 const videoEsplus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/video_esplus.c'), 'utf8');
 const messagesJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
@@ -261,10 +262,56 @@ assert.ok(!engineApi.includes('g_avoc_cloud_game_mode_request_sent') &&
 assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   messagesJs.includes("function togglePerformanceStatsOverlay()") &&
   messagesJs.includes("performanceStatsInitialPreference === true") &&
-  messagesJs.includes("performanceStatsFirstRevealTimeout = window.setTimeout") &&
-  !messagesJs.includes("}, 1500);") &&
+  messagesJs.includes('function preparePerformanceStatsFirstReveal()') &&
+  !messagesJs.includes('performanceStatsFirstRevealTimeout') &&
+  messagesJs.includes('performanceStatsLayoutContract') &&
+  !messagesJs.includes('buildPerformanceStatsFixedRows') &&
+  messagesJs.includes('initializePerformanceStatsLayout()') &&
+  messagesJs.includes("layoutContract.indicators.join('|')") &&
+  hostProtocol.includes('slowOpusActive') &&
+  emssPlayer.includes('slowOpusActive') &&
   messagesJs.includes("setPerformanceStatsPill('game', window._confirmedGameMode);"),
-  'JavaScript must own the two overlay request paths, enforce the three-second deadline, and keep Game Mode on the common indicator path');
+  'JavaScript must reveal only after the session layout contract, reserve all rows, and keep Game Mode on the common indicator path');
+const statsTransitionHandler = messagesJs.slice(
+  messagesJs.indexOf('function onPerformanceStatsStreamTransitionHidden()'),
+  messagesJs.indexOf('function preparePerformanceStatsFirstReveal()')
+);
+assert.ok(statsTransitionHandler.includes('window.setTimeout(function()') &&
+  statsTransitionHandler.includes('}, 1000);') &&
+  statsTransitionHandler.includes('requestPerformanceStatsOverlay();') &&
+  !statsTransitionHandler.includes('performanceStatsRequestTimer') &&
+  !statsTransitionHandler.includes('performanceStatsRevealNotBefore'),
+  'automatic statistics collection must be requested one second after the transition is hidden');
+const statsLayoutInitializer = messagesJs.slice(
+  messagesJs.indexOf('function initializePerformanceStatsLayout()'),
+  messagesJs.indexOf('function renderPerformanceStatsText(')
+);
+const statsLayoutHandler = messagesJs.slice(
+  messagesJs.indexOf("msg.indexOf('StatsLayoutMsg: ') === 0"),
+  messagesJs.indexOf("msg.indexOf('StatsSessionInfoMsg: ') === 0")
+);
+assert.ok(statsLayoutInitializer.includes('ensurePerformanceStatsOverlayElements()') &&
+  !statsLayoutInitializer.includes('renderPerformanceStatsText(') &&
+  !statsLayoutInitializer.includes('performanceStatsPresentationInitialized = true') &&
+  statsLayoutHandler.includes('initializePerformanceStatsLayout();'),
+  'the immutable layout contract must construct the DOM immediately without consuming the first real render');
+const statsRenderer = messagesJs.slice(
+  messagesJs.indexOf('function renderPerformanceStatsText('),
+  messagesJs.indexOf('function beginPerformanceStatsStream()')
+);
+assert.ok(!statsRenderer.includes('buildPerformanceStatsFixedRows') &&
+  statsRenderer.includes('var lines = String(text || \'\').split(\'\\n\');') &&
+  statsRenderer.includes('if (initializeLayout) {') &&
+  statsRenderer.includes("var valueToken = valueText.match(/^(\\S+)([\\s\\S]*)$/);") &&
+  statsRenderer.includes("var marker = valueToken && valueToken[1].match(/\\|HQ(G)?$/);") &&
+  !statsRenderer.includes('sourceValueText') &&
+  !statsRenderer.includes('sourceToken') &&
+  !statsRenderer.includes('if (!marker)') &&
+  statsRenderer.includes("var confirmed = !!(marker && marker[1] === 'G');") &&
+  statsRenderer.includes("var hqClass = 'performance-stats-audio-hq' + (confirmed ? ' performance-stats-audio-hq--confirmed' : '');") &&
+  statsRenderer.includes("setPerformanceStatsElementDisplay(slot.hq, '');"),
+  'statistics rendering must preserve native message order and detect HQ exclusively from the first valueText token while updating the HQ marker');
+
 const inputCpp = fs.readFileSync(path.join(__dirname, '../wasm/input.cpp'), 'utf8');
 const wasmMain = fs.readFileSync(path.join(__dirname, '../wasm/main.cpp'), 'utf8');
 const streamUi = fs.readFileSync(path.join(__dirname, '../wasm/platform/index.js'), 'utf8');
@@ -290,6 +337,34 @@ assert.ok(!emssPlayer.includes('if (stats.receivedFps > 0 && std::isfinite(stats
   !emssPlayer.includes('if (stats.renderedFrames != 0)') &&
   emssPlayer.includes('Average frame queue delay: -'),
   'EMSS must publish its statistics rows before the first received/rendered frame and mark unavailable timing values');
+
+const captureTimingApiStart = engineApi.indexOf('int ml_engine_get_capture_timing_info(');
+const captureTimingApiEnd = engineApi.indexOf('\nint ml_engine_last_error', captureTimingApiStart);
+const captureTimingApi = engineApi.slice(captureTimingApiStart, captureTimingApiEnd);
+assert.ok(captureTimingApi.includes('LiGetCaptureTimingInfo(&timing)') &&
+  captureTimingApi.indexOf('LiGetCaptureTimingInfo(&timing)') <
+    captureTimingApi.indexOf('if (!__atomic_load_n(&esplus_performance_stats_enabled') &&
+  captureTimingApi.includes('out->supported = 1'),
+  'WMP capture-timing capability must be reported independently of overlay collection');
+
+const queueDelayMeasurementStart = videoEsplus.indexOf('Measure residence at dequeue');
+const queueDelayMeasurementEnd = videoEsplus.indexOf('Snapshot the pacer cancellation epoch', queueDelayMeasurementStart);
+const queueDelayMeasurement = videoEsplus.slice(queueDelayMeasurementStart, queueDelayMeasurementEnd);
+assert.ok(queueDelayMeasurement.includes('entry.collect_stats') &&
+  queueDelayMeasurement.includes('video_pacing_now_ns()') &&
+  queueDelayMeasurement.includes('frame_queue_delay_window_total_us') &&
+  videoEsplus.includes('entry.enqueue_mono_ns = video_pacing_now_ns()'),
+  'WMP must measure transport-queue residence at dequeue, before frame pacing');
+
+assert.ok(engineApiHeader.includes('uint32_t average_frame_queue_delay_us;') &&
+  engineApiHeader.includes('uint32_t frame_queue_delay_sample_count;') &&
+  engineApi.includes('out->average_frame_queue_delay_us') &&
+  engineApi.includes('out->frame_queue_delay_sample_count') &&
+  engineApiCs.includes('AverageFrameQueueDelayUs') &&
+  engineApiCs.includes('FrameQueueDelaySampleCount') &&
+  hostProtocol.includes('Average frame queue delay:') &&
+  hostProtocol.includes('stream.FrameQueueDelaySampleCount > 0'),
+  'WMP must expose the measured queue-delay average consistently through the native and managed ABI and stats text');
 const statsMenuAction = streamUi.slice(
   streamUi.indexOf("id: 'streamMenuToggleStats'"),
   streamUi.indexOf("id: 'streamMenuDisconnect'")
@@ -321,12 +396,24 @@ const wmpStartupProperties = [
   'gfeVer', 'rtspUrl', 'codecMode', 'framePacing', 'debugMode',
   'audioEnabled', 'audioConfig', 'opticalOutputEnabled', 'audioSyncEnabled',
   'videoCodec', 'hdr', 'fullRange', 'gameMode', 'disableWarnings',
-  'performanceStats'
+  'performanceStats', 'sessionId'
 ];
 wmpStartupProperties.forEach(function(name) {
   assert.ok(new RegExp('\\b' + name + '\\s*:').test(messagesJs),
     'messages.js must provide the WMP startup property "' + name + '"');
 });
+assert.ok(messagesJs.includes("layoutContract.sessionId !== performanceStatsSessionId") &&
+  messagesJs.includes("!performanceStatsLayoutContract") &&
+  hostProtocol.includes("StatsLayoutMsg: {") &&
+  hostProtocol.includes("request.SessionId.ToString(CultureInfo.InvariantCulture)") &&
+  hostProtocol.includes('TryUInt(Arg(bundle, "sessionId"), out value.SessionId)') &&
+  hostProtocol.includes('StatsSessionInfoMsg: v1|') &&
+  emssPlayer.includes('StatsSessionInfoMsg: v1|') &&
+  messagesJs.includes("sessionInfoHeader[0] === 'v1'") &&
+  emssPlayer.includes("TryPublishPerformanceStatsLayout") &&
+  emssPlayer.includes("m_StatsLayoutVideoReady.store(true") &&
+  emssMain.includes("uint32_t statsSessionId"),
+  'both native engines must publish a session-correlated immutable layout contract after setup');
 assert.ok(wmpTransport.includes('requestParameters[key] = parameters[key]') &&
   wmpTransport.includes("return request('start_session', requestParameters)") &&
   wmpTransport.includes("if (key !== 'mouseEmulationStick')"),
@@ -656,6 +743,8 @@ vm.runInNewContext(source, {
   assert.strictEqual(startMessage.arg_debugMode, 'true',
     'Debug Mode must be forwarded to the native service for Common C diagnostic gating');
   assert.strictEqual(startMessage.arg_opticalOutputEnabled, 'true');
+  assert.ok(Number(startMessage.arg_sessionId) > 0,
+    'the WMP native start request must carry a per-stream statistics identity');
   assert.strictEqual(startMessage.arg_mouseEmulation, 'true',
     'the native transport must receive the mouse emulation preference');
   assert.strictEqual(startMessage.arg_mouseEmulationStick, undefined,
@@ -1102,10 +1191,11 @@ vm.runInNewContext(source, {
   const stopRequestStart = messagesSource.indexOf("'stopRequest':", startRequestStart);
   const startRequestHandler = messagesSource.slice(startRequestStart, stopRequestStart);
   assert.ok(startRequestStart >= 0 && stopRequestStart > startRequestStart &&
+    startRequestHandler.includes('var activeStatsSessionId = beginPerformanceStatsStream();') &&
     startRequestHandler.includes('const activeStreamingEngine = getSelectedStreamingEngine(args);') &&
     startRequestHandler.includes("if (activeStreamingEngine === 'ESPLUSPLAYER')") &&
-    startRequestHandler.includes('startESPlusPlayerSession(args);'),
-    'startRequest must route an ESPlusPlayer selection into the native WMP transport');
+    startRequestHandler.includes('startESPlusPlayerSession(args, activeStatsSessionId);'),
+    'startRequest must route an ESPlusPlayer selection into the native WMP transport with the active statistics session ID');
 
   assert.ok(indexSource.includes('window._streamStartupSettingsSnapshot = streamSettings;') &&
     indexSource.includes('var selectedEngine = window._streamStartupSettingsSnapshot'),

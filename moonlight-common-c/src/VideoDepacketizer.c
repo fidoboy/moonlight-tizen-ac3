@@ -451,6 +451,14 @@ void LiCompleteVideoFrame(VIDEO_FRAME_HANDLE handle, int drStatus) {
     }
 }
 
+// DR_CLEANUP is deliberately outside the renderer result range. It releases
+// the queued allocation without marking an IDR processed or requesting refresh.
+void LiDiscardVideoFrame(VIDEO_FRAME_HANDLE handle) {
+    if (handle != NULL) {
+        LiCompleteVideoFrame(handle, DR_CLEANUP);
+    }
+}
+
 void LiReportVideoRendererError(void) {
     Limelog("Native video renderer reported a fatal error; terminating the streaming session\n");
     if (ListenerCallbacks.connectionTerminated != NULL)

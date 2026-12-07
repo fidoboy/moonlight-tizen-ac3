@@ -550,12 +550,29 @@ static void test_opus_to_eac3_unsupported_layout_rejects_audio(void)
     assert(AudEsplus_GetActiveAudioCodec() == 0);
 }
 
+static void test_audio_processing_route_classification(void)
+{
+    int candidate;
+    __atomic_store_n(&s_audio_codec_candidate, 0, __ATOMIC_RELEASE);
+    assert(AudEsplus_GetAudioProcessingRoute() == 0);
+    for (candidate = 1; candidate <= 3; ++candidate) {
+        __atomic_store_n(&s_audio_codec_candidate, candidate, __ATOMIC_RELEASE);
+        assert(AudEsplus_GetAudioProcessingRoute() == 1);
+    }
+    for (candidate = 4; candidate <= 5; ++candidate) {
+        __atomic_store_n(&s_audio_codec_candidate, candidate, __ATOMIC_RELEASE);
+        assert(AudEsplus_GetAudioProcessingRoute() == 2);
+    }
+    __atomic_store_n(&s_audio_codec_candidate, 0, __ATOMIC_RELEASE);
+}
+
 int main(void)
 {
     AUDIO_RENDERER_CALLBACKS callbacks;
     OPUS_MULTISTREAM_CONFIGURATION opus;
     size_t i;
 
+    test_audio_processing_route_classification();
     AudEsplus_SetDolbyPassthroughEnabled(0);
     AudEsplus_FillCallbacks(&callbacks);
     assert((callbacks.capabilities & CAPABILITY_DIRECT_SUBMIT) != 0);

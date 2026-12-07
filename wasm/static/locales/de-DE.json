@@ -725,5 +725,7 @@
   "An error occurred while creating the audio track for streaming.": "Beim Erstellen der Audiospur für den Stream ist ein Fehler aufgetreten.",
   "An error occurred while creating the video track for streaming.": "Beim Erstellen der Videospur für den Stream ist ein Fehler aufgetreten.",
   "Synchronizing the stream startup...": "Streamstart wird synchronisiert...",
-  "Stream synchronization is still pending. Playback continues with limited timing correction.": "Die Streamsynchronisierung steht noch aus. Die Wiedergabe wird mit eingeschränkter Zeitkorrektur fortgesetzt."
+  "Stream synchronization is still pending. Playback continues with limited timing correction.": "Die Streamsynchronisierung steht noch aus. Die Wiedergabe wird mit eingeschränkter Zeitkorrektur fortgesetzt.",
+  "Host-client latency unavailable": "Host-Client-Latenz nicht verfügbar",
+  "The TV does not support the H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.": "Der Fernseher unterstützt die H.264-Konfiguration (Level %1$s, %2$s×%3$s bei %4$s FPS) nicht. Verringern Sie die Auflösung oder Bildrate oder wählen Sie HEVC/AV1, falls Ihr Host dies unterstützt."
 }

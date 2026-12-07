@@ -114,7 +114,7 @@ typedef struct {
     uint8_t measure_submit_time;
     uint64_t generation;
     uint32_t frame_number;
-    uint64_t enqueue_mono_ms;
+    uint64_t enqueue_mono_ns;
 } video_transport_entry_t;
 
 static video_payload_buffer_t s_video_payload_pool[VIDEO_TRANSPORT_CAPACITY];
@@ -325,7 +325,7 @@ static void video_au_trace_record_unsubmitted(
     trace.generation = entry->generation;
     trace.pts_ns_raw = entry->packet.pts_ns;
     trace.pts_ns_effective = entry->packet.pts_ns;
-    trace.enqueue_mono_ms = entry->enqueue_mono_ms;
+    trace.enqueue_mono_ms = entry->enqueue_mono_ns / 1000000ull;
     trace.submit_finished_mono_ms = now_ms;
     trace.preroll_state = preroll_state;
     trace.status = WMP_ESPLUS_SUBMIT_NOT_PREPARED;
@@ -479,6 +479,21 @@ static void *video_transport_consumer(void *unused)
             }
             continue;
         }
+        /*
+         * Measure residence at dequeue, before pacing or native submit.
+         * This excludes downstream processing and is collected only for
+         * overlay-enabled frames.
+         */
+        if (entry.collect_stats &&
+            __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE)) {
+            uint64_t dequeue_ns = video_pacing_now_ns();
+            if (dequeue_ns >= entry.enqueue_mono_ns && entry.enqueue_mono_ns != 0) {
+                __atomic_fetch_add(&esplus_stats.frame_queue_delay_window_total_us,
+                    (dequeue_ns - entry.enqueue_mono_ns) / 1000ull, __ATOMIC_RELAXED);
+                __atomic_fetch_add(&esplus_stats.frame_queue_delay_window_count,
+                    1u, __ATOMIC_RELAXED);
+            }
+        }
         /* Snapshot the pacer cancellation epoch before publishing the
          * in-flight reservation. BeginSeek drops the transport mutex before
          * incrementing that epoch, so cancellation cannot be lost in the
@@ -510,7 +525,7 @@ static void *video_transport_consumer(void *unused)
         trace.generation = entry.generation;
         trace.pts_ns_raw = entry.packet.pts_ns;
         trace.pts_ns_effective = entry.packet.pts_ns;
-        trace.enqueue_mono_ms = entry.enqueue_mono_ms;
+        trace.enqueue_mono_ms = entry.enqueue_mono_ns / 1000000ull;
         trace.status = WMP_ESPLUS_SUBMIT_NOT_PREPARED;
         trace.raw_status = INT_MIN;
 
@@ -786,6 +801,8 @@ static int video_transport_start(void)
     __atomic_store_n(&s_video_transport_fatal, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&esplus_stats.transport_queue_depth, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.transport_queue_max, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.frame_queue_delay_window_total_us, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.frame_queue_delay_window_count, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.transport_backpressure_count, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.transport_pool_wait_count, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.transport_buffers_inflight, 0, __ATOMIC_RELAXED);
@@ -1880,8 +1897,13 @@ static int VidDecSubmit(PDECODE_UNIT du)
 
     if (collect_stats && __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
         __atomic_fetch_add(&esplus_stats.video_bytes_received, (uint64_t)offset, __ATOMIC_RELAXED);
-    if (collect_stats && __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE) &&
-        (__atomic_load_n(&esplus_stats.video_format, __ATOMIC_RELAXED) & VIDEO_FORMAT_MASK_H264))
+    /*
+     * H.264 level is stream metadata, not an overlay statistic. The SPS may
+     * arrive in the initial IDR before performance-stat collection is enabled,
+     * so inspect video access units independently of collect_stats.
+     */
+    if ((s_video_format & VIDEO_FORMAT_MASK_H264) &&
+        __atomic_load_n(&esplus_stats.h264_level_idc, __ATOMIC_RELAXED) == 0)
         capture_h264_level(payload->data, offset);
     if (collect_stats && __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE)) {
         uint64_t decode_end_us = LiGetMicroseconds();
@@ -1909,8 +1931,8 @@ static int VidDecSubmit(PDECODE_UNIT du)
     entry.buffer_index = payload_index;
     entry.generation = transport_generation;
     entry.frame_number = du->frameNumber;
-    entry.enqueue_mono_ms = esplus_mono_ms();
-    video_au_trace_begin(entry.enqueue_mono_ms);
+    entry.enqueue_mono_ns = video_pacing_now_ns();
+    video_au_trace_begin(entry.enqueue_mono_ns / 1000000ull);
     entry.packet.type = WMP_ESPLUS_STREAM_VIDEO;
     entry.packet.data = payload->data;
     entry.packet.size = (uint32_t)offset;
