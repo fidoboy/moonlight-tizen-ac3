@@ -1456,10 +1456,8 @@ namespace MoonlightWmpHost
                         ? stream.VideoFpsRendered.ToString("0.00", CultureInfo.InvariantCulture) : "-").Append(" Accepted\n");
 
                 text.Append("Incoming bitrate from network: ")
-                    .Append(stream.VideoBitrateKbps > 0
-                        ? (stream.VideoBitrateKbps / 1000.0).ToString("0.00", CultureInfo.InvariantCulture)
-                        : "-")
-                    .Append(stream.VideoBitrateKbps > 0 ? " Mbps\n" : "\n");
+                    .Append((stream.VideoBitrateKbps / 1000.0).ToString("0.00", CultureInfo.InvariantCulture))
+                    .Append(" Mbps\n");
             
 
             
