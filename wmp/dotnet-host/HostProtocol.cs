@@ -1448,11 +1448,11 @@ namespace MoonlightWmpHost
                         .Append(stream.AudioFecOutOfOrder.ToString(CultureInfo.InvariantCulture)).Append(" out-of-order\n");
 
                 text.Append("Frame rates: ")
-                    .Append(stream.VideoFpsReceived > 0
+                    .Append(stream.VideoFpsReceived >= 0
                         ? stream.VideoFpsReceived.ToString("0.00", CultureInfo.InvariantCulture) : "-").Append(" Recv | ")
-                    .Append(stream.VideoFpsDecoded > 0
+                    .Append(stream.VideoFpsDecoded >= 0
                         ? stream.VideoFpsDecoded.ToString("0.00", CultureInfo.InvariantCulture) : "-").Append(" Dec | ")
-                    .Append(stream.VideoFpsRendered > 0
+                    .Append(stream.VideoFpsRendered >= 0
                         ? stream.VideoFpsRendered.ToString("0.00", CultureInfo.InvariantCulture) : "-").Append(" Accepted\n");
 
                 text.Append("Incoming bitrate from network: ")
