@@ -918,7 +918,7 @@ int MoonlightInstance::StartupEmssVideoTrack(
   }
 
 
-  ClLogMessage("Inb4 source open\\n");
+  ClLogMessage("Inb4 source open\n");
   g_Instance->m_Source->Open([](EmssOperationResult){});
   if (!g_Instance->WaitFor(&g_Instance->m_EmssStateChanged, [] {
     return g_Instance->m_EmssReadyState == EmssReadyState::kOpenPending ||
@@ -927,16 +927,16 @@ int MoonlightInstance::StartupEmssVideoTrack(
     return MediaSetupWaitFailed("open");
   }
 
-  ClLogMessage("Source ready to open\\n");
+  ClLogMessage("Source ready to open\n");
   g_Instance->m_MediaElement.Play([](EmssOperationResult err) {
     if (err != EmssOperationResult::kSuccess) {
-      ClLogMessage("Play error\\n");
+      ClLogMessage("Play error\n");
     } else {
-      ClLogMessage("Play success\\n");
+      ClLogMessage("Play success\n");
     }
   });
 
-  ClLogMessage("Waiting for EMSS tracks to start\\n");
+  ClLogMessage("Waiting for EMSS tracks to start\n");
   if (g_Instance->m_AudioBackend == AudioBackend::Emss) {
     if (!g_Instance->WaitFor(&g_Instance->m_EmssAudioStateChanged, [] {
       return g_Instance->m_AudioStarted.load();
@@ -950,7 +950,7 @@ int MoonlightInstance::StartupEmssVideoTrack(
     return MediaSetupWaitFailed("video start");
   }
 
-  ClLogMessage("EMSS video track opened from the host SPS\\n");
+  ClLogMessage("EMSS video track opened from the host SPS\n");
   return 0;
 }
 
@@ -1319,7 +1319,7 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
 
   if (!LiWaitForNextVideoFrame(&frameHandle, &decodeUnit)) {
     if (!instance->m_VideoBootstrapCancelled.load(std::memory_order_acquire)) {
-      ClLogMessage("Video bootstrap ended before receiving the first complete IDR\\n");
+      ClLogMessage("Video bootstrap ended before receiving the first complete IDR\n");
       LiReportVideoRendererError();
     }
     return nullptr;
@@ -1335,7 +1335,7 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
   uint8_t levelIdc = 0;
   if ((s_VideoFormat & VIDEO_FORMAT_H264) &&
       !ExtractH264SpsCodecParameters(decodeUnit, profileIdc, constraintFlags, levelIdc)) {
-    ClLogMessage("Unable to extract profile_idc, constraint flags and level_idc from the first H.264 SPS\\n");
+    ClLogMessage("Unable to extract profile_idc, constraint flags and level_idc from the first H.264 SPS\n");
     LiDiscardVideoFrame(frameHandle);
     LiReportVideoRendererError();
     return nullptr;
@@ -1347,7 +1347,7 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
   if (setupResult != 0) {
     LiDiscardVideoFrame(frameHandle);
     if (!instance->m_VideoBootstrapCancelled.load(std::memory_order_acquire)) {
-      ClLogMessage("EMSS video bootstrap failed during track registration/open (error=%d)\\n", setupResult);
+      ClLogMessage("EMSS video bootstrap failed during track registration/open (error=%d)\n", setupResult);
       LiReportVideoRendererError();
     }
     return nullptr;
@@ -1361,7 +1361,7 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
   if (!LiPublishVideoBootstrapFrame(frameHandle, decodeUnit)) {
     LiDiscardVideoFrame(frameHandle);
     if (!instance->m_VideoBootstrapCancelled.load(std::memory_order_acquire)) {
-      ClLogMessage("Unable to transfer the initial IDR to the EMSS decoder gate\\n");
+      ClLogMessage("Unable to transfer the initial IDR to the EMSS decoder gate\n");
       LiReportVideoRendererError();
     }
     return nullptr;
@@ -1369,7 +1369,7 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
 
   instance->m_StatsLayoutVideoReady.store(true, std::memory_order_release);
   instance->TryPublishPerformanceStatsLayout();
-  ClLogMessage("First IDR transferred to the EMSS decoder thread\\n");
+  ClLogMessage("First IDR transferred to the EMSS decoder thread\n");
   return nullptr;
 }
 
@@ -1468,7 +1468,7 @@ int MoonlightInstance::VidDecSetup(int videoFormat, int width, int height, int r
     &g_Instance->m_VideoBootstrapThread, nullptr,
     MoonlightInstance::VideoBootstrapThreadFunc, g_Instance);
   if (threadResult != 0) {
-    ClLogMessage("Unable to create the EMSS video bootstrap thread (pthread error=%d)\\n", threadResult);
+    ClLogMessage("Unable to create the EMSS video bootstrap thread (pthread error=%d)\n", threadResult);
     return -1;
   }
   g_Instance->m_VideoBootstrapThreadStarted.store(true, std::memory_order_release);
