@@ -1455,9 +1455,7 @@ namespace MoonlightWmpHost
                         .Append((opusSoftwareDecodeAverageUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture))
                         .Append(" ms\n");
 
-                if (request.AudioEnabled == 0)
-                    text.Append("Audio FEC: -\n");
-                else
+                if (request.AudioEnabled != 0)
                     text.Append("Audio FEC: ")
                         .Append(stream.AudioFecRecovered.ToString(CultureInfo.InvariantCulture)).Append(" recovered · ")
                         .Append(stream.AudioFecFailed.ToString(CultureInfo.InvariantCulture)).Append(" failed · ")
