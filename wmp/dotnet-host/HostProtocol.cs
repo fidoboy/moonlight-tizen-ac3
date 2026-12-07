@@ -1852,7 +1852,8 @@ namespace MoonlightWmpHost
                     if (streamInfo.VideoFormat != 0 &&
                         (request.AudioEnabled == 0 || streamInfo.AudioCodec != 0))
                     {
-                        string sessionInfo = "StatsSessionInfoMsg: " +
+                        string sessionInfo = "StatsSessionInfoMsg: v1|" +
+                            request.SessionId.ToString(CultureInfo.InvariantCulture) + "|" +
                             (captureTiming.Supported != 0 ? "1|0\n" : "0|0\n") +
                             FormatSessionInfo(request, streamInfo,
                                 _engine.GetRequestedAudioQuality(), _engine.GetHostReportedAudioQuality());
