@@ -647,6 +647,7 @@ int startVideoStream(void* rendererContext, int drFlags) {
                                             FIRST_FRAME_PORT, FIRST_FRAME_TIMEOUT_SEC);
         if (firstFrameSocket == INVALID_SOCKET) {
             VideoCallbacks.stop();
+            LiCancelVideoBootstrap();
             stopVideoDepacketizer();
             PltInterruptThread(&receiveThread);
             if ((VideoCallbacks.capabilities & (CAPABILITY_DIRECT_SUBMIT | CAPABILITY_PULL_RENDERER)) == 0) {
@@ -655,6 +656,7 @@ int startVideoStream(void* rendererContext, int drFlags) {
             PltJoinThread(&receiveThread);
             if ((VideoCallbacks.capabilities & (CAPABILITY_DIRECT_SUBMIT | CAPABILITY_PULL_RENDERER)) == 0) {
                 PltJoinThread(&decoderThread);
+                atomic_store_explicit(&decoderThreadStarted, false, memory_order_release);
             }
             closeSocket(rtpSocket);
             VideoCallbacks.cleanup();
@@ -669,6 +671,7 @@ int startVideoStream(void* rendererContext, int drFlags) {
     WMP_VDIAG("startVideoStream VideoPing thread create RETURN err=%d", err);
     if (err != 0) {
         VideoCallbacks.stop();
+        LiCancelVideoBootstrap();
         stopVideoDepacketizer();
         PltInterruptThread(&receiveThread);
         if ((VideoCallbacks.capabilities & (CAPABILITY_DIRECT_SUBMIT | CAPABILITY_PULL_RENDERER)) == 0) {
@@ -677,6 +680,7 @@ int startVideoStream(void* rendererContext, int drFlags) {
         PltJoinThread(&receiveThread);
         if ((VideoCallbacks.capabilities & (CAPABILITY_DIRECT_SUBMIT | CAPABILITY_PULL_RENDERER)) == 0) {
             PltJoinThread(&decoderThread);
+            atomic_store_explicit(&decoderThreadStarted, false, memory_order_release);
         }
         closeSocket(rtpSocket);
         if (firstFrameSocket != INVALID_SOCKET) {
