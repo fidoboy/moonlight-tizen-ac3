@@ -1156,7 +1156,7 @@ int MoonlightInstance::StartupEmssVideoTrack(
     return MediaSetupWaitFailed("video start");
   }
 
-  ClLogMessage("EMSS video track opened from the host SPS\n");
+  ClLogMessage("EMSS video track opened after registration negotiation\n");
   return 0;
 }
 
