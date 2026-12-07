@@ -1059,8 +1059,13 @@ function ensurePerformanceStatsOverlayElements() {
   captureWaitingText.textContent = t('Waiting for clock synchronization');
   captureWaiting.appendChild(captureSpinner);
   captureWaiting.appendChild(captureWaitingText);
+  var encryptionStatusSlot = document.createElement('div');
+  encryptionStatusSlot.className = 'performance-stats-encryption-slot';
+  encryptionStatusSlot.style.minHeight = '1.3em';
+  encryptionStatusSlot.style.marginTop = '12px';
   var encryptionStatus = document.createElement('div');
   encryptionStatus.id = 'performanceStatsEncryptionStatus';
+  encryptionStatus.style.margin = '0';
   encryptionStatus.className = 'stream-encryption-status performance-stats-encryption-status';
   encryptionStatus.setAttribute('aria-live', 'polite');
   var encryptionIcon = document.createElement('i');
@@ -1073,6 +1078,7 @@ function ensurePerformanceStatsOverlayElements() {
   encryptionMessage.appendChild(document.createTextNode(''));
   encryptionStatus.appendChild(encryptionIcon);
   encryptionStatus.appendChild(encryptionMessage);
+  encryptionStatusSlot.appendChild(encryptionStatus);
 
   // The graph order is fixed at creation and never repaired or changed at runtime.
   container.appendChild(pillsRow);
@@ -1083,7 +1089,7 @@ function ensurePerformanceStatsOverlayElements() {
   container.appendChild(captureCanvas);
   container.appendChild(canvas);
   container.appendChild(hostCanvas);
-  container.appendChild(encryptionStatus);
+  container.appendChild(encryptionStatusSlot);
   var activeEngine = window._activeStreamingEngine;
   setPerformanceStatsTextNode(engineLabelText, activeEngine ? 'Motor:' : '');
   setPerformanceStatsTextNode(engineValueText, activeEngine === 'ESPLUSPLAYER'
@@ -1092,6 +1098,7 @@ function ensurePerformanceStatsOverlayElements() {
     container:container,text:textElement,textRows:textRows,captureTimingRow:captureTimingRow,
     captureTimingValueText:captureTimingValueText,canvas:canvas,hostCanvas:hostCanvas,
     captureCanvas:captureCanvas,captureWaiting:captureWaiting,encryptionStatus:encryptionStatus,
+    encryptionStatusSlot:encryptionStatusSlot,
     engineLabelText:engineLabelText,engineValueText:engineValueText,
     slowOpusIndicator:slowOpusIndicator,pillsRow:pillsRow
   };
