@@ -707,7 +707,11 @@ function preparePerformanceStatsFirstReveal() {
     });
   }
 
-  // The native layout contract and matching session metadata are the only readiness barrier.
+  // Layout may have arrived before the user requested the overlay. Reuse that
+  // session contract; opening the overlay must not ask the backend to resend it.
+  if (performanceStatsLayoutContract) {
+    handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
+  }
 }
 
 function cancelPendingPerformanceStatsFirstReveal() {
