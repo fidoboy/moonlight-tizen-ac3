@@ -3111,8 +3111,20 @@ function handleMessage(msg) {
     var layoutRowsValid = !!layoutContract && Array.isArray(layoutContract.rows) &&
       layoutContract.rows.length > 0 &&
       layoutContract.rows.every(function(rowId, index, rows) {
-        return allowedLayoutRows.indexOf(rowId) !== -1 && rows.indexOf(rowId) === index;
+        return allowedLayoutRows.indexOf(rowId) !== -1 && rows.indexOf(rowId) === index &&
+          (index === 0 || allowedLayoutRows.indexOf(rows[index - 1]) < allowedLayoutRows.indexOf(rowId));
       }) &&
+      (layoutContract.audioEnabled ||
+        !layoutContract.rows.some(function(rowId) {
+          return ['audioStream', 'audioInput', 'audioBitrate', 'audioInputBitrate',
+            'audioTranscode', 'dolbyDecode', 'audioDelay', 'audioFec'].indexOf(rowId) !== -1;
+        })) &&
+      (layoutContract.rows.indexOf('audioInput') === -1 ||
+        layoutContract.rows.indexOf('audioStream') !== -1) &&
+      (layoutContract.rows.indexOf('audioInputBitrate') === -1 ||
+        layoutContract.rows.indexOf('audioTranscode') !== -1) &&
+      (layoutContract.rows.indexOf('audioTranscode') === -1 ||
+        layoutContract.rows.indexOf('audioInputBitrate') !== -1) &&
       layoutContract.rows.indexOf('videoStream') !== -1 &&
       layoutContract.rows.indexOf('videoFps') !== -1 &&
       layoutContract.rows.indexOf('frameRates') !== -1 &&
