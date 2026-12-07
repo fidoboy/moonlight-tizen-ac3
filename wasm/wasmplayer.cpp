@@ -1436,16 +1436,16 @@ void MoonlightInstance::TryPublishPerformanceStatsLayout() {
     LiGetCaptureTimingInfo(&captureTimingInfo) && captureTimingInfo.supported;
 
   const std::string layoutMessage =
-    std::string("StatsLayoutMsg: {\\"version\\":1,\\"sessionId\\":") +
+    std::string("StatsLayoutMsg: {\"version\":1,\"sessionId\":") +
     std::to_string(m_StatsLayoutSessionId) +
-    ",\\"complete\\":true,\\"engine\\":\\"EMSS\\",\\"audioEnabled\\":" +
+    ",\"complete\":true,\"engine\":\"EMSS\",\"audioEnabled\":" +
     (m_AudioBackend != AudioBackend::Disabled ? "true" : "false") +
-    ",\\"captureTimingSupported\\":" +
+    ",\"captureTimingSupported\":" +
     (captureTimingSupported ? "true" : "false") +
-    ",\\"rows\\":[\\"videoStream\\",\\"audioStream\\",\\"audioInput\\",\\"videoFps\\",\\"audioBitrate\\",\\"audioInputBitrate\\",\\"audioTranscode\\",\\"dolbyDecode\\",\\"audioDelay\\",\\"audioFec\\",\\"frameRates\\",\\"incomingBitrate\\",\\"framesMissing\\",\\"networkLatency\\",\\"decodingTime\\",\\"frameQueueDelay\\",\\"rendererSubmitTime\\",\\"captureTiming\\"]," +
-    "\\"indicators\\":[\\"slowOpus\\",\\"engine\\",\\"pills\\"]," +
-    "\\"graphs\\":[\\"network\\",\\"hostLatency\\",\\"captureTiming\\"]," +
-    "\\"auxiliary\\":[\\"separatorBeforeFramesMissing\\",\\"encryptionStatus\\"]}";
+    ",\"rows\":[\"videoStream\",\"audioStream\",\"audioInput\",\"videoFps\",\"audioBitrate\",\"audioInputBitrate\",\"audioTranscode\",\"dolbyDecode\",\"audioDelay\",\"audioFec\",\"frameRates\",\"incomingBitrate\",\"framesMissing\",\"networkLatency\",\"decodingTime\",\"frameQueueDelay\",\"rendererSubmitTime\",\"captureTiming\"]," +
+    "\"indicators\":[\"slowOpus\",\"engine\",\"pills\"]," +
+    "\"graphs\":[\"network\",\"hostLatency\",\"captureTiming\"]," +
+    "\"auxiliary\":[\"separatorBeforeFramesMissing\",\"encryptionStatus\"]}";
   PostToJsAsync(layoutMessage);
 }
 
