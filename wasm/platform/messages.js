@@ -1374,15 +1374,13 @@ function handlePerformanceStatsSnapshotComplete(message, forceReveal) {
     var elements = ensurePerformanceStatsOverlayElements();
     if (!elements) return;
 
-    if (typeof snapshot.statsText === 'string') {
-      var initialStatsText = [performanceStatsSessionInfoText || '', snapshot.statsText]
-        .filter(function(part) { return part !== ''; }).join('\n');
-      renderPerformanceStatsText(
-        elements.text,
-        translateBackendMessage(initialStatsText),
-        initialStatsText
-      );
-    }
+    var initialStatsText = [performanceStatsSessionInfoText || '', snapshot.statsText || '']
+      .filter(function(part) { return part !== ''; }).join('\n');
+    renderPerformanceStatsText(
+      elements.text,
+      translateBackendMessage(initialStatsText),
+      initialStatsText
+    );
     if (snapshot.hostLatency) {
       performanceStatsHostLatencyLatest = snapshot.hostLatency;
       if (snapshot.graphSample) {
@@ -1654,6 +1652,47 @@ function updatePerformanceStatsCaptureTimingRow(textElement) {
 
 // Initialize row structure once. Later messages update value text nodes and
 // the FEC severity class only; they never change row visibility or placement.
+function buildPerformanceStatsFixedRows(sourceText) {
+  if (!performanceStatsLayoutContract || !Array.isArray(performanceStatsLayoutContract.rows)) return null;
+  var definitions = {
+    videoStream: {label:'Video stream', prefixes:['Video stream:']},
+    audioStream: {label:'Audio stream', prefixes:['Audio stream:']},
+    audioInput: {label:'Audio input', prefixes:['Audio input:']},
+    videoFps: {label:'Video FPS', prefixes:['Video FPS:']},
+    audioBitrate: {label:'Audio bitrate', prefixes:['Audio bitrate:']},
+    audioInputBitrate: {label:'Audio input bitrate', prefixes:['Audio input bitrate:']},
+    audioTranscode: {label:'Audio transcode', prefixes:['Audio transcode:']},
+    dolbyDecode: {label:'Dolby decode', prefixes:['Dolby decode:']},
+    audioDelay: {label:'Audio delay', prefixes:['Audio delay:']},
+    audioFec: {label:'Audio FEC', prefixes:['Audio FEC:']},
+    frameRates: {label:'Frame rates', prefixes:['Frame rates:']},
+    incomingBitrate: {label:'Incoming bitrate from network', prefixes:['Incoming bitrate from network:']},
+    framesMissing: {label:'Frames missing from stream', prefixes:['Frames missing from stream:']},
+    networkLatency: {label:'Average network latency', prefixes:['Average network latency:']},
+    decodingTime: {label:'Average decoding time', prefixes:['Average decoding time:', 'Average processing time:']},
+    frameQueueDelay: {label:'Average frame queue delay', prefixes:['Average frame queue delay:']},
+    rendererSubmitTime: {label:'Average renderer submit time', prefixes:['Average renderer submit time:']}
+  };
+  var sourceLines = String(sourceText || '').split('\n');
+  var fixedSource = [];
+  var fixedText = [];
+  performanceStatsLayoutContract.rows.forEach(function(key) {
+    if (key === 'captureTiming') return;
+    var definition = definitions[key];
+    if (!definition) return;
+    var found = '';
+    for (var i = 0; i < sourceLines.length && !found; i++) {
+      if (definition.prefixes.some(function(prefix) { return sourceLines[i].indexOf(prefix) === 0; })) {
+        found = sourceLines[i];
+      }
+    }
+    if (!found) found = definition.label + ': -';
+    fixedSource.push(found);
+    fixedText.push(translateBackendMessage(found));
+  });
+  return {source:fixedSource.join('\n'), text:fixedText.join('\n')};
+}
+
 function renderPerformanceStatsText(textElement, text, sourceText) {
   var elements = performanceStatsOverlayElements;
   if (!elements || elements.text !== textElement) return;
@@ -1712,6 +1751,11 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     performanceStatsSessionInfoText = sourceText;
   }
 
+  var fixedRows = buildPerformanceStatsFixedRows(sourceText);
+  if (fixedRows) {
+    sourceText = fixedRows.source;
+    text = fixedRows.text;
+  }
   var initializeLayout = !performanceStatsPresentationInitialized;
   var sourceLines = String(sourceText || '').split('\n');
 
@@ -3091,7 +3135,7 @@ function handleMessage(msg) {
         !Array.isArray(layoutContract.auxiliary)) return;
     performanceStatsLayoutContract = layoutContract;
     performanceStatsCaptureTimingSupported = layoutContract.captureTimingSupported === true;
-    if (performanceStatsSnapshotComplete && performanceStatsPendingFirstReveal) {
+    if (performanceStatsPendingFirstReveal) {
       handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
     }
   } else if (msg.indexOf('StatsSessionInfoMsg: ') === 0) {
