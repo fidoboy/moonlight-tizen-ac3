@@ -589,6 +589,15 @@
           );
         }
       }
+      var audioProcessingEvent = message.event && String(message.event).match(
+        /^wmpAudioProcessing: (Hardware|Software)$/
+      );
+      if (audioProcessingEvent) {
+        if (typeof global.updatePerformanceStatsAudioProcessingRoute === 'function') {
+          global.updatePerformanceStatsAudioProcessingRoute(audioProcessingEvent[1]);
+        }
+        return;
+      }
       var audioCodecEvent = message.event && String(message.event).match(
         /^wmpAudioCodec: (PENDING|OPUS|AC-3|E-AC-3|PCM)(?:\|([01]))?$/
       );
