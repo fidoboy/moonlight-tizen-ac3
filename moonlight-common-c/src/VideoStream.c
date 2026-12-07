@@ -31,6 +31,91 @@ static PPLT_CRYPTO_CONTEXT decryptionCtx;
 static PLT_THREAD udpPingThread;
 static PLT_THREAD receiveThread;
 static PLT_THREAD decoderThread;
+static atomic_bool decoderThreadStarted;
+
+static PLT_MUTEX videoBootstrapMutex;
+static PLT_COND videoBootstrapCond;
+static bool videoBootstrapInitialized;
+static bool videoBootstrapDone;
+static bool videoBootstrapCancelled;
+static VIDEO_FRAME_HANDLE videoBootstrapFrameHandle;
+static PDECODE_UNIT videoBootstrapDecodeUnit;
+
+static int initializeVideoBootstrap(void) {
+    if ((VideoCallbacks.capabilities & CAPABILITY_VIDEO_BOOTSTRAP) == 0) {
+        return 0;
+    }
+
+    if (PltCreateMutex(&videoBootstrapMutex) != 0) {
+        return -1;
+    }
+    if (PltCreateConditionVariable(&videoBootstrapCond, &videoBootstrapMutex) != 0) {
+        PltDeleteMutex(&videoBootstrapMutex);
+        return -1;
+    }
+
+    videoBootstrapDone = false;
+    videoBootstrapCancelled = false;
+    videoBootstrapFrameHandle = NULL;
+    videoBootstrapDecodeUnit = NULL;
+    videoBootstrapInitialized = true;
+    atomic_store_explicit(&decoderThreadStarted, false, memory_order_release);
+    return 0;
+}
+
+bool LiPublishVideoBootstrapFrame(VIDEO_FRAME_HANDLE frameHandle, PDECODE_UNIT decodeUnit) {
+    bool published = false;
+    if (!videoBootstrapInitialized || frameHandle == NULL || decodeUnit == NULL) {
+        return false;
+    }
+
+    PltLockMutex(&videoBootstrapMutex);
+    if (!videoBootstrapCancelled && !videoBootstrapDone &&
+        videoBootstrapFrameHandle == NULL) {
+        videoBootstrapFrameHandle = frameHandle;
+        videoBootstrapDecodeUnit = decodeUnit;
+        videoBootstrapDone = true;
+        PltBroadcastConditionVariable(&videoBootstrapCond);
+        published = true;
+    }
+    PltUnlockMutex(&videoBootstrapMutex);
+    return published;
+}
+
+void LiCancelVideoBootstrap(void) {
+    VIDEO_FRAME_HANDLE discardHandle = NULL;
+    if (!videoBootstrapInitialized) {
+        return;
+    }
+
+    PltLockMutex(&videoBootstrapMutex);
+    videoBootstrapCancelled = true;
+    if (videoBootstrapFrameHandle != NULL) {
+        discardHandle = videoBootstrapFrameHandle;
+        videoBootstrapFrameHandle = NULL;
+        videoBootstrapDecodeUnit = NULL;
+    }
+    if (atomic_load_explicit(&decoderThreadStarted, memory_order_acquire)) {
+        PltInterruptThread(&decoderThread);
+    }
+    PltBroadcastConditionVariable(&videoBootstrapCond);
+    PltUnlockMutex(&videoBootstrapMutex);
+
+    if (discardHandle != NULL) {
+        LiDiscardVideoFrame(discardHandle);
+    }
+}
+
+void LiDestroyVideoBootstrap(void) {
+    if (!videoBootstrapInitialized) {
+        return;
+    }
+
+    LiCancelVideoBootstrap();
+    PltDeleteConditionVariable(&videoBootstrapCond);
+    PltDeleteMutex(&videoBootstrapMutex);
+    videoBootstrapInitialized = false;
+}
 
 static atomic_bool receivedDataFromPeer;
 static uint64_t firstDataTimeMs;
@@ -361,6 +446,39 @@ void notifyKeyFrameReceived(void) {
 
 // Decoder thread proc
 static void VideoDecoderThreadProc(void* context) {
+    if ((VideoCallbacks.capabilities & CAPABILITY_VIDEO_BOOTSTRAP) != 0) {
+        VIDEO_FRAME_HANDLE frameHandle = NULL;
+        PDECODE_UNIT decodeUnit = NULL;
+
+        PltLockMutex(&videoBootstrapMutex);
+        while (!videoBootstrapDone && !videoBootstrapCancelled &&
+               !PltIsThreadInterrupted(&decoderThread)) {
+            PltWaitForConditionVariable(&videoBootstrapCond, &videoBootstrapMutex);
+        }
+
+        if (videoBootstrapCancelled || PltIsThreadInterrupted(&decoderThread)) {
+            PltUnlockMutex(&videoBootstrapMutex);
+            return;
+        }
+
+        frameHandle = videoBootstrapFrameHandle;
+        decodeUnit = videoBootstrapDecodeUnit;
+        videoBootstrapFrameHandle = NULL;
+        videoBootstrapDecodeUnit = NULL;
+        PltUnlockMutex(&videoBootstrapMutex);
+
+        if (frameHandle == NULL || decodeUnit == NULL) {
+            return;
+        }
+
+        if (PltIsThreadInterrupted(&decoderThread)) {
+            LiDiscardVideoFrame(frameHandle);
+            return;
+        }
+
+        LiCompleteVideoFrame(frameHandle, VideoCallbacks.submitDecodeUnit(decodeUnit));
+    }
+
     while (!PltIsThreadInterrupted(&decoderThread)) {
         VIDEO_FRAME_HANDLE frameHandle;
         PDECODE_UNIT decodeUnit;
@@ -392,6 +510,10 @@ void stopVideoStream(void) {
 
     VideoCallbacks.stop();
 
+    // Cancel bootstrap ownership and wake the decoder before shutting down
+    // the decode-unit queue.
+    LiCancelVideoBootstrap();
+
     // Wake up client code that may be waiting on the decode unit queue
     stopVideoDepacketizer();
 
@@ -409,6 +531,7 @@ void stopVideoStream(void) {
     PltJoinThread(&receiveThread);
     if ((VideoCallbacks.capabilities & (CAPABILITY_DIRECT_SUBMIT | CAPABILITY_PULL_RENDERER)) == 0) {
         PltJoinThread(&decoderThread);
+        atomic_store_explicit(&decoderThreadStarted, false, memory_order_release);
     }
 
     if (firstFrameSocket != INVALID_SOCKET) {
@@ -421,6 +544,7 @@ void stopVideoStream(void) {
     }
 
     VideoCallbacks.cleanup();
+    LiDestroyVideoBootstrap();
 }
 
 // Start the video stream
@@ -442,6 +566,11 @@ int startVideoStream(void* rendererContext, int drFlags) {
     WMP_VDIAG("startVideoStream renderer setup RETURN rc=%d", err);
     if (err != 0) {
         return err;
+    }
+
+    if (initializeVideoBootstrap() != 0) {
+        VideoCallbacks.cleanup();
+        return -1;
     }
 
     WMP_VDIAG("startVideoStream calling bindUdpSocket");
@@ -479,6 +608,7 @@ int startVideoStream(void* rendererContext, int drFlags) {
     if (rtpSocket == INVALID_SOCKET) {
         WMP_VDIAG("startVideoStream bindUdpSocket FAILED");
         VideoCallbacks.cleanup();
+        LiDestroyVideoBootstrap();
         return LastSocketError();
     }
 
@@ -492,6 +622,7 @@ int startVideoStream(void* rendererContext, int drFlags) {
         VideoCallbacks.stop();
         closeSocket(rtpSocket);
         VideoCallbacks.cleanup();
+        LiDestroyVideoBootstrap();
         return err;
     }
 
@@ -499,12 +630,15 @@ int startVideoStream(void* rendererContext, int drFlags) {
         err = PltCreateThread("VideoDec", VideoDecoderThreadProc, NULL, &decoderThread);
         if (err != 0) {
             VideoCallbacks.stop();
+            LiCancelVideoBootstrap();
             PltInterruptThread(&receiveThread);
             PltJoinThread(&receiveThread);
             closeSocket(rtpSocket);
             VideoCallbacks.cleanup();
+            LiDestroyVideoBootstrap();
             return err;
         }
+        atomic_store_explicit(&decoderThreadStarted, true, memory_order_release);
     }
 
     if (AppVersionQuad[0] == 3) {
@@ -524,6 +658,7 @@ int startVideoStream(void* rendererContext, int drFlags) {
             }
             closeSocket(rtpSocket);
             VideoCallbacks.cleanup();
+            LiDestroyVideoBootstrap();
             return LastSocketError();
         }
     }
@@ -549,6 +684,7 @@ int startVideoStream(void* rendererContext, int drFlags) {
             firstFrameSocket = INVALID_SOCKET;
         }
         VideoCallbacks.cleanup();
+        LiDestroyVideoBootstrap();
         return err;
     }
 
