@@ -807,7 +807,7 @@ function applyPerformanceStatsAudioProcessingRoute(text) {
   var route = window._esplusAudioProcessingRoute;
   if (route !== 'Hardware' && route !== 'Software') return source;
   return source.replace(
-    /^(Audio stream:\\s*(?:OPUS|AC-3|E-AC-3|PCM))(?:\\s+\\[(?:Hardware|Software)\\])?/im,
+    /^(Audio stream:\s*(?:OPUS|AC-3|E-AC-3|PCM))(?:\s+\\[(?:Hardware|Software)\\])?/im,
     '$1 [' + route + ']'
   );
 }
