@@ -1886,31 +1886,38 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     setPerformanceStatsTextNode(slot.suffixText, '');
 
     if (slot.kind === 'audio') {
-      var token = valueText.match(/^(\S+)([\s\S]*)$/);
-      var sourceValueText = sourceLine;
-      var sourceColon = sourceValueText.indexOf(':');
-      if (sourceColon >= 0) sourceValueText = sourceValueText.slice(sourceColon + 1).trim();
-      var sourceToken = sourceValueText.match(/^(\S+)([\s\S]*)$/);
-      var marker = sourceToken && sourceToken[1].match(/\|HQ(G)?$/);
-      if (!marker) marker = token && token[1].match(/\|HQ(G)?$/);
-      var hasHq = !!marker;
-      var confirmed = !!(marker && marker[1] === 'G');
+      // HQ is metadata, not part of the backend's display string. Read its
+      // state from the complete source audio line so EMSS and WMP may place
+      // the legacy marker differently without affecting its visual position.
+      var markerMatches = sourceLine.match(/\|HQ(G)?/g) || [];
+      var hasHq = markerMatches.length > 0;
+      var confirmed = markerMatches.indexOf('|HQG') !== -1;
       valueText = valueText.replace(/\|HQG?/g, '');
+
       var modeMatch = valueText.match(/\[(Hardware|Software)\]/);
       var modeStart = modeMatch ? modeMatch.index : -1;
-      var prefix = modeStart >= 0 ? valueText.slice(0, modeStart) : valueText;
+      var audioText = modeStart >= 0 ? valueText.slice(0, modeStart) : valueText;
       var suffix = modeStart >= 0 ? valueText.slice(modeStart + modeMatch[0].length) : '';
-      var prefixToken = prefix.match(/^(\S+)([\s\S]*)$/);
-      if (hasHq && prefixToken) {
-        setPerformanceStatsTextNode(slot.prefixText, prefixToken[1]);
-        setPerformanceStatsTextNode(slot.middleText, prefixToken[2]);
-        var hqClass = 'performance-stats-audio-hq' + (confirmed ? ' performance-stats-audio-hq--confirmed' : '');
-        slot.hq.className = hqClass;
+      var codecMatch = audioText.match(/^(\S+)([\s\S]*)$/);
+
+      // The DOM order is canonical: codec, HQ indicator, remaining audio
+      // metadata, processing-mode indicator, then trailing metadata.
+      if (codecMatch) {
+        setPerformanceStatsTextNode(slot.prefixText, codecMatch[1]);
+        setPerformanceStatsTextNode(slot.middleText, codecMatch[2]);
+      } else {
+        setPerformanceStatsTextNode(slot.prefixText, audioText);
+        setPerformanceStatsTextNode(slot.middleText, '');
+      }
+
+      if (hasHq && codecMatch) {
+        slot.hq.className = 'performance-stats-audio-hq' +
+          (confirmed ? ' performance-stats-audio-hq--confirmed' : '');
         setPerformanceStatsElementDisplay(slot.hq, '');
       } else {
         setPerformanceStatsElementDisplay(slot.hq, 'none');
-        setPerformanceStatsTextNode(slot.prefixText, prefix);
       }
+
       if (modeMatch) {
         var mode = modeMatch[1];
         var iconClass = 'material-icons performance-stats-audio-mode-icon performance-stats-audio-mode-icon--' + mode.toLowerCase();
