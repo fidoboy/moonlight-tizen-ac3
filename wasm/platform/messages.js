@@ -3147,7 +3147,7 @@ function handleMessage(msg) {
         !Array.isArray(layoutContract.rows) ||
         layoutContract.rows.join('|') !== expectedLayoutRows.join('|') ||
         !Array.isArray(layoutContract.indicators) ||
-        layoutContract.indicators.join('|') !== 'slowOpus|engine|pills' ||
+        layoutContract.indicators.join('|') !== 'slowOpus|engine|emss|wmp|h264|hevc|av1|hdr|opus|dd|ddplus|pcm|harddec|softdec|stereo|51|71|wifi|eth|game' ||
         !Array.isArray(layoutContract.graphs) ||
         layoutContract.graphs.join('|') !== 'network|hostLatency|captureTiming' ||
         !Array.isArray(layoutContract.auxiliary) ||
