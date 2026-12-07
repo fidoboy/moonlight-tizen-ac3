@@ -1882,10 +1882,15 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
 
     if (slot.kind === 'audio') {
       var token = valueText.match(/^(\S+)([\s\S]*)$/);
-      var marker = token && token[1].match(/\|HQ(G)?$/);
+      var sourceValueText = sourceLine;
+      var sourceColon = sourceValueText.indexOf(':');
+      if (sourceColon >= 0) sourceValueText = sourceValueText.slice(sourceColon + 1).trim();
+      var sourceToken = sourceValueText.match(/^(\S+)([\s\S]*)$/);
+      var marker = sourceToken && sourceToken[1].match(/\|HQ(G)?$/);
+      if (!marker) marker = token && token[1].match(/\|HQ(G)?$/);
       var hasHq = !!marker;
       var confirmed = !!(marker && marker[1] === 'G');
-      if (hasHq) valueText = token[1].replace(/\|HQG?$/, '') + token[2];
+      if (token) valueText = token[1].replace(/\|HQG?$/, '') + token[2];
       var modeMatch = valueText.match(/\[(Hardware|Software)\]/);
       var modeStart = modeMatch ? modeMatch.index : -1;
       var prefix = modeStart >= 0 ? valueText.slice(0, modeStart) : valueText;
