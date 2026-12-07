@@ -264,7 +264,7 @@ assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   messagesJs.includes('function preparePerformanceStatsFirstReveal()') &&
   !messagesJs.includes('performanceStatsFirstRevealTimeout') &&
   messagesJs.includes('performanceStatsLayoutContract') &&
-  messagesJs.includes('buildPerformanceStatsFixedRows') &&
+  !messagesJs.includes('buildPerformanceStatsFixedRows') &&
   messagesJs.includes('initializePerformanceStatsLayout()') &&
   messagesJs.includes("layoutContract.indicators.join('|')") &&
   hostProtocol.includes('slowOpusActive') &&
@@ -280,10 +280,19 @@ const statsLayoutHandler = messagesJs.slice(
   messagesJs.indexOf("msg.indexOf('StatsSessionInfoMsg: ') === 0")
 );
 assert.ok(statsLayoutInitializer.includes('ensurePerformanceStatsOverlayElements()') &&
-  statsLayoutInitializer.includes("buildPerformanceStatsFixedRows('')") &&
-  statsLayoutInitializer.includes('renderPerformanceStatsText(') &&
+  !statsLayoutInitializer.includes('renderPerformanceStatsText(') &&
+  !statsLayoutInitializer.includes('performanceStatsPresentationInitialized = true') &&
   statsLayoutHandler.includes('initializePerformanceStatsLayout();'),
-  'the immutable layout contract must construct the fixed DOM immediately, before the overlay is requested');
+  'the immutable layout contract must construct the DOM immediately without consuming the first real render');
+const statsRenderer = messagesJs.slice(
+  messagesJs.indexOf('function renderPerformanceStatsText('),
+  messagesJs.indexOf('function beginPerformanceStatsStream()')
+);
+assert.ok(!statsRenderer.includes('buildPerformanceStatsFixedRows') &&
+  statsRenderer.includes('var lines = String(text || \'\').split(\'\\n\');') &&
+  statsRenderer.includes('if (initializeLayout) {') &&
+  statsRenderer.includes("var marker = token && token[1].match(/\\|HQ(G)?$/);"),
+  'statistics rendering must preserve native message order and initialize indicators/HQ from the first real session text');
 
 const inputCpp = fs.readFileSync(path.join(__dirname, '../wasm/input.cpp'), 'utf8');
 const wasmMain = fs.readFileSync(path.join(__dirname, '../wasm/main.cpp'), 'utf8');
