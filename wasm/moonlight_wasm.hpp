@@ -135,7 +135,7 @@ class MoonlightInstance {
     bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
     std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
     std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-    std::string h264Level, bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, bool forceVideoTexture);
+    std::string h264Level, bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, bool forceVideoTexture, uint32_t statsSessionId);
   void SetDolbyChannelLayout(const std::string& channelLayout);
   std::string GetNegotiatedAudioInfo() const;
   MessageResult StopStream();
@@ -205,6 +205,7 @@ class MoonlightInstance {
   static void AddVideoStats(VIDEO_STATS& src, VIDEO_STATS& dst);
   static void FormatVideoSessionInfo(char* output, int length);
   static void FormatVideoStats(VIDEO_STATS& stats, char* output, int length);
+  void TryPublishPerformanceStatsLayout();
   bool TryBeginPerformanceStatsCallback();
   void EndPerformanceStatsCallback();
   void DisableAndDrainPerformanceStatsCallbacks();
@@ -321,6 +322,10 @@ class MoonlightInstance {
   std::condition_variable m_PerformanceStatsCallbacksDrained;
   std::atomic<uint32_t> m_PerformanceStatsGeneration{0};
   std::atomic<bool> m_PerformanceStatsSessionInfoSent{false};
+  uint32_t m_StatsLayoutSessionId{0};
+  std::atomic<bool> m_StatsLayoutAudioReady{false};
+  std::atomic<bool> m_StatsLayoutVideoReady{false};
+  std::atomic<bool> m_StatsLayoutSent{false};
   pthread_t m_PerformanceStatsThread{0};
   bool m_PerformanceStatsThreadStarted{false};
   bool m_PerformanceStatsThreadStop{false};
