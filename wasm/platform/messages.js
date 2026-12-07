@@ -405,6 +405,7 @@ var performanceStatsOverlayTransition = 'idle';
 var performanceStatsPendingSnapshot = null;
 var performanceStatsSessionInfoText = null;
 var performanceStatsLatestStatsText = null;
+var performanceStatsPendingSessionInfo = null;
 var performanceStatsFirstRevealAt = 0;
 var performanceStatsRevealTimer = null;
 var performanceStatsFirstRevealTimeout = null;
@@ -1891,6 +1892,7 @@ function beginPerformanceStatsStream() {
   performanceStatsLayoutContract = null;
   performanceStatsSessionInfoText = null;
   performanceStatsLatestStatsText = null;
+  performanceStatsPendingSessionInfo = null;
   performanceStatsStreamTerminated = false;
   resetPerformanceStatsPills();
   performanceStatsEnabled = false;
@@ -3125,7 +3127,13 @@ function handleMessage(msg) {
         !Array.isArray(layoutContract.auxiliary)) return;
     performanceStatsLayoutContract = layoutContract;
     performanceStatsCaptureTimingSupported = layoutContract.captureTimingSupported === true;
-    if (performanceStatsPendingFirstReveal) {
+    if (performanceStatsPendingSessionInfo &&
+        performanceStatsPendingSessionInfo.sessionId === performanceStatsSessionId) {
+      performanceStatsCaptureTimingSupported = performanceStatsPendingSessionInfo.captureTimingSupported;
+      performanceStatsSessionInfoText = performanceStatsPendingSessionInfo.text;
+      performanceStatsPendingSessionInfo = null;
+    }
+    if (performanceStatsSessionInfoText !== null && performanceStatsPendingFirstReveal) {
       handlePerformanceStatsSnapshotComplete('StatsSnapshotMsg: 1');
     }
   } else if (msg.indexOf('StatsSessionInfoMsg: ') === 0) {
@@ -3137,15 +3145,25 @@ function handleMessage(msg) {
     if (sessionInfoNewline >= 0) {
       var sessionInfoHeader = sessionInfoPayload.slice(0, sessionInfoNewline).trim().split('|');
       if (sessionInfoHeader[0] === 'v1') {
-        if (Number(sessionInfoHeader[1]) !== performanceStatsSessionId ||
-            !performanceStatsLayoutContract ||
+        var metadataSessionId = Number(sessionInfoHeader[1]);
+        if (metadataSessionId !== performanceStatsSessionId) return;
+        performanceStatsPendingSessionInfo = {
+          sessionId: metadataSessionId,
+          captureTimingSupported: sessionInfoHeader[2] === '1',
+          text: sessionInfoPayload.slice(sessionInfoNewline + 1)
+        };
+        if (!performanceStatsLayoutContract ||
             performanceStatsLayoutContract.sessionId !== performanceStatsSessionId) return;
-        performanceStatsCaptureTimingSupported = sessionInfoHeader[2] === '1';
+        performanceStatsCaptureTimingSupported = performanceStatsPendingSessionInfo.captureTimingSupported;
+        performanceStatsSessionInfoText = performanceStatsPendingSessionInfo.text;
+        performanceStatsPendingSessionInfo = null;
       } else if (sessionInfoHeader[0] === '0' || sessionInfoHeader[0] === '1') {
-        // Legacy EMSS metadata remains accepted until its native layout event is wired.
+        // Legacy session metadata is accepted only for the current unversioned layout path.
         performanceStatsCaptureTimingSupported = sessionInfoHeader[0] === '1';
+        performanceStatsSessionInfoText = sessionInfoPayload.slice(sessionInfoNewline + 1);
+      } else {
+        return;
       }
-      performanceStatsSessionInfoText = sessionInfoPayload.slice(sessionInfoNewline + 1);
     } else {
       return;
     }
