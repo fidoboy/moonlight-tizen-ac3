@@ -2004,8 +2004,6 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
         s_AudioFecWindowStats.recoveredPackets,
         s_AudioFecWindowStats.failedBlocks,
         s_AudioFecWindowStats.outOfOrderPackets);
-    } else {
-      append("Audio FEC: -\n");
     }
 
     char receivedFps[24], decodedFps[24], renderedFps[24];
