@@ -275,17 +275,12 @@ const statsTransitionHandler = messagesJs.slice(
   messagesJs.indexOf('function onPerformanceStatsStreamTransitionHidden()'),
   messagesJs.indexOf('function preparePerformanceStatsFirstReveal()')
 );
-const statsManualToggle = messagesJs.slice(
-  messagesJs.indexOf('function togglePerformanceStatsOverlay()'),
-  messagesJs.indexOf('function onPerformanceStatsStreamTransitionHidden()')
-);
-assert.ok(statsTransitionHandler.includes('performanceStatsRequestTimer === null') &&
-  statsTransitionHandler.includes('window.setTimeout(function()') &&
+assert.ok(statsTransitionHandler.includes('window.setTimeout(function()') &&
   statsTransitionHandler.includes('}, 1000);') &&
   statsTransitionHandler.includes('requestPerformanceStatsOverlay();') &&
-  !statsTransitionHandler.includes('performanceStatsRevealNotBefore') &&
-  statsManualToggle.includes('window.clearTimeout(performanceStatsRequestTimer)'),
-  'automatic statistics collection must be requested one second after the transition is hidden, while manual toggling cancels the pending automatic request');
+  !statsTransitionHandler.includes('performanceStatsRequestTimer') &&
+  !statsTransitionHandler.includes('performanceStatsRevealNotBefore'),
+  'automatic statistics collection must be requested one second after the transition is hidden');
 const statsLayoutInitializer = messagesJs.slice(
   messagesJs.indexOf('function initializePerformanceStatsLayout()'),
   messagesJs.indexOf('function renderPerformanceStatsText(')
