@@ -153,12 +153,14 @@ static AudioAppendStatus AppendAudioPacket(
     return AudioAppendStatus::Ignored;
   }
 
-  MoonlightInstance::ClLogMessage(
-    "EMSS rejected %s audio packet definitively (OperationResult=%d); terminating stream\n",
-    packetDescription, static_cast<int>(result.operation_result));
   if (g_Instance != nullptr) {
     g_Instance->MarkAudioTrackUnavailable();
-    g_Instance->RequestConnectionTermination(ML_ERROR_AUDIO_RENDERER);
+    if (g_Instance->RequestConnectionTermination(ML_ERROR_AUDIO_RENDERER)) {
+      MoonlightInstance::ClLogMessage(
+        "EMSS rejected %s audio packet definitively (OperationResult=%d); "
+        "registered the session termination request\n",
+        packetDescription, static_cast<int>(result.operation_result));
+    }
   }
   return AudioAppendStatus::Failed;
 }
@@ -649,7 +651,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         return;
       }
       if (appendStatus == AudioAppendStatus::Ignored) {
-        continue;
+        break;
       }
       if (collectPerformanceStats &&
           g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
