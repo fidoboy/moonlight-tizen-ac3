@@ -206,6 +206,10 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error) {
 
 void MoonlightInstance::ReportEmssPipelineFailure(
     const char* track, samsung::wasm::SessionId sessionId, const char* reason) {
+  // Ignore a late callback belonging to a track from an earlier session.
+  if (track != nullptr && track[0] == 'a' && sessionId != m_AudioSessionId.load()) return;
+  if (track != nullptr && track[0] == 'v' && sessionId != m_VideoSessionId.load()) return;
+
   bool expected = false;
   if (!m_EmssPipelineFailed.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
   ClLogMessage("EMSS pipeline failure: track=%s session=%u reason=%s\n",
