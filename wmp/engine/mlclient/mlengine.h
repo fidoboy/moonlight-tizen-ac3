@@ -123,6 +123,7 @@ typedef struct ml_engine_nudge_diagnostic {
   uint32_t window_secs;
   uint32_t dropped_records;
   uint32_t epoch;
+  uint32_t catchup_completed; /* 1 only for CATCHUP_COMPLETED in this player session. */
 } ml_engine_nudge_diagnostic;
 int ml_engine_get_nudge_diagnostic(ml_engine_nudge_diagnostic *out);
 /* Negotiated stream metadata and rolling compressed-payload bitrate. */
