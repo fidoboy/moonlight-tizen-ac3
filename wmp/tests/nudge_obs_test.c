@@ -216,7 +216,6 @@ static void test_degraded_requires_contiguous_out_of_tolerance_time(void)
 {
     NudgeObs o;
     NudgeObsConfig c = config();
-    NudgeDiagnostic d;
     uint32_t seq = 1u;
     uint64_t t;
     const int32_t errors[] = {80, 80, 80, 0, 80, 80};
@@ -229,7 +228,7 @@ static void test_degraded_requires_contiguous_out_of_tolerance_time(void)
         nudge_obs_push(&o, &r);
         (void)nudge_obs_evaluate(&o, t, 0u);
     }
-    d = nudge_obs_evaluate(&o, 6000u, 0u);
+    (void)nudge_obs_evaluate(&o, 6000u, 0u);
 
     /* Five bad buckets in the window are not five continuous seconds:
      * the good bucket at 3s breaks the degradation run. */
