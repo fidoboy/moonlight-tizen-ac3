@@ -121,6 +121,10 @@ static void start_bucket(NudgeObs *o, uint64_t start)
 {
     memset(&o->cur, 0, sizeof(o->cur));
     o->cur.start_ms = start;
+    if (o->loss_pending) {
+        o->cur.invalidated = true;
+        o->loss_pending = false;
+    }
     o->have_bucket = true;
 }
 
@@ -252,6 +256,9 @@ void nudge_obs_push(NudgeObs *o, const NudgeObsRecord *r)
         }
         if (event) {
             o->grace_until_ms = r->t_mono_ms + o->cfg.grace_ms;
+            o->ring_n = 0u;
+            if (o->have_bucket) o->cur.invalidated = true;
+        else o->loss_pending = true;
             o->in_oot = false;
             o->oot_ms = 0;
         }
@@ -292,7 +299,7 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
                             int32_t *err_out, int32_t *corr_out, uint32_t *used)
 {
     const NudgeClosed *good[NUDGE_OBS_MAX_WIN];
-    uint32_t n = collect_good(o, good), i, in_tol = 0, flips = 0;
+    uint32_t n = collect_good(o, good), i, in_tol_ms = 0, covered_total_ms = 0, flips = 0;
     int prev_sign = 0, minv = INT32_MAX, maxv = INT32_MIN;
     int persistent_prev_sign = 0, unstable_prev_sign = 0;
     uint32_t sat = 0, oot = 0;
@@ -312,8 +319,9 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
         int32_t a = abs_i32(e);
         if (a > o->dbg.max_abs_ms) o->dbg.max_abs_ms = a;
         int sign = sign_outside(e, o->cfg.deadband_ms);
-        if (a <= o->cfg.tol_ms) ++in_tol;
-        if (a > o->cfg.tol_ms) oot += OBS_BUCKET_MS;
+        covered_total_ms += good[i]->covered_ms;
+        if (a <= o->cfg.tol_ms) in_tol_ms += good[i]->covered_ms;
+        else oot += good[i]->covered_ms;
         if (sign && prev_sign && sign != prev_sign) ++flips;
         if (sign) prev_sign = sign;
         if (e < minv) minv = e;
@@ -394,7 +402,8 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
     *corr_out = good[n - 1u]->corr_mean_ms;
     *used = n;
     o->dbg.good = n;
-    o->dbg.in_tol_pct = (in_tol * 100u) / n;
+    o->dbg.in_tol_pct = covered_total_ms
+        ? (in_tol_ms * 100u) / covered_total_ms : 0u;
     o->dbg.flips = flips;
     o->dbg.p2p = clamp_i32((int64_t)maxv - minv);
     o->dbg.sat_total_ms = sat;
