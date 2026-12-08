@@ -469,7 +469,8 @@ int ml_engine_get_stats(ml_engine_stats *out) {
 
 int ml_engine_get_nudge_diagnostic(ml_engine_nudge_diagnostic *out) {
   NudgeObsTransportSnapshot snapshot;
-  if (!out || out->struct_size < (int32_t)sizeof *out) return GS_INVALID;
+  const int32_t legacy_size = (int32_t)offsetof(ml_engine_nudge_diagnostic, catchup_completed);
+  if (!out || out->struct_size < legacy_size) return GS_INVALID;
   if (esplus_get_nudge_diagnostic(&snapshot) != 0) return GS_INVALID;
   out->state = (int32_t)snapshot.diagnostic.state;
   out->severity = (int32_t)snapshot.diagnostic.severity;
@@ -479,6 +480,8 @@ int ml_engine_get_nudge_diagnostic(ml_engine_nudge_diagnostic *out) {
   out->window_secs = snapshot.diagnostic.window_secs;
   out->dropped_records = snapshot.dropped_records;
   out->epoch = snapshot.epoch;
+  if (out->struct_size >= (int32_t)(offsetof(ml_engine_nudge_diagnostic, catchup_completed) + sizeof out->catchup_completed))
+    out->catchup_completed = esplus_catchup_completed() ? 1u : 0u;
   return 0;
 }
 
