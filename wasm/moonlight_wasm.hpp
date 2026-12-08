@@ -105,6 +105,13 @@ enum class LoadResult {
 };
 
 // Audio backend used to render the decoded Opus stream
+enum class ConnectionTerminationState : uint8_t {
+  Active,
+  AudioRequested,
+  Stopping,
+  Stopped
+};
+
 enum class AudioBackend {
   Emss, // Elementary Media Stream Source: the original Samsung implementation
   WebAudio, // Web Audio: the scheduler implemented in platform/audio.js
@@ -168,6 +175,8 @@ class MoonlightInstance {
   void OnConnectionStopped(uint32_t unused);
   void OnConnectionStarted(uint32_t error);
   void StopConnection();
+  void MarkAudioTrackUnavailable();
+  void RequestConnectionTermination(int errorCode);
   void CancelPendingSetup();
   void CloseMediaSource();
 
@@ -183,6 +192,7 @@ class MoonlightInstance {
   static void* ConnectionThreadFunc(void* context);
   static void* InputThreadFunc(void* context);
   static void* StopThreadFunc(void* context);
+  static void* ConnectionTerminationRequestThreadFunc(void* context);
 
   static void ClStageStarting(int stage);
   static void ClStageFailed(int stage, int errorCode);
@@ -396,6 +406,9 @@ class MoonlightInstance {
   std::atomic<bool> m_MediaCanPlay{false};
   std::atomic<bool> m_VideoTextureStartRequested{false};
   std::atomic<bool> m_ConnectionCancelled;
+  std::atomic<ConnectionTerminationState> m_ConnectionTerminationState{ConnectionTerminationState::Active};
+  std::atomic<int> m_RequestedTerminationError{ML_ERROR_VIDEO_RENDERER};
+  pthread_t m_TerminationRequestThread{0};
   pthread_t m_StopThread;
   int m_TerminationError{0};
   std::atomic<samsung::wasm::SessionId> m_AudioSessionId;
