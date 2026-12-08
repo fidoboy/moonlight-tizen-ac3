@@ -523,6 +523,7 @@ NudgeDiagnostic nudge_obs_evaluate(NudgeObs *o, uint64_t now,
         o->dropped_records += delta;
         o->dropped_seen = dropped_total;
         if (o->have_bucket) o->cur.invalidated = true;
+        else o->loss_pending = true;
     }
 
     if (o->have_prev && now >= o->acct_until) account_to(o, now);
