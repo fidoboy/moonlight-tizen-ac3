@@ -105,13 +105,11 @@
     var logoGroup = new THREE.Group();
     logoScene.add(logoGroup);
     var circleMaterial = new THREE.MeshBasicMaterial({
-      color: 0x565c64, transparent: true, opacity: 0, depthWrite: false
+      color: 0x565c64, transparent: true, opacity: 0,
+      side: THREE.DoubleSide, depthWrite: false, depthTest: false
     });
-    var backgroundCircle = new THREE.Mesh(new THREE.CircleGeometry(128, 128),
-      new THREE.MeshBasicMaterial({
-        color: 0x565c64, transparent: true, opacity: 0, depthWrite: false,
-        depthTest: false
-      }));
+    var backgroundCircle = new THREE.Mesh(
+      new THREE.CircleGeometry(128, 128), circleMaterial);
     backgroundCircle.position.set(0, 0, 0);
     backgroundCircle.renderOrder = 0;
     logoGroup.add(backgroundCircle);
@@ -160,7 +158,8 @@
       context.fillText('Moonlight', 512, 104);
     });
     var appNameMaterial = new THREE.MeshBasicMaterial({
-      map: appNameTexture, transparent: true, opacity: 0, depthWrite: false, depthTest: false
+      map: appNameTexture, transparent: true, opacity: 0,
+      side: THREE.DoubleSide, depthWrite: false, depthTest: false
     });
     var appNameMesh = new THREE.Mesh(new THREE.PlaneGeometry(512, 64), appNameMaterial);
     appNameMesh.position.set(640, 485, 2);
@@ -177,7 +176,8 @@
       context.fill(path, 'evenodd');
     });
     var dolbyMaterial = new THREE.MeshBasicMaterial({
-      map: dolbyTexture, transparent: true, opacity: 0, depthWrite: false, depthTest: false
+      map: dolbyTexture, transparent: true, opacity: 0,
+      side: THREE.DoubleSide, depthWrite: false, depthTest: false
     });
     var dolbyMesh = new THREE.Mesh(new THREE.PlaneGeometry(96, 96), dolbyMaterial);
     dolbyMesh.position.set(640, 540, 3);
