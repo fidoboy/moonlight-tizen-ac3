@@ -1815,6 +1815,7 @@ namespace MoonlightWmpHost
                     var nudgeDiagnostic = new EngineApi.NudgeDiagnostic();
                     nudgeDiagnostic.StructSize =
                         Marshal.SizeOf(typeof(EngineApi.NudgeDiagnostic));
+                    nudgeDiagnostic.CatchupCompleted = 0;
                     if (_engine.GetNudgeDiagnostic(ref nudgeDiagnostic) == 0)
                     {
                         string nudgeMessage = "WmpNudgeDiagnostic: v1|" +
@@ -1825,7 +1826,8 @@ namespace MoonlightWmpHost
                             nudgeDiagnostic.CorrectionMs.ToString(CultureInfo.InvariantCulture) + "|" +
                             nudgeDiagnostic.WindowSecs.ToString(CultureInfo.InvariantCulture) + "|" +
                             nudgeDiagnostic.DroppedRecords.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.Epoch.ToString(CultureInfo.InvariantCulture);
+                            nudgeDiagnostic.Epoch.ToString(CultureInfo.InvariantCulture) + "|" +
+                            nudgeDiagnostic.CatchupCompleted.ToString(CultureInfo.InvariantCulture);
                         SendStatsEventIfEnabled(appId, remotePort, nudgeMessage, null);
                     }
 
