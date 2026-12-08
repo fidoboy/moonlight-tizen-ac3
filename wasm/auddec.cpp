@@ -5,6 +5,7 @@
 #include <emscripten.h>
 
 #include "samsung/wasm/elementary_media_packet.h"
+#include "samsung/wasm/operation_result.h"
 #include "dolby_decoder.hpp"
 #include "opus_dolby_transcoder.hpp"
 
@@ -126,7 +127,43 @@ static bool InitializeDolbySoftwareDecoder(int audioConfiguration,
   return true;
 }
 
-static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, samsung::wasm::SessionId session_id,
+enum class AudioAppendStatus {
+  Accepted,
+  Ignored,
+  Failed
+};
+
+// EMSS buffer-full is the only recoverable append rejection for audio. Retry
+// the exact same packet once; every other definitive rejection ends the stream.
+static AudioAppendStatus AppendAudioPacket(
+  samsung::wasm::ElementaryMediaTrack* track,
+  const samsung::wasm::ElementaryMediaPacket& packet,
+  const char* packetDescription) {
+  auto result = track->AppendPacket(packet);
+  if (!result &&
+      result.operation_result == samsung::wasm::OperationResult::kAppendBufferFull) {
+    result = track->AppendPacket(packet);
+  }
+
+  if (result) {
+    return AudioAppendStatus::Accepted;
+  }
+
+  if (result.operation_result == samsung::wasm::OperationResult::kAppendIgnored) {
+    return AudioAppendStatus::Ignored;
+  }
+
+  MoonlightInstance::ClLogMessage(
+    "EMSS rejected %s audio packet definitively (OperationResult=%d); terminating stream\n",
+    packetDescription, static_cast<int>(result.operation_result));
+  if (g_Instance != nullptr) {
+    g_Instance->MarkAudioTrackUnavailable();
+    g_Instance->RequestConnectionTermination(ML_ERROR_AUDIO_RENDERER);
+  }
+  return AudioAppendStatus::Failed;
+}
+
+static AudioAppendStatus DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, samsung::wasm::SessionId session_id,
   OpusMSDecoder* decoder, const unsigned char* sampleData, int sampleLength) {
   int decodeLen;
   
@@ -140,7 +177,7 @@ static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, sa
   if (decodeLen <= 0) {
     // Reset the buffer contents to zero when decoding fails
     s_DecodeBuffer.assign(s_DecodeBuffer.size(), 0);
-    return;
+    return AudioAppendStatus::Ignored;
   }
 
   // Calculate desired buffer size in bytes for decoded audio data
@@ -154,27 +191,26 @@ static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, sa
     true, // bool value indicating if packet is a keyframe
     s_desiredBufferSize, // packet size
     s_DecodeBuffer.data(), // pointer to packet payload
-    0, 0, 0, 1, // packet of width, height, framerate numerator and framerate denominator
+    0, 0, 0, 0, // packet of width, height, framerate numerator and framerate denominator
     session_id // session identifier
   };
 
-  // Attempt to append the packet to the audio track for rendering
-  if (track->AppendPacket(pkt)) {
-    // If successful, update the presentation timestamp for the next packet
+  const AudioAppendStatus appendStatus =
+    AppendAudioPacket(track, pkt, "decoded Opus");
+  if (appendStatus == AudioAppendStatus::Accepted) {
     s_pktPts += s_frameDuration;
-  } else {
-    MoonlightInstance::ClLogMessage("Append audio packet failed\n");
   }
 
   // Resize decode buffer if it's smaller than the desired size
   if (s_desiredBufferSize > s_DecodeBuffer.size()) {
     s_DecodeBuffer.resize(s_desiredBufferSize);
   }
+  return appendStatus;
 }
 
 static bool s_LoggedFirstOpusPassthroughPacket = false;
 
-static void AppendOpusPassthroughPacket(samsung::wasm::ElementaryMediaTrack* track,
+static AudioAppendStatus AppendOpusPassthroughPacket(samsung::wasm::ElementaryMediaTrack* track,
   samsung::wasm::SessionId session_id, const unsigned char* sampleData, int sampleLength) {
   samsung::wasm::ElementaryMediaPacket pkt {
     s_pktPts,
@@ -183,19 +219,20 @@ static void AppendOpusPassthroughPacket(samsung::wasm::ElementaryMediaTrack* tra
     true,
     static_cast<size_t>(sampleLength),
     const_cast<unsigned char*>(sampleData),
-    0, 0, 0, 1,
+    0, 0, 0, 0,
     session_id
   };
 
-  if (track->AppendPacket(pkt)) {
+  const AudioAppendStatus appendStatus =
+    AppendAudioPacket(track, pkt, "Opus passthrough");
+  if (appendStatus == AudioAppendStatus::Accepted) {
     s_pktPts += s_frameDuration;
     if (!s_LoggedFirstOpusPassthroughPacket) {
       MoonlightInstance::ClLogMessage("Opus passthrough: first compressed packet accepted by EMSS\n");
       s_LoggedFirstOpusPassthroughPacket = true;
     }
-  } else {
-    MoonlightInstance::ClLogMessage("Opus passthrough: EMSS rejected an audio packet\n");
   }
+  return appendStatus;
 }
 
 static void DecodeAndScheduleFrame(OpusMSDecoder* decoder, const unsigned char* sampleData, int sampleLength) {
@@ -510,7 +547,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         true,
         s_DolbyPcm.size() * sizeof(int16_t),
         reinterpret_cast<unsigned char*>(s_DolbyPcm.data()),
-        0, 0, 0, 1,
+        0, 0, 0, 0,
         g_Instance->m_AudioSessionId.load()
       };
       if (!g_Instance->m_AudioTrack.AppendPacket(pcmPacket)) {
@@ -531,7 +568,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       true,
       static_cast<size_t>(sampleLength),
       reinterpret_cast<unsigned char*>(sampleData),
-      0, 0, 0, 1,
+      0, 0, 0, 0,
       g_Instance->m_AudioSessionId.load()
     };
     if (!g_Instance->m_AudioTrack.AppendPacket(compressedPacket)) {
@@ -601,7 +638,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         true,
         encodedPacket.size(),
         const_cast<unsigned char*>(encodedPacket.data()),
-        0, 0, 0, 1,
+        0, 0, 0, 0,
         g_Instance->m_AudioSessionId.load()
       };
       if (!g_Instance->m_AudioTrack.AppendPacket(dolbyPacket)) {
