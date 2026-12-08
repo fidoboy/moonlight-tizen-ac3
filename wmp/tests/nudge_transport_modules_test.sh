@@ -25,6 +25,14 @@ for CC in $CC_LIST; do
         -lm -o "$TMP/nudge_obs_queue_test"
     "$TMP/nudge_obs_queue_test"
 
+    "$CC" $COMMON -pthread -I"$ROOT/wmp/engine/mlclient" \
+        "$ROOT/wmp/engine/mlclient/nudge_obs.c" \
+        "$ROOT/wmp/engine/mlclient/nudge_obs_queue.c" \
+        "$ROOT/wmp/engine/mlclient/nudge_obs_transport.c" \
+        "$ROOT/wmp/tests/nudge_obs_transport_test.c" \
+        -lm -o "$TMP/nudge_obs_transport_test"
+    "$TMP/nudge_obs_transport_test"
+
     for SAN in address undefined; do
         echo "== $CC: $SAN sanitizer =="
         "$CC" -std=c11 -Wall -Wextra -Werror -pedantic -O1 -g \
@@ -43,5 +51,15 @@ for CC in $CC_LIST; do
             "$ROOT/wmp/tests/nudge_obs_queue_test.c" \
             -lm -o "$TMP/nudge_obs_queue_$SAN"
         "$TMP/nudge_obs_queue_$SAN"
+
+        "$CC" -std=c11 -Wall -Wextra -Werror -pedantic -O1 -g \
+            -pthread -fsanitize="$SAN" -fno-omit-frame-pointer \
+            -I"$ROOT/wmp/engine/mlclient" \
+            "$ROOT/wmp/engine/mlclient/nudge_obs.c" \
+            "$ROOT/wmp/engine/mlclient/nudge_obs_queue.c" \
+            "$ROOT/wmp/engine/mlclient/nudge_obs_transport.c" \
+            "$ROOT/wmp/tests/nudge_obs_transport_test.c" \
+            -lm -o "$TMP/nudge_obs_transport_$SAN"
+        "$TMP/nudge_obs_transport_$SAN"
     done
 done
