@@ -208,12 +208,52 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error) {
   }
 }
 
-void MoonlightInstance::StopConnection() {
-  CancelPendingSetup();
+void MoonlightInstance::MarkAudioTrackUnavailable() {
+  m_AudioStarted.store(false, std::memory_order_release);
+}
 
-  // We'll need to call the listener ourselves since our connection terminated
-  // callback won't be invoked for a manually requested termination.
-  OnConnectionStopped(0);
+void MoonlightInstance::RequestConnectionTermination(int errorCode) {
+  m_AudioStarted.store(false, std::memory_order_release);
+
+  ConnectionTerminationState expected = ConnectionTerminationState::Active;
+  if (!m_ConnectionTerminationState.compare_exchange_strong(
+        expected, ConnectionTerminationState::AudioRequested,
+        std::memory_order_acq_rel, std::memory_order_acquire)) {
+    return;
+  }
+
+  m_RequestedTerminationError.store(errorCode, std::memory_order_release);
+  const int result = pthread_create(&m_TerminationRequestThread, NULL,
+    MoonlightInstance::ConnectionTerminationRequestThreadFunc, this);
+  if (result != 0) {
+    ClLogMessage("FATAL: could not start EMSS termination worker (pthread_create=%d)\n", result);
+    // Keep the request latched. A manual stop can still take ownership of it;
+    // do not allow subsequent audio callbacks to create competing workers.
+  }
+}
+
+void* MoonlightInstance::ConnectionTerminationRequestThreadFunc(void* context) {
+  MoonlightInstance* me = static_cast<MoonlightInstance*>(context);
+  const int errorCode = me->m_RequestedTerminationError.load(std::memory_order_acquire);
+  me->ClConnectionTerminated(errorCode);
+  return NULL;
+}
+
+void MoonlightInstance::StopConnection() {
+  ConnectionTerminationState state = m_ConnectionTerminationState.load(std::memory_order_acquire);
+  while (state == ConnectionTerminationState::Active ||
+         state == ConnectionTerminationState::AudioRequested) {
+    if (m_ConnectionTerminationState.compare_exchange_weak(
+          state, ConnectionTerminationState::Stopping,
+          std::memory_order_acq_rel, std::memory_order_acquire)) {
+      CancelPendingSetup();
+
+      // Manual stop and asynchronous renderer failures share the same teardown
+      // owner, so only one of them can create StopThreadFunc.
+      OnConnectionStopped(0);
+      return;
+    }
+  }
 }
 
 void* MoonlightInstance::StopThreadFunc(void* context) {
@@ -247,6 +287,8 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
   // Both the connection pipeline and EMSS source are now fully torn down.
   PostToJs(std::string(MSG_STREAM_TERMINATED) +
     std::to_string(g_Instance->m_TerminationError));
+  g_Instance->m_ConnectionTerminationState.store(
+    ConnectionTerminationState::Stopped, std::memory_order_release);
   return NULL;
 }
 
@@ -423,9 +465,16 @@ void* MoonlightInstance::ConnectionThreadFunc(void* context) {
     // is waiting for this connection thread to return. Do not close EMSS twice
     // or publish an early terminal event from this thread.
     if (!me->m_ConnectionCancelled) {
-      // A failed setup can leave an allocated or attached EMSS source.
-      me->CloseMediaSource();
-      PostToJs(std::string(MSG_STREAM_TERMINATED) + std::to_string(err));
+      ConnectionTerminationState expected = ConnectionTerminationState::Active;
+      if (me->m_ConnectionTerminationState.compare_exchange_strong(
+            expected, ConnectionTerminationState::Stopping,
+            std::memory_order_acq_rel, std::memory_order_acquire)) {
+        // A failed setup can leave an allocated or attached EMSS source.
+        me->CloseMediaSource();
+        PostToJs(std::string(MSG_STREAM_TERMINATED) + std::to_string(err));
+        me->m_ConnectionTerminationState.store(
+          ConnectionTerminationState::Stopped, std::memory_order_release);
+      }
     }
     return NULL;
   }
@@ -470,6 +519,13 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
     pthread_join(m_StopThread, NULL);
     m_StopThread = 0;
   }
+  if (m_TerminationRequestThread != 0) {
+    pthread_join(m_TerminationRequestThread, NULL);
+    m_TerminationRequestThread = 0;
+  }
+  m_ConnectionTerminationState.store(
+    ConnectionTerminationState::Active, std::memory_order_release);
+  m_RequestedTerminationError.store(ML_ERROR_VIDEO_RENDERER, std::memory_order_relaxed);
   LiSetPerformanceStatsEnabled(false);
   m_ConnectionCancelled = false;
   m_SourceClosed = false;
