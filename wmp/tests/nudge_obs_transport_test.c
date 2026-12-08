@@ -99,6 +99,44 @@ static void test_seek_and_player_generation_events(void)
     assert(t.observer.grace_until_ms == 1900u);
 }
 
+static void test_epoch_detects_drops_while_old_queue_is_full(void)
+{
+    NudgeObsTransport t;
+    NudgeObsTransportSnapshot s;
+    NudgeObsRecord r = sample(100u);
+    uint32_t old_epoch, new_epoch, i;
+
+    nudge_obs_transport_init(&t, NULL);
+    nudge_obs_transport_set_enabled(&t, true);
+    old_epoch = nudge_obs_transport_epoch(&t);
+    for (i = 0; i < NUDGE_OBS_QUEUE_CAPACITY; ++i) {
+        r.t_mono_ms = 100u + (uint64_t)i * 10u;
+        assert(nudge_obs_transport_publish(&t, &r, old_epoch));
+    }
+    assert(!nudge_obs_transport_publish(&t, &r, old_epoch));
+    assert(nudge_obs_queue_dropped_total(&t.queue) == 1u);
+
+    nudge_obs_transport_set_enabled(&t, false);
+    nudge_obs_transport_set_enabled(&t, true);
+    new_epoch = nudge_obs_transport_epoch(&t);
+    assert(new_epoch != old_epoch);
+
+    /* Old-epoch records still occupy the ring, so this new-epoch record drops. */
+    r.t_mono_ms += 10u;
+    assert(!nudge_obs_transport_publish(&t, &r, new_epoch));
+    nudge_obs_transport_consume(&t, r.t_mono_ms, &s);
+    assert(s.epoch == new_epoch);
+    assert(s.dropped_records == 1u);
+
+    /* Once the old epoch is drained, the next record starts an invalid interval. */
+    r.t_mono_ms += 10u;
+    assert(nudge_obs_transport_publish(&t, &r, new_epoch));
+    nudge_obs_transport_consume(&t, r.t_mono_ms, &s);
+    assert(t.observer.have_prev);
+    assert(t.observer.dropped_records == 1u);
+    assert(t.observer.loss_pending || t.observer.cur.invalidated);
+}
+
 static void test_seek_tracker_to_observer_integration(void)
 {
     NudgeObsTransport t;
@@ -170,6 +208,7 @@ int main(void)
     test_stale_epoch_is_discarded();
     test_seek_and_player_generation_events();
     test_full_queue_reports_loss_and_recovers_sequence();
+    test_epoch_detects_drops_while_old_queue_is_full();
     test_seek_tracker_to_observer_integration();
     puts("nudge_obs_transport_test: PASS");
     return 0;
