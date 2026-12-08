@@ -357,6 +357,8 @@ static uint32_t s_fps_sub0;
 void esplus_set_performance_stats_enabled(int enabled)
 {
     pthread_mutex_lock(&s_lock);
+    nudge_observer_ensure_init_locked();
+    nudge_obs_transport_set_enabled(&s_nudge_obs_transport, enabled != 0);
     if (enabled) {
         s_fps_t0 = 0;
         s_fps_sub0 = __atomic_load_n(&esplus_stats.submitted, __ATOMIC_RELAXED);
