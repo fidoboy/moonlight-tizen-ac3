@@ -21,6 +21,10 @@ SOURCES=(
   "$ROOT/wmp/tests/wmp_video_transport_mocks.c"
   "$ROOT/wmp/tests/wmp_frame_pacer_test_support.c"
   "$ROOT/wmp/engine/mlclient/esplus_player.c"
+  "$ROOT/wmp/engine/mlclient/nudge_obs.c"
+  "$ROOT/wmp/engine/mlclient/nudge_obs_queue.c"
+  "$ROOT/wmp/engine/mlclient/nudge_obs_transport.c"
+  "$ROOT/wmp/engine/mlclient/nudge_seek_event.c"
 )
 
 build_and_run() {
@@ -28,7 +32,7 @@ build_and_run() {
   shift
   echo "::group::Build native video transport test with real ESPlus frame pacer ($name)"
   "$CC" "${COMMON[@]}" "$@" "${SOURCES[@]}" \
-    -Wl,--gc-sections -Wl,--no-undefined -Wl,--wrap=clock_gettime -ldl -o "$TMP/wmp-video-transport-test"
+    -Wl,--gc-sections -Wl,--no-undefined -Wl,--wrap=clock_gettime -ldl -lm -o "$TMP/wmp-video-transport-test"
   echo "::endgroup::"
   "$TMP/wmp-video-transport-test" seek-accepted
   "$TMP/wmp-video-transport-test" seek-rejected
