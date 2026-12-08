@@ -132,6 +132,7 @@ typedef struct {
     uint32_t dropped_records;
     uint32_t dropped_seen;
     bool have_dropped_snapshot;
+    bool loss_pending;
     bool have_bucket;
     NudgeBucket cur;
     NudgeClosed ring[NUDGE_OBS_MAX_WIN];
