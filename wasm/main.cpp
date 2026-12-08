@@ -213,7 +213,10 @@ void MoonlightInstance::MarkAudioTrackUnavailable() {
 }
 
 bool MoonlightInstance::RequestConnectionTermination(int errorCode) {
+  // A definitive renderer failure terminates the whole stream. Stop admitting
+  // packets from both tracks before scheduling the teardown worker.
   m_AudioStarted.store(false, std::memory_order_release);
+  m_VideoStarted.store(false, std::memory_order_release);
 
   int result = 0;
   {
