@@ -107,33 +107,34 @@
     var circleMaterial = new THREE.MeshBasicMaterial({
       color: 0x565c64, transparent: true, opacity: 0, depthWrite: false
     });
-    var backgroundCircle = new THREE.Mesh(new THREE.CircleGeometry(128, 96), circleMaterial);
-    backgroundCircle.position.set(128, 128, 0);
+    var backgroundCircle = new THREE.Mesh(new THREE.CircleGeometry(128, 128),
+      new THREE.MeshBasicMaterial({
+        color: 0x565c64, transparent: true, opacity: 0, depthWrite: false,
+        depthTest: false
+      }));
+    backgroundCircle.position.set(0, 0, 0);
+    backgroundCircle.renderOrder = 0;
     logoGroup.add(backgroundCircle);
 
     var sectorMaterials = [];
     for (var sectorIndex = 0; sectorIndex < 8; sectorIndex++) {
-      var vertices = [];
-      var startAngle = Math.atan2(32 - 128, 124 - 128);
-      var endAngle = Math.atan2(57.29 - 128, 62.95 - 128);
-      vertices.push(-4, -96, 0);
-      for (var arcStep = 1; arcStep <= 16; arcStep++) {
-        var angle = startAngle + (endAngle - startAngle) * arcStep / 16;
-        vertices.push(96 * Math.cos(angle), 96 * Math.sin(angle), 0);
-      }
-      vertices.push(-4, -9.66, 0);
-      var indices = [];
-      for (var tri = 1; tri < 17; tri++) indices.push(0, tri, tri + 1);
-      var sectorGeometry = new THREE.BufferGeometry();
-      sectorGeometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-      sectorGeometry.setIndex(indices);
+      // Match the SVG path exactly: M124 32 A96 96 0 0 0 62.95 57.29 L124 118.34 Z
+      var sectorShape = new THREE.Shape();
+      sectorShape.moveTo(124 - 128, 32 - 128);
+      sectorShape.absarc(0, 0, 96,
+        Math.atan2(32 - 128, 124 - 128),
+        Math.atan2(57.29 - 128, 62.95 - 128), true);
+      sectorShape.lineTo(124 - 128, 118.34 - 128);
+      sectorShape.closePath();
+      var sectorGeometry = new THREE.ShapeGeometry(sectorShape, 48);
       var sectorMaterial = new THREE.MeshBasicMaterial({
-        color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide,
-        depthWrite: false
+        color: 0xffffff, transparent: true, opacity: 0,
+        side: THREE.DoubleSide, depthWrite: false, depthTest: false
       });
       var sector = new THREE.Mesh(sectorGeometry, sectorMaterial);
       sector.rotation.z = sectorIndex * Math.PI / 4;
-      sector.position.set(128, 128, 0.1 + sectorIndex * 0.001);
+      sector.position.set(0, 0, 0.1 + sectorIndex * 0.001);
+      sector.renderOrder = 1 + sectorIndex;
       logoGroup.add(sector);
       sectorMaterials.push(sectorMaterial);
     }
@@ -159,10 +160,11 @@
       context.fillText('Moonlight', 512, 104);
     });
     var appNameMaterial = new THREE.MeshBasicMaterial({
-      map: appNameTexture, transparent: true, opacity: 0, depthWrite: false
+      map: appNameTexture, transparent: true, opacity: 0, depthWrite: false, depthTest: false
     });
     var appNameMesh = new THREE.Mesh(new THREE.PlaneGeometry(512, 64), appNameMaterial);
-    appNameMesh.position.set(640, 465, 1);
+    appNameMesh.position.set(640, 485, 2);
+    appNameMesh.renderOrder = 20;
     logoScene.add(appNameMesh);
 
     var dolbyTexture = makeCanvasTexture(96, 96, function(context) {
@@ -175,10 +177,11 @@
       context.fill(path, 'evenodd');
     });
     var dolbyMaterial = new THREE.MeshBasicMaterial({
-      map: dolbyTexture, transparent: true, opacity: 0, depthWrite: false
+      map: dolbyTexture, transparent: true, opacity: 0, depthWrite: false, depthTest: false
     });
     var dolbyMesh = new THREE.Mesh(new THREE.PlaneGeometry(96, 96), dolbyMaterial);
-    dolbyMesh.position.set(640, 540, 1);
+    dolbyMesh.position.set(640, 540, 3);
+    dolbyMesh.renderOrder = 21;
     logoScene.add(dolbyMesh);
 
     function releaseLogoResources() {
