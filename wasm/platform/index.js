@@ -10884,7 +10884,7 @@ function updateForceVideoTextureControlState() {
   // VideoTexture requires EMSS and cannot be combined with Game Mode.
   // This function only controls availability; it never changes either
   // preference or either switch's checked state.
-  var forceVideoTextureDisabled = !engineKnown || !emssSelected || gameModeEnabled;
+  var forceVideoTextureDisabled = gameModeEnabled || !emssSelected;
   // If both preferences were already enabled, leave Game Mode operable so
   // the user can resolve the conflict without either preference being erased.
   var gameModeDisabled = emssSelected && forceVideoTextureEnabled && !gameModeEnabled;
