@@ -77,7 +77,7 @@ static AudioAppendDisposition AppendAudioPacket(
   // Latch the track as unavailable so later callbacks do not keep appending
   // to a closed or otherwise unusable track. This does not request a video IDR.
   if (g_Instance != nullptr) {
-    g_Instance->m_AudioStarted.store(false);
+    g_Instance->MarkAudioTrackUnavailable();
   }
   return AudioAppendDisposition::StopTrack;
 }
