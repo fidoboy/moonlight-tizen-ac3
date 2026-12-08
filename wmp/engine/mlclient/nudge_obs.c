@@ -9,6 +9,7 @@
 
 #define OBS_BUCKET_MS 1000u
 #define OBS_MIN(a,b) ((a) < (b) ? (a) : (b))
+#define OBS_MAX(a,b) ((a) > (b) ? (a) : (b))
 
 static int32_t clamp_i32(int64_t v)
 {
