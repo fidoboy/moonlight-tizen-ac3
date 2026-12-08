@@ -441,7 +441,7 @@ static void test_unstable_does_not_bridge_settle_bucket(void)
     const int32_t values[] = {40, -40, 40, -40, 40};
     nudge_obs_init(&o, &c);
 
-    for (t = 0; t <= 5000u; t += 100u) {
+    for (t = 0; t < 5000u; t += 100u) {
         uint32_t bucket = (uint32_t)(t / 1000u);
         uint8_t flags = bucket == 2u ? NUDGE_OBS_F_SEEK_IN_FLIGHT : 0u;
         NudgeObsRecord r = rec(seq++, t, values[bucket], flags);
