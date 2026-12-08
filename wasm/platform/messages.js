@@ -157,6 +157,7 @@ const SyncFunctions = {
     window._confirmedGameMode = false;
     resetStreamingEngineState(activeStreamingEngine);
     performanceStatsSlowOpusStatusReady = activeStreamingEngine === 'ESPLUSPLAYER';
+    window._wmpNudgeDiagnostic = null;
     window._negotiatedAudioInfo = null;
     window._esplusActiveAudioCodec = null;
     window._esplusActiveAudioInputCodec = null;
@@ -2152,7 +2153,8 @@ function handleMessage(msg) {
       msg.indexOf('GraphMsg: ') !== 0 &&
       msg.indexOf('HostLatencyMsg: ') !== 0 &&
       msg.indexOf('ProgressMsg: ') !== 0 &&
-      msg.indexOf('StatsSnapshotMsg: ') !== 0) {
+      msg.indexOf('StatsSnapshotMsg: ') !== 0 &&
+      msg.indexOf('WmpNudgeDiagnostic: v1|') !== 0) {
     console.log('%c[messages.js, handleMessage]', 'color: gray;', 'Message data: ', msg);
   }
   // Native callbacks may already be queued when the stream stops. They must not
@@ -3117,6 +3119,21 @@ function handleMessage(msg) {
     // Preserve the existing priority for connection-quality warnings.
     connectionWarningMessage = msg.replace('WarningMsg: ', '');
     renderConnectionWarnings();
+  } else if (msg.indexOf('WmpNudgeDiagnostic: v1|') === 0) {
+    var nudgeValues = msg.slice('WmpNudgeDiagnostic: v1|'.length)
+      .split('|').map(function(value) { return Number(value); });
+    if (nudgeValues.length === 8 && nudgeValues.every(Number.isFinite)) {
+      window._wmpNudgeDiagnostic = {
+        state: nudgeValues[0],
+        severity: nudgeValues[1],
+        candidate: nudgeValues[2],
+        errorMs: nudgeValues[3],
+        correctionMs: nudgeValues[4],
+        windowSecs: nudgeValues[5],
+        droppedRecords: nudgeValues[6],
+        epoch: nudgeValues[7]
+      };
+    }
   } else if (msg.indexOf('StatsStateMsg: ') === 0) {
     var nextStatsEnabled = msg.replace('StatsStateMsg: ', '').trim() === '1';
     // The first state event communicates the saved startup preference. Later
