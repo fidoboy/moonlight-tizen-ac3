@@ -1307,7 +1307,6 @@ function attachListeners() {
   $('.audioBackendMenu li').on('click', saveAudioPlaybackMode);
   $('.audioConfigMenu li').on('click', saveAudioConfiguration);
   $('#ac3AudioModeSwitch').on('click', saveAc3AudioMode);
-  $('#forceVideoTextureSwitch').on('click', saveForceVideoTexture);
   $('.dolbyChannelLayoutMenu li').on('click', saveDolbyChannelLayout);
   $('#audioSyncSwitch').on('click', saveAudioSync);
   $('#jitterSlider').on('input', saveAudioJitter);
@@ -1454,9 +1453,6 @@ function loadConfigSummarySettings(callback) {
         }
       }
       if (key === 'optimizeBitrate') setBitrateOptimizationAvailability(enabled);
-      if (key === 'gameMode' || key === 'forceVideoTexture') {
-        updateForceVideoTextureControlState();
-      }
       completeOne();
     });
   }
@@ -1497,7 +1493,6 @@ function loadConfigSummarySettings(callback) {
   applySwitch('optimizeBitrate', '#optimizeBitrateBtn', true);
   applySwitch('hdrMode', '#hdrModeBtn', false);
   applySwitch('ac3AudioMode', '#ac3AudioModeBtn', false);
-  applySwitch('forceVideoTexture', '#forceVideoTextureBtn', false);
   applySwitch('gameMode', '#gameModeBtn',
     parseFloat(platformVer) < 9.0 && parseFloat(platformVer) !== 5.5);
 }
@@ -8326,7 +8321,6 @@ function startGame(host, appID) {
             mouseEmulationStick,
             streamSettings.streamingEngine,
             streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
-            persistedPreferences.forceVideoTexture === true || persistedPreferences.forceVideoTexture === 'true' || persistedPreferences.forceVideoTexture === 1
           ]);
         }, async function(failedResumeApp) {
           await abortPreparedNativeService();
@@ -8408,7 +8402,6 @@ function startGame(host, appID) {
           mouseEmulationStick,
           streamSettings.streamingEngine,
           streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
-            persistedPreferences.forceVideoTexture === true || persistedPreferences.forceVideoTexture === 'true' || persistedPreferences.forceVideoTexture === 1
         ]);
       }, async function(failedLaunchApp) {
         await abortPreparedNativeService();
@@ -9259,7 +9252,6 @@ function saveStreamingEngine() {
     return storeData('streamingEngine', chosenEngine, null).then(function() {
       snapshot.streamingEngine = chosenEngine;
       if (snapshot.preferences) snapshot.preferences.streamingEngine = chosenEngine;
-      updateForceVideoTextureControlState();
       updateAudioPlaybackModeMenuAvailability();
       updateAudioBackendSettings();
     });
@@ -9290,41 +9282,6 @@ function saveFramerate() {
   // Preserve the manually selected bitrate when video settings change.
   // Trigger warning check after changing video frame rate
   warnResolutionFramerate();
-}
-
-// Keep the 30 FPS restriction only while VideoTexture mode is enabled.
-function updateH264FramerateConstraint() {
-  var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
-  if (!preferences) return;
-
-  // Derive the constraint exclusively from the committed IndexedDB snapshot.
-  var forceVideoTextureValue = preferences.forceVideoTexture;
-  var forceVideoTextureEnabled = forceVideoTextureValue === true ||
-    forceVideoTextureValue === 'true' || forceVideoTextureValue === 1;
-  // H.264 itself no longer imposes a 30 FPS limit.
-  var mustForce30Fps = forceVideoTextureEnabled;
-  var framerateButton = $('#selectFramerate');
-  var currentFrameRate = String(preferences.frameRate == null ? '60' : preferences.frameRate);
-
-  if (mustForce30Fps && currentFrameRate !== '30') {
-    var thirtyFpsOption = $('.videoFramerateMenu li[data-value="30"]').first();
-    framerateButton.text(thirtyFpsOption.length ? thirtyFpsOption.text() : '30 FPS')
-      .attr('data-value', '30').data('value', '30');
-    // Persist the enforced value; the committed snapshot is updated by storeData.
-    storeData('frameRate', '30', null).catch(function(error) {
-      console.error('%c[index.js, updateH264FramerateConstraint]', 'color: red;', 'Could not persist the VideoTexture frame-rate limit:', error);
-    });
-  } else if (mustForce30Fps) {
-    var selectedThirtyFpsOption = $('.videoFramerateMenu li[data-value="30"]').first();
-    if (selectedThirtyFpsOption.length) framerateButton.text(selectedThirtyFpsOption.text());
-    framerateButton.attr('data-value', '30').data('value', '30');
-  }
-
-  framerateButton.prop('disabled', mustForce30Fps)
-    .attr('aria-disabled', mustForce30Fps ? 'true' : 'false')
-    .toggleClass('is-disabled', mustForce30Fps);
-
-  if (mustForce30Fps) closePopupMenu('selectFramerate');
 }
 
 function warnResolutionFramerate() {
@@ -10850,67 +10807,6 @@ function saveAc3AudioMode() {
   }, 100);
 }
 
-function saveForceVideoTexture() {
-  setTimeout(function() {
-    var input = document.getElementById('forceVideoTextureSwitch');
-    if (!input) return;
-
-    var enabled = input.checked;
-    console.log('%c[index.js, saveForceVideoTexture]', 'color: green;', 'Saving forced WebGL VideoTexture preference: ' + enabled);
-    storeData('forceVideoTexture', enabled, null).then(function() {
-      updateForceVideoTextureControlState();
-    }).catch(function(error) {
-      console.error('[index.js, saveForceVideoTexture] Could not save WebGL VideoTexture preference:', error);
-    });
-  }, 100);
-}
-
-function updateForceVideoTextureControlState() {
-  var input = document.getElementById('forceVideoTextureSwitch');
-  var switchElement = document.getElementById('forceVideoTextureBtn');
-  var gameModeInput = document.getElementById('gameModeSwitch');
-  var gameModeSwitchElement = document.getElementById('gameModeBtn');
-  if (!input || !switchElement || !gameModeInput || !gameModeSwitchElement) return;
-
-  var engineValue = $('#selectStreamingEngine').attr('data-value');
-  var engineKnown = audioPlaybackSettingsLoadState.streamingEngine === true;
-  var emssSelected = engineKnown && engineValue === 'EMSS';
-
-  // Read the persisted preferences, never the visual switch state. An
-  // unavailable renderer must not erase the user's saved preference.
-  var forceVideoTextureEnabled = persistedPreferences.forceVideoTexture === true;
-  var gameModeEnabled = persistedPreferences.gameMode === true;
-
-  // VideoTexture requires EMSS and cannot be combined with Game Mode.
-  // This function only controls availability; it never changes either
-  // preference or either switch's checked state.
-  var forceVideoTextureDisabled = !engineKnown || !emssSelected || gameModeEnabled;
-  // If both preferences were already enabled, leave Game Mode operable so
-  // the user can resolve the conflict without either preference being erased.
-  var gameModeDisabled = emssSelected && forceVideoTextureEnabled && !gameModeEnabled;
-
-  input.disabled = forceVideoTextureDisabled;
-  if (switchElement.MaterialSwitch) {
-    if (forceVideoTextureDisabled) switchElement.MaterialSwitch.disable();
-    else switchElement.MaterialSwitch.enable();
-  }
-  switchElement.setAttribute('aria-disabled', String(forceVideoTextureDisabled));
-  switchElement.classList.toggle('is-disabled', forceVideoTextureDisabled);
-  syncDisabledSwitchAppearance(input);
-
-  gameModeInput.disabled = gameModeDisabled;
-  if (gameModeSwitchElement.MaterialSwitch) {
-    if (gameModeDisabled) gameModeSwitchElement.MaterialSwitch.disable();
-    else gameModeSwitchElement.MaterialSwitch.enable();
-  }
-  gameModeSwitchElement.setAttribute('aria-disabled', String(gameModeDisabled));
-  gameModeSwitchElement.classList.toggle('is-disabled', gameModeDisabled);
-  syncDisabledSwitchAppearance(gameModeInput);
-
-  // WebGL VideoTexture is currently tested only at 30 FPS.
-  updateH264FramerateConstraint();
-}
-
 function saveAudioSync() {
   setTimeout(() => {
     const chosenAudioSync = $('#audioSyncSwitch').prop('checked');
@@ -11077,7 +10973,6 @@ function saveGameMode() {
     const chosenGameMode = document.getElementById('gameModeSwitch').checked;
     console.log('%c[index.js, saveGameMode]', 'color: green;', 'Saving game mode state: ' + chosenGameMode);
     storeData('gameMode', chosenGameMode, null).then(function() {
-      updateForceVideoTextureControlState();
     }).catch(function(error) {
       console.error('[index.js, saveGameMode] Could not save Game Mode preference:', error);
     });
@@ -12071,9 +11966,6 @@ function refreshPersistedSettingDependencies() {
   var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   if (!preferences) return;
 
-  if (typeof updateForceVideoTextureControlState === 'function') {
-    updateForceVideoTextureControlState();
-  }
   if (typeof updateAudioPlaybackModeMenuAvailability === 'function') {
     updateAudioPlaybackModeMenuAvailability();
   }
@@ -12104,7 +11996,7 @@ function readStreamingSettingsSnapshot() {
       framePacing: true, optimizeGames: true, rumbleFeedback: true,
       mouseEmulation: false, mouseEmulationStick: 'right', selectHoldStreamMenu: true, flipABfaceButtons: false,
       flipXYfaceButtons: false, audioPlaybackMode: 'EMSS_OPUS_HARDWARE', audioConfig: 'Stereo',
-      ac3AudioMode: false, forceVideoTexture: false, audioSync: false, audioJitter: 100,
+      ac3AudioMode: false, audioSync: false, audioJitter: 100,
       playHostAudio: false, decryptHostAudio: false, videoCodec: 'H264',
       hdrMode: false, fullRange: false, gameMode: gameModeDefault,
       disableWarnings: false, performanceStats: false,
@@ -12286,7 +12178,6 @@ function loadUserDataCb() {
         .attr('data-value', engine).data('value', engine);
     }
     audioPlaybackSettingsLoadState.streamingEngine = true;
-    updateForceVideoTextureControlState();
     completeAudioPlaybackSettingsLoad();
   });
 
