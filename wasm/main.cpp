@@ -215,20 +215,25 @@ void MoonlightInstance::MarkAudioTrackUnavailable() {
 void MoonlightInstance::RequestConnectionTermination(int errorCode) {
   m_AudioStarted.store(false, std::memory_order_release);
 
-  ConnectionTerminationState expected = ConnectionTerminationState::Active;
-  if (!m_ConnectionTerminationState.compare_exchange_strong(
-        expected, ConnectionTerminationState::AudioRequested,
-        std::memory_order_acq_rel, std::memory_order_acquire)) {
-    return;
+  int result = 0;
+  {
+    std::lock_guard<std::mutex> requestLock(m_TerminationRequestMutex);
+    ConnectionTerminationState expected = ConnectionTerminationState::Active;
+    if (!m_ConnectionTerminationState.compare_exchange_strong(
+          expected, ConnectionTerminationState::AudioRequested,
+          std::memory_order_acq_rel, std::memory_order_acquire)) {
+      return;
+    }
+
+    m_RequestedTerminationError.store(errorCode, std::memory_order_release);
+    result = pthread_create(&m_TerminationRequestThread, NULL,
+      MoonlightInstance::ConnectionTerminationRequestThreadFunc, this);
   }
 
-  m_RequestedTerminationError.store(errorCode, std::memory_order_release);
-  const int result = pthread_create(&m_TerminationRequestThread, NULL,
-    MoonlightInstance::ConnectionTerminationRequestThreadFunc, this);
   if (result != 0) {
-    ClLogMessage("FATAL: could not start EMSS termination worker (pthread_create=%d)\n", result);
-    // Keep the request latched. A manual stop can still take ownership of it;
-    // do not allow subsequent audio callbacks to create competing workers.
+    ClLogMessage("FATAL: could not start EMSS termination worker (pthread_create=%d); "
+      "falling back to the normal termination callback\n", result);
+    ClConnectionTerminated(errorCode);
   }
 }
 
@@ -519,13 +524,16 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
     pthread_join(m_StopThread, NULL);
     m_StopThread = 0;
   }
-  if (m_TerminationRequestThread != 0) {
-    pthread_join(m_TerminationRequestThread, NULL);
-    m_TerminationRequestThread = 0;
+  {
+    std::lock_guard<std::mutex> requestLock(m_TerminationRequestMutex);
+    if (m_TerminationRequestThread != 0) {
+      pthread_join(m_TerminationRequestThread, NULL);
+      m_TerminationRequestThread = 0;
+    }
+    m_ConnectionTerminationState.store(
+      ConnectionTerminationState::Active, std::memory_order_release);
+    m_RequestedTerminationError.store(ML_ERROR_AUDIO_RENDERER, std::memory_order_relaxed);
   }
-  m_ConnectionTerminationState.store(
-    ConnectionTerminationState::Active, std::memory_order_release);
-  m_RequestedTerminationError.store(ML_ERROR_AUDIO_RENDERER, std::memory_order_relaxed);
   LiSetPerformanceStatsEnabled(false);
   m_ConnectionCancelled = false;
   m_SourceClosed = false;
