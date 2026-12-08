@@ -180,6 +180,22 @@ static void test_dropped_counter_invalidates_current_bucket(void)
     assert(o.cur.invalidated);
 }
 
+
+static void test_initial_drop_snapshot_is_not_new_loss(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    NudgeObsRecord r = rec(1u, 0u, 0, 0);
+    nudge_obs_init(&o, &c);
+    (void)nudge_obs_evaluate(&o, 0u, 9u);
+    assert(o.dropped_records == 0u);
+    nudge_obs_push(&o, &r);
+    (void)nudge_obs_evaluate(&o, 100u, 9u);
+    assert(o.dropped_records == 0u);
+    (void)nudge_obs_evaluate(&o, 100u, 10u);
+    assert(o.dropped_records == 1u);
+}
+
 static void test_epoch_resets_history(void)
 {
     NudgeObs o;
@@ -204,6 +220,7 @@ int main(void)
     test_saturation_requires_error_outside_tolerance();
     test_unstable_uses_bucket_means();
     test_dropped_counter_invalidates_current_bucket();
+    test_initial_drop_snapshot_is_not_new_loss();
     test_epoch_resets_history();
     puts("NUDGE observer tests: OK");
     return 0;
