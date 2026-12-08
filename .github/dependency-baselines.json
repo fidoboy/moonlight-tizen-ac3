@@ -7,8 +7,8 @@
       "owner": "moonlight-stream",
       "repo": "moonlight-common-c",
       "branch": "master",
-      "baseline_sha": "ff760406382ab819c1d371e954ac6a3de4f9984a",
-      "baseline_label": "Monitoring baseline advanced to upstream master HEAD ff76040 (2026-11-30); compatible SDP fix ported; WSAENOBUFS/ENet change intentionally deferred",
+      "baseline_sha": "f007641bd148a0d2f3b611178f4f606facb9156b",
+      "baseline_label": "Reviewed upstream through f007641 (2026-12-04); nanors bump integrated, C23 const fix ported; Windows-only ENet change remains intentionally deferred",
       "note": "HIGHEST RISK: the vendored tree contains important local Tizen and Dolby Digital/AC-3/E-AC-3 changes, including audio negotiation/streaming and platform adaptations. Never replace or bulk-merge the directory. Review upstream commits and diffs individually, port only compatible fixes, and explicitly preserve/test the local patches."
     },
     {
