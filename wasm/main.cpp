@@ -212,7 +212,7 @@ void MoonlightInstance::MarkAudioTrackUnavailable() {
   m_AudioStarted.store(false, std::memory_order_release);
 }
 
-void MoonlightInstance::RequestConnectionTermination(int errorCode) {
+bool MoonlightInstance::RequestConnectionTermination(int errorCode) {
   m_AudioStarted.store(false, std::memory_order_release);
 
   int result = 0;
@@ -222,7 +222,7 @@ void MoonlightInstance::RequestConnectionTermination(int errorCode) {
     if (!m_ConnectionTerminationState.compare_exchange_strong(
           expected, ConnectionTerminationState::AudioRequested,
           std::memory_order_acq_rel, std::memory_order_acquire)) {
-      return;
+      return false;
     }
 
     m_RequestedTerminationError.store(errorCode, std::memory_order_release);
@@ -235,6 +235,7 @@ void MoonlightInstance::RequestConnectionTermination(int errorCode) {
       "falling back to the normal termination callback\n", result);
     ClConnectionTerminated(errorCode);
   }
+  return true;
 }
 
 void* MoonlightInstance::ConnectionTerminationRequestThreadFunc(void* context) {
