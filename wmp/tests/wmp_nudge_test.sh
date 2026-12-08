@@ -8,6 +8,7 @@ CC="${CC:-cc}"
 COMMON=(
   -std=gnu11
   -D_POSIX_C_SOURCE=200809L
+  -DWMP_NUDGE_OBSERVER_ENABLE
   -Wall -Wextra -Werror
   -Wno-unused-function
   -ffunction-sections -fdata-sections
