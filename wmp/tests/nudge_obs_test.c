@@ -584,6 +584,48 @@ static void test_error_exit_hysteresis_retains_old_critical_peak(void)
     CHECK(d.severity == NUDGE_SEVERITY_ERROR);
 }
 
+
+static void test_sequence_wraparound_is_contiguous(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    NudgeObsRecord a = rec(UINT32_MAX, 0u, 20, 0);
+    NudgeObsRecord b = rec(0u, 100u, 20, 0);
+    nudge_obs_init(&o, &c);
+    nudge_obs_push(&o, &a);
+    nudge_obs_push(&o, &b);
+    CHECK(!o.cur.invalidated);
+    CHECK(o.cur.covered_ms == 100u);
+}
+
+static void test_sequence_gap_across_bucket_boundary_invalidates_both(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    NudgeObsRecord a = rec(1u, 900u, 20, 0);
+    NudgeObsRecord b = rec(3u, 1100u, 20, 0);
+    nudge_obs_init(&o, &c);
+    nudge_obs_push(&o, &a);
+    nudge_obs_push(&o, &b);
+    CHECK(o.ring_n == 1u);
+    CHECK(o.ring[0].kind == NB_NODATA);
+    CHECK(o.cur.invalidated);
+    CHECK(o.cur.covered_ms == 0u);
+}
+
+static void test_duplicate_sequence_invalidates_interval(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    NudgeObsRecord a = rec(7u, 100u, 20, 0);
+    NudgeObsRecord b = rec(7u, 200u, 20, 0);
+    nudge_obs_init(&o, &c);
+    nudge_obs_push(&o, &a);
+    nudge_obs_push(&o, &b);
+    CHECK(o.cur.invalidated);
+    CHECK(o.cur.covered_ms == 0u);
+}
+
 int main(void)
 {
     test_optimal_and_signed_values();
@@ -611,6 +653,9 @@ int main(void)
     test_drop_counter_without_open_bucket_invalidates_next_interval();
     test_optimal_uses_time_weighted_coverage();
     test_error_exit_hysteresis_retains_old_critical_peak();
+    test_sequence_wraparound_is_contiguous();
+    test_sequence_gap_across_bucket_boundary_invalidates_both();
+    test_duplicate_sequence_invalidates_interval();
     if (regression_failures != 0u) {
         fprintf(stderr, "%u temporal regression check(s) failed\\n",
                 regression_failures);
