@@ -2159,6 +2159,12 @@ int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
       return DR_OK;
     }
 
+    if (appendResult.operation_result == EmssOperationResult::kAppendExpectsKeyframe) {
+      // This is the one explicit video recovery signal: request an IDR rather
+      // than treating a missing keyframe as a broken EMSS track.
+      return DR_NEED_IDR;
+    }
+
     // Stop admitting video frames before requesting the shared session teardown.
     g_Instance->m_VideoStarted.store(false, std::memory_order_release);
     if (g_Instance->RequestConnectionTermination(ML_ERROR_VIDEO_RENDERER)) {
