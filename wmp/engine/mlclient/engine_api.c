@@ -467,6 +467,21 @@ int ml_engine_get_stats(ml_engine_stats *out) {
   return 0;
 }
 
+int ml_engine_get_nudge_diagnostic(ml_engine_nudge_diagnostic *out) {
+  NudgeObsTransportSnapshot snapshot;
+  if (!out || out->struct_size < (int32_t)sizeof *out) return GS_INVALID;
+  if (esplus_get_nudge_diagnostic(&snapshot) != 0) return GS_ERROR;
+  out->state = (int32_t)snapshot.diagnostic.state;
+  out->severity = (int32_t)snapshot.diagnostic.severity;
+  out->candidate = (int32_t)snapshot.candidate;
+  out->error_ms = snapshot.diagnostic.error_ms;
+  out->correction_ms = snapshot.diagnostic.correction_ms;
+  out->window_secs = snapshot.diagnostic.window_secs;
+  out->dropped_records = snapshot.dropped_records;
+  out->epoch = snapshot.epoch;
+  return 0;
+}
+
 int ml_engine_get_stream_info(ml_engine_stream_info *out) {
   struct timespec ts;
   uint64_t now_ms, elapsed_ms = 0, video_bytes, audio_bytes;
