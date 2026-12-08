@@ -32,6 +32,8 @@
 #include "esplus_stats.h"
 #include "mldiag.h"
 #include "mltrace.h"
+#include "nudge_obs_transport.h"
+#include "nudge_seek_event.h"
 
 /* The isolated NUDGE harness links this file without video_esplus.c. */
 #if defined(__GNUC__)
@@ -145,6 +147,24 @@ static void *s_pl;
 static void *s_disp, *s_win;
 static int s_ecore;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
+static NudgeObsTransport s_nudge_obs_transport;
+static NudgeSeekEvent s_nudge_seek_event;
+static int s_nudge_obs_transport_initialized;
+static int s_nudge_seek_event_initialized;
+
+/* Caller holds s_lock. Queue indices are initialized once and never reset
+ * while the sampler producer or host consumer can be running. */
+static void nudge_observer_ensure_init_locked(void)
+{
+    if (!s_nudge_obs_transport_initialized) {
+        nudge_obs_transport_init(&s_nudge_obs_transport, NULL);
+        s_nudge_obs_transport_initialized = 1;
+    }
+    if (!s_nudge_seek_event_initialized) {
+        nudge_seek_event_init(&s_nudge_seek_event);
+        s_nudge_seek_event_initialized = 1;
+    }
+}
 static pthread_mutex_t s_recovery_lock = PTHREAD_MUTEX_INITIALIZER;
 static int opus_recovery_worker_start(void);
 static void esplus_close_internal(void);
@@ -337,6 +357,10 @@ static uint32_t s_fps_sub0;
 void esplus_set_performance_stats_enabled(int enabled)
 {
     pthread_mutex_lock(&s_lock);
+    nudge_observer_ensure_init_locked();
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
+    nudge_obs_transport_set_enabled(&s_nudge_obs_transport, enabled != 0);
+#endif
     if (enabled) {
         s_fps_t0 = 0;
         s_fps_sub0 = __atomic_load_n(&esplus_stats.submitted, __ATOMIC_RELAXED);
@@ -495,6 +519,33 @@ static void nudge(int32_t lead, uint64_t now_ms)
 int64_t esplus_correction_us(void)
 {
     return __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
+}
+int esplus_catchup_completed(void)
+{
+    return __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_COMPLETED;
+}
+
+int esplus_get_nudge_diagnostic(NudgeObsTransportSnapshot *out)
+{
+    if (!out) return -1;
+#ifndef WMP_NUDGE_OBSERVER_ENABLE
+    memset(out, 0, sizeof(*out));
+    out->diagnostic.state = NUDGE_DIAG_UNAVAILABLE;
+    out->diagnostic.severity = NUDGE_SEVERITY_NONE;
+    out->candidate = NUDGE_DIAG_UNAVAILABLE;
+    return 0;
+#else
+    if (!nudge_obs_transport_is_enabled(&s_nudge_obs_transport)) {
+        memset(out, 0, sizeof(*out));
+        out->diagnostic.state = NUDGE_DIAG_UNAVAILABLE;
+        out->diagnostic.severity = NUDGE_SEVERITY_NONE;
+        out->candidate = NUDGE_DIAG_UNAVAILABLE;
+        return 0;
+    }
+    nudge_obs_transport_consume(
+        &s_nudge_obs_transport, esplus_mono_ms(), out);
+    return 0;
+#endif
 }
 uint32_t esplus_sample_seq(void) { return s_tick_seq; }
 uint64_t esplus_mono_ms(void);
@@ -1568,13 +1619,25 @@ static void diag_arm_seek_generation(uint64_t seek_seq, uint64_t prev_gen)
 void esplus_sample_tick(uint64_t now_ms)
 {
     uint64_t play;
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
+    NudgeObsRecord obs_record;
+    uint32_t obs_epoch = 0;
+    int publish_obs = 0;
+    int32_t obs_lead_ms = 0;
+    int obs_sample_valid = 0;
+    int obs_saturated = 0;
+#endif
     int request_idr = 0;
     int diag_playback_clock = 0;
     int do_catchup_seek = 0;
     int catchup_audio_enabled = 0;
     uint64_t catchup_seek_pts_ms = 0;
     int32_t catchup_seek_depth_ms = 0;
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
+    memset(&obs_record, 0, sizeof(obs_record));
+#endif
     pthread_mutex_lock(&s_lock);
+    nudge_observer_ensure_init_locked();
     /* INT32_MIN means no accepted audio PTS or no current playback-clock sample. */
     esplus_stats.audio_depth_ms = INT32_MIN;
     esplus_stats.audio_depth_aligned_ms = INT32_MIN;
@@ -1627,6 +1690,10 @@ void esplus_sample_tick(uint64_t now_ms)
                 uint64_t age = s_last_video_t ? esplus_mono_ms() - s_last_video_t : UINT64_MAX;
                 int fresh = age <= NUDGE_FRESH_MS;
                 int32_t lead = esplus_stats.depth_ms + (fresh ? (int32_t)age : 0);
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
+                obs_lead_ms = lead;
+                obs_sample_valid = play > 0 && fresh;
+#endif
                 if (play > 0 && fresh &&
                     !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE))
                     nudge(lead, now_ms);
@@ -1634,6 +1701,9 @@ void esplus_sample_tick(uint64_t now_ms)
                     int64_t cap_us = ((int64_t)s_lead0 - esplus_cfg.target_depth_ms) * 1000;
                     int64_t correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
                     int saturated = play > 0 && fresh && cap_us > 0 && correction_us >= cap_us;
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
+                    obs_saturated = saturated;
+#endif
                     /* Count every sampler observation (normally depth_poll_ms), not just log points. */
                     if (saturated) {
                         if (s_nudge_sat_consecutive_samples == 0) {
@@ -1694,19 +1764,33 @@ void esplus_sample_tick(uint64_t now_ms)
                          * seek_done may still arrive synchronously from seek().
                          */
                         s_catchup_started_ms = now_ms;
+                        uint64_t event_operation_seq = 0;
+                        int event_started;
                         if (++s_seek_seq == 0)
                             ++s_seek_seq;
-                        s_active_seek_seq = s_seek_seq;
-                        __atomic_store_n(&s_native_seek_seq, s_seek_seq, __ATOMIC_RELEASE);
-                        __atomic_store_n(&s_native_seek_in_flight, 1, __ATOMIC_RELEASE);
-                        s_seek_call_in_flight = 0;
-                        s_seek_callback_fired = 0;
-                        __atomic_store_n(&s_catchup_state, CATCHUP_PENDING,
-                                         __ATOMIC_RELEASE);
-                        catchup_seek_pts_ms = s_last_video_pts_ms;
-                        catchup_seek_depth_ms = esplus_stats.depth_ms;
-                        catchup_audio_enabled = s_audio_enabled;
-                        do_catchup_seek = 1;
+                        event_started = nudge_seek_event_begin(
+                            &s_nudge_seek_event, &event_operation_seq);
+                        if (event_started && event_operation_seq == s_seek_seq) {
+                            s_active_seek_seq = s_seek_seq;
+                            __atomic_store_n(&s_native_seek_seq, s_seek_seq, __ATOMIC_RELEASE);
+                            __atomic_store_n(&s_native_seek_in_flight, 1, __ATOMIC_RELEASE);
+                            s_seek_call_in_flight = 0;
+                            s_seek_callback_fired = 0;
+                            __atomic_store_n(&s_catchup_state, CATCHUP_PENDING,
+                                             __ATOMIC_RELEASE);
+                            catchup_seek_pts_ms = s_last_video_pts_ms;
+                            catchup_seek_depth_ms = esplus_stats.depth_ms;
+                            catchup_audio_enabled = s_audio_enabled;
+                            do_catchup_seek = 1;
+                        } else {
+                            if (event_started)
+                                (void)nudge_seek_event_resolve(
+                                    &s_nudge_seek_event, event_operation_seq, false);
+                            s_active_seek_seq = 0;
+                            __atomic_store_n(&s_catchup_state, CATCHUP_FAILED,
+                                             __ATOMIC_RELEASE);
+                            MLT("catchup: seek event tracker rejected the one-shot operation");
+                        }
                     }
                 }
             }
@@ -1742,7 +1826,39 @@ void esplus_sample_tick(uint64_t now_ms)
         }
     }
     ++s_tick_seq;
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
+    if (nudge_obs_transport_is_enabled(&s_nudge_obs_transport)) {
+        NudgeSeekSnapshot seek_snapshot;
+        nudge_seek_event_snapshot(&s_nudge_seek_event, &seek_snapshot);
+        obs_record.t_mono_ms = now_ms;
+        obs_record.lead_ms = obs_lead_ms;
+        obs_record.target_ms = esplus_cfg.target_depth_ms;
+        obs_record.correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
+        obs_record.seek_seq = seek_snapshot.accepted_seek_seq;
+        obs_record.player_gen = s_player_generation;
+        if (esplus_lat_mode() == ESPLUS_LAT_NUDGE)
+            obs_record.flags |= NUDGE_OBS_F_NUDGE_ACTIVE;
+        if (obs_sample_valid)
+            obs_record.flags |= NUDGE_OBS_F_VALID;
+        if (s_base_n >= NUDGE_BASE_TICKS)
+            obs_record.flags |= NUDGE_OBS_F_BASELINE_READY;
+        if (seek_snapshot.seek_in_flight)
+            obs_record.flags |= NUDGE_OBS_F_SEEK_IN_FLIGHT;
+        if (obs_saturated)
+            obs_record.flags |= NUDGE_OBS_F_SATURATED;
+        obs_epoch = nudge_obs_transport_epoch(&s_nudge_obs_transport);
+        publish_obs = 1;
+    }
+#endif
     pthread_mutex_unlock(&s_lock);
+
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
+    /* Publish only after releasing s_lock: the sampler never waits for the
+     * consumer and never nests the queue with the ESPlus submission lock. */
+    if (publish_obs)
+        (void)nudge_obs_transport_publish(
+            &s_nudge_obs_transport, &obs_record, obs_epoch);
+#endif
 
     /* Consume diagnostic milestones without nesting s_diag_lock and s_lock. */
     {
@@ -1845,6 +1961,10 @@ void esplus_sample_tick(uint64_t now_ms)
             pthread_mutex_lock(&s_lock);
             if (s_active_seek_seq == seek_seq &&
                 __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING) {
+                (void)nudge_seek_event_resolve(
+                    &s_nudge_seek_event, seek_seq, false);
+                __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
                 s_active_seek_seq = 0;
                 __atomic_store_n(&s_catchup_state, CATCHUP_FAILED, __ATOMIC_RELEASE);
             }
@@ -1882,6 +2002,8 @@ void esplus_sample_tick(uint64_t now_ms)
                 VidEsplus_EndSeek(0);
                 pthread_mutex_lock(&s_lock);
                 s_seek_call_in_flight = 0;
+                (void)nudge_seek_event_resolve(
+                    &s_nudge_seek_event, seek_seq, false);
                 if (__atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == seek_seq) {
                     __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
                     __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
@@ -1905,6 +2027,8 @@ void esplus_sample_tick(uint64_t now_ms)
                 diag_arm_seek_generation(seek_seq, prev_gen);
                 pthread_mutex_lock(&s_lock);
                 s_seek_call_in_flight = 0;
+                (void)nudge_seek_event_resolve(
+                    &s_nudge_seek_event, seek_seq, true);
                 if (s_seek_callback_fired &&
                     __atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == seek_seq) {
                     if (s_active_seek_seq == seek_seq) s_active_seek_seq = 0;
@@ -2260,6 +2384,7 @@ static void on_seek_done(void *context)
     pthread_mutex_lock(&s_lock);
     seek_seq = __atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE);
     if (__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) && seek_seq != 0) {
+        nudge_seek_event_callback(&s_nudge_seek_event);
         if (s_seek_call_in_flight) {
             /* Native callback may be synchronous; acceptance is confirmed on return. */
             s_seek_callback_fired = 1;
@@ -2349,6 +2474,8 @@ int esplus_create_open(void)
     }
 
     load_cfg();
+    nudge_observer_ensure_init_locked();
+    nudge_seek_event_reset_player(&s_nudge_seek_event);
     memset(&esplus_stats, 0, sizeof(esplus_stats));
     /* Playback-clock metrics remain unavailable until the optional native query succeeds. */
     esplus_stats.depth_ms = INT32_MIN;

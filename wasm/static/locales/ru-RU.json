@@ -724,5 +724,17 @@
   "Synchronizing the stream startup...": "Синхронизация запуска потока...",
   "Stream synchronization is still pending. Playback continues with limited timing correction.": "Синхронизация потока ещё не завершена. Воспроизведение продолжается с ограниченной коррекцией времени.",
   "Host-client latency unavailable": "Задержка между хостом и клиентом недоступна",
-  "The TV does not support the H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.": "Телевизор не поддерживает конфигурацию H.264 (уровень %1$s, %2$s×%3$s при %4$s FPS). Уменьшите разрешение или частоту кадров либо выберите HEVC/AV1, если ваш хост поддерживает этот формат."
+  "The TV does not support the H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.": "Телевизор не поддерживает конфигурацию H.264 (уровень %1$s, %2$s×%3$s при %4$s FPS). Уменьшите разрешение или частоту кадров либо выберите HEVC/AV1, если ваш хост поддерживает этот формат.",
+  "Video drift control:": "Контроль дрейфа видеочасов:",
+  "Unavailable": "Недоступно",
+  "Settling": "Стабилизация",
+  "Optimal": "Оптимально",
+  "Adjusting": "Регулировка",
+  "Persistent": "Сохраняющееся отклонение",
+  "Unstable": "Нестабильно",
+  "Degraded": "Ухудшено",
+  "Saturated": "Насыщение",
+  "Waiting for diagnostic data": "Ожидание диагностических данных",
+  "Error:": "Ошибка:",
+  "Correction:": "Коррекция:"
 }

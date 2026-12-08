@@ -55,6 +55,14 @@ jobs:
         run: |
           set -eu
           bash wmp/tests/wmp_nudge_test.sh
+      - name: Run isolated NUDGE observer tests
+        run: |
+          set -eu
+          bash wmp/tests/nudge_obs_test.sh
+      - name: Run isolated NUDGE event and SPSC queue tests
+        run: |
+          set -eu
+          bash wmp/tests/nudge_transport_modules_test.sh
 
       - name: Run audio lifecycle barrier regression tests
         run: |

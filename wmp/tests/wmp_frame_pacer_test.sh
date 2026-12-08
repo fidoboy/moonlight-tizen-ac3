@@ -25,6 +25,10 @@ COMMON=(
 )
 SOURCES=(
   "$ROOT/wmp/engine/mlclient/esplus_player.c"
+  "$ROOT/wmp/engine/mlclient/nudge_obs.c"
+  "$ROOT/wmp/engine/mlclient/nudge_obs_queue.c"
+  "$ROOT/wmp/engine/mlclient/nudge_obs_transport.c"
+  "$ROOT/wmp/engine/mlclient/nudge_seek_event.c"
   "$ROOT/wmp/tests/wmp_frame_pacer_test_support.c"
   "$ROOT/wmp/tests/wmp_frame_pacer_test.c"
 )
@@ -34,7 +38,7 @@ build_and_run() {
   shift
   echo "::group::Build native ESPlus frame-pacer tests ($name)"
   "$CC" "${COMMON[@]}" "$@" "${SOURCES[@]}" \
-    -Wl,--gc-sections -Wl,--wrap=clock_gettime -ldl \
+    -Wl,--gc-sections -Wl,--wrap=clock_gettime -ldl -lm \
     -o "$TMP/wmp-frame-pacer-test"
   echo "::endgroup::"
   "$TMP/wmp-frame-pacer-test"
