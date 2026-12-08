@@ -29,6 +29,18 @@
     var camera = new THREE.PerspectiveCamera(fov, width / height, 0.1, 1000);
     camera.position.z = 5;
 
+    // Optionally place the starfield's vanishing point at a pixel coordinate
+    // within the supplied canvas. Other callers retain the viewport center.
+    var centerX = options.centerX == null ? width / 2 : options.centerX;
+    var centerY = options.centerY == null ? height / 2 : options.centerY;
+    var centerOffsetScale = 2 * camera.position.z *
+      Math.tan(THREE.MathUtils.degToRad(fov * 0.5)) / height;
+    camera.lookAt(
+      -(centerX - width / 2) * centerOffsetScale,
+      (centerY - height / 2) * centerOffsetScale,
+      0
+    );
+
     var renderer = new THREE.WebGLRenderer({
       canvas: canvas,
       alpha: true,
