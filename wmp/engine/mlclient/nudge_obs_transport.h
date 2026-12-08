@@ -19,6 +19,7 @@ typedef struct {
     NudgeObs observer;
     uint32_t epoch;
     uint32_t enabled;
+    uint32_t epoch_dropped_baseline;
     uint32_t producer_seq;
     uint32_t consumer_epoch;
     bool consumer_epoch_valid;
