@@ -288,7 +288,7 @@ static uint32_t collect_good(const NudgeObs *o, const NudgeClosed **out)
     return n;
 }
 
-static bool classify_window(NudgeObs *o, uint64_t now, NudgeDiagnosticState *state,
+static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
                             int32_t *err_out, int32_t *corr_out, uint32_t *used)
 {
     const NudgeClosed *good[NUDGE_OBS_MAX_WIN];
@@ -359,7 +359,6 @@ static bool classify_window(NudgeObs *o, uint64_t now, NudgeDiagnosticState *sta
         *state = NUDGE_DIAG_OPTIMAL;
         o->in_oot = false;
         o->oot_ms = 0;
-        o->oot_since_ms = 0;
     } else if (oot) {
         int32_t latest = abs_i32(good[n - 1u]->err_mean);
         if (!o->in_oot) {
@@ -469,7 +468,7 @@ NudgeDiagnostic nudge_obs_evaluate(NudgeObs *o, uint64_t now,
                now < o->grace_until_ms ||
                o->ring_n < o->cfg.min_good_buckets) {
         candidate = NUDGE_DIAG_SETTLING;
-    } else if (!classify_window(o, now, &candidate, &err, &corr, &used)) {
+    } else if (!classify_window(o, &candidate, &err, &corr, &used)) {
         candidate = NUDGE_DIAG_SETTLING;
     }
 
