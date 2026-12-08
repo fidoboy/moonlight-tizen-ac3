@@ -1,5 +1,4 @@
 #include "moonlight_wasm.hpp"
-#include "video_texture_renderer.hpp"
 #include "hevc_codec_string.hpp"
 
 #include <cmath>
@@ -584,7 +583,6 @@ void MoonlightInstance::VideoTrackListener::OnTrackOpen() {
   if (m_Instance->m_VideoBootstrapCancelled.load(std::memory_order_acquire)) {
     return;
   }
-  m_Instance->StartVideoTextureIfReady();
   LiRequestIdrFrame();
 }
 
@@ -606,10 +604,6 @@ void MoonlightInstance::VideoTrackListener::OnTrackClosed(EmssTrackCloseReason r
     std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
     m_Instance->m_VideoStarted = false;
   }
-  m_Instance->m_VideoTextureStartRequested.store(false, std::memory_order_release);
-  if (m_Instance->m_VideoTextureRenderer) {
-    m_Instance->m_VideoTextureRenderer->Stop();
-  }
   if (reason == EmssTrackCloseReason::kSourceError) {
     PostToJs("VideoTrackCloseErrorMsg: The media source closed because of an error.");
   }
@@ -621,8 +615,6 @@ MoonlightInstance::MediaElementListener::MediaElementListener(
 
 void MoonlightInstance::MediaElementListener::OnCanPlay() {
   ClLogMessage("HTMLMediaElement::OnCanPlay\n");
-  m_Instance->m_MediaCanPlay.store(true, std::memory_order_release);
-  m_Instance->StartVideoTextureIfReady();
 }
 
 void MoonlightInstance::MediaElementListener::OnError(
@@ -657,46 +649,6 @@ void MoonlightInstance::DidChangeFocus(bool got_focus) {
   if (got_focus) {
     LiRequestIdrFrame();
   }
-}
-
-void MoonlightInstance::StartVideoTextureIfReady() {
-  if (!m_UseVideoTexture || !m_VideoTextureRenderer ||
-      !m_VideoStarted.load(std::memory_order_acquire) ||
-      !m_MediaCanPlay.load(std::memory_order_acquire)) {
-    return;
-  }
-
-  bool expected = false;
-  if (!m_VideoTextureStartRequested.compare_exchange_strong(
-        expected, true, std::memory_order_acq_rel)) {
-    return;
-  }
-
-  m_VideoTextureRenderer->Start(&m_VideoTrack, &m_MediaElement);
-}
-
-bool MoonlightInstance::InitializeRenderingSurface(int width, int height) {
-  if (!m_UseVideoTexture) {
-    return true;
-  }
-
-  if (!m_VideoTextureRenderer) {
-    m_VideoTextureRenderer = std::make_unique<VideoTextureRenderer>();
-  }
-
-  if (m_VideoTextureRenderer->InitializeSurface(width, height)) {
-    ClLogMessage("VideoTexture rendering surface initialized; selecting WebGL rendering\n");
-    PostToJs("VideoTexture renderer: WebGL");
-    return true;
-  }
-
-  // A graphics-context or external-texture failure must not prevent streaming.
-  // Keep the existing HTMLMediaElement path as the per-session fallback.
-  m_VideoTextureRenderer.reset();
-  m_UseVideoTexture = false;
-  ClLogMessage("VideoTexture initialization failed; falling back to MediaElement rendering\n");
-  PostToJs("VideoTexture unavailable; falling back to MediaElement");
-  return false;
 }
 
 static bool ExtractH264SpsCodecParameters(
