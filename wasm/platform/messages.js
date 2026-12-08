@@ -1020,8 +1020,29 @@ function ensurePerformanceStatsOverlayElements() {
     nudgeRow = createPerformanceStatsTextRow(textElement, 'nudge');
     nudgeRow.hasLabel = true;
     nudgeRow.valueStart = 0;
-    setPerformanceStatsTextNode(nudgeRow.labelText, 'NUDGE:');
-    setPerformanceStatsTextNode(nudgeRow.prefixText, t('Waiting for diagnostic data'));
+    setPerformanceStatsTextNode(nudgeRow.labelText, t('Video drift control:'));
+    setPerformanceStatsTextNode(nudgeRow.prefixText, '');
+    var nudgeStatusGroup = document.createElement('span');
+    nudgeStatusGroup.className = 'performance-stats-nudge-status';
+    var nudgeStatusIcon = document.createElement('i');
+    nudgeStatusIcon.className = 'material-icons performance-stats-nudge-status-icon';
+    nudgeStatusIcon.setAttribute('aria-hidden', 'true');
+    var nudgeStatusIconText = document.createTextNode('help_outline');
+    nudgeStatusIcon.appendChild(nudgeStatusIconText);
+    var nudgeStatusText = document.createElement('span');
+    nudgeStatusText.className = 'performance-stats-nudge-status-text';
+    nudgeStatusGroup.appendChild(nudgeStatusIcon);
+    nudgeStatusGroup.appendChild(nudgeStatusText);
+    var nudgeDetailsText = document.createTextNode('');
+    nudgeRow.value.appendChild(nudgeStatusGroup);
+    nudgeRow.value.appendChild(nudgeDetailsText);
+    nudgeRow.statusGroup = nudgeStatusGroup;
+    nudgeRow.statusIcon = nudgeStatusIcon;
+    nudgeRow.statusIconText = nudgeStatusIconText;
+    nudgeRow.statusText = nudgeStatusText;
+    nudgeRow.detailsText = nudgeDetailsText;
+    setPerformanceStatsTextNode(nudgeStatusText, t('Waiting for diagnostic data'));
+    nudgeStatusGroup.classList.add('performance-stats-nudge-severity--none');
     setPerformanceStatsElementDisplay(nudgeRow.label, '');
     setPerformanceStatsElementDisplay(nudgeRow.row, '');
   }
@@ -1288,25 +1309,40 @@ function renderPerformanceStatsNudgeDiagnostic() {
   if (!elements || !elements.nudgeRow) return;
 
   var diagnostic = window._wmpNudgeDiagnostic;
-  var stateNames = [
+  var stateKeys = [
     'Unavailable', 'Settling', 'Optimal', 'Adjusting',
     'Persistent', 'Unstable', 'Degraded', 'Saturated'
   ];
-  var severityNames = ['NONE', 'OK', 'WARN', 'ERROR'];
+  var severityPresentation = [
+    {name:'none',icon:'help_outline'},
+    {name:'ok',icon:'check_circle'},
+    {name:'warn',icon:'warning'},
+    {name:'error',icon:'error'}
+  ];
   if (!diagnostic ||
       !Number.isInteger(diagnostic.state) ||
-      diagnostic.state < 0 || diagnostic.state >= stateNames.length ||
+      diagnostic.state < 0 || diagnostic.state >= stateKeys.length ||
       !Number.isInteger(diagnostic.severity) ||
-      diagnostic.severity < 0 || diagnostic.severity >= severityNames.length) {
-    setPerformanceStatsTextNode(elements.nudgeRow.prefixText, t('Waiting for diagnostic data'));
+      diagnostic.severity < 0 || diagnostic.severity >= severityPresentation.length) {
+    elements.nudgeRow.statusGroup.className =
+      'performance-stats-nudge-status performance-stats-nudge-severity--none';
+    setPerformanceStatsTextNode(elements.nudgeRow.statusIconText, 'help_outline');
+    setPerformanceStatsTextNode(elements.nudgeRow.statusText, t('Waiting for diagnostic data'));
+    setPerformanceStatsTextNode(elements.nudgeRow.detailsText, '');
     return;
   }
 
+  var severity = severityPresentation[diagnostic.severity];
+  elements.nudgeRow.statusGroup.className =
+    'performance-stats-nudge-status performance-stats-nudge-severity--' + severity.name;
+  setPerformanceStatsTextNode(elements.nudgeRow.statusIconText, severity.icon);
+  setPerformanceStatsTextNode(elements.nudgeRow.statusText, t(stateKeys[diagnostic.state]));
+
   var error = (diagnostic.errorMs > 0 ? '+' : '') + diagnostic.errorMs + ' ms';
   var correction = (diagnostic.correctionMs > 0 ? '+' : '') + diagnostic.correctionMs + ' ms';
-  var value = stateNames[diagnostic.state] + ' · ' + severityNames[diagnostic.severity] +
-    ' · error ' + error + ' · correction ' + correction;
-  setPerformanceStatsTextNode(elements.nudgeRow.prefixText, value);
+  var details = ' · ' + t('Error:') + ' ' + error +
+    ' · ' + t('Correction:') + ' ' + correction;
+  setPerformanceStatsTextNode(elements.nudgeRow.detailsText, details);
 }
 
 function parsePerformanceStatsGraphSample(message) {
