@@ -175,9 +175,12 @@
       // Render a caller-owned overlay in the same WebGL context and frame.
       renderWithOverlay: function(overlayScene, overlayCamera) {
         if (disposed || !overlayScene || !overlayCamera) return;
+        var previousAutoClear = renderer.autoClear;
+        renderer.autoClear = false;
         renderer.clear(true, true, true);
         renderer.render(scene, camera);
         renderer.render(overlayScene, overlayCamera);
+        renderer.autoClear = previousAutoClear;
       },
 
       resize: resize,
