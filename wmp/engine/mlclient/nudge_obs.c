@@ -471,6 +471,8 @@ NudgeDiagnostic nudge_obs_evaluate(NudgeObs *o, uint64_t now,
     if (!o->have_prev || !o->have_valid || now < o->last_rec_ms ||
         now - o->last_rec_ms > o->cfg.stale_ms ||
         now < o->last_valid_ms || now - o->last_valid_ms > o->cfg.stale_ms ||
+        now - o->last_valid_ms >=
+            (uint64_t)o->cfg.window_buckets * OBS_BUCKET_MS ||
         !(o->prev.flags & NUDGE_OBS_F_NUDGE_ACTIVE)) {
         candidate = NUDGE_DIAG_UNAVAILABLE;
     } else if (o->baseline_waiting &&
