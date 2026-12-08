@@ -196,7 +196,7 @@ static bool InitializeDolbySoftwareDecoder(int audioConfiguration,
   return true;
 }
 
-static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, samsung::wasm::SessionId session_id,
+static bool DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, samsung::wasm::SessionId session_id,
   OpusMSDecoder* decoder, const unsigned char* sampleData, int sampleLength) {
   int decodeLen;
   
@@ -230,7 +230,8 @@ static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, sa
 
   // Attempt to append the packet to the audio track for rendering
   const auto appendDisposition = AppendAudioPacket(track, pkt, "decoded Opus");
-  if (appendDisposition == AudioAppendDisposition::Accepted) {
+  const bool accepted = appendDisposition == AudioAppendDisposition::Accepted;
+  if (accepted) {
     // Advance the timeline only after EMSS accepts this packet.
     s_pktPts += s_frameDuration;
   }
@@ -239,11 +240,12 @@ static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, sa
   if (s_desiredBufferSize > s_DecodeBuffer.size()) {
     s_DecodeBuffer.resize(s_desiredBufferSize);
   }
+  return accepted;
 }
 
 static bool s_LoggedFirstOpusPassthroughPacket = false;
 
-static void AppendOpusPassthroughPacket(samsung::wasm::ElementaryMediaTrack* track,
+static bool AppendOpusPassthroughPacket(samsung::wasm::ElementaryMediaTrack* track,
   samsung::wasm::SessionId session_id, const unsigned char* sampleData, int sampleLength) {
   samsung::wasm::ElementaryMediaPacket pkt {
     s_pktPts,
@@ -263,7 +265,9 @@ static void AppendOpusPassthroughPacket(samsung::wasm::ElementaryMediaTrack* tra
       MoonlightInstance::ClLogMessage("Opus passthrough: first compressed packet accepted by EMSS\n");
       s_LoggedFirstOpusPassthroughPacket = true;
     }
+    return true;
   }
+  return false;
 }
 
 static void DecodeAndScheduleFrame(OpusMSDecoder* decoder, const unsigned char* sampleData, int sampleLength) {
@@ -705,20 +709,23 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
   }
 
   // Submit compressed Opus directly when EMSS accepted the experimental Opus track.
+  bool audioPacketAccepted = false;
   if (g_Instance->m_OpusPassthrough.load()) {
-    AppendOpusPassthroughPacket(&g_Instance->m_AudioTrack,
+    audioPacketAccepted = AppendOpusPassthroughPacket(&g_Instance->m_AudioTrack,
       g_Instance->m_AudioSessionId.load(),
       reinterpret_cast<unsigned char*>(sampleData), sampleLength);
   } else {
     // Preserve the existing libopus-to-PCM path as the fallback.
-    DecodeAndAppendPacket(&g_Instance->m_AudioTrack,
+    audioPacketAccepted = DecodeAndAppendPacket(&g_Instance->m_AudioTrack,
       g_Instance->m_AudioSessionId.load(), g_Instance->m_OpusDecoder,
       reinterpret_cast<unsigned char*>(sampleData), sampleLength
     );
   }
 
-  // Update the estimated audio end time to prevent future overflow
-  s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + s_frameDuration;
+  // Only accepted packets contribute to the estimated EMSS audio timeline.
+  if (audioPacketAccepted) {
+    s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + s_frameDuration;
+  }
 }
 
 // NOTE: The capabilities are updated before every connection in ConnectionThreadFunc, as the
