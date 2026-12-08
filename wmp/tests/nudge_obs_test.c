@@ -626,6 +626,24 @@ static void test_duplicate_sequence_invalidates_interval(void)
     CHECK(o.cur.covered_ms == 0u);
 }
 
+
+static void test_seek_event_at_bucket_boundary_does_not_create_drop(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    uint32_t seq = 1u;
+    feed_constant(&o, 0, 0u, 0u, &seq, 0);
+    nudge_obs_init(&o, &c);
+    feed_constant(&o, 0, 0u, 3900u, &seq, 0);
+    {
+        NudgeObsRecord r = rec(seq++, 4000u, 0, 0);
+        r.seek_seq = 1u;
+        nudge_obs_push(&o, &r);
+    }
+    CHECK(!o.loss_pending);
+    CHECK(o.ring_n == 0u);
+}
+
 int main(void)
 {
     test_optimal_and_signed_values();
@@ -656,6 +674,7 @@ int main(void)
     test_sequence_wraparound_is_contiguous();
     test_sequence_gap_across_bucket_boundary_invalidates_both();
     test_duplicate_sequence_invalidates_interval();
+    test_seek_event_at_bucket_boundary_does_not_create_drop();
     if (regression_failures != 0u) {
         fprintf(stderr, "%u temporal regression check(s) failed\\n",
                 regression_failures);
