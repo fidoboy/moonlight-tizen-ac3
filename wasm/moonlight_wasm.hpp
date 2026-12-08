@@ -117,6 +117,7 @@ constexpr const char* kCanvasName = "#wasm_module";
 #define ERROR_VIDEO_SETUP_FAILED -200
 // The TV explicitly rejected the selected H.264 video-track configuration.
 #define ERROR_H264_TRACK_REJECTED -201
+#define ERROR_EMSS_PIPELINE_FAILED -202
 
 class MoonlightInstance {
   public:
@@ -160,6 +161,8 @@ class MoonlightInstance {
   void OnConnectionStopped(uint32_t unused);
   void OnConnectionStarted(uint32_t error);
   void StopConnection();
+  void ReportEmssPipelineFailure(const char* track, samsung::wasm::SessionId sessionId, const char* reason);
+  bool IsEmssPipelineFailed() const { return m_EmssPipelineFailed.load(std::memory_order_acquire); }
   void CancelPendingSetup();
   void CloseMediaSource();
 
@@ -367,6 +370,8 @@ class MoonlightInstance {
   std::condition_variable m_OpusTrackAddChanged;
   std::atomic<bool> m_VideoStarted;
   std::atomic<bool> m_ConnectionCancelled;
+  std::atomic<bool> m_EmssPipelineFailed{false};
+  std::atomic<bool> m_StopStarted{false};
   pthread_t m_StopThread;
   std::atomic<samsung::wasm::SessionId> m_AudioSessionId;
   std::atomic<samsung::wasm::SessionId> m_VideoSessionId;
