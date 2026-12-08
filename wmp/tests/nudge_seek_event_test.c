@@ -93,6 +93,25 @@ static void test_callback_before_begin_and_wrong_resolution(void)
     assert(snapshot(&e).accepted_seek_seq == 1);
 }
 
+static void test_player_reset_preserves_accepted_sequence(void)
+{
+    NudgeSeekEvent e;
+    NudgeSeekSnapshot s;
+    uint64_t seq = 0;
+    nudge_seek_event_init(&e);
+    assert(nudge_seek_event_begin(&e, &seq));
+    assert(nudge_seek_event_resolve(&e, seq, true));
+    nudge_seek_event_reset_player(&e);
+    s = snapshot(&e);
+    assert(s.accepted_seek_seq == 1u);
+    assert(s.operation_seq == 0u);
+    assert(!s.seek_in_flight);
+    assert(nudge_seek_event_begin(&e, &seq));
+    assert(seq == 1u);
+    assert(nudge_seek_event_resolve(&e, seq, true));
+    assert(snapshot(&e).accepted_seek_seq == 2u);
+}
+
 int main(void)
 {
     test_rejected_seek_is_not_an_event();
@@ -100,6 +119,7 @@ int main(void)
     test_synchronous_callback_then_acceptance();
     test_synchronous_callback_then_rejection();
     test_callback_before_begin_and_wrong_resolution();
+    test_player_reset_preserves_accepted_sequence();
     puts("nudge_seek_event_test: PASS");
     return 0;
 }
