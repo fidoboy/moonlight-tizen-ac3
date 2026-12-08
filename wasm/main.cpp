@@ -327,38 +327,96 @@ void MoonlightInstance::CloseMediaSource() {
     return;
   }
 
+  bool sourceAlreadyClosed = false;
   {
     std::unique_lock<std::mutex> lock(m_Mutex);
-    // A media-source error may have closed EMSS before the connection teardown
-    // starts. Preserve that already-observed state instead of waiting for a
-    // second OnSourceClosed event that cannot occur.
-    m_SourceClosed = (m_EmssReadyState == EmssReadyState::kClosed);
-    m_SourceCloseCallbackCompleted = false;
+    sourceAlreadyClosed = (m_EmssReadyState == EmssReadyState::kClosed);
+    m_SourceClosed.store(sourceAlreadyClosed, std::memory_order_release);
+    m_SourceCloseCallbackCompleted.store(sourceAlreadyClosed, std::memory_order_release);
   }
 
-  m_Source->Close([](samsung::wasm::OperationResult err) {
-    g_Instance->m_AudioTrack = samsung::wasm::ElementaryMediaTrack();
-    g_Instance->m_VideoTrack = samsung::wasm::ElementaryMediaTrack();
+  if (!sourceAlreadyClosed) {
+    // Samsung documents that the completion callback runs when the source has
+    // reached ReadyState::kClosed. Check both the immediate request result and
+    // the final state; never wait for a callback from a request that was rejected.
+    auto closeRequest = m_Source->Close([this](samsung::wasm::OperationResult result) {
+      auto readyState = m_Source->GetReadyState();
+      {
+        std::unique_lock<std::mutex> lock(m_Mutex);
+        if (readyState &&
+            *readyState == EmssReadyState::kClosed) {
+          m_EmssReadyState = EmssReadyState::kClosed;
+          m_SourceClosed.store(true, std::memory_order_release);
+        } else {
+          ClLogMessage(
+            "EMSS Close callback completed without ReadyState::kClosed (OperationResult=%d); attempting detach\n",
+            static_cast<int>(result));
+        }
+        m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
+        m_SourceClosedCV.notify_all();
+      }
 
-    // The operation callback alone is not proof that the source reached
-    // ReadyState::kClosed. SourceListener::OnSourceClosed owns that barrier.
-    std::unique_lock<std::mutex> lock(g_Instance->m_Mutex);
-    g_Instance->m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
-    g_Instance->m_SourceClosedCV.notify_all();
-  });
+      if (!readyState || *readyState != EmssReadyState::kClosed) {
+        auto detachResult = m_MediaElement.SetSrc(nullptr);
+        if (detachResult) {
+          std::unique_lock<std::mutex> lock(m_Mutex);
+          m_EmssReadyState = EmssReadyState::kDetached;
+          m_SourceAttached.store(false, std::memory_order_release);
+          m_SourceClosedCV.notify_all();
+        } else {
+          ClLogMessage("FATAL: EMSS Close failed and fallback detach failed (OperationResult=%d)\n",
+            static_cast<int>(detachResult.operation_result));
+        }
+      }
+    });
 
-  // Require both independent completion signals: the source must actually
-  // reach ReadyState::kClosed, and the Close operation callback must finish.
-  // Never turn a timeout into successful teardown; remain in closing state.
+    if (!closeRequest) {
+      ClLogMessage("EMSS Close request rejected immediately (OperationResult=%d); checking source state\n",
+        static_cast<int>(closeRequest.operation_result));
+      auto readyState = m_Source->GetReadyState();
+      if (readyState && *readyState == EmssReadyState::kClosed) {
+        std::unique_lock<std::mutex> lock(m_Mutex);
+        m_EmssReadyState = EmssReadyState::kClosed;
+        m_SourceClosed.store(true, std::memory_order_release);
+        m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
+        m_SourceClosedCV.notify_all();
+      } else {
+        // Close was not queued, so no operation callback will arrive. Detach
+        // explicitly; a successful SetSrc(nullptr) leaves the source detached
+        // and safe to release without waiting for a nonexistent callback.
+        auto detachResult = m_MediaElement.SetSrc(nullptr);
+        if (detachResult) {
+          std::unique_lock<std::mutex> lock(m_Mutex);
+          m_EmssReadyState = EmssReadyState::kDetached;
+          m_SourceAttached.store(false, std::memory_order_release);
+          m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
+          m_SourceClosedCV.notify_all();
+        } else {
+          ClLogMessage("FATAL: EMSS Close request and fallback detach both failed (OperationResult=%d)\n",
+            static_cast<int>(detachResult.operation_result));
+        }
+      }
+    }
+  }
+
+  // Close completion (or a successful explicit detach after a rejected Close)
+  // is the teardown barrier. OnSourceClosed may arrive before the operation callback.
   std::unique_lock<std::mutex> lock(m_Mutex);
   m_SourceClosedCV.wait(lock, [this] {
-    return m_SourceClosed.load(std::memory_order_acquire) &&
+    return (m_SourceClosed.load(std::memory_order_acquire) ||
+            m_EmssReadyState == EmssReadyState::kDetached) &&
       m_SourceCloseCallbackCompleted.load(std::memory_order_acquire);
   });
   lock.unlock();
 
-  // Detach before releasing the C++ source object.
-  m_MediaElement.SetSrc(nullptr);
+  // Detach before releasing the C++ source object if it was closed normally.
+  if (m_EmssReadyState != EmssReadyState::kDetached) {
+    auto detachResult = m_MediaElement.SetSrc(nullptr);
+    if (!detachResult) {
+      ClLogMessage("FATAL: unable to detach closed EMSS source (OperationResult=%d)\n",
+        static_cast<int>(detachResult.operation_result));
+    }
+  }
   m_Source.reset();
   ClLogMessage("EMSS source object destroyed successfully\n");
 
