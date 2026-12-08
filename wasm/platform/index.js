@@ -10853,20 +10853,15 @@ function saveAc3AudioMode() {
 function saveForceVideoTexture() {
   setTimeout(function() {
     var input = document.getElementById('forceVideoTextureSwitch');
-    var switchElement = document.getElementById('forceVideoTextureBtn');
-    var gameModeInput = document.getElementById('gameModeSwitch');
-    if (!input || !switchElement || !gameModeInput) return;
-
-    var selectedEngine = $('#selectStreamingEngine').attr('data-value') || 'EMSS';
-    if (selectedEngine !== 'EMSS' && input.checked) {
-      if (switchElement.MaterialSwitch) switchElement.MaterialSwitch.off();
-      else input.checked = false;
-    }
+    if (!input) return;
 
     var enabled = input.checked;
-    console.log('%c[index.js, saveForceVideoTexture]', 'color: green;', 'Saving forced WebGL VideoTexture state: ' + enabled);
-    storeData('forceVideoTexture', enabled, null);
-    updateForceVideoTextureControlState();
+    console.log('%c[index.js, saveForceVideoTexture]', 'color: green;', 'Saving forced WebGL VideoTexture preference: ' + enabled);
+    storeData('forceVideoTexture', enabled, null).then(function() {
+      updateForceVideoTextureControlState();
+    }).catch(function(error) {
+      console.error('[index.js, saveForceVideoTexture] Could not save WebGL VideoTexture preference:', error);
+    });
   }, 100);
 }
 
@@ -10881,35 +10876,16 @@ function updateForceVideoTextureControlState() {
   var engineKnown = audioPlaybackSettingsLoadState.streamingEngine === true;
   var emssSelected = engineKnown && engineValue === 'EMSS';
 
-  // Do not normalize or persist this preference until the saved streaming
-  // engine has finished loading. During startup, an unknown engine is not
-  // evidence that EMSS is unavailable.
-  // VideoTexture is available only with EMSS. If the confirmed engine is native,
-  // turn the experimental option off and persist that state.
-  if (engineKnown && !emssSelected && input.checked) {
-    if (switchElement.MaterialSwitch) switchElement.MaterialSwitch.off();
-    else input.checked = false;
-    storeData('forceVideoTexture', false, null).catch(function(error) {
-      console.error('[index.js, updateForceVideoTextureControlState] Could not disable WebGL VideoTexture after changing streaming engine:', error);
-    });
-  }
+  // Read the persisted preferences, never the visual switch state. An
+  // unavailable renderer must not erase the user's saved preference.
+  var forceVideoTextureEnabled = persistedPreferences.forceVideoTexture === true;
+  var gameModeEnabled = persistedPreferences.gameMode === true;
 
-  var forceVideoTextureEnabled = input.checked;
-  var gameModeEnabled = gameModeInput.checked;
-
-  // VideoTexture requires Game Mode to be off. Resolve conflicting restored
-  // preferences in favor of the explicitly enabled experimental renderer.
-  if (engineKnown && emssSelected && forceVideoTextureEnabled && gameModeEnabled) {
-    if (gameModeSwitchElement.MaterialSwitch) gameModeSwitchElement.MaterialSwitch.off();
-    else gameModeInput.checked = false;
-    gameModeEnabled = false;
-    storeData('gameMode', false, null).catch(function(error) {
-      console.error('[index.js, updateForceVideoTextureControlState] Could not disable Game Mode while WebGL VideoTexture is enabled:', error);
-    });
-  }
-
-  var forceVideoTextureDisabled = gameModeEnabled || !emssSelected;
-  var gameModeDisabled = forceVideoTextureEnabled;
+  // VideoTexture requires EMSS and cannot be combined with Game Mode.
+  // This function only controls availability; it never changes either
+  // preference or either switch's checked state.
+  var forceVideoTextureDisabled = !engineKnown || !emssSelected || gameModeEnabled;
+  var gameModeDisabled = emssSelected && forceVideoTextureEnabled;
 
   input.disabled = forceVideoTextureDisabled;
   if (switchElement.MaterialSwitch) {
@@ -10926,7 +10902,7 @@ function updateForceVideoTextureControlState() {
     else gameModeSwitchElement.MaterialSwitch.enable();
   }
   gameModeSwitchElement.setAttribute('aria-disabled', String(gameModeDisabled));
-  gameModeSwitchElement.classList.toggle('is-disabled', gameModeDisabled);
+  gameModeSwitchElement.classList.toggle('is-disabled', String(gameModeDisabled));
   syncDisabledSwitchAppearance(gameModeInput);
 
   // WebGL VideoTexture is currently tested only at 30 FPS.
@@ -11098,8 +11074,11 @@ function saveGameMode() {
   setTimeout(() => {
     const chosenGameMode = document.getElementById('gameModeSwitch').checked;
     console.log('%c[index.js, saveGameMode]', 'color: green;', 'Saving game mode state: ' + chosenGameMode);
-    storeData('gameMode', chosenGameMode, null);
-    updateForceVideoTextureControlState();
+    storeData('gameMode', chosenGameMode, null).then(function() {
+      updateForceVideoTextureControlState();
+    }).catch(function(error) {
+      console.error('[index.js, saveGameMode] Could not save Game Mode preference:', error);
+    });
 
     // Check if the Tizen version is 9.0 or higher and the Game Mode is turned on
     if (parseFloat(platformVer) >= 9.0 && chosenGameMode) {
