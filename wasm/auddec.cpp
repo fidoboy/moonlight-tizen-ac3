@@ -210,7 +210,7 @@ static bool DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, sa
   if (decodeLen <= 0) {
     // Reset the buffer contents to zero when decoding fails
     s_DecodeBuffer.assign(s_DecodeBuffer.size(), 0);
-    return;
+    return false;
   }
 
   // Calculate desired buffer size in bytes for decoded audio data
