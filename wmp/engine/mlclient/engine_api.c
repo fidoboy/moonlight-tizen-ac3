@@ -470,7 +470,7 @@ int ml_engine_get_stats(ml_engine_stats *out) {
 int ml_engine_get_nudge_diagnostic(ml_engine_nudge_diagnostic *out) {
   NudgeObsTransportSnapshot snapshot;
   if (!out || out->struct_size < (int32_t)sizeof *out) return GS_INVALID;
-  if (esplus_get_nudge_diagnostic(&snapshot) != 0) return GS_ERROR;
+  if (esplus_get_nudge_diagnostic(&snapshot) != 0) return GS_INVALID;
   out->state = (int32_t)snapshot.diagnostic.state;
   out->severity = (int32_t)snapshot.diagnostic.severity;
   out->candidate = (int32_t)snapshot.candidate;
