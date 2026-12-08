@@ -180,7 +180,7 @@ class MoonlightInstance {
   void OnConnectionStarted(uint32_t error);
   void StopConnection();
   void MarkAudioTrackUnavailable();
-  void RequestConnectionTermination(int errorCode);
+  bool RequestConnectionTermination(int errorCode);
   void CancelPendingSetup();
   void CloseMediaSource();
 
