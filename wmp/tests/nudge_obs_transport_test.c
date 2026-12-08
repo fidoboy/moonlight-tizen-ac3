@@ -145,7 +145,9 @@ static void test_full_queue_reports_loss_and_recovers_sequence(void)
     nudge_obs_transport_init(&t, NULL);
     nudge_obs_transport_set_enabled(&t, true);
     epoch = nudge_obs_transport_epoch(&t);
-    /* Establish the monotonic drop-counter baseline before inducing loss. */
+    /* Establish observer epoch and drop-counter baseline before inducing loss. */
+    r.t_mono_ms = 90u;
+    assert(nudge_obs_transport_publish(&t, &r, epoch));
     nudge_obs_transport_consume(&t, 90u, &s);
     for (i = 0; i < NUDGE_OBS_QUEUE_CAPACITY; ++i) {
         r.t_mono_ms = 100u + (uint64_t)i * 10u;
