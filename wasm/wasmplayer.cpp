@@ -1487,20 +1487,53 @@ int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
     beforeRender = LiGetMillis();
   }
 
-  if (g_Instance->m_VideoTrack.AppendPacket(pkt)) {
-    // Increment packet timestamp for next frame.
+  auto appendResult = g_Instance->m_VideoTrack.AppendPacket(pkt);
+  if (!appendResult &&
+      appendResult.operation_result == EmssOperationResult::kAppendBufferFull) {
+    // Samsung requires retrying the exact packet rejected by a full buffer.
+    // Retry once here; the source runs in Low/Ultra-Low latency mode, where
+    // platform-side packet buffering is otherwise disabled.
+    appendResult = g_Instance->m_VideoTrack.AppendPacket(pkt);
+  }
+
+  if (appendResult) {
+    // Increment packet timestamp only after EMSS accepts this frame.
     s_pktPts += s_frameDuration;
     if (collectPerformanceStats && g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
       const uint32_t afterRender = LiGetMillis();
       m_ActiveWndVideoStats.totalRenderTime += afterRender - beforeRender;
       m_ActiveWndVideoStats.renderedFrames++;
     }
-  } else {
-    ClLogMessage("Append video packet failed\n");
-    return DR_NEED_IDR;
+    return DR_OK;
   }
 
-  return DR_OK;
+  switch (appendResult.operation_result) {
+    case EmssOperationResult::kAppendIgnored:
+      // A packet from an obsolete EMSS session is intentionally discarded.
+      // It must not trigger an IDR request or terminate the current stream.
+      return DR_OK;
+
+    case EmssOperationResult::kAppendExpectsKeyframe:
+      // The track explicitly requires a keyframe to resume decoding.
+      return DR_NEED_IDR;
+
+    case EmssOperationResult::kAppendBufferFull:
+      // The exact packet was retried once and still could not be accepted.
+      // Its dependent frames cannot safely advance the decoder.
+      return DR_NEED_IDR;
+
+    case EmssOperationResult::kAppendInvalidTrackState:
+      // The track is no longer open. Further video submissions cannot recover it.
+      ClLogMessage("EMSS video track is not open; terminating the streaming session\n");
+      return DR_FATAL;
+
+    default:
+      // Invalid timestamps/parameters, allocation failures, and other append
+      // errors are not evidence of a missing keyframe and must not enter an
+      // endless DR_NEED_IDR loop.
+      ClLogMessage("EMSS video append failed with a non-recoverable result; terminating the streaming session\n");
+      return DR_FATAL;
+  }
 }
 
 void MoonlightInstance::AddVideoStats(VIDEO_STATS& src, VIDEO_STATS& dst) {
