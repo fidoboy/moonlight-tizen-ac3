@@ -14,6 +14,7 @@ extern "C" int NegotiatedVideoFormat;
 
 #include <emscripten.h>
 #include <emscripten/html5.h>
+#include <emscripten/threading.h>
 
 #include "samsung/wasm/emss_version_info.h"
 
@@ -175,6 +176,9 @@ std::string MoonlightInstance::GetNegotiatedAudioInfo() const {
 }
 
 void MoonlightInstance::OnConnectionStopped(uint32_t error) {
+  bool expected = false;
+  if (!m_StopStarted.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
+
   // Stop overlay-only collection before the connection teardown worker begins.
   {
     std::lock_guard<std::mutex> dispatchLock(m_PerformanceStatsDispatchMutex);
@@ -198,6 +202,17 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error) {
 
   // Notify the JS code that the stream has ended
   PostToJs(std::string(MSG_STREAM_TERMINATED + std::to_string((int)error)));
+}
+
+void MoonlightInstance::ReportEmssPipelineFailure(
+    const char* track, samsung::wasm::SessionId sessionId, const char* reason) {
+  bool expected = false;
+  if (!m_EmssPipelineFailed.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
+  ClLogMessage("EMSS pipeline failure: track=%s session=%u reason=%s\n",
+    track ? track : "unknown", static_cast<unsigned int>(sessionId),
+    reason ? reason : "AppendPacket rejected packet");
+  CancelPendingSetup();
+  emscripten_async_run_in_main_runtime_thread(EM_FUNC_SIG_VI, onConnectionStopped, ERROR_EMSS_PIPELINE_FAILED);
 }
 
 void MoonlightInstance::StopConnection() {
@@ -448,6 +463,8 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   }
   LiSetPerformanceStatsEnabled(false);
   m_ConnectionCancelled = false;
+  m_EmssPipelineFailed.store(false, std::memory_order_release);
+  m_StopStarted.store(false, std::memory_order_release);
   m_SourceClosed = false;
 
   // Read the learned TV-specific preference before starting the connection thread,
