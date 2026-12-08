@@ -204,6 +204,7 @@ class MoonlightInstance {
   void StopPerformanceStatsThread();
   static void* PerformanceStatsThreadFunc(void* context);
   bool IsAudioBackendEnabled() const { return m_AudioBackend != AudioBackend::Disabled; }
+  void MarkAudioTrackUnavailable() { m_AudioStarted.store(false); }
 
   static int AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONFIGURATION opusConfig, void* context, int arFlags);
   static void AudDecCleanup(void);
