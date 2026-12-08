@@ -112,7 +112,6 @@
     logoGroup.add(backgroundCircle);
 
     var sectorMaterials = [];
-    var sectorVertexCount = 18;
     for (var sectorIndex = 0; sectorIndex < 8; sectorIndex++) {
       var vertices = [];
       var startAngle = Math.atan2(32 - 128, 124 - 128);
@@ -181,6 +180,21 @@
     var dolbyMesh = new THREE.Mesh(new THREE.PlaneGeometry(96, 96), dolbyMaterial);
     dolbyMesh.position.set(640, 540, 1);
     logoScene.add(dolbyMesh);
+
+    function releaseLogoResources() {
+      logoScene.traverse(function(object) {
+        if (object.geometry && typeof object.geometry.dispose === 'function') {
+          object.geometry.dispose();
+        }
+        if (object.material) {
+          var materials = Array.isArray(object.material) ? object.material : [object.material];
+          materials.forEach(function(material) {
+            if (material.map && typeof material.map.dispose === 'function') material.map.dispose();
+            if (typeof material.dispose === 'function') material.dispose();
+          });
+        }
+      });
+    }
 
     function releaseSplashStarfield() {
       if (!starField) return;
@@ -390,7 +404,8 @@
       overlay.style.transition = '';
       window.removeEventListener('resize', resizeStage);
 
-      // Release the WebGL resources before removing the complete splash DOM subtree.
+      // Release logo resources before the shared renderer and canvas are destroyed.
+      releaseLogoResources();
       releaseSplashStarfield();
       if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
       window._normalLaunchSplashActive = false;
