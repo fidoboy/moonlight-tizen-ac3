@@ -139,6 +139,13 @@ static AudioAppendStatus AppendAudioPacket(
   samsung::wasm::ElementaryMediaTrack* track,
   const samsung::wasm::ElementaryMediaPacket& packet,
   const char* packetDescription) {
+  // A concurrent definitive rejection disables the track immediately. Do not
+  // let callbacks that were already queued submit additional packets afterward.
+  if (g_Instance == nullptr ||
+      !g_Instance->m_AudioStarted.load(std::memory_order_acquire)) {
+    return AudioAppendStatus::Ignored;
+  }
+
   auto result = track->AppendPacket(packet);
   if (!result &&
       result.operation_result == samsung::wasm::OperationResult::kAppendBufferFull) {
