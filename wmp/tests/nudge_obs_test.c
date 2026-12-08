@@ -4,6 +4,15 @@
 #include <stdio.h>
 #include <string.h>
 
+static unsigned regression_failures;
+#define CHECK(expr) do { \
+    if (!(expr)) { \
+        fprintf(stderr, "REGRESSION CHECK FAILED: %s (%s:%d)\\n", \
+                #expr, __FILE__, __LINE__); \
+        ++regression_failures; \
+    } \
+} while (0)
+
 static NudgeObsConfig config(void)
 {
     NudgeObsConfig c;
@@ -343,7 +352,7 @@ static void test_persistent_does_not_bridge_nodata_bucket(void)
         (void)nudge_obs_evaluate(&o, t, 0u);
     }
     (void)nudge_obs_evaluate(&o, 5000u, 0u);
-    assert(o.dbg.candidate != NUDGE_DIAG_PERSISTENT);
+    CHECK(o.dbg.candidate != NUDGE_DIAG_PERSISTENT);
 }
 
 static void test_persistent_does_not_bridge_settle_bucket(void)
@@ -363,7 +372,7 @@ static void test_persistent_does_not_bridge_settle_bucket(void)
         (void)nudge_obs_evaluate(&o, t, 0u);
     }
     (void)nudge_obs_evaluate(&o, 5000u, 0u);
-    assert(o.dbg.candidate != NUDGE_DIAG_PERSISTENT);
+    CHECK(o.dbg.candidate != NUDGE_DIAG_PERSISTENT);
 }
 
 static void test_persistent_counts_only_observed_duration(void)
@@ -387,7 +396,7 @@ static void test_persistent_counts_only_observed_duration(void)
         (void)nudge_obs_evaluate(&o, t, 0u);
     }
     (void)nudge_obs_evaluate(&o, 5000u, 0u);
-    assert(o.dbg.candidate != NUDGE_DIAG_PERSISTENT);
+    CHECK(o.dbg.candidate != NUDGE_DIAG_PERSISTENT);
 }
 
 static void test_persistent_still_triggers_with_continuous_evidence(void)
@@ -399,7 +408,7 @@ static void test_persistent_still_triggers_with_continuous_evidence(void)
     nudge_obs_init(&o, &c);
     feed_constant(&o, 40, 0u, 4000u, &seq, 0);
     (void)nudge_obs_evaluate(&o, 4000u, 0u);
-    assert(o.dbg.candidate == NUDGE_DIAG_PERSISTENT);
+    CHECK(o.dbg.candidate == NUDGE_DIAG_PERSISTENT);
 }
 
 static void test_unstable_does_not_bridge_nodata_bucket(void)
@@ -420,7 +429,7 @@ static void test_unstable_does_not_bridge_nodata_bucket(void)
         (void)nudge_obs_evaluate(&o, t, 0u);
     }
     (void)nudge_obs_evaluate(&o, 5000u, 0u);
-    assert(o.dbg.candidate != NUDGE_DIAG_UNSTABLE);
+    CHECK(o.dbg.candidate != NUDGE_DIAG_UNSTABLE);
 }
 
 static void test_unstable_does_not_bridge_settle_bucket(void)
@@ -440,7 +449,7 @@ static void test_unstable_does_not_bridge_settle_bucket(void)
         (void)nudge_obs_evaluate(&o, t, 0u);
     }
     (void)nudge_obs_evaluate(&o, 5000u, 0u);
-    assert(o.dbg.candidate != NUDGE_DIAG_UNSTABLE);
+    CHECK(o.dbg.candidate != NUDGE_DIAG_UNSTABLE);
 }
 
 static void test_unstable_allows_neutral_bucket_between_signs(void)
@@ -462,7 +471,7 @@ static void test_unstable_allows_neutral_bucket_between_signs(void)
         }
     }
     (void)nudge_obs_evaluate(&o, 5000u, 0u);
-    assert(o.dbg.candidate == NUDGE_DIAG_UNSTABLE);
+    CHECK(o.dbg.candidate == NUDGE_DIAG_UNSTABLE);
 }
 
 static void test_unstable_still_triggers_with_continuous_oscillation(void)
@@ -483,7 +492,7 @@ static void test_unstable_still_triggers_with_continuous_oscillation(void)
         }
     }
     (void)nudge_obs_evaluate(&o, 5000u, 0u);
-    assert(o.dbg.candidate == NUDGE_DIAG_UNSTABLE);
+    CHECK(o.dbg.candidate == NUDGE_DIAG_UNSTABLE);
 }
 
 int main(void)
@@ -509,6 +518,11 @@ int main(void)
     test_unstable_does_not_bridge_settle_bucket();
     test_unstable_allows_neutral_bucket_between_signs();
     test_unstable_still_triggers_with_continuous_oscillation();
+    if (regression_failures != 0u) {
+        fprintf(stderr, "%u temporal regression check(s) failed\\n",
+                regression_failures);
+        return 1;
+    }
     puts("NUDGE observer tests: OK");
     return 0;
 }
