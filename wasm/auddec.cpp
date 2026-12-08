@@ -164,6 +164,7 @@ static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, sa
     s_pktPts += s_frameDuration;
   } else {
     MoonlightInstance::ClLogMessage("Append audio packet failed\n");
+    if (g_Instance) g_Instance->ReportEmssPipelineFailure("audio", session_id, "AppendPacket rejected decoded Opus packet");
   }
 
   // Resize decode buffer if it's smaller than the desired size
@@ -195,6 +196,7 @@ static void AppendOpusPassthroughPacket(samsung::wasm::ElementaryMediaTrack* tra
     }
   } else {
     MoonlightInstance::ClLogMessage("Opus passthrough: EMSS rejected an audio packet\n");
+    if (g_Instance) g_Instance->ReportEmssPipelineFailure("audio", session_id, "AppendPacket rejected Opus passthrough packet");
   }
 }
 
@@ -424,6 +426,7 @@ void MoonlightInstance::AudDecCleanup(void) {
 }
 
 void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLength) {
+  if (g_Instance == nullptr || g_Instance->IsEmssPipelineFailed()) return;
   // Count compressed payload bytes for a measured incoming audio bitrate in the stats overlay.
   if (g_Instance != nullptr && sampleLength > 0 &&
       g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
@@ -493,7 +496,9 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         g_Instance->m_AudioSessionId.load()
       };
       if (!g_Instance->m_AudioTrack.AppendPacket(pcmPacket)) {
+        s_pktPts = packetPts;
         ClLogMessage("Append FFmpeg-decoded %s PCM packet failed\n", codecName);
+        g_Instance->ReportEmssPipelineFailure("audio", g_Instance->m_AudioSessionId.load(), "AppendPacket rejected FFmpeg-decoded PCM packet");
         return;
       }
 
@@ -514,7 +519,9 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       g_Instance->m_AudioSessionId.load()
     };
     if (!g_Instance->m_AudioTrack.AppendPacket(compressedPacket)) {
+      s_pktPts = packetPts;
       ClLogMessage("Append %s audio packet failed\n", codecName);
+      g_Instance->ReportEmssPipelineFailure("audio", g_Instance->m_AudioSessionId.load(), "AppendPacket rejected compressed Dolby packet");
       return;
     }
 
@@ -586,7 +593,8 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       if (!g_Instance->m_AudioTrack.AppendPacket(dolbyPacket)) {
         ClLogMessage("Append FFmpeg-encoded %s packet failed\n",
           kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3");
-        continue;
+        g_Instance->ReportEmssPipelineFailure("audio", g_Instance->m_AudioSessionId.load(), "AppendPacket rejected FFmpeg-encoded Dolby packet");
+        return;
       }
       if (collectPerformanceStats &&
           g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
