@@ -1043,7 +1043,7 @@ function ensurePerformanceStatsOverlayElements() {
     nudgeRow.statusIconText = nudgeStatusIconText;
     nudgeRow.statusText = nudgeStatusTextNode;
     nudgeRow.detailsText = nudgeDetailsText;
-    setPerformanceStatsTextNode(nudgeStatusText, t('Waiting for diagnostic data'));
+    setPerformanceStatsTextNode(nudgeStatusTextNode, t('Waiting for diagnostic data'));
     nudgeStatusGroup.classList.add('performance-stats-nudge-severity--none');
     setPerformanceStatsElementDisplay(nudgeRow.label, '');
     setPerformanceStatsElementDisplay(nudgeRow.row, '');
