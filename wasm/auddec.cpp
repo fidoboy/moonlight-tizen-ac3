@@ -142,7 +142,7 @@ static AudioAppendStatus AppendAudioPacket(
   // A concurrent definitive rejection disables the track immediately. Do not
   // let callbacks that were already queued submit additional packets afterward.
   if (g_Instance == nullptr ||
-      !g_Instance->m_AudioStarted.load(std::memory_order_acquire) ||
+      !g_Instance->IsAudioTrackStarted().load(std::memory_order_acquire) ||
       g_Instance->m_ConnectionTerminationState.load(std::memory_order_acquire) !=
         ConnectionTerminationState::Active) {
     return AudioAppendStatus::Ignored;
@@ -518,7 +518,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
   // Negotiated AC-3/E-AC-3 frames are either submitted as compressed passthrough
   // or decoded by FFmpeg when the user explicitly selects Software.
   if (LiIsAc3AudioNegotiated() || LiIsEac3AudioNegotiated()) {
-    if (s_AudioBackend != AudioBackend::Emss || !g_Instance->m_AudioStarted) {
+    if (s_AudioBackend != AudioBackend::Emss || !g_Instance->IsAudioTrackStarted()) {
       return;
     }
 
@@ -606,7 +606,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
   // If native Dolby was not negotiated, keep the Dolby output requirement by
   // decoding incoming Opus and encoding AC-3/E-AC-3 locally with FFmpeg.
   if (g_Instance->m_OpusToDolbyTranscode.load()) {
-    if (s_AudioBackend != AudioBackend::Emss || !g_Instance->m_AudioStarted ||
+    if (s_AudioBackend != AudioBackend::Emss || !g_Instance->IsAudioTrackStarted() ||
         sampleData == nullptr || sampleLength <= 0) {
       return;
     }
@@ -694,7 +694,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
   }
 
   // Check if audio playback has not started
-  if (!g_Instance->m_AudioStarted) {
+  if (!g_Instance->IsAudioTrackStarted()) {
     return;
   }
 
