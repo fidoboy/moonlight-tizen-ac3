@@ -1727,19 +1727,29 @@ void esplus_sample_tick(uint64_t now_ms)
                          * seek_done may still arrive synchronously from seek().
                          */
                         s_catchup_started_ms = now_ms;
+                        uint64_t event_operation_seq = 0;
                         if (++s_seek_seq == 0)
                             ++s_seek_seq;
-                        s_active_seek_seq = s_seek_seq;
-                        __atomic_store_n(&s_native_seek_seq, s_seek_seq, __ATOMIC_RELEASE);
-                        __atomic_store_n(&s_native_seek_in_flight, 1, __ATOMIC_RELEASE);
-                        s_seek_call_in_flight = 0;
-                        s_seek_callback_fired = 0;
-                        __atomic_store_n(&s_catchup_state, CATCHUP_PENDING,
-                                         __ATOMIC_RELEASE);
-                        catchup_seek_pts_ms = s_last_video_pts_ms;
-                        catchup_seek_depth_ms = esplus_stats.depth_ms;
-                        catchup_audio_enabled = s_audio_enabled;
-                        do_catchup_seek = 1;
+                        if (nudge_seek_event_begin(
+                                &s_nudge_seek_event, &event_operation_seq) &&
+                            event_operation_seq == s_seek_seq) {
+                            s_active_seek_seq = s_seek_seq;
+                            __atomic_store_n(&s_native_seek_seq, s_seek_seq, __ATOMIC_RELEASE);
+                            __atomic_store_n(&s_native_seek_in_flight, 1, __ATOMIC_RELEASE);
+                            s_seek_call_in_flight = 0;
+                            s_seek_callback_fired = 0;
+                            __atomic_store_n(&s_catchup_state, CATCHUP_PENDING,
+                                             __ATOMIC_RELEASE);
+                            catchup_seek_pts_ms = s_last_video_pts_ms;
+                            catchup_seek_depth_ms = esplus_stats.depth_ms;
+                            catchup_audio_enabled = s_audio_enabled;
+                            do_catchup_seek = 1;
+                        } else {
+                            s_active_seek_seq = 0;
+                            __atomic_store_n(&s_catchup_state, CATCHUP_FAILED,
+                                             __ATOMIC_RELEASE);
+                            MLT("catchup: seek event tracker rejected the one-shot operation");
+                        }
                     }
                 }
             }
@@ -1906,6 +1916,10 @@ void esplus_sample_tick(uint64_t now_ms)
             pthread_mutex_lock(&s_lock);
             if (s_active_seek_seq == seek_seq &&
                 __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING) {
+                (void)nudge_seek_event_resolve(
+                    &s_nudge_seek_event, seek_seq, false);
+                __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
                 s_active_seek_seq = 0;
                 __atomic_store_n(&s_catchup_state, CATCHUP_FAILED, __ATOMIC_RELEASE);
             }
@@ -1943,6 +1957,8 @@ void esplus_sample_tick(uint64_t now_ms)
                 VidEsplus_EndSeek(0);
                 pthread_mutex_lock(&s_lock);
                 s_seek_call_in_flight = 0;
+                (void)nudge_seek_event_resolve(
+                    &s_nudge_seek_event, seek_seq, false);
                 if (__atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == seek_seq) {
                     __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
                     __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
@@ -1966,6 +1982,8 @@ void esplus_sample_tick(uint64_t now_ms)
                 diag_arm_seek_generation(seek_seq, prev_gen);
                 pthread_mutex_lock(&s_lock);
                 s_seek_call_in_flight = 0;
+                (void)nudge_seek_event_resolve(
+                    &s_nudge_seek_event, seek_seq, true);
                 if (s_seek_callback_fired &&
                     __atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == seek_seq) {
                     if (s_active_seek_seq == seek_seq) s_active_seek_seq = 0;
@@ -2321,6 +2339,7 @@ static void on_seek_done(void *context)
     pthread_mutex_lock(&s_lock);
     seek_seq = __atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE);
     if (__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) && seek_seq != 0) {
+        nudge_seek_event_callback(&s_nudge_seek_event);
         if (s_seek_call_in_flight) {
             /* Native callback may be synchronous; acceptance is confirmed on return. */
             s_seek_callback_fired = 1;
@@ -2410,6 +2429,8 @@ int esplus_create_open(void)
     }
 
     load_cfg();
+    nudge_observer_ensure_init_locked();
+    nudge_seek_event_reset_player(&s_nudge_seek_event);
     memset(&esplus_stats, 0, sizeof(esplus_stats));
     /* Playback-clock metrics remain unavailable until the optional native query succeeds. */
     esplus_stats.depth_ms = INT32_MIN;
