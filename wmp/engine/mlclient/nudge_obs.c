@@ -241,9 +241,10 @@ void nudge_obs_push(NudgeObs *o, const NudgeObsRecord *r)
     if (o->have_prev && r->t_mono_ms < o->acct_until) return;
 
     if (o->have_prev) {
+        /* Only an accepted-seek identity or player replacement is an event.
+         * SEEK_IN_FLIGHT is transient settling state, not acceptance evidence. */
         event = r->seek_seq != o->prev.seek_seq ||
-                r->player_gen != o->prev.player_gen ||
-                ((r->flags ^ o->prev.flags) & NUDGE_OBS_F_SEEK_IN_FLIGHT) != 0;
+                r->player_gen != o->prev.player_gen;
         gap = r->seq - o->prev.seq;
         if (gap != 1u) {
             uint64_t until = r->t_mono_ms;
