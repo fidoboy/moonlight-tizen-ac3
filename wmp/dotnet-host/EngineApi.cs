@@ -60,6 +60,7 @@ namespace MoonlightWmpHost
             public uint WindowSecs;
             public uint DroppedRecords;
             public uint Epoch;
+            public uint CatchupCompleted;
         }
 
         [StructLayout(LayoutKind.Sequential)]
