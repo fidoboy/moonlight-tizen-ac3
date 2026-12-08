@@ -207,7 +207,7 @@ static void account_to(NudgeObs *o, uint64_t until)
                    (o->prev.flags & NUDGE_OBS_F_SEEK_IN_FLIGHT)) {
             add_segment(o, from, end, 1, 0, 0, false);
         } else {
-            err = o->prev.lead_ms - o->prev.target_ms;
+            err = clamp_i32((int64_t)o->prev.lead_ms - o->prev.target_ms);
             corr = clamp_i32(o->prev.correction_us / 1000);
             saturated = (o->prev.flags & NUDGE_OBS_F_SATURATED) != 0;
             valid_end = OBS_MIN(end, o->grace_until_ms);
@@ -308,7 +308,8 @@ static bool classify_window(NudgeObs *o, uint64_t now, NudgeDiagnosticState *sta
         if (a <= o->cfg.tol_ms) ++in_tol;
         if (a > o->cfg.tol_ms) {
             oot += OBS_BUCKET_MS;
-            ++crit_run;
+            if (a >= o->cfg.crit_ms) ++crit_run;
+            else crit_run = 0;
         } else {
             crit_run = 0;
         }
@@ -326,7 +327,7 @@ static bool classify_window(NudgeObs *o, uint64_t now, NudgeDiagnosticState *sta
     o->dbg.good = n;
     o->dbg.in_tol_pct = (in_tol * 100u) / n;
     o->dbg.flips = flips;
-    o->dbg.p2p = maxv - minv;
+    o->dbg.p2p = clamp_i32((int64_t)maxv - minv);
     o->dbg.sat_total_ms = sat;
     o->dbg.oot_ms = oot;
     o->dbg.run_len = crit_run;
@@ -415,7 +416,7 @@ static NudgeDiagnosticState apply_hysteresis(NudgeObs *o,
         return candidate;
     }
     if (old_sev == NUDGE_SEVERITY_ERROR && new_sev < old_sev &&
-        o->dbg.max_abs_ms > (o->cfg.crit_ms * (int32_t)o->cfg.crit_exit_pct) / 100) {
+        (int64_t)o->dbg.max_abs_ms > ((int64_t)o->cfg.crit_ms * o->cfg.crit_exit_pct) / 100) {
         o->pend_sev = -1;
         return o->shown;
     }
