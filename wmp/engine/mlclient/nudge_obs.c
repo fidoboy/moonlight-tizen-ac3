@@ -297,7 +297,7 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
     uint32_t sat = 0, oot = 0;
     uint32_t trailing_oot_ms = 0, trailing_crit_run = 0;
     int32_t trailing_first_abs = 0, trailing_last_abs = 0;
-    uint64_t trailing_start_ms = 0;
+    uint64_t trailing_start_ms = 0, trailing_last_start_ms = 0;
     bool trailing_oot = false, progress = false;
     double slope = 0.0;
     if (n < o->cfg.min_good_buckets) return false;
@@ -336,6 +336,7 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
         }
         trailing_oot_ms += b->covered_ms;
         trailing_last_abs = abs_i32(b->err_mean);
+        trailing_last_start_ms = b->start_ms;
         if (trailing_last_abs >= o->cfg.crit_ms) ++trailing_crit_run;
         else trailing_crit_run = 0;
     }
@@ -350,7 +351,7 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
     o->dbg.p2p = clamp_i32((int64_t)maxv - minv);
     o->dbg.sat_total_ms = sat;
     o->dbg.oot_ms = oot;
-    o->dbg.run_len = crit_run;
+    o->dbg.run_len = trailing_crit_run;
 
     /* sat_ms already represents temporal overlap of saturation and OOT error. */
     if (sat >= o->cfg.sat_min_ms) {
@@ -368,7 +369,7 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
     if (trailing_oot && trailing_oot_ms > OBS_BUCKET_MS) {
         double first = (double)trailing_first_abs;
         double last = (double)trailing_last_abs;
-        double seconds = (double)(good[n - 1u]->start_ms -
+        double seconds = (double)(trailing_last_start_ms -
                                    trailing_start_ms) / 1000.0;
         if (seconds > 0.0) slope = (last - first) / seconds;
         progress = (last <= first - (double)o->cfg.recover_abs_ms) ||
@@ -379,7 +380,6 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
     if (o->dbg.in_tol_pct >= o->cfg.ok_in_tol_pct) {
         *state = NUDGE_DIAG_OPTIMAL;
     } else if (oot) {
-        int32_t latest = abs_i32(good[n - 1u]->err_mean);
         if (!progress && trailing_oot_ms >= o->cfg.degrade_after_ms &&
             trailing_crit_run >= o->cfg.crit_buckets) {
             *state = NUDGE_DIAG_DEGRADED;
