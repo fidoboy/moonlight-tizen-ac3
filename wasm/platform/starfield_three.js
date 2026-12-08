@@ -177,6 +177,7 @@
         if (disposed || !overlayScene || !overlayCamera) return;
         var previousAutoClear = renderer.autoClear;
         renderer.autoClear = false;
+        renderer.setClearColor(background, 1);
         renderer.clear(true, true, true);
         renderer.render(scene, camera);
         renderer.render(overlayScene, overlayCamera);
