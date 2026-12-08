@@ -212,6 +212,12 @@ bool MoonlightInstance::IsAudioTrackStarted() const {
   return m_AudioStarted.load(std::memory_order_acquire);
 }
 
+bool MoonlightInstance::CanAppendAudioPacket() const {
+  return m_AudioStarted.load(std::memory_order_acquire) &&
+    m_ConnectionTerminationState.load(std::memory_order_acquire) ==
+      ConnectionTerminationState::Active;
+}
+
 void MoonlightInstance::MarkAudioTrackUnavailable() {
   m_AudioStarted.store(false, std::memory_order_release);
 }
