@@ -258,7 +258,6 @@ void nudge_obs_push(NudgeObs *o, const NudgeObsRecord *r)
             o->grace_until_ms = r->t_mono_ms + o->cfg.grace_ms;
             o->ring_n = 0u;
             if (o->have_bucket) o->cur.invalidated = true;
-        else o->loss_pending = true;
             o->in_oot = false;
             o->oot_ms = 0;
         }
