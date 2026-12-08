@@ -1,5 +1,4 @@
 #include "moonlight_wasm.hpp"
-#include "video_texture_renderer.hpp"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -186,16 +185,11 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error) {
 
   // Not running anymore
   m_Running = false;
-  m_MediaCanPlay.store(false, std::memory_order_release);
-  m_VideoTextureStartRequested.store(false, std::memory_order_release);
 
   // Unlock the mouse
   UnlockMouse();
 
   // Stop pending WebGL frame callbacks before the EMSS track is torn down.
-  if (m_VideoTextureRenderer) {
-    m_VideoTextureRenderer->Stop();
-  }
 
   // The teardown worker owns the terminal notification. The UI must not
   // leave the streaming view until LiStopConnection and EMSS destruction finish.
@@ -261,11 +255,6 @@ void MoonlightInstance::CancelPendingSetup() {
 }
 
 void MoonlightInstance::CloseMediaSource() {
-  m_MediaCanPlay.store(false, std::memory_order_release);
-  m_VideoTextureStartRequested.store(false, std::memory_order_release);
-  if (m_VideoTextureRenderer) {
-    m_VideoTextureRenderer->Stop();
-  }
   if (!m_Source) {
     m_EmssReadyState = EmssReadyState::kDetached;
     m_AudioStarted = false;
@@ -449,7 +438,7 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
   std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
   std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-  bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, bool forceVideoTexture, uint32_t statsSessionId) {
+  bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId) {
   
   m_StatsLayoutSessionId = statsSessionId;
   m_StatsLayoutAudioReady.store(false, std::memory_order_relaxed);
@@ -475,8 +464,6 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   m_SourceClosed = false;
 
   m_SourceAttached = false;
-  m_MediaCanPlay.store(false, std::memory_order_release);
-  m_VideoTextureStartRequested.store(false, std::memory_order_release);
   m_InputThread = 0;
 
   // Reset codec-route and decoder telemetry state for the new streaming session.
@@ -524,11 +511,7 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   LiInitializeStreamConfiguration(&m_StreamConfig);
   m_StreamConfig.width = stoi(width);
   m_StreamConfig.height = stoi(height);
-  // Keep the experimental WebGL VideoTexture path at 30 FPS.
-  m_StreamConfig.fps = forceVideoTexture ? 30 : stoi(fps);
-  if (forceVideoTexture) {
-    PostToJs("Forcing the video frame rate to: 30 FPS for WebGL VideoTexture");
-  }
+  m_StreamConfig.fps = stoi(fps);
   m_StreamConfig.bitrate = stoi(bitrate); // kilobits per second
   m_StreamConfig.packetSize = 1392;
   m_StreamConfig.streamingRemotely = STREAM_CFG_AUTO;
@@ -632,61 +615,6 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
 
   // Manage gamepad input states based on selected settings
   HandleGamepadInputState(rumbleFeedback, mouseEmulation, mouseEmulationStick == "left", selectHoldStreamMenu, flipABfaceButtons, flipXYfaceButtons);
-
-  // Query capabilities only when the EMSS engine is actually starting.
-  // Samsung exposes both the current and legacy EMSS implementations.
-  m_UseVideoTexture = false;
-  const auto emssVersionInfo = samsung::wasm::EmssVersionInfo::Create();
-  const bool hasEmss = emssVersionInfo.has_emss || emssVersionInfo.has_legacy_emss;
-  if (!hasEmss) {
-    ClLogMessage("EMSS is not supported by this TV; refusing to create an ElementaryMediaStreamSource\n");
-    PostToJs("EMSS is unavailable on this TV. Select the native WMP/ESPlusPlayer streaming engine.");
-    return MessageResult::Reject(emscripten::val(std::string(
-      "EMSS is not supported by this TV. Select the native WMP/ESPlusPlayer streaming engine."
-    )));
-  }
-
-  // VideoTexture is being tested at 30 FPS with Normal latency. UltraLow
-  // remains paired with MediaElement and takes precedence if requested.
-  const bool useUltraLowLatency = gameMode && emssVersionInfo.has_ultra_low_latency;
-  m_UseVideoTexture = forceVideoTexture && !useUltraLowLatency &&
-    emssVersionInfo.has_video_texture;
-
-  const EmssLatencyMode selectedLatencyMode = useUltraLowLatency
-    ? EmssLatencyMode::kUltraLow
-    : (m_UseVideoTexture ? EmssLatencyMode::kNormal : EmssLatencyMode::kLow);
-  PostToJs(useUltraLowLatency
-    ? "Selecting the latency mode to: LATENCY_MODE_ULTRA_LOW"
-    : (m_UseVideoTexture
-      ? "Selecting the latency mode to: LATENCY_MODE_NORMAL"
-      : "Selecting the latency mode to: LATENCY_MODE_LOW"));
-
-  const bool gameModeActive =
-    selectedLatencyMode == EmssLatencyMode::kUltraLow ||
-    selectedLatencyMode == EmssLatencyMode::kLow;
-  PostToJs(std::string("GameModeStatus: ") + (gameModeActive ? "1" : "0"));
-
-  if (forceVideoTexture && useUltraLowLatency) {
-    ClLogMessage("Forced WebGL VideoTexture ignored because UltraLow requires MediaElement\\n");
-    PostToJs("WebGL VideoTexture override is ignored in UltraLow mode; using MediaElement.");
-  } else if (forceVideoTexture && !emssVersionInfo.has_video_texture) {
-    ClLogMessage("Forced WebGL VideoTexture requested, but this TV does not support VideoTexture; using MediaElement\\n");
-    PostToJs("WebGL VideoTexture is not supported by this TV. Using MediaElement.");
-  }
-
-  if (m_UseVideoTexture) {
-    ClLogMessage("Experimental WebGL VideoTexture renderer explicitly requested; initializing surface\n");
-    if (!InitializeRenderingSurface(m_StreamConfig.width, m_StreamConfig.height)) {
-      m_UseVideoTexture = false;
-    }
-  }
-
-  const EmssRenderingMode selectedRenderingMode = m_UseVideoTexture
-    ? EmssRenderingMode::kVideoTexture
-    : EmssRenderingMode::kMediaElement;
-  PostToJs(m_UseVideoTexture
-    ? "Selecting the rendering mode to: RENDERING_MODE_VIDEO_TEXTURE"
-    : "Selecting the rendering mode to: RENDERING_MODE_MEDIA_ELEMENT");
 
   m_Source = std::make_unique<samsung::wasm::ElementaryMediaStreamSource>(
     selectedLatencyMode,
@@ -930,11 +858,11 @@ MessageResult startStream(std::string host, int httpPort, std::string width, std
   bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
   std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
   std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-  bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, bool forceVideoTexture, uint32_t statsSessionId) {
+  bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId) {
   PostToJs("Starting the streaming session...");
   return g_Instance->StartStream(host, httpPort, width, height, fps, bitrate, rikey, rikeyid, appversion, gfeversion, rtspurl, serverCodecModeSupport,
   framePacing, optimizeGames, rumbleFeedback, mouseEmulation, flipABfaceButtons, flipXYfaceButtons, audioBackend, audioConfig, opticalOutputEnabled, audioSync,
-  audioJitterMs, playHostAudio, decryptHostAudio, videoCodec, hdrMode, fullRange, gameMode, disableWarnings, performanceStats, selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, forceVideoTexture, statsSessionId);
+  audioJitterMs, playHostAudio, decryptHostAudio, videoCodec, hdrMode, fullRange, gameMode, disableWarnings, performanceStats, selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, statsSessionId);
 }
 
 emscripten::val getAudioCapabilities() {
