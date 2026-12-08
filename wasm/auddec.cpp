@@ -5,12 +5,82 @@
 #include <emscripten.h>
 
 #include "samsung/wasm/elementary_media_packet.h"
+#include "samsung/wasm/operation_result.h"
 #include "dolby_decoder.hpp"
 #include "opus_dolby_transcoder.hpp"
 
 using std::chrono_literals::operator""s;
 using std::chrono_literals::operator""ms;
 using TimeStamp = samsung::wasm::Seconds;
+
+using EmssOperationResult = samsung::wasm::OperationResult;
+
+enum class AudioAppendDisposition {
+  Accepted,
+  Ignored,
+  StopTrack
+};
+
+// Append audio with explicit handling of Samsung EMSS validation results.
+// Low-latency EMSS does not buffer packets on the platform, but Samsung still
+// defines kAppendBufferFull as a rejected packet that must be resent. Retry
+// that exact packet once; never substitute a later audio packet for it.
+static AudioAppendDisposition AppendAudioPacket(
+  samsung::wasm::ElementaryMediaTrack* track,
+  const samsung::wasm::ElementaryMediaPacket& packet,
+  const char* packetDescription
+) {
+  auto result = track->AppendPacket(packet);
+  if (!result &&
+      result.operation_result == EmssOperationResult::kAppendBufferFull) {
+    result = track->AppendPacket(packet);
+  }
+
+  if (result) {
+    return AudioAppendDisposition::Accepted;
+  }
+
+  const auto error = result.operation_result;
+  switch (error) {
+    case EmssOperationResult::kAppendIgnored:
+      // Expected for packets carrying an obsolete EMSS session ID.
+      return AudioAppendDisposition::Ignored;
+
+    case EmssOperationResult::kAppendBufferFull:
+      MoonlightInstance::ClLogMessage(
+        "EMSS rejected %s audio packet: buffer remained full after retry (result=%d)\n",
+        packetDescription, static_cast<int>(error));
+      break;
+
+    case EmssOperationResult::kAppendExpectsKeyframe:
+      // Audio packets are submitted as keyframes. Repeating this same packet
+      // cannot repair a track that still refuses its required keyframe.
+      MoonlightInstance::ClLogMessage(
+        "EMSS audio track expects a keyframe but rejected %s packet (result=%d)\n",
+        packetDescription, static_cast<int>(error));
+      break;
+
+    case EmssOperationResult::kAppendInvalidTrackState:
+      MoonlightInstance::ClLogMessage(
+        "EMSS audio track is not open; stopping %s audio submissions\n",
+        packetDescription);
+      break;
+
+    default:
+      MoonlightInstance::ClLogMessage(
+        "EMSS rejected %s audio packet with non-recoverable result=%d\n",
+        packetDescription, static_cast<int>(error));
+      break;
+  }
+
+  // The audio callback has no return channel for a renderer-fatal error.
+  // Latch the track as unavailable so later callbacks do not keep appending
+  // to a closed or otherwise unusable track. This does not request a video IDR.
+  if (g_Instance != nullptr) {
+    g_Instance->m_AudioStarted.store(false);
+  }
+  return AudioAppendDisposition::StopTrack;
+}
 
 #define MAX_CHANNEL_COUNT 8
 #define FRAME_SIZE 240
@@ -159,11 +229,10 @@ static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, sa
   };
 
   // Attempt to append the packet to the audio track for rendering
-  if (track->AppendPacket(pkt)) {
-    // If successful, update the presentation timestamp for the next packet
+  const auto appendDisposition = AppendAudioPacket(track, pkt, "decoded Opus");
+  if (appendDisposition == AudioAppendDisposition::Accepted) {
+    // Advance the timeline only after EMSS accepts this packet.
     s_pktPts += s_frameDuration;
-  } else {
-    MoonlightInstance::ClLogMessage("Append audio packet failed\n");
   }
 
   // Resize decode buffer if it's smaller than the desired size
@@ -187,14 +256,13 @@ static void AppendOpusPassthroughPacket(samsung::wasm::ElementaryMediaTrack* tra
     session_id
   };
 
-  if (track->AppendPacket(pkt)) {
+  const auto appendDisposition = AppendAudioPacket(track, pkt, "Opus passthrough");
+  if (appendDisposition == AudioAppendDisposition::Accepted) {
     s_pktPts += s_frameDuration;
     if (!s_LoggedFirstOpusPassthroughPacket) {
       MoonlightInstance::ClLogMessage("Opus passthrough: first compressed packet accepted by EMSS\n");
       s_LoggedFirstOpusPassthroughPacket = true;
     }
-  } else {
-    MoonlightInstance::ClLogMessage("Opus passthrough: EMSS rejected an audio packet\n");
   }
 }
 
@@ -492,11 +560,10 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         0, 0, 0, 0,
         g_Instance->m_AudioSessionId.load()
       };
-      if (!g_Instance->m_AudioTrack.AppendPacket(pcmPacket)) {
-        // The rejected packet was not consumed by EMSS. Keep its timestamp available
-        // rather than advancing the audio timeline past data the track never accepted.
+      if (AppendAudioPacket(&g_Instance->m_AudioTrack, pcmPacket,
+            "FFmpeg-decoded Dolby PCM") != AudioAppendDisposition::Accepted) {
+        // The packet was not accepted; preserve its timestamp.
         s_pktPts = packetPts;
-        ClLogMessage("Append FFmpeg-decoded %s PCM packet failed\n", codecName);
         return;
       }
 
@@ -516,11 +583,10 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       0, 0, 0, 0,
       g_Instance->m_AudioSessionId.load()
     };
-    if (!g_Instance->m_AudioTrack.AppendPacket(compressedPacket)) {
-      // The rejected packet was not consumed by EMSS. Do not advance the audio
-      // timestamp until the track accepts a packet.
+    if (AppendAudioPacket(&g_Instance->m_AudioTrack, compressedPacket,
+          codecName) != AudioAppendDisposition::Accepted) {
+      // The packet was not accepted; preserve its timestamp.
       s_pktPts = packetPts;
-      ClLogMessage("Append %s audio packet failed\n", codecName);
       return;
     }
 
@@ -589,10 +655,10 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         0, 0, 0, 0,
         g_Instance->m_AudioSessionId.load()
       };
-      if (!g_Instance->m_AudioTrack.AppendPacket(dolbyPacket)) {
-        ClLogMessage("Append FFmpeg-encoded %s packet failed\n",
-          kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3");
-        continue;
+      if (AppendAudioPacket(&g_Instance->m_AudioTrack, dolbyPacket,
+            "FFmpeg-encoded Dolby") != AudioAppendDisposition::Accepted) {
+        // Do not skip ahead to another encoded access unit after a rejection.
+        break;
       }
       if (collectPerformanceStats &&
           g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
