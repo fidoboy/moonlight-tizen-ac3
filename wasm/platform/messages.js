@@ -1036,7 +1036,9 @@ function ensurePerformanceStatsOverlayElements() {
     nudgeStatusGroup.appendChild(nudgeStatusIcon);
     nudgeStatusGroup.appendChild(nudgeStatusText);
     var nudgeDetailsText = document.createTextNode('');
-    var nudgeCatchupSeparator = document.createTextNode(' | ');
+    var nudgeCatchupSeparator = document.createElement('span');
+    nudgeCatchupSeparator.className = 'performance-stats-nudge-catchup-separator';
+    nudgeCatchupSeparator.appendChild(document.createTextNode(' | '));
     var nudgeCatchupIcon = document.createElement('i');
     nudgeCatchupIcon.className = 'performance-stats-nudge-catchup-icon material-symbols-outlined';
     nudgeCatchupIcon.setAttribute('aria-hidden', 'true');
