@@ -2164,7 +2164,7 @@ int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
     if (g_Instance->RequestConnectionTermination(ML_ERROR_VIDEO_RENDERER)) {
       ClLogMessage(
         "EMSS rejected a video packet definitively (OperationResult=%d); "
-        "registered the session termination request\\n",
+        "registered the session termination request\n",
         static_cast<int>(appendResult.operation_result));
     }
     return DR_OK;
