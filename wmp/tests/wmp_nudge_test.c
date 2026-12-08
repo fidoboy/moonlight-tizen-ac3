@@ -300,7 +300,7 @@ static void test_sampler_publishes_coherent_nudge_record(void)
     /* A failed playback-clock read is published as an invalid sample, not silence. */
     test_playing_clock_available = 0;
     test_clock_ns = 10150000000ull;
-    s_last_video_t = 101480u;
+    s_last_video_t = 10130u;
     esplus_sample_tick(10150u);
     assert(esplus_get_nudge_diagnostic(&snapshot) == 0);
     assert((s_nudge_obs_transport.observer.prev.flags & NUDGE_OBS_F_VALID) == 0u);
@@ -311,7 +311,7 @@ static void test_sampler_publishes_coherent_nudge_record(void)
         &s_nudge_obs_transport.queue.write_pos, __ATOMIC_ACQUIRE);
     test_playing_clock_available = 1;
     test_clock_ns = 10300000000ull;
-    s_last_video_t = 102980u;
+    s_last_video_t = 10280u;
     esplus_sample_tick(10300u);
     assert(__atomic_load_n(
         &s_nudge_obs_transport.queue.write_pos, __ATOMIC_ACQUIRE) == write_before);
