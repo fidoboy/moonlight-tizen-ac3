@@ -301,6 +301,27 @@ static void test_saturation_uses_interval_overlap_not_bucket_mean(void)
     assert(d.state == NUDGE_DIAG_SATURATED);
 }
 
+
+static void test_degraded_still_triggers_after_continuous_critical_run(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    NudgeDiagnostic d;
+    uint32_t seq = 1u;
+    uint64_t t;
+
+    c.degrade_after_ms = 3000u;
+    c.crit_buckets = 2u;
+    nudge_obs_init(&o, &c);
+    for (t = 0; t < 4000u; t += 100u) {
+        NudgeObsRecord r = rec(seq++, t, 80, 0);
+        nudge_obs_push(&o, &r);
+        (void)nudge_obs_evaluate(&o, t, 0u);
+    }
+    d = nudge_obs_evaluate(&o, 4000u, 0u);
+    assert(d.state == NUDGE_DIAG_DEGRADED);
+}
+
 int main(void)
 {
     test_optimal_and_signed_values();
@@ -315,6 +336,7 @@ int main(void)
     test_degraded_requires_contiguous_out_of_tolerance_time();
     test_unavailable_when_valid_samples_leave_diagnostic_window();
     test_saturation_uses_interval_overlap_not_bucket_mean();
+    test_degraded_still_triggers_after_continuous_critical_run();
     puts("NUDGE observer tests: OK");
     return 0;
 }
