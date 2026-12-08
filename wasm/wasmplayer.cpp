@@ -2145,17 +2145,37 @@ int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
     beforeRender = LiGetMillis();
   }
 
-  if (g_Instance->m_VideoTrack.AppendPacket(pkt)) {
-    // Increment packet timestamp for next frame.
-    s_pktPts += s_frameDuration;
-    if (collectPerformanceStats && g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
-      const uint32_t afterRender = LiGetMillis();
-      m_ActiveWndVideoStats.totalRenderTime += afterRender - beforeRender;
-      m_ActiveWndVideoStats.renderedFrames++;
+  auto appendResult = g_Instance->m_VideoTrack.AppendPacket(pkt);
+  if (!appendResult &&
+      appendResult.operation_result == EmssOperationResult::kAppendBufferFull) {
+    // Retry this exact frame once. A second buffer-full result is definitive.
+    appendResult = g_Instance->m_VideoTrack.AppendPacket(pkt);
+  }
+
+  if (!appendResult) {
+    if (appendResult.operation_result == EmssOperationResult::kAppendIgnored) {
+      // EMSS intentionally discarded this packet (for example, during a
+      // session transition). Do not turn it into an IDR recovery loop.
+      return DR_OK;
     }
-  } else {
-    ClLogMessage("Append video packet failed\n");
-    return DR_NEED_IDR;
+
+    // Stop admitting video frames before requesting the shared session teardown.
+    g_Instance->m_VideoStarted.store(false, std::memory_order_release);
+    if (g_Instance->RequestConnectionTermination(ML_ERROR_VIDEO_RENDERER)) {
+      ClLogMessage(
+        "EMSS rejected a video packet definitively (OperationResult=%d); "
+        "registered the session termination request\\n",
+        static_cast<int>(appendResult.operation_result));
+    }
+    return DR_OK;
+  }
+
+  // Increment packet timestamp only after EMSS accepts the frame.
+  s_pktPts += s_frameDuration;
+  if (collectPerformanceStats && g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
+    const uint32_t afterRender = LiGetMillis();
+    m_ActiveWndVideoStats.totalRenderTime += afterRender - beforeRender;
+    m_ActiveWndVideoStats.renderedFrames++;
   }
 
   return DR_OK;
