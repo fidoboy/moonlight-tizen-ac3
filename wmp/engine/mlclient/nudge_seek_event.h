@@ -33,6 +33,8 @@ typedef struct {
 } NudgeSeekSnapshot;
 
 void nudge_seek_event_init(NudgeSeekEvent *event);
+/* Reset per-player one-shot state while preserving accepted-seek identity. */
+void nudge_seek_event_reset_player(NudgeSeekEvent *event);
 
 /* Starts the sole attempt. Returns false if already attempted or invalid. */
 bool nudge_seek_event_begin(NudgeSeekEvent *event, uint64_t *operation_seq);
