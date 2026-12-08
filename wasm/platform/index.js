@@ -10885,7 +10885,9 @@ function updateForceVideoTextureControlState() {
   // This function only controls availability; it never changes either
   // preference or either switch's checked state.
   var forceVideoTextureDisabled = !engineKnown || !emssSelected || gameModeEnabled;
-  var gameModeDisabled = emssSelected && forceVideoTextureEnabled;
+  // If both preferences were already enabled, leave Game Mode operable so
+  // the user can resolve the conflict without either preference being erased.
+  var gameModeDisabled = emssSelected && forceVideoTextureEnabled && !gameModeEnabled;
 
   input.disabled = forceVideoTextureDisabled;
   if (switchElement.MaterialSwitch) {
@@ -10902,7 +10904,7 @@ function updateForceVideoTextureControlState() {
     else gameModeSwitchElement.MaterialSwitch.enable();
   }
   gameModeSwitchElement.setAttribute('aria-disabled', String(gameModeDisabled));
-  gameModeSwitchElement.classList.toggle('is-disabled', String(gameModeDisabled));
+  gameModeSwitchElement.classList.toggle('is-disabled', gameModeDisabled);
   syncDisabledSwitchAppearance(gameModeInput);
 
   // WebGL VideoTexture is currently tested only at 30 FPS.
