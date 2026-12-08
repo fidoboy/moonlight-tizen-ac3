@@ -632,7 +632,6 @@ static void test_seek_event_at_bucket_boundary_does_not_create_drop(void)
     NudgeObs o;
     NudgeObsConfig c = config();
     uint32_t seq = 1u;
-    feed_constant(&o, 0, 0u, 0u, &seq, 0);
     nudge_obs_init(&o, &c);
     feed_constant(&o, 0, 0u, 3900u, &seq, 0);
     {
