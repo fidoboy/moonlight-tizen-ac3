@@ -2263,22 +2263,22 @@ static void on_seek_done(void *context)
         if (s_seek_call_in_flight) {
             /* Native callback may be synchronous; acceptance is confirmed on return. */
             s_seek_callback_fired = 1;
-            MLT_DIAG("catchup diag: seek_done provisional seq=%llu state=%d source=synchronous",
-                     (unsigned long long)seek_seq, state_before);
+            MLT_DIAG("catchup diag: seek_done provisional seq=%llu source=synchronous",
+                     (unsigned long long)seek_seq);
         } else {
             __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
             s_active_seek_seq = 0;
             __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
             __atomic_store_n(&s_catchup_completion_handled, 0, __ATOMIC_RELEASE);
-            MLT_DIAG("catchup diag: seek_done definitive seq=%llu previous_state=%d source=asynchronous",
-                     (unsigned long long)seek_seq, state_before);
+            MLT_DIAG("catchup diag: seek_done definitive seq=%llu source=asynchronous",
+                     (unsigned long long)seek_seq);
             MLT("catchup: native seek completed seq=%llu; temporal correction may resume",
                 (unsigned long long)seek_seq);
         }
     } else {
-        MLT_DIAG("ignoring seek_done callback generation=%u state=%d native_pending=%d native_seq=%llu",
-                 (unsigned)(uintptr_t)context, state_before,
+        MLT_DIAG("ignoring seek_done callback generation=%u native_pending=%d native_seq=%llu",
+                 (unsigned)(uintptr_t)context,
                  __atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE),
                  (unsigned long long)seek_seq);
     }
