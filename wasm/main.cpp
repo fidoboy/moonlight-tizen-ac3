@@ -208,6 +208,10 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error) {
   }
 }
 
+bool MoonlightInstance::IsAudioTrackStarted() const {
+  return m_AudioStarted.load(std::memory_order_acquire);
+}
+
 void MoonlightInstance::MarkAudioTrackUnavailable() {
   m_AudioStarted.store(false, std::memory_order_release);
 }
