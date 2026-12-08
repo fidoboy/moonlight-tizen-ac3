@@ -41,16 +41,26 @@ void MoonlightInstance::ClConnectionTerminated(int errorCode) {
     return;
   }
 
-  // A host can terminate during startup while the TV is still waiting for the media
-  // pipeline. Wake those waits so LiStartConnection returns before the stop thread joins it.
-  g_Instance->CancelPendingSetup();
-
-  // LiStopConnection must not run while LiStartConnection is active; the stop thread
-  // handles teardown after startup returns.
-  if (g_Instance->m_Running) {
-    LiStopConnection();
+  // Host termination, an EMSS audio failure, and a manual stop all compete
+  // for the same atomic teardown ownership. Only the winner may start cleanup.
+  ConnectionTerminationState state =
+    g_Instance->m_ConnectionTerminationState.load(std::memory_order_acquire);
+  while (state == ConnectionTerminationState::Active ||
+         state == ConnectionTerminationState::AudioRequested) {
+    if (g_Instance->m_ConnectionTerminationState.compare_exchange_weak(
+          state, ConnectionTerminationState::Stopping,
+          std::memory_order_acq_rel, std::memory_order_acquire)) {
+      break;
+    }
+  }
+  if (state != ConnectionTerminationState::Active &&
+      state != ConnectionTerminationState::AudioRequested) {
+    return;
   }
 
+  // StopThreadFunc joins ConnectionThreadFunc before calling LiStopConnection,
+  // so this callback never races LiStartConnection or performs teardown twice.
+  g_Instance->CancelPendingSetup();
   emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VI, onConnectionStopped, errorCode);
 }
 
