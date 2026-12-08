@@ -9297,9 +9297,10 @@ function updateH264FramerateConstraint() {
   var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   if (!preferences) return;
 
-  // Derive the constraint exclusively from committed preferences.
-  var forceVideoTextureInput = document.getElementById('forceVideoTextureSwitch');
-  var forceVideoTextureEnabled = !!(forceVideoTextureInput && forceVideoTextureInput.checked);
+  // Derive the constraint exclusively from the committed IndexedDB snapshot.
+  var forceVideoTextureValue = preferences.forceVideoTexture;
+  var forceVideoTextureEnabled = forceVideoTextureValue === true ||
+    forceVideoTextureValue === 'true' || forceVideoTextureValue === 1;
   // H.264 itself no longer imposes a 30 FPS limit.
   var mustForce30Fps = forceVideoTextureEnabled;
   var framerateButton = $('#selectFramerate');
@@ -10880,9 +10881,12 @@ function updateForceVideoTextureControlState() {
   var engineKnown = audioPlaybackSettingsLoadState.streamingEngine === true;
   var emssSelected = engineKnown && engineValue === 'EMSS';
 
-  // VideoTexture is available only with EMSS. If the engine changes to native,
+  // Do not normalize or persist this preference until the saved streaming
+  // engine has finished loading. During startup, an unknown engine is not
+  // evidence that EMSS is unavailable.
+  // VideoTexture is available only with EMSS. If the confirmed engine is native,
   // turn the experimental option off and persist that state.
-  if (!emssSelected && input.checked) {
+  if (engineKnown && !emssSelected && input.checked) {
     if (switchElement.MaterialSwitch) switchElement.MaterialSwitch.off();
     else input.checked = false;
     storeData('forceVideoTexture', false, null).catch(function(error) {
@@ -10895,7 +10899,7 @@ function updateForceVideoTextureControlState() {
 
   // VideoTexture requires Game Mode to be off. Resolve conflicting restored
   // preferences in favor of the explicitly enabled experimental renderer.
-  if (forceVideoTextureEnabled && gameModeEnabled) {
+  if (engineKnown && emssSelected && forceVideoTextureEnabled && gameModeEnabled) {
     if (gameModeSwitchElement.MaterialSwitch) gameModeSwitchElement.MaterialSwitch.off();
     else gameModeInput.checked = false;
     gameModeEnabled = false;
