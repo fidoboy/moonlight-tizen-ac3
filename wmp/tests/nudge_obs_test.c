@@ -266,6 +266,41 @@ static void test_unavailable_when_valid_samples_leave_diagnostic_window(void)
     assert(d.state == NUDGE_DIAG_UNAVAILABLE);
 }
 
+
+static void test_saturation_uses_interval_overlap_not_bucket_mean(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    NudgeDiagnostic d;
+    uint32_t seq = 1u;
+    uint64_t t;
+
+    c.window_buckets = 3u;
+    c.min_good_buckets = 1u;
+    c.sat_min_ms = 500u;
+    nudge_obs_init(&o, &c);
+
+    /* 600 ms saturated at +30 ms, followed by 400 ms at -40 ms.
+     * The bucket mean is +2 ms (inside tolerance), but the overlap of
+     * saturation and instantaneous out-of-tolerance error is 600 ms. */
+    for (t = 0; t < 600u; t += 100u) {
+        NudgeObsRecord r = rec(seq++, t, 30, NUDGE_OBS_F_SATURATED);
+        nudge_obs_push(&o, &r);
+        (void)nudge_obs_evaluate(&o, t, 0u);
+    }
+    for (t = 600u; t < 1000u; t += 100u) {
+        NudgeObsRecord r = rec(seq++, t, -40, 0);
+        nudge_obs_push(&o, &r);
+        (void)nudge_obs_evaluate(&o, t, 0u);
+    }
+    {
+        NudgeObsRecord r = rec(seq++, 1000u, 0, 0);
+        nudge_obs_push(&o, &r);
+    }
+    d = nudge_obs_evaluate(&o, 1000u, 0u);
+    assert(d.state == NUDGE_DIAG_SATURATED);
+}
+
 int main(void)
 {
     test_optimal_and_signed_values();
@@ -279,6 +314,7 @@ int main(void)
     test_epoch_resets_history();
     test_degraded_requires_contiguous_out_of_tolerance_time();
     test_unavailable_when_valid_samples_leave_diagnostic_window();
+    test_saturation_uses_interval_overlap_not_bucket_mean();
     puts("NUDGE observer tests: OK");
     return 0;
 }
