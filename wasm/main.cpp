@@ -291,10 +291,10 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
   g_Instance->CloseMediaSource();
 
   // Both the connection pipeline and EMSS source are now fully torn down.
-  PostToJs(std::string(MSG_STREAM_TERMINATED) +
-    std::to_string(g_Instance->m_TerminationError));
   g_Instance->m_ConnectionTerminationState.store(
     ConnectionTerminationState::Stopped, std::memory_order_release);
+  PostToJs(std::string(MSG_STREAM_TERMINATED) +
+    std::to_string(g_Instance->m_TerminationError));
   return NULL;
 }
 
@@ -477,9 +477,9 @@ void* MoonlightInstance::ConnectionThreadFunc(void* context) {
             std::memory_order_acq_rel, std::memory_order_acquire)) {
         // A failed setup can leave an allocated or attached EMSS source.
         me->CloseMediaSource();
-        PostToJs(std::string(MSG_STREAM_TERMINATED) + std::to_string(err));
         me->m_ConnectionTerminationState.store(
           ConnectionTerminationState::Stopped, std::memory_order_release);
+        PostToJs(std::string(MSG_STREAM_TERMINATED) + std::to_string(err));
       }
     }
     return NULL;
@@ -524,6 +524,12 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   if (m_StopThread != 0) {
     pthread_join(m_StopThread, NULL);
     m_StopThread = 0;
+  }
+  // A setup failure can terminate without creating StopThreadFunc. Reap its
+  // connection worker before reusing the shared thread handle for a new session.
+  if (m_ConnectionThread != 0) {
+    pthread_join(m_ConnectionThread, NULL);
+    m_ConnectionThread = 0;
   }
   {
     std::lock_guard<std::mutex> requestLock(m_TerminationRequestMutex);
