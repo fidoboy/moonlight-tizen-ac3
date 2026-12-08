@@ -172,6 +172,14 @@
         if (!disposed) renderer.render(scene, camera);
       },
 
+      // Render a caller-owned overlay in the same WebGL context and frame.
+      renderWithOverlay: function(overlayScene, overlayCamera) {
+        if (disposed || !overlayScene || !overlayCamera) return;
+        renderer.clear(true, true, true);
+        renderer.render(scene, camera);
+        renderer.render(overlayScene, overlayCamera);
+      },
+
       resize: resize,
 
       clear: function(alpha) {
