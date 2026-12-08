@@ -49,6 +49,20 @@ namespace MoonlightWmpHost
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        internal struct NudgeDiagnostic
+        {
+            public int StructSize;
+            public int State;
+            public int Severity;
+            public int Candidate;
+            public int ErrorMs;
+            public int CorrectionMs;
+            public uint WindowSecs;
+            public uint DroppedRecords;
+            public uint Epoch;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         internal struct StreamInfo
         {
             public int StructSize;
@@ -205,6 +219,9 @@ namespace MoonlightWmpHost
         internal delegate int GetStatsFn(ref Stats stats);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int GetNudgeDiagnosticFn(ref NudgeDiagnostic diagnostic);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int GetStreamInfoFn(ref StreamInfo info);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -284,6 +301,7 @@ namespace MoonlightWmpHost
         internal readonly AudioQualityFn GetHostReportedAudioQuality;
         internal readonly TakeOpusSoftwareDecodeAverageUsFn TakeOpusSoftwareDecodeAverageUs;
         internal readonly GetStatsFn GetStats;
+        internal readonly GetNudgeDiagnosticFn GetNudgeDiagnostic;
         internal readonly GetCloudGameModeStatusFn GetCloudGameModeStatus;
         internal readonly GetStreamInfoFn GetStreamInfo;
         internal readonly GetCaptureTimingInfoFn GetCaptureTimingInfo;
@@ -349,6 +367,8 @@ namespace MoonlightWmpHost
             TakeOpusSoftwareDecodeAverageUs = Bind<TakeOpusSoftwareDecodeAverageUsFn>(
                 resolve, "ml_engine_take_opus_software_decode_average_us");
             GetStats = Bind<GetStatsFn>(resolve, "ml_engine_get_stats");
+            GetNudgeDiagnostic = Bind<GetNudgeDiagnosticFn>(
+                resolve, "ml_engine_get_nudge_diagnostic");
             GetStreamInfo = Bind<GetStreamInfoFn>(resolve, "ml_engine_get_stream_info");
             GetCaptureTimingInfo = Bind<GetCaptureTimingInfoFn>(
                 resolve, "ml_engine_get_capture_timing_info");
