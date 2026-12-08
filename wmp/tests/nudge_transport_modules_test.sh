@@ -34,7 +34,7 @@ for CC in $CC_LIST; do
         -lm -o "$TMP/nudge_obs_transport_test"
     "$TMP/nudge_obs_transport_test"
 
-    for SAN in address undefined; do
+    for SAN in address undefined thread; do
         echo "== $CC: $SAN sanitizer =="
         "$CC" -std=c11 -Wall -Wextra -Werror -pedantic -O1 -g \
             -fsanitize="$SAN" -fno-omit-frame-pointer \
