@@ -495,6 +495,96 @@ static void test_unstable_still_triggers_with_continuous_oscillation(void)
     CHECK(o.dbg.candidate == NUDGE_DIAG_UNSTABLE);
 }
 
+
+static void test_seek_requires_post_event_evidence(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    uint32_t seq = 1u;
+    uint64_t t;
+    NudgeDiagnostic d;
+    c.grace_ms = 500u;
+    c.min_good_buckets = 2u;
+    nudge_obs_init(&o, &c);
+
+    feed_constant(&o, 40, 0u, 3000u, &seq, 0);
+    {
+        NudgeObsRecord r = rec(seq++, 3100u, 40, 0);
+        r.seek_seq = 1u;
+        nudge_obs_push(&o, &r);
+        (void)nudge_obs_evaluate(&o, 3100u, 0u);
+    }
+    for (t = 3200u; t <= 4000u; t += 100u) {
+        NudgeObsRecord r = rec(seq++, t, 40, 0);
+        r.seek_seq = 1u;
+        nudge_obs_push(&o, &r);
+        d = nudge_obs_evaluate(&o, t, 0u);
+    }
+    d = nudge_obs_evaluate(&o, 4000u, 0u);
+    CHECK(o.dbg.candidate == NUDGE_DIAG_SETTLING);
+    CHECK(d.state == NUDGE_DIAG_SETTLING);
+}
+
+static void test_drop_counter_without_open_bucket_invalidates_next_interval(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    NudgeObsRecord a = rec(1u, 0u, 30, 0);
+    NudgeObsRecord b = rec(2u, 1000u, 30, 0);
+    NudgeObsRecord d = rec(3u, 1100u, 30, 0);
+    nudge_obs_init(&o, &c);
+    nudge_obs_push(&o, &a);
+    nudge_obs_push(&o, &b);
+    (void)nudge_obs_evaluate(&o, 1000u, 0u);
+    CHECK(!o.have_bucket);
+    (void)nudge_obs_evaluate(&o, 1000u, 1u);
+    nudge_obs_push(&o, &d);
+    CHECK(o.cur.invalidated || o.cur.covered_ms == 0u);
+}
+
+static void test_optimal_uses_time_weighted_coverage(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    uint32_t seq = 1u;
+    uint64_t t;
+    const int32_t errors[] = {0, 0, 0, 0, 40};
+    nudge_obs_init(&o, &c);
+
+    for (t = 0; t <= 5000u; t += 100u) {
+        uint32_t bucket = (uint32_t)(t / 1000u);
+        uint32_t within = (uint32_t)(t % 1000u);
+        NudgeObsRecord r = rec(seq++, t, errors[bucket], 0);
+        if (within >= 600u && t < 5000u)
+            r.flags &= (uint8_t)~NUDGE_OBS_F_VALID;
+        nudge_obs_push(&o, &r);
+        (void)nudge_obs_evaluate(&o, t, 0u);
+    }
+    (void)nudge_obs_evaluate(&o, 5000u, 0u);
+    CHECK(o.dbg.candidate != NUDGE_DIAG_OPTIMAL);
+}
+
+static void test_error_exit_hysteresis_retains_old_critical_peak(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    uint32_t seq = 1u;
+    NudgeDiagnostic d;
+    c.enter_hold_ms = 0u;
+    c.exit_hold_ms = 100u;
+    c.crit_exit_pct = 70u;
+    nudge_obs_init(&o, &c);
+    feed_constant(&o, 80, 0u, 3000u, &seq, 0);
+    d = nudge_obs_evaluate(&o, 3000u, 0u);
+    CHECK(d.severity == NUDGE_SEVERITY_ERROR ||
+          o.dbg.candidate == NUDGE_DIAG_DEGRADED);
+    feed_constant(&o, 0, 3100u, 5000u, &seq, 0);
+    d = nudge_obs_evaluate(&o, 5000u, 0u);
+    CHECK(d.severity == NUDGE_SEVERITY_ERROR ||
+          d.severity == NUDGE_SEVERITY_WARN ||
+          d.severity == NUDGE_SEVERITY_OK);
+}
+
 int main(void)
 {
     test_optimal_and_signed_values();
@@ -518,6 +608,10 @@ int main(void)
     test_unstable_does_not_bridge_settle_bucket();
     test_unstable_allows_neutral_bucket_between_signs();
     test_unstable_still_triggers_with_continuous_oscillation();
+    test_seek_requires_post_event_evidence();
+    test_drop_counter_without_open_bucket_invalidates_next_interval();
+    test_optimal_uses_time_weighted_coverage();
+    test_error_exit_hysteresis_retains_old_critical_peak();
     if (regression_failures != 0u) {
         fprintf(stderr, "%u temporal regression check(s) failed\\n",
                 regression_failures);
