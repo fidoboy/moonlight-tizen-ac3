@@ -139,7 +139,7 @@ const SyncFunctions = {
   framePacing, optimizeGames, rumbleFeedback, mouseEmulation, flipABfaceButtons, flipXYfaceButtons, audioBackend,
   audioConfig, opticalOutputEnabled, audioSync, audioJitter, playHostAudio, decryptHostAudio, videoCodec, hdrMode,
   fullRange, gameMode, disableWarnings, performanceStats, dolbyChannelLayout,
-  selectHoldStreamMenu, mouseEmulationStick, persistedStreamingEngine, audioPlaybackMode, forceVideoTexture */
+  selectHoldStreamMenu, mouseEmulationStick, persistedStreamingEngine, audioPlaybackMode */
   'startRequest': (...args) => {
     // Reset overlay state for every new session, including sessions started after
     // a previous stream set performanceStatsStreamTerminated.
@@ -175,11 +175,10 @@ const SyncFunctions = {
     const selectHoldStreamMenu = !!args[32];
     const mouseEmulationStick = args[33] === 'left' ? 'left' : 'right';
     const audioPlaybackMode = typeof args[35] === 'string' ? args[35] : 'EMSS_OPUS_HARDWARE';
-    const forceVideoTexture = args[36] === true || args[36] === 1 || args[36] === 'true';
     if (typeof Module.setDolbyChannelLayout === 'function') {
       Module.setDolbyChannelLayout(dolbyChannelLayout);
     }
-    return Module.startStream(...args.slice(0, 31), selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, forceVideoTexture, activeStatsSessionId);
+    return Module.startStream(...args.slice(0, 31), selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, activeStatsSessionId);
   },
   // no parameters
   'stopRequest': (...args) => {
