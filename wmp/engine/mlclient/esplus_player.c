@@ -358,7 +358,9 @@ void esplus_set_performance_stats_enabled(int enabled)
 {
     pthread_mutex_lock(&s_lock);
     nudge_observer_ensure_init_locked();
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
     nudge_obs_transport_set_enabled(&s_nudge_obs_transport, enabled != 0);
+#endif
     if (enabled) {
         s_fps_t0 = 0;
         s_fps_sub0 = __atomic_load_n(&esplus_stats.submitted, __ATOMIC_RELAXED);
@@ -521,6 +523,13 @@ int64_t esplus_correction_us(void)
 int esplus_get_nudge_diagnostic(NudgeObsTransportSnapshot *out)
 {
     if (!out) return -1;
+#ifndef WMP_NUDGE_OBSERVER_ENABLE
+    memset(out, 0, sizeof(*out));
+    out->diagnostic.state = NUDGE_DIAG_UNAVAILABLE;
+    out->diagnostic.severity = NUDGE_SEVERITY_NONE;
+    out->candidate = NUDGE_DIAG_UNAVAILABLE;
+    return 0;
+#else
     if (!nudge_obs_transport_is_enabled(&s_nudge_obs_transport)) {
         memset(out, 0, sizeof(*out));
         out->diagnostic.state = NUDGE_DIAG_UNAVAILABLE;
@@ -531,6 +540,7 @@ int esplus_get_nudge_diagnostic(NudgeObsTransportSnapshot *out)
     nudge_obs_transport_consume(
         &s_nudge_obs_transport, esplus_mono_ms(), out);
     return 0;
+#endif
 }
 uint32_t esplus_sample_seq(void) { return s_tick_seq; }
 uint64_t esplus_mono_ms(void);
@@ -1604,19 +1614,23 @@ static void diag_arm_seek_generation(uint64_t seek_seq, uint64_t prev_gen)
 void esplus_sample_tick(uint64_t now_ms)
 {
     uint64_t play;
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
     NudgeObsRecord obs_record;
     uint32_t obs_epoch = 0;
     int publish_obs = 0;
     int32_t obs_lead_ms = 0;
     int obs_sample_valid = 0;
     int obs_saturated = 0;
+#endif
     int request_idr = 0;
     int diag_playback_clock = 0;
     int do_catchup_seek = 0;
     int catchup_audio_enabled = 0;
     uint64_t catchup_seek_pts_ms = 0;
     int32_t catchup_seek_depth_ms = 0;
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
     memset(&obs_record, 0, sizeof(obs_record));
+#endif
     pthread_mutex_lock(&s_lock);
     nudge_observer_ensure_init_locked();
     /* INT32_MIN means no accepted audio PTS or no current playback-clock sample. */
@@ -1671,8 +1685,10 @@ void esplus_sample_tick(uint64_t now_ms)
                 uint64_t age = s_last_video_t ? esplus_mono_ms() - s_last_video_t : UINT64_MAX;
                 int fresh = age <= NUDGE_FRESH_MS;
                 int32_t lead = esplus_stats.depth_ms + (fresh ? (int32_t)age : 0);
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
                 obs_lead_ms = lead;
                 obs_sample_valid = play > 0 && fresh;
+#endif
                 if (play > 0 && fresh &&
                     !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE))
                     nudge(lead, now_ms);
@@ -1680,7 +1696,9 @@ void esplus_sample_tick(uint64_t now_ms)
                     int64_t cap_us = ((int64_t)s_lead0 - esplus_cfg.target_depth_ms) * 1000;
                     int64_t correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
                     int saturated = play > 0 && fresh && cap_us > 0 && correction_us >= cap_us;
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
                     obs_saturated = saturated;
+#endif
                     /* Count every sampler observation (normally depth_poll_ms), not just log points. */
                     if (saturated) {
                         if (s_nudge_sat_consecutive_samples == 0) {
@@ -1799,6 +1817,7 @@ void esplus_sample_tick(uint64_t now_ms)
         }
     }
     ++s_tick_seq;
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
     if (nudge_obs_transport_is_enabled(&s_nudge_obs_transport)) {
         NudgeSeekSnapshot seek_snapshot;
         nudge_seek_event_snapshot(&s_nudge_seek_event, &seek_snapshot);
@@ -1821,13 +1840,16 @@ void esplus_sample_tick(uint64_t now_ms)
         obs_epoch = nudge_obs_transport_epoch(&s_nudge_obs_transport);
         publish_obs = 1;
     }
+#endif
     pthread_mutex_unlock(&s_lock);
 
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
     /* Publish only after releasing s_lock: the sampler never waits for the
      * consumer and never nests the queue with the ESPlus submission lock. */
     if (publish_obs)
         (void)nudge_obs_transport_publish(
             &s_nudge_obs_transport, &obs_record, obs_epoch);
+#endif
 
     /* Consume diagnostic milestones without nesting s_diag_lock and s_lock. */
     {
