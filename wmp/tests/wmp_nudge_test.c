@@ -325,6 +325,7 @@ static void test_sampler_publishes_coherent_nudge_record(void)
 
 static void test_catchup_synchronous_callback_and_rejection(void)
 {
+    NudgeSeekSnapshot seek_snapshot;
     reset_test_state();
     s_pl = (void *)1;
     s_started = 1;
@@ -340,6 +341,9 @@ static void test_catchup_synchronous_callback_and_rejection(void)
     assert(s_catchup_state == CATCHUP_COMPLETED);
     assert(s_active_seek_seq == 0 && s_seek_call_in_flight == 0);
     assert(test_audio_end_calls == 1 && test_audio_end_accepted == 1);
+    nudge_seek_event_snapshot(&s_nudge_seek_event, &seek_snapshot);
+    assert(seek_snapshot.accepted_seek_seq == 1u);
+    assert(!seek_snapshot.seek_in_flight);
 
     reset_test_state();
     s_pl = (void *)1;
@@ -358,10 +362,14 @@ static void test_catchup_synchronous_callback_and_rejection(void)
     assert(s_active_seek_seq == 0 && s_seek_call_in_flight == 0);
     assert(s_catchup_completion_handled == 0);
     assert(test_audio_end_calls == 1 && test_audio_end_accepted == 0);
+    nudge_seek_event_snapshot(&s_nudge_seek_event, &seek_snapshot);
+    assert(seek_snapshot.accepted_seek_seq == 0u);
+    assert(!seek_snapshot.seek_in_flight);
 }
 
 static void test_catchup_audio_barrier_failure_aborts_seek(void)
 {
+    NudgeSeekSnapshot seek_snapshot;
     reset_test_state();
     s_pl = (void *)1;
     s_started = 1;
@@ -378,6 +386,9 @@ static void test_catchup_audio_barrier_failure_aborts_seek(void)
     assert(test_seek_calls == 0);
     assert(test_begin_seek_calls == 0 && test_end_seek_calls == 0);
     assert(s_catchup_state == CATCHUP_FAILED);
+    nudge_seek_event_snapshot(&s_nudge_seek_event, &seek_snapshot);
+    assert(seek_snapshot.accepted_seek_seq == 0u);
+    assert(!seek_snapshot.seek_in_flight);
 }
 
 static void test_startup_sync_requires_target_idr_clock_advance_and_seek_done(void)
@@ -468,6 +479,7 @@ static void test_late_seek_done_after_fallback_releases_native_barrier_only(void
 
 static void test_catchup_resets_only_in_sampler_after_seek_done(void)
 {
+    NudgeSeekSnapshot seek_snapshot;
     reset_test_state();
     s_pl = (void *)1;
     s_started = 1;
@@ -492,11 +504,17 @@ static void test_catchup_resets_only_in_sampler_after_seek_done(void)
     assert(test_audio_begin_calls == 1 && test_audio_end_calls == 1);
     assert(test_audio_end_accepted == 1);
     assert(s_corr_us != 0 && s_base_n == NUDGE_BASE_TICKS);
+    nudge_seek_event_snapshot(&s_nudge_seek_event, &seek_snapshot);
+    assert(seek_snapshot.accepted_seek_seq == 1u);
+    assert(seek_snapshot.seek_in_flight);
 
     on_seek_done((void *)(uintptr_t)7);
     assert(s_catchup_state == CATCHUP_COMPLETED);
     assert(s_catchup_completion_handled == 0);
     assert(s_corr_us != 0 && s_base_n == NUDGE_BASE_TICKS);
+    nudge_seek_event_snapshot(&s_nudge_seek_event, &seek_snapshot);
+    assert(seek_snapshot.accepted_seek_seq == 1u);
+    assert(!seek_snapshot.seek_in_flight);
 
     esplus_sample_tick(1300);
     assert(s_catchup_completion_handled == 1);
