@@ -253,7 +253,6 @@ void nudge_obs_push(NudgeObs *o, const NudgeObsRecord *r)
             o->grace_until_ms = r->t_mono_ms + o->cfg.grace_ms;
             o->in_oot = false;
             o->oot_ms = 0;
-            o->oot_since_ms = 0;
         }
     } else {
         o->acct_until = r->t_mono_ms;
@@ -359,15 +358,12 @@ static bool classify_window(NudgeObs *o, uint64_t now, NudgeDiagnosticState *sta
         if (!o->in_oot) {
             o->in_oot = true;
             o->oot_ref = latest;
-            o->oot_since_ms = now;
             o->oot_ms = 0;
         } else if (progress && latest < o->oot_ref) {
             o->oot_ref = latest;
-            o->oot_since_ms = now;
             o->oot_ms = 0;
         } else {
-            uint64_t elapsed = now > o->oot_since_ms ? now - o->oot_since_ms : 0;
-            o->oot_ms = (uint32_t)OBS_MIN(elapsed, UINT32_MAX);
+            o->oot_ms = oot;
         }
         if (!progress && o->oot_ms >= o->cfg.degrade_after_ms &&
             n >= o->cfg.crit_buckets) {
