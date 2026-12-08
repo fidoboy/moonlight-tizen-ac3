@@ -114,7 +114,7 @@ typedef struct {
 typedef struct {
     double slope;
     uint32_t in_tol_pct, flips, run_len, sat_total_ms, oot_ms, good;
-    int32_t p2p;
+    int32_t p2p, max_abs_ms;
     NudgeDiagnosticState candidate;
 } NudgeObsDebug;
 
