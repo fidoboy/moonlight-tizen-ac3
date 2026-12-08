@@ -124,7 +124,7 @@
       }
       vertices.push(124, 118.34, 0);
       var indices = [];
-      for (var tri = 1; tri < 18; tri++) indices.push(0, tri, tri + 1);
+      for (var tri = 1; tri < 17; tri++) indices.push(0, tri, tri + 1);
       var sectorGeometry = new THREE.BufferGeometry();
       sectorGeometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
       sectorGeometry.setIndex(indices);
