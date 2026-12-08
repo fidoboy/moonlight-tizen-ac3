@@ -88,6 +88,8 @@ void nudge_obs_transport_consume(NudgeObsTransport *t,
     snapshot->epoch = epoch;
     if (!t->consumer_epoch_valid || t->consumer_epoch != epoch) {
         nudge_obs_reset(&t->observer);
+        t->observer.have_epoch = true;
+        t->observer.epoch = epoch;
         t->observer.have_dropped_snapshot = true;
         t->observer.dropped_seen = __atomic_load_n(
             &t->epoch_dropped_baseline, __ATOMIC_ACQUIRE);
