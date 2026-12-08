@@ -125,10 +125,6 @@ bool VideoTextureRenderer::InitializeSurface(int width, int height) {
     m_SdlInitialized = false;
     return false;
   }
-  if (SDL_GL_SetSwapInterval(1) != 0) {
-    emscripten_log(EM_LOG_WARN, "[VideoTexture] Could not enable the swap interval: %s", SDL_GetError());
-  }
-
   m_Window = SDL_CreateWindow(
     "Moonlight VideoTexture",
     SDL_WINDOWPOS_CENTERED,
@@ -156,6 +152,10 @@ bool VideoTextureRenderer::InitializeSurface(int width, int height) {
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
     m_SdlInitialized = false;
     return false;
+  }
+
+  if (SDL_GL_SetSwapInterval(1) != 0) {
+    emscripten_log(EM_LOG_WARN, "[VideoTexture] Could not enable the swap interval: %s", SDL_GetError());
   }
 
   GLint glMajorVersion = 0;
