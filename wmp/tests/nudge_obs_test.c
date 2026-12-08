@@ -676,6 +676,24 @@ static void test_severity_escalation_obeys_enter_hold(void)
     CHECK(d.severity == NUDGE_SEVERITY_ERROR);
 }
 
+static void test_seek_in_flight_transition_is_not_acceptance_event(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    NudgeObsRecord a = rec(1u, 100u, 0, 0);
+    NudgeObsRecord b = rec(2u, 200u, 0, 0);
+    NudgeObsRecord accepted = rec(3u, 300u, 0, 0);
+    nudge_obs_init(&o, &c);
+    nudge_obs_push(&o, &a);
+    b.flags |= NUDGE_OBS_F_SEEK_IN_FLIGHT;
+    nudge_obs_push(&o, &b);
+    CHECK(o.grace_until_ms == 0u);
+    accepted.seek_seq = 1u;
+    accepted.flags &= (uint8_t)~NUDGE_OBS_F_SEEK_IN_FLIGHT;
+    nudge_obs_push(&o, &accepted);
+    CHECK(o.grace_until_ms == 1800u);
+}
+
 int main(void)
 {
     test_optimal_and_signed_values();
@@ -708,6 +726,7 @@ int main(void)
     test_duplicate_sequence_invalidates_interval();
     test_seek_event_at_bucket_boundary_does_not_create_drop();
     test_severity_escalation_obeys_enter_hold();
+    test_seek_in_flight_transition_is_not_acceptance_event();
     if (regression_failures != 0u) {
         fprintf(stderr, "%u temporal regression check(s) failed\\n",
                 regression_failures);
