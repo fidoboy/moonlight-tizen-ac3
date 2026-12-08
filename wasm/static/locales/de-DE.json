@@ -718,8 +718,6 @@
   "Process on the TV": "Auf dem Fernseher verarbeiten",
   "Process in Moonlight": "In Moonlight verarbeiten",
   "Play using WebAudio": "Mit WebAudio wiedergeben",
-  "Force WebGL video renderer": "WebGL-Video-Renderer erzwingen",
-  "Forces the use of the experimental renderer for live stream video via WebGL on TV models with limited capabilities.": "Erzwingt die Verwendung des experimentellen Renderers für Live-Streaming-Video über WebGL bei TV-Modellen mit eingeschränkten Fähigkeiten.",
   "EMSS reports that the requested video MIME type is invalid. %1$s": "EMSS meldet, dass der angeforderte Video-MIME-Typ ungültig ist. %1$s",
   "An error occurred while creating the audio track for streaming.": "Beim Erstellen der Audiospur für den Stream ist ein Fehler aufgetreten.",
   "An error occurred while creating the video track for streaming.": "Beim Erstellen der Videospur für den Stream ist ein Fehler aufgetreten.",
