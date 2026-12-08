@@ -390,7 +390,7 @@ static void test_persistent_counts_only_observed_duration(void)
     for (t = 0; t <= 5000u; t += 100u) {
         uint32_t within = (uint32_t)(t % 1000u);
         NudgeObsRecord r = rec(seq++, t, 40, 0);
-        if (bucket < 4u && within >= 600u)
+        if (within >= 600u && t < 5000u)
             r.flags &= (uint8_t)~NUDGE_OBS_F_VALID;
         nudge_obs_push(&o, &r);
         (void)nudge_obs_evaluate(&o, t, 0u);
@@ -555,7 +555,7 @@ static void test_optimal_uses_time_weighted_coverage(void)
         uint32_t bucket = (uint32_t)(t / 1000u);
         uint32_t within = (uint32_t)(t % 1000u);
         NudgeObsRecord r = rec(seq++, t, errors[bucket], 0);
-        if (within >= 600u && t < 5000u)
+        if (bucket < 4u && within >= 600u)
             r.flags &= (uint8_t)~NUDGE_OBS_F_VALID;
         nudge_obs_push(&o, &r);
         (void)nudge_obs_evaluate(&o, t, 0u);
