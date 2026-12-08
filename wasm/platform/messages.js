@@ -1013,6 +1013,19 @@ function ensurePerformanceStatsOverlayElements() {
     textRows.push(slot);
     textRowsById[rowId] = slot;
   });
+  var nudgeRow = null;
+  if (performanceStatsLayoutContract && performanceStatsLayoutContract.engine === 'WMP') {
+    // NUDGE belongs at the end of the text statistics block. It is deliberately
+    // independent of the optional captureTiming row and is never constructed for EMSS.
+    nudgeRow = createPerformanceStatsTextRow(textElement, 'nudge');
+    nudgeRow.hasLabel = true;
+    nudgeRow.valueStart = 0;
+    setPerformanceStatsTextNode(nudgeRow.labelText, 'NUDGE:');
+    setPerformanceStatsTextNode(nudgeRow.prefixText, t('Waiting for diagnostic data'));
+    setPerformanceStatsElementDisplay(nudgeRow.label, '');
+    setPerformanceStatsElementDisplay(nudgeRow.row, '');
+  }
+
   var captureTimingRow = textRowsById.captureTiming ? textRowsById.captureTiming.row : null;
   if (captureTimingRow) captureTimingRow.id = 'performance-stats-capture-timing-row';
   var captureTimingValueText = captureTimingRow
@@ -1104,7 +1117,7 @@ function ensurePerformanceStatsOverlayElements() {
     ? t('Native') : activeEngine === 'EMSS' ? 'EMSS' : '');
   performanceStatsOverlayElements = {
     container:container,text:textElement,textRows:textRows,textRowsById:textRowsById,
-    captureTimingRow:captureTimingRow,captureTimingValueText:captureTimingValueText,canvas:canvas,hostCanvas:hostCanvas,
+    captureTimingRow:captureTimingRow,captureTimingValueText:captureTimingValueText,nudgeRow:nudgeRow,canvas:canvas,hostCanvas:hostCanvas,
     captureCanvas:captureCanvas,captureWaiting:captureWaiting,encryptionStatus:encryptionStatus,
     encryptionStatusSlot:encryptionStatusSlot,
     engineLabelText:engineLabelText,engineValueText:engineValueText,
@@ -1267,6 +1280,32 @@ function drawPerformanceStatsGraph(elements, width) {
       context.fill();
     }
   });
+}
+
+function renderPerformanceStatsNudgeDiagnostic() {
+  var elements = performanceStatsOverlayElements;
+  if (!elements || !elements.nudgeRow) return;
+
+  var diagnostic = window._wmpNudgeDiagnostic;
+  var stateNames = [
+    'Unavailable', 'Settling', 'Optimal', 'Adjusting',
+    'Persistent', 'Unstable', 'Degraded', 'Saturated'
+  ];
+  var severityNames = ['NONE', 'OK', 'WARN', 'ERROR'];
+  if (!diagnostic ||
+      !Number.isInteger(diagnostic.state) ||
+      diagnostic.state < 0 || diagnostic.state >= stateNames.length ||
+      !Number.isInteger(diagnostic.severity) ||
+      diagnostic.severity < 0 || diagnostic.severity >= severityNames.length) {
+    setPerformanceStatsTextNode(elements.nudgeRow.prefixText, t('Waiting for diagnostic data'));
+    return;
+  }
+
+  var error = (diagnostic.errorMs > 0 ? '+' : '') + diagnostic.errorMs + ' ms';
+  var correction = (diagnostic.correctionMs > 0 ? '+' : '') + diagnostic.correctionMs + ' ms';
+  var value = stateNames[diagnostic.state] + ' · ' + severityNames[diagnostic.severity] +
+    ' · error ' + error + ' · correction ' + correction;
+  setPerformanceStatsTextNode(elements.nudgeRow.prefixText, value);
 }
 
 function parsePerformanceStatsGraphSample(message) {
@@ -2167,6 +2206,7 @@ function handleMessage(msg) {
   // If it's a recognized event, notify the appropriate function
   if (msg.indexOf('streamTerminated: ') === 0) {
     window._wmpNudgeDiagnostic = null;
+    renderPerformanceStatsNudgeDiagnostic();
     // Prevent a delayed WMP profile callback from restarting Ambilight after
     // this stream has already entered teardown.
     window._streamConnectionEstablished = false;
@@ -3134,6 +3174,7 @@ function handleMessage(msg) {
         droppedRecords: nudgeValues[6],
         epoch: nudgeValues[7]
       };
+      renderPerformanceStatsNudgeDiagnostic();
     }
   } else if (msg.indexOf('StatsStateMsg: ') === 0) {
     var nextStatsEnabled = msg.replace('StatsStateMsg: ', '').trim() === '1';
