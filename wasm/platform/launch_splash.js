@@ -96,7 +96,7 @@
     try {
       if (window.ThreeStarfield && window.THREE) {
         starField = window.ThreeStarfield.create(canvas, {
-          count: 4000, spread: 50, pointSize: 0.15, farBrightness: 0.5,
+          count: 2000, spread: 50, pointSize: 0.15, farBrightness: 0.5,
           width: FRAME_WIDTH, height: FRAME_HEIGHT, background: 0x000007
         });
       } else {
@@ -327,8 +327,9 @@
       overlay.style.transition = '';
       window.removeEventListener('resize', resizeStage);
 
-      // Release the Three.js renderer only after the overlay has completed its opacity fade.
+      // Release the WebGL resources before removing the complete splash DOM subtree.
       releaseSplashStarfield();
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
       window._normalLaunchSplashActive = false;
     }
 
