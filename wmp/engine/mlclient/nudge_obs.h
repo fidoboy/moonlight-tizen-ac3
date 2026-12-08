@@ -138,6 +138,7 @@ typedef struct {
     bool in_oot;
     int32_t oot_ref;
     uint32_t oot_ms;
+    uint64_t oot_since_ms;
     NudgeDiagnosticState shown;
     NudgeDiagnosticState candidate;
     int pend_sev;
