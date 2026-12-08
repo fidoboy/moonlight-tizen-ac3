@@ -181,6 +181,7 @@ class MoonlightInstance {
   void OnConnectionStopped(uint32_t unused);
   void OnConnectionStarted(uint32_t error);
   void StopConnection();
+  bool IsAudioTrackStarted() const;
   void MarkAudioTrackUnavailable();
   bool RequestConnectionTermination(int errorCode);
   void CancelPendingSetup();
