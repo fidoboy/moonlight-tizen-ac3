@@ -571,7 +571,7 @@ static void test_error_exit_hysteresis_retains_old_critical_peak(void)
     uint32_t seq = 1u;
     NudgeDiagnostic d;
     c.enter_hold_ms = 0u;
-    c.exit_hold_ms = 100u;
+    c.exit_hold_ms = 200u;
     c.crit_exit_pct = 70u;
     nudge_obs_init(&o, &c);
     feed_constant(&o, 80, 0u, 3000u, &seq, 0);
