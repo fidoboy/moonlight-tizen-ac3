@@ -142,7 +142,9 @@ static AudioAppendStatus AppendAudioPacket(
   // A concurrent definitive rejection disables the track immediately. Do not
   // let callbacks that were already queued submit additional packets afterward.
   if (g_Instance == nullptr ||
-      !g_Instance->m_AudioStarted.load(std::memory_order_acquire)) {
+      !g_Instance->m_AudioStarted.load(std::memory_order_acquire) ||
+      g_Instance->m_ConnectionTerminationState.load(std::memory_order_acquire) !=
+        ConnectionTerminationState::Active) {
     return AudioAppendStatus::Ignored;
   }
 
@@ -157,6 +159,16 @@ static AudioAppendStatus AppendAudioPacket(
   }
 
   if (result.operation_result == samsung::wasm::OperationResult::kAppendIgnored) {
+    return AudioAppendStatus::Ignored;
+  }
+
+  // The track can close before its main-thread OnTrackClosed listener runs.
+  // Treat this race like a closed-track notification and wait for OnTrackOpen.
+  if (result.operation_result ==
+      samsung::wasm::OperationResult::kAppendInvalidTrackState) {
+    g_Instance->MarkAudioTrackUnavailable();
+    MoonlightInstance::ClLogMessage(
+      "EMSS audio track is not open; suspending audio submissions until OnTrackOpen\n");
     return AudioAppendStatus::Ignored;
   }
 
