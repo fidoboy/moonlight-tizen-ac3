@@ -1,4 +1,5 @@
 #include <atomic>
+#include <cstdint>
 #include <chrono>
 #include <memory>
 #include <queue>
@@ -130,6 +131,8 @@ constexpr const char* kCanvasName = "#wasm_module";
 #define ERROR_VIDEO_TRACK_ADD_FAILED -204
 // EMSS explicitly rejected the selected audio-track configuration as unsupported.
 #define ERROR_AUDIO_TRACK_NOT_SUPPORTED -202
+// The active EMSS audio track rejected a packet and cannot continue playback.
+#define ML_ERROR_AUDIO_RENDERER -301
 
 class VideoTextureRenderer;
 
@@ -407,7 +410,7 @@ class MoonlightInstance {
   std::atomic<bool> m_VideoTextureStartRequested{false};
   std::atomic<bool> m_ConnectionCancelled;
   std::atomic<ConnectionTerminationState> m_ConnectionTerminationState{ConnectionTerminationState::Active};
-  std::atomic<int> m_RequestedTerminationError{ML_ERROR_VIDEO_RENDERER};
+  std::atomic<int> m_RequestedTerminationError{ML_ERROR_AUDIO_RENDERER};
   pthread_t m_TerminationRequestThread{0};
   pthread_t m_StopThread;
   int m_TerminationError{0};
