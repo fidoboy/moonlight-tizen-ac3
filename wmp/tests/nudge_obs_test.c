@@ -554,7 +554,7 @@ static void test_optimal_uses_time_weighted_coverage(void)
     for (t = 0; t <= 5000u; t += 100u) {
         uint32_t bucket = (uint32_t)(t / 1000u);
         uint32_t within = (uint32_t)(t % 1000u);
-        NudgeObsRecord r = rec(seq++, t, errors[bucket], 0);
+        NudgeObsRecord r = rec(seq++, t, errors[bucket < 5u ? bucket : 4u], 0);
         if (bucket < 4u && within >= 600u)
             r.flags &= (uint8_t)~NUDGE_OBS_F_VALID;
         nudge_obs_push(&o, &r);
