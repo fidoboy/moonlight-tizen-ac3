@@ -323,6 +323,170 @@ static void test_degraded_still_triggers_after_continuous_critical_run(void)
     assert(d.state == NUDGE_DIAG_DEGRADED);
 }
 
+
+static void test_persistent_does_not_bridge_nodata_bucket(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    uint32_t seq = 1u;
+    uint64_t t;
+    nudge_obs_init(&o, &c);
+    c.crit_buckets = 4u;
+    nudge_obs_init(&o, &c);
+
+    /* Four OOT buckets are split by an interval with no valid samples. */
+    for (t = 0; t <= 5000u; t += 100u) {
+        uint32_t bucket = (uint32_t)(t / 1000u);
+        NudgeObsRecord r = rec(seq++, t, 40, 0);
+        if (bucket == 2u)
+            r.flags &= (uint8_t)~NUDGE_OBS_F_VALID;
+        nudge_obs_push(&o, &r);
+        (void)nudge_obs_evaluate(&o, t, 0u);
+    }
+    (void)nudge_obs_evaluate(&o, 5000u, 0u);
+    assert(o.dbg.candidate != NUDGE_DIAG_PERSISTENT);
+}
+
+static void test_persistent_does_not_bridge_settle_bucket(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    uint32_t seq = 1u;
+    uint64_t t;
+    c.crit_buckets = 4u;
+    nudge_obs_init(&o, &c);
+
+    for (t = 0; t <= 5000u; t += 100u) {
+        uint32_t bucket = (uint32_t)(t / 1000u);
+        uint8_t flags = bucket == 2u ? NUDGE_OBS_F_SEEK_IN_FLIGHT : 0u;
+        NudgeObsRecord r = rec(seq++, t, 40, flags);
+        nudge_obs_push(&o, &r);
+        (void)nudge_obs_evaluate(&o, t, 0u);
+    }
+    (void)nudge_obs_evaluate(&o, 5000u, 0u);
+    assert(o.dbg.candidate != NUDGE_DIAG_PERSISTENT);
+}
+
+static void test_persistent_counts_only_observed_duration(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    uint32_t seq = 1u;
+    uint64_t t;
+    c.crit_buckets = 4u;
+    c.min_coverage_pct = 50u;
+    nudge_obs_init(&o, &c);
+
+    /* Each of five GOOD buckets has 600 ms observed and 400 ms no-data.
+     * Actual OOT evidence is 3000 ms, not the 5000 ms assumed per bucket. */
+    for (t = 0; t <= 5000u; t += 100u) {
+        uint32_t within = (uint32_t)(t % 1000u);
+        NudgeObsRecord r = rec(seq++, t, 40, 0);
+        if (within >= 600u && t < 5000u)
+            r.flags &= (uint8_t)~NUDGE_OBS_F_VALID;
+        nudge_obs_push(&o, &r);
+        (void)nudge_obs_evaluate(&o, t, 0u);
+    }
+    (void)nudge_obs_evaluate(&o, 5000u, 0u);
+    assert(o.dbg.candidate != NUDGE_DIAG_PERSISTENT);
+}
+
+static void test_persistent_still_triggers_with_continuous_evidence(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    uint32_t seq = 1u;
+    c.crit_buckets = 3u;
+    nudge_obs_init(&o, &c);
+    feed_constant(&o, 40, 0u, 4000u, &seq, 0);
+    (void)nudge_obs_evaluate(&o, 4000u, 0u);
+    assert(o.dbg.candidate == NUDGE_DIAG_PERSISTENT);
+}
+
+static void test_unstable_does_not_bridge_nodata_bucket(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    uint32_t seq = 1u;
+    uint64_t t;
+    const int32_t values[] = {40, -40, 40, -40, 40};
+    nudge_obs_init(&o, &c);
+
+    for (t = 0; t <= 5000u; t += 100u) {
+        uint32_t bucket = (uint32_t)(t / 1000u);
+        NudgeObsRecord r = rec(seq++, t, values[bucket], 0);
+        if (bucket == 2u)
+            r.flags &= (uint8_t)~NUDGE_OBS_F_VALID;
+        nudge_obs_push(&o, &r);
+        (void)nudge_obs_evaluate(&o, t, 0u);
+    }
+    (void)nudge_obs_evaluate(&o, 5000u, 0u);
+    assert(o.dbg.candidate != NUDGE_DIAG_UNSTABLE);
+}
+
+static void test_unstable_does_not_bridge_settle_bucket(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    uint32_t seq = 1u;
+    uint64_t t;
+    const int32_t values[] = {40, -40, 40, -40, 40};
+    nudge_obs_init(&o, &c);
+
+    for (t = 0; t <= 5000u; t += 100u) {
+        uint32_t bucket = (uint32_t)(t / 1000u);
+        uint8_t flags = bucket == 2u ? NUDGE_OBS_F_SEEK_IN_FLIGHT : 0u;
+        NudgeObsRecord r = rec(seq++, t, values[bucket], flags);
+        nudge_obs_push(&o, &r);
+        (void)nudge_obs_evaluate(&o, t, 0u);
+    }
+    (void)nudge_obs_evaluate(&o, 5000u, 0u);
+    assert(o.dbg.candidate != NUDGE_DIAG_UNSTABLE);
+}
+
+static void test_unstable_allows_neutral_bucket_between_signs(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    uint32_t seq = 1u;
+    const int32_t values[] = {40, 2, -40, 40, -40};
+    unsigned k;
+    uint64_t t;
+    c.osc_min_buckets = 4u;
+    nudge_obs_init(&o, &c);
+
+    for (k = 0; k < 5u; ++k) {
+        for (t = (uint64_t)k * 1000u; t <= (uint64_t)(k + 1u) * 1000u; t += 100u) {
+            NudgeObsRecord r = rec(seq++, t, values[k], 0);
+            nudge_obs_push(&o, &r);
+            (void)nudge_obs_evaluate(&o, t, 0u);
+        }
+    }
+    (void)nudge_obs_evaluate(&o, 5000u, 0u);
+    assert(o.dbg.candidate == NUDGE_DIAG_UNSTABLE);
+}
+
+static void test_unstable_still_triggers_with_continuous_oscillation(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    uint32_t seq = 1u;
+    const int32_t values[] = {40, -40, 42, -42, 40};
+    unsigned k;
+    uint64_t t;
+    nudge_obs_init(&o, &c);
+
+    for (k = 0; k < 5u; ++k) {
+        for (t = (uint64_t)k * 1000u; t <= (uint64_t)(k + 1u) * 1000u; t += 100u) {
+            NudgeObsRecord r = rec(seq++, t, values[k], 0);
+            nudge_obs_push(&o, &r);
+            (void)nudge_obs_evaluate(&o, t, 0u);
+        }
+    }
+    (void)nudge_obs_evaluate(&o, 5000u, 0u);
+    assert(o.dbg.candidate == NUDGE_DIAG_UNSTABLE);
+}
+
 int main(void)
 {
     test_optimal_and_signed_values();
@@ -338,6 +502,14 @@ int main(void)
     test_unavailable_when_valid_samples_leave_diagnostic_window();
     test_saturation_uses_interval_overlap_not_bucket_mean();
     test_degraded_still_triggers_after_continuous_critical_run();
+    test_persistent_does_not_bridge_nodata_bucket();
+    test_persistent_does_not_bridge_settle_bucket();
+    test_persistent_counts_only_observed_duration();
+    test_persistent_still_triggers_with_continuous_evidence();
+    test_unstable_does_not_bridge_nodata_bucket();
+    test_unstable_does_not_bridge_settle_bucket();
+    test_unstable_allows_neutral_bucket_between_signs();
+    test_unstable_still_triggers_with_continuous_oscillation();
     puts("NUDGE observer tests: OK");
     return 0;
 }
