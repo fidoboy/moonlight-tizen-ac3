@@ -9266,7 +9266,6 @@ function saveResolution() {
   console.log('%c[index.js, saveResolution]', 'color: green;', 'Saving resolution value: ' + chosenResolution);
   storeData('resolution', chosenResolution, null);
 
-  updateH264FramerateConstraint();
 
   // Preserve the manually selected bitrate when video settings change.
   // Trigger warning check after changing video resolution
@@ -10892,7 +10891,6 @@ function updateVideoCodec(chosenCodecId, chosenCodecValue) {
   console.log('%c[index.js, updateVideoCodec]', 'color: green;', 'Saving video codec value: ' + chosenCodecValue);
 
   return storeData('videoCodec', chosenCodecValue, null).then(function() {
-    updateH264FramerateConstraint();
 
     // Optimized bitrate is recalculated at the next stream startup, not while editing settings.
   }).then(function() {
@@ -11975,9 +11973,6 @@ function refreshPersistedSettingDependencies() {
   if (typeof updateHdrControlState === 'function') {
     updateHdrControlState();
   }
-  if (typeof updateH264FramerateConstraint === 'function') {
-    updateH264FramerateConstraint();
-  }
   if (typeof updatePerformanceStatsPositionAvailability === 'function') {
     var statsValue = preferences.performanceStats;
     updatePerformanceStatsPositionAvailability(statsValue === true || statsValue === 'true' || statsValue === 1);
@@ -12215,7 +12210,6 @@ function loadUserDataCb() {
         }
       });
     }
-    updateH264FramerateConstraint();
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored unlockAllFps preferences.');
@@ -12241,7 +12235,6 @@ function loadUserDataCb() {
         }
       });
     }
-    updateH264FramerateConstraint();
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored bitrate preferences.');
@@ -12510,7 +12503,6 @@ function loadUserDataCb() {
         }
       });
     }
-    updateH264FramerateConstraint();
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored hdrMode preferences.');
