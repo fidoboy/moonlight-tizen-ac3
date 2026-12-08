@@ -35,6 +35,8 @@ void nudge_obs_transport_set_enabled(NudgeObsTransport *t, bool enabled)
     epoch = __atomic_load_n(&t->epoch, __ATOMIC_RELAXED) + 1u;
     if (epoch == 0u) epoch = 1u;
     __atomic_store_n(&t->epoch, epoch, __ATOMIC_RELEASE);
+    __atomic_store_n(&t->epoch_dropped_baseline,
+                     nudge_obs_queue_dropped_total(&t->queue), __ATOMIC_RELEASE);
     __atomic_store_n(&t->enabled, 1u, __ATOMIC_RELEASE);
 }
 
@@ -86,6 +88,9 @@ void nudge_obs_transport_consume(NudgeObsTransport *t,
     snapshot->epoch = epoch;
     if (!t->consumer_epoch_valid || t->consumer_epoch != epoch) {
         nudge_obs_reset(&t->observer);
+        t->observer.have_dropped_snapshot = true;
+        t->observer.dropped_seen = __atomic_load_n(
+            &t->epoch_dropped_baseline, __ATOMIC_ACQUIRE);
         t->consumer_epoch = epoch;
         t->consumer_epoch_valid = true;
     }
