@@ -3426,6 +3426,9 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 
 
 /* The catch-up one-shot indicator is visually separated from NUDGE status details. */
+#performance-stats .performance-stats-nudge-catchup-separator {
+    color: #fff;
+}
 #performance-stats .performance-stats-nudge-catchup-icon {
     display: inline-block;
     margin-left: 3px;
