@@ -616,6 +616,35 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   // Manage gamepad input states based on selected settings
   HandleGamepadInputState(rumbleFeedback, mouseEmulation, mouseEmulationStick == "left", selectHoldStreamMenu, flipABfaceButtons, flipXYfaceButtons);
 
+  // Query EMSS capabilities before selecting the latency mode.
+  const auto emssVersionInfo = samsung::wasm::EmssVersionInfo::Create();
+  const bool hasEmss = emssVersionInfo.has_emss || emssVersionInfo.has_legacy_emss;
+  if (!hasEmss) {
+    ClLogMessage("EMSS is not supported by this TV; refusing to create an ElementaryMediaStreamSource\\n");
+    PostToJs("EMSS is unavailable on this TV. Select the native WMP/ESPlusPlayer streaming engine.");
+    return MessageResult::Reject(emscripten::val(std::string(
+      "EMSS is not supported by this TV. Select the native WMP/ESPlusPlayer streaming engine."
+    )));
+  }
+
+  // UltraLow is selected only when Game Mode is requested and the TV exposes it.
+  const bool useUltraLowLatency = gameMode && emssVersionInfo.has_ultra_low_latency;
+  const EmssLatencyMode selectedLatencyMode = useUltraLowLatency
+    ? EmssLatencyMode::kUltraLow
+    : EmssLatencyMode::kLow;
+  PostToJs(useUltraLowLatency
+    ? "Selecting the latency mode to: LATENCY_MODE_ULTRA_LOW"
+    : "Selecting the latency mode to: LATENCY_MODE_LOW");
+
+  const bool gameModeActive =
+    selectedLatencyMode == EmssLatencyMode::kUltraLow ||
+    selectedLatencyMode == EmssLatencyMode::kLow;
+  PostToJs(std::string("GameModeStatus: ") + (gameModeActive ? "1" : "0"));
+
+  // VideoTexture has been removed; all sessions use the MediaElement renderer.
+  const EmssRenderingMode selectedRenderingMode = EmssRenderingMode::kMediaElement;
+  PostToJs("Selecting the rendering mode to: RENDERING_MODE_MEDIA_ELEMENT");
+
   m_Source = std::make_unique<samsung::wasm::ElementaryMediaStreamSource>(
     selectedLatencyMode,
     selectedRenderingMode
