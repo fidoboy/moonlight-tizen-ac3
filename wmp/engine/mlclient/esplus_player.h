@@ -80,6 +80,8 @@ void esplus_frame_pacing_test_broadcast(void);
 int64_t esplus_correction_us(void);
 /* Single-consumer diagnostic snapshot; called by WMP performance-stats worker. */
 int esplus_get_nudge_diagnostic(NudgeObsTransportSnapshot *out);
+/* True only after the one-shot catch-up seek reaches CATCHUP_COMPLETED. */
+int esplus_catchup_completed(void);
 typedef struct {
     uint64_t pts_ns_effective;
     uint64_t mono_submit_completed_ms;
