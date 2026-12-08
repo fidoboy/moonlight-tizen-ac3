@@ -7,6 +7,16 @@ void nudge_seek_event_init(NudgeSeekEvent *event)
     if (event) memset(event, 0, sizeof(*event));
 }
 
+void nudge_seek_event_reset_player(NudgeSeekEvent *event)
+{
+    if (!event) return;
+    event->operation_seq = 0;
+    event->attempted = false;
+    event->call_pending = false;
+    event->seek_in_flight = false;
+    event->callback_seen = false;
+}
+
 bool nudge_seek_event_begin(NudgeSeekEvent *event, uint64_t *operation_seq)
 {
     if (!event || !operation_seq || event->attempted)
