@@ -113,19 +113,10 @@
       starField = null;
     }
 
-    function requestCanvasPaint() {
-      // Tizen WebView exposes requestPaint() on canvases to schedule HTML repaint.
-      // Keep the splash usable on engines that do not implement this extension.
-      if (canvas && typeof canvas.requestPaint === 'function') {
-        canvas.requestPaint();
-      }
-    }
-
     function drawStarField(speed) {
       if (!starField) return;
       starField.setSpeed(speed);
       starField.render();
-      requestCanvasPaint();
     }
 
     function drawLogoFrame(frameNumber) {
@@ -385,7 +376,6 @@
           starField.setSpeed(STAR_HOLD_SPEED);
           starField.update(elapsedFrames / FPS);
           starField.render();
-          requestCanvasPaint();
         }
 
         if (mainUi && !mainUi.classList.contains('ui-inactive') &&
