@@ -1,10 +1,7 @@
 /*
- * mlengine.h - public C ABI of libmlengine.so.
- *
- * One stable surface used by both the .NET (TizenFX) host and the CLI harness:
- *   - the .NET host loads the .so and P/Invokes these symbols (1:1 DllImport);
- *   - the CLI harness (main.c) links this .so directly for bring-up/testing.
- * Keep this ABI additive: never change a signature, only append new functions.
+ * mlengine.h - public C ABI of libmlengine.so, loaded by the managed WMP host
+ * through ManualLoader. Keep this ABI additive: never change a signature,
+ * only append new functions.
  */
 #ifndef MLENGINE_H
 #define MLENGINE_H
@@ -18,15 +15,6 @@ typedef enum ml_engine_audio_playback_mode {
   ML_ENGINE_AUDIO_PLAYBACK_MOONLIGHT_PCM = 1,
   ML_ENGINE_AUDIO_PLAYBACK_DISABLED = 2
 } ml_engine_audio_playback_mode;
-
-/* Start a GameStream session. Non-blocking: does cert init, GameStream
- * orchestration (serverinfo->pair->launch->RTSP), LiStartConnection and input,
- * then returns 0 with streaming running on background threads; non-zero on
- * failure. pin may be NULL when the host is already paired. datadir NULL -> /tmp.
- * The strings need only stay valid for the duration of this call. */
-int  ml_engine_start(const char *host, int appId, const char *pin,
-                     int width, int height, int fps, int bitrate_kbps,
-                     const char *datadir);
 
 /* 1 while a session is active, 0 once it has ended (host drop / error / stop). */
 int  ml_engine_running(void);
