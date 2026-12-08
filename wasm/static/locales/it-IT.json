@@ -724,5 +724,17 @@
   "Synchronizing the stream startup...": "Sincronizzazione dell'avvio dello streaming...",
   "Stream synchronization is still pending. Playback continues with limited timing correction.": "La sincronizzazione dello streaming è ancora in corso. La riproduzione continua con una correzione temporale limitata.",
   "Host-client latency unavailable": "Latenza host-client non disponibile",
-  "The TV does not support the H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.": "Il televisore non supporta la configurazione H.264 (livello %1$s, %2$s×%3$s a %4$s FPS). Riduci la risoluzione o la frequenza dei fotogrammi, oppure seleziona HEVC/AV1 se supportato dall’host."
+  "The TV does not support the H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.": "Il televisore non supporta la configurazione H.264 (livello %1$s, %2$s×%3$s a %4$s FPS). Riduci la risoluzione o la frequenza dei fotogrammi, oppure seleziona HEVC/AV1 se supportato dall’host.",
+  "Video drift control:": "Controllo della deriva video:",
+  "Unavailable": "Non disponibile",
+  "Settling": "Assestamento",
+  "Optimal": "Ottimale",
+  "Adjusting": "Regolazione",
+  "Persistent": "Persistente",
+  "Unstable": "Instabile",
+  "Degraded": "Degradato",
+  "Saturated": "Saturo",
+  "Waiting for diagnostic data": "In attesa dei dati diagnostici",
+  "Error:": "Errore:",
+  "Correction:": "Correzione:"
 }
