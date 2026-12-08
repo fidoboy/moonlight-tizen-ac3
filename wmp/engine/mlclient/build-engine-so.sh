@@ -42,7 +42,7 @@ test -s "$FFMPEG_PREFIX/lib/libavcodec.a"
 test -s "$FFMPEG_PREFIX/lib/libavutil.a"
 test -s "$FFMPEG_PREFIX/lib/libswresample.a"
 
-for src in cert_init engine_api engine_avoc engine_ui engine_pad video_esplus audio_opus esplus_player gs_client mldiag ctlcrypto nudge_obs nudge_obs_queue nudge_obs_transport nudge_seek_event; do
+for src in cert_init engine_api engine_avoc engine_ui engine_pad video_esplus audio_opus esplus_player mldiag ctlcrypto nudge_obs nudge_obs_queue nudge_obs_transport nudge_seek_event; do
   "$GCC" $FLAGS $INC -c "$HERE/$src.c" -o "$OUT/$src.o"
 done
 
@@ -83,7 +83,7 @@ fi
   -Wl,--hash-style=both -Wl,--wrap=PltEncryptMessage \
   -o "$OUT/libmlengine.so" \
   "$OUT"/cert_init.o "$OUT"/engine_api.o "$OUT"/engine_avoc.o "$OUT"/engine_ui.o "$OUT"/engine_pad.o "$OUT"/video_esplus.o "$OUT"/audio_opus.o \
-  "$OUT"/esplus_player.o "$OUT"/gs_client.o "$OUT"/mldiag.o "$OUT"/ctlcrypto.o \
+  "$OUT"/esplus_player.o "$OUT"/mldiag.o "$OUT"/ctlcrypto.o \
   "$OUT"/nudge_obs.o "$OUT"/nudge_obs_queue.o "$OUT"/nudge_obs_transport.o "$OUT"/nudge_seek_event.o \
   "$OUT"/wmp_esplus_abi.o "$OUT"/wmp_esplus_adapter.o \
   "$OUT"/libopus.a \
@@ -100,7 +100,7 @@ fi
 echo "built: $(file "$OUT/libmlengine.so" | cut -d, -f1-3)"
 
 miss=""
-for s in ml_engine_start ml_engine_running ml_engine_wait ml_engine_stop \
+for s in ml_engine_running ml_engine_wait ml_engine_stop \
          ml_engine_make_cert ml_engine_http_init ml_engine_open_url ml_engine_pair \
          ml_engine_cancel_request ml_engine_start_session ml_engine_send_key ml_engine_free \
          ml_engine_set_log_cb ml_engine_get_stats ml_engine_start_session_v2 ml_engine_last_error \
