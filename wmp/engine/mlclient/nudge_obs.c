@@ -374,7 +374,8 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
         if (!progress && o->oot_ms >= o->cfg.degrade_after_ms &&
             n >= o->cfg.crit_buckets) {
             *state = NUDGE_DIAG_DEGRADED;
-        } else if (flips == 0u) {
+        } else if (flips == 0u &&
+                   oot >= o->cfg.crit_buckets * OBS_BUCKET_MS) {
             *state = NUDGE_DIAG_PERSISTENT;
         } else {
             *state = NUDGE_DIAG_ADJUSTING;
@@ -445,7 +446,11 @@ NudgeDiagnostic nudge_obs_evaluate(NudgeObs *o, uint64_t now,
     d.severity = NUDGE_SEVERITY_NONE;
     if (!o) return d;
 
-    if (dropped_total != o->dropped_seen) {
+    if (!o->have_dropped_snapshot) {
+        /* The first value is a baseline, not a loss observed in this epoch. */
+        o->dropped_seen = dropped_total;
+        o->have_dropped_snapshot = true;
+    } else if (dropped_total != o->dropped_seen) {
         uint32_t delta = dropped_total - o->dropped_seen;
         o->dropped_records += delta;
         o->dropped_seen = dropped_total;
