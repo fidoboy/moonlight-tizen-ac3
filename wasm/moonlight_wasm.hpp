@@ -124,8 +124,6 @@ constexpr const char* kCanvasName = "#wasm_module";
 // EMSS explicitly rejected the selected audio-track configuration as unsupported.
 #define ERROR_AUDIO_TRACK_NOT_SUPPORTED -202
 
-class VideoTextureRenderer;
-
 class MoonlightInstance {
   public:
   explicit MoonlightInstance();
@@ -135,7 +133,7 @@ class MoonlightInstance {
     bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
     std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
     std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-    bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, bool forceVideoTexture, uint32_t statsSessionId);
+    bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId);
   void SetDolbyChannelLayout(const std::string& channelLayout);
   std::string GetNegotiatedAudioInfo() const;
   MessageResult StopStream();
@@ -195,8 +193,6 @@ class MoonlightInstance {
   static void ClConnectionStatusUpdate(int connectionStatus);
 
   void DidChangeFocus(bool got_focus);
-  bool InitializeRenderingSurface(int width, int height);
-  void StartVideoTextureIfReady();
 
   static int VidDecSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags);
   static int StartupVidDecSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags);
@@ -393,8 +389,6 @@ class MoonlightInstance {
   std::atomic<bool> m_VideoBootstrapCancelled{false};
   std::atomic<bool> m_VideoBootstrapThreadStarted{false};
   pthread_t m_VideoBootstrapThread{0};
-  std::atomic<bool> m_MediaCanPlay{false};
-  std::atomic<bool> m_VideoTextureStartRequested{false};
   std::atomic<bool> m_ConnectionCancelled;
   pthread_t m_StopThread;
   int m_TerminationError{0};
@@ -412,8 +406,6 @@ class MoonlightInstance {
   std::atomic<bool> m_SourceCloseCallbackCompleted{false};
   std::condition_variable m_SourceClosedCV;
   std::atomic<bool> m_SourceAttached;
-  std::unique_ptr<VideoTextureRenderer> m_VideoTextureRenderer;
-  bool m_UseVideoTexture{false};
 };
 
 extern MoonlightInstance* g_Instance;
@@ -433,7 +425,7 @@ MessageResult startStream(std::string host, int httpPort, std::string width, std
   bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
   std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
   std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-  bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, bool forceVideoTexture, uint32_t statsSessionId);
+  bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId);
 MessageResult stopStream();
 
 MessageResult cancelRequest();
