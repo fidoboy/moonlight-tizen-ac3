@@ -520,6 +520,11 @@ int64_t esplus_correction_us(void)
 {
     return __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
 }
+int esplus_catchup_completed(void)
+{
+    return __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_COMPLETED;
+}
+
 int esplus_get_nudge_diagnostic(NudgeObsTransportSnapshot *out)
 {
     if (!out) return -1;
