@@ -262,6 +262,11 @@ void nudge_obs_push(NudgeObs *o, const NudgeObsRecord *r)
     o->prev = *r;
     o->have_prev = true;
     o->last_rec_ms = r->t_mono_ms;
+    if ((r->flags & (NUDGE_OBS_F_VALID | NUDGE_OBS_F_NUDGE_ACTIVE)) ==
+        (NUDGE_OBS_F_VALID | NUDGE_OBS_F_NUDGE_ACTIVE)) {
+        o->have_valid = true;
+        o->last_valid_ms = r->t_mono_ms;
+    }
 
     if ((r->flags & NUDGE_OBS_F_NUDGE_ACTIVE) &&
         (r->flags & NUDGE_OBS_F_VALID) &&
@@ -449,8 +454,9 @@ NudgeDiagnostic nudge_obs_evaluate(NudgeObs *o, uint64_t now,
 
     if (o->have_prev && now >= o->acct_until) account_to(o, now);
 
-    if (!o->have_prev || now < o->last_rec_ms ||
+    if (!o->have_prev || !o->have_valid || now < o->last_rec_ms ||
         now - o->last_rec_ms > o->cfg.stale_ms ||
+        now < o->last_valid_ms || now - o->last_valid_ms > o->cfg.stale_ms ||
         !(o->prev.flags & NUDGE_OBS_F_NUDGE_ACTIVE)) {
         candidate = NUDGE_DIAG_UNAVAILABLE;
     } else if (o->baseline_waiting &&
