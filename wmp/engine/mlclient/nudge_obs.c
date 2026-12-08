@@ -294,9 +294,12 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
     const NudgeClosed *good[NUDGE_OBS_MAX_WIN];
     uint32_t n = collect_good(o, good), i, in_tol = 0, flips = 0;
     int prev_sign = 0, minv = INT32_MAX, maxv = INT32_MIN;
-    uint32_t sat = 0, oot = 0, crit_run = 0;
+    uint32_t sat = 0, oot = 0;
+    uint32_t trailing_oot_ms = 0, trailing_crit_run = 0;
+    int32_t trailing_first_abs = 0, trailing_last_abs = 0;
+    uint64_t trailing_start_ms = 0;
+    bool trailing_oot = false, progress = false;
     double slope = 0.0;
-    bool progress = false;
     if (n < o->cfg.min_good_buckets) return false;
 
     o->dbg.max_abs_ms = 0;
@@ -306,18 +309,35 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
         if (a > o->dbg.max_abs_ms) o->dbg.max_abs_ms = a;
         int sign = sign_outside(e, o->cfg.deadband_ms);
         if (a <= o->cfg.tol_ms) ++in_tol;
-        if (a > o->cfg.tol_ms) {
-            oot += OBS_BUCKET_MS;
-            if (a >= o->cfg.crit_ms) ++crit_run;
-            else crit_run = 0;
-        } else {
-            crit_run = 0;
-        }
+        if (a > o->cfg.tol_ms) oot += OBS_BUCKET_MS;
         if (sign && prev_sign && sign != prev_sign) ++flips;
         if (sign) prev_sign = sign;
         if (e < minv) minv = e;
         if (e > maxv) maxv = e;
         sat += good[i]->sat_ms;
+    }
+
+    /* Only a contiguous run of fully covered OOT buckets can degrade. */
+    for (i = 0; i < o->ring_n; ++i) {
+        const NudgeClosed *b = &o->ring[i];
+        if (b->kind != NB_GOOD || b->covered_ms != OBS_BUCKET_MS ||
+            abs_i32(b->err_mean) <= o->cfg.tol_ms) {
+            trailing_oot = false;
+            trailing_oot_ms = 0;
+            trailing_crit_run = 0;
+            continue;
+        }
+        if (!trailing_oot) {
+            trailing_oot = true;
+            trailing_oot_ms = 0;
+            trailing_crit_run = 0;
+            trailing_first_abs = abs_i32(b->err_mean);
+            trailing_start_ms = b->start_ms;
+        }
+        trailing_oot_ms += b->covered_ms;
+        trailing_last_abs = abs_i32(b->err_mean);
+        if (trailing_last_abs >= o->cfg.crit_ms) ++trailing_crit_run;
+        else trailing_crit_run = 0;
     }
     /* The overlay reports the newest completed good bucket; classification
      * still uses the entire valid window above. */
@@ -332,7 +352,8 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
     o->dbg.oot_ms = oot;
     o->dbg.run_len = crit_run;
 
-    if (sat >= o->cfg.sat_min_ms && oot) {
+    /* sat_ms already represents temporal overlap of saturation and OOT error. */
+    if (sat >= o->cfg.sat_min_ms) {
         *state = NUDGE_DIAG_SATURATED;
         return true;
     }
@@ -343,12 +364,12 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
         return true;
     }
 
-    /* Progress is measured on |error| over the valid-bucket timeline. */
-    if (n >= 2u) {
-        double first = (double)abs_i32(good[0]->err_mean);
-        double last = (double)abs_i32(good[n - 1u]->err_mean);
+    /* Measure recovery only inside the current continuous OOT run. */
+    if (trailing_oot && trailing_oot_ms > OBS_BUCKET_MS) {
+        double first = (double)trailing_first_abs;
+        double last = (double)trailing_last_abs;
         double seconds = (double)(good[n - 1u]->start_ms -
-                                   good[0]->start_ms) / 1000.0;
+                                   trailing_start_ms) / 1000.0;
         if (seconds > 0.0) slope = (last - first) / seconds;
         progress = (last <= first - (double)o->cfg.recover_abs_ms) ||
                    (slope <= o->cfg.recover_slope);
@@ -357,22 +378,10 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
 
     if (o->dbg.in_tol_pct >= o->cfg.ok_in_tol_pct) {
         *state = NUDGE_DIAG_OPTIMAL;
-        o->in_oot = false;
-        o->oot_ms = 0;
     } else if (oot) {
         int32_t latest = abs_i32(good[n - 1u]->err_mean);
-        if (!o->in_oot) {
-            o->in_oot = true;
-            o->oot_ref = latest;
-            o->oot_ms = 0;
-        } else if (progress && latest < o->oot_ref) {
-            o->oot_ref = latest;
-            o->oot_ms = 0;
-        } else {
-            o->oot_ms = oot;
-        }
-        if (!progress && o->oot_ms >= o->cfg.degrade_after_ms &&
-            n >= o->cfg.crit_buckets) {
+        if (!progress && trailing_oot_ms >= o->cfg.degrade_after_ms &&
+            trailing_crit_run >= o->cfg.crit_buckets) {
             *state = NUDGE_DIAG_DEGRADED;
         } else if (flips == 0u &&
                    oot >= o->cfg.crit_buckets * OBS_BUCKET_MS) {
