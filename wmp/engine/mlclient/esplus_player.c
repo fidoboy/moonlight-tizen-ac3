@@ -1760,11 +1760,12 @@ void esplus_sample_tick(uint64_t now_ms)
                          */
                         s_catchup_started_ms = now_ms;
                         uint64_t event_operation_seq = 0;
+                        int event_started;
                         if (++s_seek_seq == 0)
                             ++s_seek_seq;
-                        if (nudge_seek_event_begin(
-                                &s_nudge_seek_event, &event_operation_seq) &&
-                            event_operation_seq == s_seek_seq) {
+                        event_started = nudge_seek_event_begin(
+                            &s_nudge_seek_event, &event_operation_seq);
+                        if (event_started && event_operation_seq == s_seek_seq) {
                             s_active_seek_seq = s_seek_seq;
                             __atomic_store_n(&s_native_seek_seq, s_seek_seq, __ATOMIC_RELEASE);
                             __atomic_store_n(&s_native_seek_in_flight, 1, __ATOMIC_RELEASE);
@@ -1777,6 +1778,9 @@ void esplus_sample_tick(uint64_t now_ms)
                             catchup_audio_enabled = s_audio_enabled;
                             do_catchup_seek = 1;
                         } else {
+                            if (event_started)
+                                (void)nudge_seek_event_resolve(
+                                    &s_nudge_seek_event, event_operation_seq, false);
                             s_active_seek_seq = 0;
                             __atomic_store_n(&s_catchup_state, CATCHUP_FAILED,
                                              __ATOMIC_RELEASE);
