@@ -1481,6 +1481,8 @@ int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
     m_ActiveWndVideoStats.decodedFrames++;
   }
 
+  if (g_Instance->IsEmssPipelineFailed()) return DR_FATAL;
+
   // Attempt to append the packet to the video track for rendering.
   uint32_t beforeRender = 0;
   if (collectPerformanceStats && g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
@@ -1497,7 +1499,8 @@ int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
     }
   } else {
     ClLogMessage("Append video packet failed\n");
-    return DR_NEED_IDR;
+    g_Instance->ReportEmssPipelineFailure("video", g_Instance->m_VideoSessionId.load(), "AppendPacket rejected decoded video packet");
+    return DR_FATAL;
   }
 
   return DR_OK;
