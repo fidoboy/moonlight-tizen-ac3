@@ -44,7 +44,7 @@
     var renderer = new THREE.WebGLRenderer({
       canvas: canvas,
       alpha: true,
-      antialias: false,
+      antialias: true,
       powerPreference: 'high-performance'
     });
     renderer.setPixelRatio(pixelRatio);
