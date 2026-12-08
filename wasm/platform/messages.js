@@ -1031,6 +1031,8 @@ function ensurePerformanceStatsOverlayElements() {
     nudgeStatusIcon.appendChild(nudgeStatusIconText);
     var nudgeStatusText = document.createElement('span');
     nudgeStatusText.className = 'performance-stats-nudge-status-text';
+    var nudgeStatusTextNode = document.createTextNode('');
+    nudgeStatusText.appendChild(nudgeStatusTextNode);
     nudgeStatusGroup.appendChild(nudgeStatusIcon);
     nudgeStatusGroup.appendChild(nudgeStatusText);
     var nudgeDetailsText = document.createTextNode('');
@@ -1039,7 +1041,7 @@ function ensurePerformanceStatsOverlayElements() {
     nudgeRow.statusGroup = nudgeStatusGroup;
     nudgeRow.statusIcon = nudgeStatusIcon;
     nudgeRow.statusIconText = nudgeStatusIconText;
-    nudgeRow.statusText = nudgeStatusText;
+    nudgeRow.statusText = nudgeStatusTextNode;
     nudgeRow.detailsText = nudgeDetailsText;
     setPerformanceStatsTextNode(nudgeStatusText, t('Waiting for diagnostic data'));
     nudgeStatusGroup.classList.add('performance-stats-nudge-severity--none');
