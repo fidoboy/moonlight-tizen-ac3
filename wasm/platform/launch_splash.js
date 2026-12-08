@@ -145,6 +145,8 @@
       var texture = new THREE.CanvasTexture(textureCanvas);
       texture.minFilter = THREE.LinearFilter;
       texture.magFilter = THREE.LinearFilter;
+      // The logo camera reverses screen-space Y; keep canvas artwork upright.
+      texture.flipY = false;
       texture.generateMipmaps = false;
       return texture;
     }
@@ -162,7 +164,8 @@
       side: THREE.DoubleSide, depthWrite: false, depthTest: false
     });
     var appNameMesh = new THREE.Mesh(new THREE.PlaneGeometry(512, 64), appNameMaterial);
-    appNameMesh.position.set(640, 485, 2);
+    // Keep the SVG's original text baseline at y=485 after correcting texture orientation.
+    appNameMesh.position.set(640, 465, 2);
     appNameMesh.renderOrder = 20;
     logoScene.add(appNameMesh);
 
