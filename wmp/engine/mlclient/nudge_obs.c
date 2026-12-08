@@ -132,12 +132,13 @@ static void close_bucket(NudgeObs *o)
     c.start_ms = o->cur.start_ms;
     c.covered_ms = o->cur.covered_ms;
     c.sat_ms = o->cur.sat_ms;
-    if (o->cur.invalidated || o->cur.lost_ms ||
-        o->cur.covered_ms * 100u <
-            OBS_BUCKET_MS * o->cfg.min_coverage_pct) {
+    if (o->cur.invalidated || o->cur.lost_ms) {
         c.kind = NB_NODATA;
     } else if (o->cur.settle_ms) {
         c.kind = NB_SETTLE;
+    } else if (o->cur.covered_ms * 100u <
+            OBS_BUCKET_MS * o->cfg.min_coverage_pct) {
+        c.kind = NB_NODATA;
     } else if (o->cur.covered_ms) {
         c.kind = NB_GOOD;
         denom = o->cur.covered_ms;
@@ -190,32 +191,33 @@ static void add_segment(NudgeObs *o, uint64_t from, uint64_t to,
 
 static void account_to(NudgeObs *o, uint64_t until)
 {
-    uint64_t from, hold_end, end;
-    int category;
+    uint64_t from, hold_end, end, valid_end;
     int32_t err, corr;
     bool saturated;
     if (!o->have_prev || until <= o->acct_until) return;
     from = o->acct_until;
     hold_end = o->prev.t_mono_ms + o->cfg.max_hold_ms;
-    end = OBS_MIN(until, hold_end);
+    end = from < hold_end ? OBS_MIN(until, hold_end) : from;
     if (end > from) {
         if (!(o->prev.flags & NUDGE_OBS_F_NUDGE_ACTIVE) ||
             !(o->prev.flags & NUDGE_OBS_F_VALID)) {
-            category = 0;
+            add_segment(o, from, end, 0, 0, 0, false);
         } else if (!(o->prev.flags & NUDGE_OBS_F_BASELINE_READY) ||
-                   (o->prev.flags & NUDGE_OBS_F_SEEK_IN_FLIGHT) ||
-                   from < o->grace_until_ms) {
-            category = 1;
+                   (o->prev.flags & NUDGE_OBS_F_SEEK_IN_FLIGHT)) {
+            add_segment(o, from, end, 1, 0, 0, false);
         } else {
-            category = 2;
+            err = o->prev.lead_ms - o->prev.target_ms;
+            corr = clamp_i32(o->prev.correction_us / 1000);
+            saturated = (o->prev.flags & NUDGE_OBS_F_SATURATED) != 0;
+            valid_end = OBS_MIN(end, o->grace_until_ms);
+            if (from < valid_end)
+                add_segment(o, from, valid_end, 1, 0, 0, false);
+            if (end > valid_end)
+                add_segment(o, OBS_MAX(from, valid_end), end, 2,
+                            err, corr, saturated);
         }
-        err = o->prev.lead_ms - o->prev.target_ms;
-        corr = clamp_i32(o->prev.correction_us / 1000);
-        saturated = (o->prev.flags & NUDGE_OBS_F_SATURATED) != 0;
-        add_segment(o, from, end, category, err, corr, saturated);
     }
-    from = end;
-    if (from < until) add_segment(o, from, until, 0, 0, 0, false);
+    if (end < until) add_segment(o, end, until, 0, 0, 0, false);
     o->acct_until = until;
 }
 
@@ -237,11 +239,6 @@ void nudge_obs_push(NudgeObs *o, const NudgeObsRecord *r)
         event = r->seek_seq != o->prev.seek_seq ||
                 r->player_gen != o->prev.player_gen ||
                 ((r->flags ^ o->prev.flags) & NUDGE_OBS_F_SEEK_IN_FLIGHT) != 0;
-        if (event) {
-            o->grace_until_ms = r->t_mono_ms + o->cfg.grace_ms;
-            o->in_oot = false;
-            o->oot_ms = 0;
-        }
         gap = r->seq - o->prev.seq;
         if (gap != 1u) {
             uint64_t until = r->t_mono_ms;
@@ -251,6 +248,12 @@ void nudge_obs_push(NudgeObs *o, const NudgeObsRecord *r)
             }
         } else {
             account_to(o, r->t_mono_ms);
+        }
+        if (event) {
+            o->grace_until_ms = r->t_mono_ms + o->cfg.grace_ms;
+            o->in_oot = false;
+            o->oot_ms = 0;
+            o->oot_since_ms = 0;
         }
     } else {
         o->acct_until = r->t_mono_ms;
@@ -287,7 +290,6 @@ static bool classify_window(NudgeObs *o, uint64_t now, NudgeDiagnosticState *sta
     uint32_t n = collect_good(o, good), i, in_tol = 0, flips = 0;
     int prev_sign = 0, minv = INT32_MAX, maxv = INT32_MIN;
     uint32_t sat = 0, oot = 0, crit_run = 0;
-    int64_t sum_err = 0, sum_corr = 0;
     double slope = 0.0;
     bool progress = false;
     if (n < o->cfg.min_good_buckets) return false;
@@ -298,8 +300,6 @@ static bool classify_window(NudgeObs *o, uint64_t now, NudgeDiagnosticState *sta
         int32_t a = abs_i32(e);
         if (a > o->dbg.max_abs_ms) o->dbg.max_abs_ms = a;
         int sign = sign_outside(e, o->cfg.deadband_ms);
-        sum_err += e;
-        sum_corr += good[i]->corr_mean_ms;
         if (a <= o->cfg.tol_ms) ++in_tol;
         if (a > o->cfg.tol_ms) {
             oot += OBS_BUCKET_MS;
@@ -313,8 +313,10 @@ static bool classify_window(NudgeObs *o, uint64_t now, NudgeDiagnosticState *sta
         if (e > maxv) maxv = e;
         sat += good[i]->sat_ms;
     }
-    *err_out = clamp_i32(sum_err / (int64_t)n);
-    *corr_out = clamp_i32(sum_corr / (int64_t)n);
+    /* The overlay reports the newest completed good bucket; classification
+     * still uses the entire valid window above. */
+    *err_out = good[n - 1u]->err_mean;
+    *corr_out = good[n - 1u]->corr_mean_ms;
     *used = n;
     o->dbg.good = n;
     o->dbg.in_tol_pct = (in_tol * 100u) / n;
