@@ -683,6 +683,7 @@ static void test_seek_in_flight_transition_is_not_acceptance_event(void)
     NudgeObsRecord a = rec(1u, 100u, 0, 0);
     NudgeObsRecord b = rec(2u, 200u, 0, 0);
     NudgeObsRecord accepted = rec(3u, 300u, 0, 0);
+    c.grace_ms = 1500u;
     nudge_obs_init(&o, &c);
     nudge_obs_push(&o, &a);
     b.flags |= NUDGE_OBS_F_SEEK_IN_FLIGHT;
