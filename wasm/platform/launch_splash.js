@@ -68,15 +68,6 @@
       return false;
     }
 
-    var logoGroup = document.getElementById('html-splash-logo-group');
-    var backgroundCircle = document.getElementById('html-splash-background-circle');
-    var appName = document.getElementById('html-splash-app-name');
-    var dolbyLogo = document.getElementById('html-splash-dolby-logo');
-    var sectors = [];
-    for (var sectorIndex = 0; sectorIndex < 8; sectorIndex++) {
-      sectors.push(document.getElementById('html-splash-sector-' + sectorIndex));
-    }
-
     window._normalLaunchSplashActive = true;
     window._normalLaunchSplashFinished = false;
 
@@ -195,12 +186,6 @@
       if (!starField) return;
       starField.dispose();
       starField = null;
-    }
-
-    function drawStarField(speed) {
-      if (!starField) return;
-      starField.setSpeed(speed);
-      starField.render();
     }
 
     function drawLogoFrame(frameNumber) {
