@@ -134,6 +134,8 @@ constexpr const char* kCanvasName = "#wasm_module";
 #define ERROR_AUDIO_TRACK_NOT_SUPPORTED -202
 // The active EMSS audio track rejected a packet and cannot continue playback.
 #define ML_ERROR_AUDIO_RENDERER -301
+// The active EMSS video track rejected a packet and cannot continue playback.
+#define ML_ERROR_VIDEO_RENDERER -302
 
 class VideoTextureRenderer;
 
