@@ -2139,6 +2139,14 @@ int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
     m_ActiveWndVideoStats.decodedFrames++;
   }
 
+  // A track may close before its main-thread listener updates m_VideoStarted.
+  // Do not submit new frames once teardown has been requested or the track is closed.
+  if (!g_Instance->m_VideoStarted.load(std::memory_order_acquire) ||
+      g_Instance->m_ConnectionTerminationState.load(std::memory_order_acquire) !=
+        ConnectionTerminationState::Active) {
+    return DR_OK;
+  }
+
   // Attempt to append the packet to the video track for rendering.
   uint32_t beforeRender = 0;
   if (collectPerformanceStats && g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
@@ -2163,6 +2171,14 @@ int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
       // This is the one explicit video recovery signal: request an IDR rather
       // than treating a missing keyframe as a broken EMSS track.
       return DR_NEED_IDR;
+    }
+
+    // EMSS may close the track before OnTrackClosed reaches the main thread.
+    // Suspend this producer; OnTrackOpen will re-enable it and request an IDR.
+    if (appendResult.operation_result == EmssOperationResult::kAppendInvalidTrackState) {
+      g_Instance->m_VideoStarted.store(false, std::memory_order_release);
+      ClLogMessage("EMSS video track is not open; suspending video submissions until OnTrackOpen\n");
+      return DR_OK;
     }
 
     // Stop admitting video frames before requesting the shared session teardown.
