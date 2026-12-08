@@ -154,7 +154,7 @@ static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, sa
     true, // bool value indicating if packet is a keyframe
     s_desiredBufferSize, // packet size
     s_DecodeBuffer.data(), // pointer to packet payload
-    0, 0, 0, 1, // packet of width, height, framerate numerator and framerate denominator
+    0, 0, 0, 0, // packet of width, height, framerate numerator and framerate denominator
     session_id // session identifier
   };
 
@@ -183,7 +183,7 @@ static void AppendOpusPassthroughPacket(samsung::wasm::ElementaryMediaTrack* tra
     true,
     static_cast<size_t>(sampleLength),
     const_cast<unsigned char*>(sampleData),
-    0, 0, 0, 1,
+    0, 0, 0, 0,
     session_id
   };
 
@@ -489,10 +489,13 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         true,
         s_DolbyPcm.size() * sizeof(int16_t),
         reinterpret_cast<unsigned char*>(s_DolbyPcm.data()),
-        0, 0, 0, 1,
+        0, 0, 0, 0,
         g_Instance->m_AudioSessionId.load()
       };
       if (!g_Instance->m_AudioTrack.AppendPacket(pcmPacket)) {
+        // The rejected packet was not consumed by EMSS. Keep its timestamp available
+        // rather than advancing the audio timeline past data the track never accepted.
+        s_pktPts = packetPts;
         ClLogMessage("Append FFmpeg-decoded %s PCM packet failed\n", codecName);
         return;
       }
@@ -510,10 +513,13 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       true,
       static_cast<size_t>(sampleLength),
       reinterpret_cast<unsigned char*>(sampleData),
-      0, 0, 0, 1,
+      0, 0, 0, 0,
       g_Instance->m_AudioSessionId.load()
     };
     if (!g_Instance->m_AudioTrack.AppendPacket(compressedPacket)) {
+      // The rejected packet was not consumed by EMSS. Do not advance the audio
+      // timestamp until the track accepts a packet.
+      s_pktPts = packetPts;
       ClLogMessage("Append %s audio packet failed\n", codecName);
       return;
     }
@@ -580,7 +586,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         true,
         encodedPacket.size(),
         const_cast<unsigned char*>(encodedPacket.data()),
-        0, 0, 0, 1,
+        0, 0, 0, 0,
         g_Instance->m_AudioSessionId.load()
       };
       if (!g_Instance->m_AudioTrack.AppendPacket(dolbyPacket)) {
