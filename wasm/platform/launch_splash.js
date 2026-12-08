@@ -117,12 +117,12 @@
       var vertices = [];
       var startAngle = Math.atan2(32 - 128, 124 - 128);
       var endAngle = Math.atan2(57.29 - 128, 62.95 - 128);
-      vertices.push(124, 32, 0);
+      vertices.push(-4, -96, 0);
       for (var arcStep = 1; arcStep <= 16; arcStep++) {
         var angle = startAngle + (endAngle - startAngle) * arcStep / 16;
-        vertices.push(128 + 96 * Math.cos(angle), 128 + 96 * Math.sin(angle), 0);
+        vertices.push(96 * Math.cos(angle), 96 * Math.sin(angle), 0);
       }
-      vertices.push(124, 118.34, 0);
+      vertices.push(-4, -9.66, 0);
       var indices = [];
       for (var tri = 1; tri < 17; tri++) indices.push(0, tri, tri + 1);
       var sectorGeometry = new THREE.BufferGeometry();
@@ -134,7 +134,7 @@
       });
       var sector = new THREE.Mesh(sectorGeometry, sectorMaterial);
       sector.rotation.z = sectorIndex * Math.PI / 4;
-      sector.position.set(0, 0, 0.1 + sectorIndex * 0.001);
+      sector.position.set(128, 128, 0.1 + sectorIndex * 0.001);
       logoGroup.add(sector);
       sectorMaterials.push(sectorMaterial);
     }
@@ -163,7 +163,7 @@
       map: appNameTexture, transparent: true, opacity: 0, depthWrite: false
     });
     var appNameMesh = new THREE.Mesh(new THREE.PlaneGeometry(512, 64), appNameMaterial);
-    appNameMesh.position.set(640, 485, 1);
+    appNameMesh.position.set(640, 465, 1);
     logoScene.add(appNameMesh);
 
     var dolbyTexture = makeCanvasTexture(96, 96, function(context) {
