@@ -211,6 +211,61 @@ static void test_epoch_resets_history(void)
     assert(o.ring_n == 0u);
 }
 
+
+static void test_degraded_requires_contiguous_out_of_tolerance_time(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    NudgeDiagnostic d;
+    uint32_t seq = 1u;
+    uint64_t t;
+    const int32_t errors[] = {80, 80, 80, 0, 80, 80};
+
+    c.degrade_after_ms = 3000u;
+    c.crit_buckets = 2u;
+    nudge_obs_init(&o, &c);
+    for (t = 0; t < 6000u; t += 100u) {
+        NudgeObsRecord r = rec(seq++, t, errors[t / 1000u], 0);
+        nudge_obs_push(&o, &r);
+        (void)nudge_obs_evaluate(&o, t, 0u);
+    }
+    d = nudge_obs_evaluate(&o, 6000u, 0u);
+
+    /* Five bad buckets in the window are not five continuous seconds:
+     * the good bucket at 3s breaks the degradation run. */
+    assert(d.state != NUDGE_DIAG_DEGRADED);
+    assert(d.state == NUDGE_DIAG_PERSISTENT);
+}
+
+static void test_unavailable_when_valid_samples_leave_diagnostic_window(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    NudgeDiagnostic d;
+    uint32_t seq = 1u;
+    uint64_t t;
+
+    c.window_buckets = 3u;
+    c.min_good_buckets = 2u;
+    c.stale_ms = 10000u; /* Deliberately longer than the diagnostic window. */
+    nudge_obs_init(&o, &c);
+
+    for (t = 0; t <= 2000u; t += 100u) {
+        NudgeObsRecord r = rec(seq++, t, 0, 0);
+        nudge_obs_push(&o, &r);
+        (void)nudge_obs_evaluate(&o, t, 0u);
+    }
+    for (t = 2100u; t <= 8000u; t += 100u) {
+        NudgeObsRecord r = rec(seq++, t, 0, 0);
+        r.flags &= (uint8_t)~NUDGE_OBS_F_VALID;
+        nudge_obs_push(&o, &r);
+        (void)nudge_obs_evaluate(&o, t, 0u);
+    }
+
+    d = nudge_obs_evaluate(&o, 8000u, 0u);
+    assert(d.state == NUDGE_DIAG_UNAVAILABLE);
+}
+
 int main(void)
 {
     test_optimal_and_signed_values();
@@ -222,6 +277,8 @@ int main(void)
     test_dropped_counter_invalidates_current_bucket();
     test_initial_drop_snapshot_is_not_new_loss();
     test_epoch_resets_history();
+    test_degraded_requires_contiguous_out_of_tolerance_time();
+    test_unavailable_when_valid_samples_leave_diagnostic_window();
     puts("NUDGE observer tests: OK");
     return 0;
 }
