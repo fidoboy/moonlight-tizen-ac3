@@ -582,6 +582,14 @@ static void test_error_exit_hysteresis_retains_old_critical_peak(void)
     CHECK(o.dbg.candidate == NUDGE_DIAG_ADJUSTING ||
           o.dbg.candidate == NUDGE_DIAG_OPTIMAL);
     CHECK(d.severity == NUDGE_SEVERITY_ERROR);
+    feed_constant(&o, 0, 5100u, 9000u, &seq, 0);
+    d = nudge_obs_evaluate(&o, 9000u, 0u);
+    CHECK(o.dbg.candidate == NUDGE_DIAG_OPTIMAL);
+    CHECK(d.severity == NUDGE_SEVERITY_ERROR);
+    d = nudge_obs_evaluate(&o, 9100u, 0u);
+    CHECK(d.severity == NUDGE_SEVERITY_ERROR);
+    d = nudge_obs_evaluate(&o, 9200u, 0u);
+    CHECK(d.severity == NUDGE_SEVERITY_OK);
 }
 
 
@@ -643,6 +651,31 @@ static void test_seek_event_at_bucket_boundary_does_not_create_drop(void)
     CHECK(o.ring_n == 0u);
 }
 
+
+static void test_severity_escalation_obeys_enter_hold(void)
+{
+    NudgeObs o;
+    NudgeObsConfig c = config();
+    uint32_t seq = 1u;
+    NudgeDiagnostic d;
+    c.enter_hold_ms = 200u;
+    c.sat_min_ms = 300u;
+    nudge_obs_init(&o, &c);
+
+    feed_constant(&o, 0, 0u, 3000u, &seq, 0);
+    d = nudge_obs_evaluate(&o, 3000u, 0u);
+    CHECK(d.severity == NUDGE_SEVERITY_OK);
+
+    feed_constant(&o, 35, 3100u, 4000u, &seq, NUDGE_OBS_F_SATURATED);
+    d = nudge_obs_evaluate(&o, 4000u, 0u);
+    CHECK(o.dbg.candidate == NUDGE_DIAG_SATURATED);
+    CHECK(d.severity == NUDGE_SEVERITY_OK);
+    d = nudge_obs_evaluate(&o, 4100u, 0u);
+    CHECK(d.severity == NUDGE_SEVERITY_OK);
+    d = nudge_obs_evaluate(&o, 4200u, 0u);
+    CHECK(d.severity == NUDGE_SEVERITY_ERROR);
+}
+
 int main(void)
 {
     test_optimal_and_signed_values();
@@ -674,6 +707,7 @@ int main(void)
     test_sequence_gap_across_bucket_boundary_invalidates_both();
     test_duplicate_sequence_invalidates_interval();
     test_seek_event_at_bucket_boundary_does_not_create_drop();
+    test_severity_escalation_obeys_enter_hold();
     if (regression_failures != 0u) {
         fprintf(stderr, "%u temporal regression check(s) failed\\n",
                 regression_failures);
