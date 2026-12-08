@@ -57,7 +57,6 @@ static void test_stale_epoch_is_discarded(void)
     nudge_obs_transport_set_enabled(&t, true);
     new_epoch = nudge_obs_transport_epoch(&t);
     assert(new_epoch != old_epoch);
-    nudge_obs_obs_transport_consume: ;
     nudge_obs_transport_consume(&t, 200u, &s);
     assert(s.epoch == new_epoch);
     assert(s.diagnostic.state == NUDGE_DIAG_UNAVAILABLE);
