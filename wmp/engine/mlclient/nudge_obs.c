@@ -249,7 +249,6 @@ void nudge_obs_push(NudgeObs *o, const NudgeObsRecord *r)
                 add_segment(o, o->acct_until, until, 3, 0, 0, false);
                 o->acct_until = until;
             }
-            ++o->dropped_records;
         } else {
             account_to(o, r->t_mono_ms);
         }
@@ -293,6 +292,7 @@ static bool classify_window(NudgeObs *o, uint64_t now, NudgeDiagnosticState *sta
     bool progress = false;
     if (n < o->cfg.min_good_buckets) return false;
 
+    o->dbg.max_abs_ms = 0;
     for (i = 0; i < n; ++i) {
         int32_t e = good[i]->err_mean;
         int32_t a = abs_i32(e);
@@ -304,7 +304,6 @@ static bool classify_window(NudgeObs *o, uint64_t now, NudgeDiagnosticState *sta
         if (a > o->cfg.tol_ms) {
             oot += OBS_BUCKET_MS;
             ++crit_run;
-            if (a >= o->cfg.crit_ms) ++sat; /* replaced below by critical evidence */
         } else {
             crit_run = 0;
         }
@@ -318,7 +317,6 @@ static bool classify_window(NudgeObs *o, uint64_t now, NudgeDiagnosticState *sta
     *corr_out = clamp_i32(sum_corr / (int64_t)n);
     *used = n;
     o->dbg.good = n;
-    o->dbg.max_abs_ms = 0;
     o->dbg.in_tol_pct = (in_tol * 100u) / n;
     o->dbg.flips = flips;
     o->dbg.p2p = maxv - minv;
@@ -447,10 +445,7 @@ NudgeDiagnostic nudge_obs_evaluate(NudgeObs *o, uint64_t now,
         uint32_t delta = dropped_total - o->dropped_seen;
         o->dropped_records += delta;
         o->dropped_seen = dropped_total;
-        if (o->have_bucket) {
-            o->cur.invalidated = true;
-            o->cur.lost_ms += o->cfg.nominal_poll_ms;
-        }
+        if (o->have_bucket) o->cur.invalidated = true;
     }
 
     if (o->have_prev && now >= o->acct_until) account_to(o, now);
