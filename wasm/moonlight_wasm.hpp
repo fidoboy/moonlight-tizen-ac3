@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <queue>
 
 #include <emscripten/bind.h>
@@ -409,6 +410,7 @@ class MoonlightInstance {
   std::atomic<bool> m_MediaCanPlay{false};
   std::atomic<bool> m_VideoTextureStartRequested{false};
   std::atomic<bool> m_ConnectionCancelled;
+  std::mutex m_TerminationRequestMutex;
   std::atomic<ConnectionTerminationState> m_ConnectionTerminationState{ConnectionTerminationState::Active};
   std::atomic<int> m_RequestedTerminationError{ML_ERROR_AUDIO_RENDERER};
   pthread_t m_TerminationRequestThread{0};
