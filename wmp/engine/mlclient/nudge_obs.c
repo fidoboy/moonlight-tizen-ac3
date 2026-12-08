@@ -9,7 +9,6 @@
 
 #define OBS_BUCKET_MS 1000u
 #define OBS_MIN(a,b) ((a) < (b) ? (a) : (b))
-#define OBS_MAX(a,b) ((a) > (b) ? (a) : (b))
 
 static int32_t clamp_i32(int64_t v)
 {
@@ -143,7 +142,7 @@ static void close_bucket(NudgeObs *o)
         c.kind = NB_GOOD;
         denom = o->cur.covered_ms;
         c.err_mean = clamp_i32(o->cur.w_err / (int64_t)denom);
-        c.corr_mean_ms = clamp_i32(o->cur.w_corr / (int64_t)denom / 1000);
+        c.corr_mean_ms = clamp_i32(o->cur.w_corr / (int64_t)denom);
     } else {
         c.kind = NB_NODATA;
     }
@@ -174,23 +173,19 @@ static void add_segment(NudgeObs *o, uint64_t from, uint64_t to,
             o->cur.nodata_ms += dt;
         } else if (category == 1) {
             o->cur.settle_ms += dt;
+        } else if (category == 3) {
+            o->cur.nodata_ms += dt;
+            o->cur.lost_ms += dt;
+            o->cur.invalidated = true;
         } else {
             o->cur.covered_ms += dt;
             o->cur.w_err += (int64_t)err * dt;
             o->cur.w_corr += (int64_t)corr * dt;
-            if (saturated) o->cur.sat_ms += dt;
+            if (saturated && abs_i32(err) > o->cfg.tol_ms) o->cur.sat_ms += dt;
         }
         from = end;
         if (from == boundary) close_bucket(o);
     }
-}
-
-static bool record_valid(const NudgeObsRecord *r)
-{
-    return (r->flags & (NUDGE_OBS_F_VALID | NUDGE_OBS_F_NUDGE_ACTIVE |
-                        NUDGE_OBS_F_BASELINE_READY)) ==
-           (NUDGE_OBS_F_VALID | NUDGE_OBS_F_NUDGE_ACTIVE |
-            NUDGE_OBS_F_BASELINE_READY);
 }
 
 static void account_to(NudgeObs *o, uint64_t until)
@@ -215,7 +210,7 @@ static void account_to(NudgeObs *o, uint64_t until)
             category = 2;
         }
         err = o->prev.lead_ms - o->prev.target_ms;
-        corr = clamp_i32(o->prev.correction_us);
+        corr = clamp_i32(o->prev.correction_us / 1000);
         saturated = (o->prev.flags & NUDGE_OBS_F_SATURATED) != 0;
         add_segment(o, from, end, category, err, corr, saturated);
     }
@@ -250,16 +245,8 @@ void nudge_obs_push(NudgeObs *o, const NudgeObsRecord *r)
         gap = r->seq - o->prev.seq;
         if (gap != 1u) {
             uint64_t until = r->t_mono_ms;
-            uint64_t known_end = o->prev.t_mono_ms + o->cfg.max_hold_ms;
-            if (known_end > o->acct_until) {
-                uint64_t valid_end = OBS_MIN(until, known_end);
-                account_to(o, valid_end);
-            }
             if (until > o->acct_until) {
-                uint64_t lost_from = o->acct_until;
-                add_segment(o, lost_from, until, 0, 0, 0, false);
-                /* Mark every bucket touched by an unobserved sequence interval. */
-                if (o->have_bucket) o->cur.invalidated = true;
+                add_segment(o, o->acct_until, until, 3, 0, 0, false);
                 o->acct_until = until;
             }
             ++o->dropped_records;
@@ -309,6 +296,7 @@ static bool classify_window(NudgeObs *o, uint64_t now, NudgeDiagnosticState *sta
     for (i = 0; i < n; ++i) {
         int32_t e = good[i]->err_mean;
         int32_t a = abs_i32(e);
+        if (a > o->dbg.max_abs_ms) o->dbg.max_abs_ms = a;
         int sign = sign_outside(e, o->cfg.deadband_ms);
         sum_err += e;
         sum_corr += good[i]->corr_mean_ms;
@@ -330,6 +318,7 @@ static bool classify_window(NudgeObs *o, uint64_t now, NudgeDiagnosticState *sta
     *corr_out = clamp_i32(sum_corr / (int64_t)n);
     *used = n;
     o->dbg.good = n;
+    o->dbg.max_abs_ms = 0;
     o->dbg.in_tol_pct = (in_tol * 100u) / n;
     o->dbg.flips = flips;
     o->dbg.p2p = maxv - minv;
@@ -364,18 +353,20 @@ static bool classify_window(NudgeObs *o, uint64_t now, NudgeDiagnosticState *sta
         *state = NUDGE_DIAG_OPTIMAL;
         o->in_oot = false;
         o->oot_ms = 0;
+        o->oot_since_ms = 0;
     } else if (oot) {
         int32_t latest = abs_i32(good[n - 1u]->err_mean);
         if (!o->in_oot) {
             o->in_oot = true;
             o->oot_ref = latest;
+            o->oot_since_ms = now;
             o->oot_ms = 0;
         } else if (progress && latest < o->oot_ref) {
             o->oot_ref = latest;
+            o->oot_since_ms = now;
             o->oot_ms = 0;
         } else {
-            uint64_t elapsed = now > good[0]->start_ms ?
-                now - good[0]->start_ms : 0;
+            uint64_t elapsed = now > o->oot_since_ms ? now - o->oot_since_ms : 0;
             o->oot_ms = (uint32_t)OBS_MIN(elapsed, UINT32_MAX);
         }
         if (!progress && o->oot_ms >= o->cfg.degrade_after_ms &&
@@ -420,6 +411,11 @@ static NudgeDiagnosticState apply_hysteresis(NudgeObs *o,
         o->pend_sev = -1;
         o->candidate_since = now;
         return candidate;
+    }
+    if (old_sev == NUDGE_SEVERITY_ERROR && new_sev < old_sev &&
+        o->dbg.max_abs_ms > (o->cfg.crit_ms * (int32_t)o->cfg.crit_exit_pct) / 100) {
+        o->pend_sev = -1;
+        return o->shown;
     }
     if (o->pend_sev != new_sev) {
         o->pend_sev = new_sev;
