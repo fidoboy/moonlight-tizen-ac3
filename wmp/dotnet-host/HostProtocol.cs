@@ -1809,6 +1809,26 @@ namespace MoonlightWmpHost
                         nextStatsMessage = DateTime.UtcNow.AddSeconds(1);
                         continue;
                     }
+
+                    // This is the sole native NUDGE-observer consumer. The native
+                    // getter drains the sampler's SPSC queue before evaluating once.
+                    var nudgeDiagnostic = new EngineApi.NudgeDiagnostic();
+                    nudgeDiagnostic.StructSize =
+                        Marshal.SizeOf(typeof(EngineApi.NudgeDiagnostic));
+                    if (_engine.GetNudgeDiagnostic(ref nudgeDiagnostic) == 0)
+                    {
+                        string nudgeMessage = "WmpNudgeDiagnostic: v1|" +
+                            nudgeDiagnostic.State.ToString(CultureInfo.InvariantCulture) + "|" +
+                            nudgeDiagnostic.Severity.ToString(CultureInfo.InvariantCulture) + "|" +
+                            nudgeDiagnostic.Candidate.ToString(CultureInfo.InvariantCulture) + "|" +
+                            nudgeDiagnostic.ErrorMs.ToString(CultureInfo.InvariantCulture) + "|" +
+                            nudgeDiagnostic.CorrectionMs.ToString(CultureInfo.InvariantCulture) + "|" +
+                            nudgeDiagnostic.WindowSecs.ToString(CultureInfo.InvariantCulture) + "|" +
+                            nudgeDiagnostic.DroppedRecords.ToString(CultureInfo.InvariantCulture) + "|" +
+                            nudgeDiagnostic.Epoch.ToString(CultureInfo.InvariantCulture);
+                        SendStatsEventIfEnabled(appId, remotePort, nudgeMessage, null);
+                    }
+
                     lock (Gate) collectStats = _statsEnabled;
                     if (!collectStats) { nextStatsMessage = DateTime.UtcNow; continue; }
 
