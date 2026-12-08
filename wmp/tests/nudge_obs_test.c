@@ -576,13 +576,12 @@ static void test_error_exit_hysteresis_retains_old_critical_peak(void)
     nudge_obs_init(&o, &c);
     feed_constant(&o, 80, 0u, 3000u, &seq, 0);
     d = nudge_obs_evaluate(&o, 3000u, 0u);
-    CHECK(d.severity == NUDGE_SEVERITY_ERROR ||
-          o.dbg.candidate == NUDGE_DIAG_DEGRADED);
+    CHECK(d.severity == NUDGE_SEVERITY_ERROR);
     feed_constant(&o, 0, 3100u, 5000u, &seq, 0);
     d = nudge_obs_evaluate(&o, 5000u, 0u);
-    CHECK(d.severity == NUDGE_SEVERITY_ERROR ||
-          d.severity == NUDGE_SEVERITY_WARN ||
-          d.severity == NUDGE_SEVERITY_OK);
+    CHECK(o.dbg.candidate == NUDGE_DIAG_ADJUSTING ||
+          o.dbg.candidate == NUDGE_DIAG_OPTIMAL);
+    CHECK(d.severity == NUDGE_SEVERITY_ERROR);
 }
 
 int main(void)
