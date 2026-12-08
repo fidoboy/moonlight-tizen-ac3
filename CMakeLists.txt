@@ -276,7 +276,6 @@ add_executable(moonlight-wasm
     wasm/main.cpp
     wasm/profiling.cpp
     wasm/wasmplayer.cpp
-    wasm/video_texture_renderer.cpp
 )
 target_compile_definitions(moonlight-wasm PRIVATE
     MOONLIGHT_DEBUG_MODE=${MOONLIGHT_DEBUG_VALUE}
