@@ -503,7 +503,6 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
 
     const char* codecName = LiIsEac3AudioNegotiated() ? "E-AC-3" : "AC-3";
     const TimeStamp packetPts = s_pktPts;
-    s_pktPts += kDolbyFrameDuration;
 
     if (sampleData == nullptr || sampleLength <= 0) {
       return;
@@ -550,8 +549,9 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         0, 0, 0, 0,
         g_Instance->m_AudioSessionId.load()
       };
-      if (!g_Instance->m_AudioTrack.AppendPacket(pcmPacket)) {
-        ClLogMessage("Append FFmpeg-decoded %s PCM packet failed\n", codecName);
+      const AudioAppendStatus appendStatus =
+        AppendAudioPacket(&g_Instance->m_AudioTrack, pcmPacket, "FFmpeg-decoded Dolby PCM");
+      if (appendStatus != AudioAppendStatus::Accepted) {
         return;
       }
 
@@ -571,11 +571,13 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       0, 0, 0, 0,
       g_Instance->m_AudioSessionId.load()
     };
-    if (!g_Instance->m_AudioTrack.AppendPacket(compressedPacket)) {
-      ClLogMessage("Append %s audio packet failed\n", codecName);
+    const AudioAppendStatus appendStatus =
+      AppendAudioPacket(&g_Instance->m_AudioTrack, compressedPacket, codecName);
+    if (appendStatus != AudioAppendStatus::Accepted) {
       return;
     }
 
+    s_pktPts = packetPts + kDolbyFrameDuration;
     s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + kDolbyFrameDuration;
     return;
   }
@@ -641,9 +643,12 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         0, 0, 0, 0,
         g_Instance->m_AudioSessionId.load()
       };
-      if (!g_Instance->m_AudioTrack.AppendPacket(dolbyPacket)) {
-        ClLogMessage("Append FFmpeg-encoded %s packet failed\n",
-          kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3");
+      const AudioAppendStatus appendStatus =
+        AppendAudioPacket(&g_Instance->m_AudioTrack, dolbyPacket, "FFmpeg-encoded Dolby");
+      if (appendStatus == AudioAppendStatus::Failed) {
+        return;
+      }
+      if (appendStatus == AudioAppendStatus::Ignored) {
         continue;
       }
       if (collectPerformanceStats &&
@@ -691,20 +696,23 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
   }
 
   // Submit compressed Opus directly when EMSS accepted the experimental Opus track.
+  AudioAppendStatus appendStatus;
   if (g_Instance->m_OpusPassthrough.load()) {
-    AppendOpusPassthroughPacket(&g_Instance->m_AudioTrack,
+    appendStatus = AppendOpusPassthroughPacket(&g_Instance->m_AudioTrack,
       g_Instance->m_AudioSessionId.load(),
       reinterpret_cast<unsigned char*>(sampleData), sampleLength);
   } else {
     // Preserve the existing libopus-to-PCM path as the fallback.
-    DecodeAndAppendPacket(&g_Instance->m_AudioTrack,
+    appendStatus = DecodeAndAppendPacket(&g_Instance->m_AudioTrack,
       g_Instance->m_AudioSessionId.load(), g_Instance->m_OpusDecoder,
       reinterpret_cast<unsigned char*>(sampleData), sampleLength
     );
   }
 
-  // Update the estimated audio end time to prevent future overflow
-  s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + s_frameDuration;
+  // The audio clock advances only when EMSS accepts the packet.
+  if (appendStatus == AudioAppendStatus::Accepted) {
+    s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + s_frameDuration;
+  }
 }
 
 // NOTE: The capabilities are updated before every connection in ConnectionThreadFunc, as the
