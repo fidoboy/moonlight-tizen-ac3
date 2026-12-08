@@ -358,7 +358,7 @@ class MoonlightInstance {
   std::condition_variable m_PerformanceStatsChanged;
 
   STREAM_CONFIGURATION m_StreamConfig;
-  bool m_Running;
+  std::atomic<bool> m_Running{false};
 
   // A startup failure can request teardown before the connection worker exists.
   pthread_t m_ConnectionThread{0};
