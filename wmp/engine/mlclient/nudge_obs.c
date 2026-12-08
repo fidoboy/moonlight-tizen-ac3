@@ -294,9 +294,13 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
     const NudgeClosed *good[NUDGE_OBS_MAX_WIN];
     uint32_t n = collect_good(o, good), i, in_tol = 0, flips = 0;
     int prev_sign = 0, minv = INT32_MAX, maxv = INT32_MIN;
+    int persistent_prev_sign = 0, unstable_prev_sign = 0;
     uint32_t sat = 0, oot = 0;
     uint32_t trailing_oot_ms = 0, trailing_crit_run = 0;
+    uint32_t persistent_oot_ms = 0, persistent_flips = 0;
+    uint32_t unstable_buckets = 0, unstable_flips = 0;
     int32_t trailing_first_abs = 0, trailing_last_abs = 0;
+    int32_t unstable_min = INT32_MAX, unstable_max = INT32_MIN;
     uint64_t trailing_start_ms = 0, trailing_last_start_ms = 0;
     bool trailing_oot = false, progress = false;
     double slope = 0.0;
@@ -315,6 +319,50 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
         if (e < minv) minv = e;
         if (e > maxv) maxv = e;
         sat += good[i]->sat_ms;
+    }
+
+    /*
+     * Build classifier-specific metrics from the newest continuous GOOD run.
+     * NODATA and SETTLE buckets reset both runs. Persistent counts only
+     * observed OOT milliseconds; Unstable keeps neutral GOOD buckets so
+     * significant sign changes across the deadband remain detectable.
+     */
+    for (i = 0; i < o->ring_n; ++i) {
+        const NudgeClosed *b = &o->ring[i];
+        int32_t e, sign;
+        if (b->kind != NB_GOOD) {
+            persistent_oot_ms = 0;
+            persistent_flips = 0;
+            persistent_prev_sign = 0;
+            unstable_buckets = 0;
+            unstable_flips = 0;
+            unstable_prev_sign = 0;
+            unstable_min = INT32_MAX;
+            unstable_max = INT32_MIN;
+            continue;
+        }
+
+        e = b->err_mean;
+        if (abs_i32(e) > o->cfg.tol_ms) {
+            persistent_oot_ms += b->covered_ms;
+            sign = sign_outside(e, o->cfg.deadband_ms);
+            if (sign && persistent_prev_sign &&
+                sign != persistent_prev_sign)
+                ++persistent_flips;
+            if (sign) persistent_prev_sign = sign;
+        } else {
+            persistent_oot_ms = 0;
+            persistent_flips = 0;
+            persistent_prev_sign = 0;
+        }
+
+        ++unstable_buckets;
+        if (e < unstable_min) unstable_min = e;
+        if (e > unstable_max) unstable_max = e;
+        sign = sign_outside(e, o->cfg.deadband_ms);
+        if (sign && unstable_prev_sign && sign != unstable_prev_sign)
+            ++unstable_flips;
+        if (sign) unstable_prev_sign = sign;
     }
 
     /* Only a contiguous run of fully covered OOT buckets can degrade. */
@@ -358,9 +406,10 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
         *state = NUDGE_DIAG_SATURATED;
         return true;
     }
-    if (n >= o->cfg.osc_min_buckets &&
-        flips >= o->cfg.osc_min_flips &&
-        o->dbg.p2p >= o->cfg.osc_p2p_ms) {
+    if (unstable_buckets >= o->cfg.osc_min_buckets &&
+        unstable_flips >= o->cfg.osc_min_flips &&
+        unstable_min != INT32_MAX &&
+        (int64_t)unstable_max - unstable_min >= o->cfg.osc_p2p_ms) {
         *state = NUDGE_DIAG_UNSTABLE;
         return true;
     }
@@ -383,8 +432,9 @@ static bool classify_window(NudgeObs *o, NudgeDiagnosticState *state,
         if (!progress && trailing_oot_ms >= o->cfg.degrade_after_ms &&
             trailing_crit_run >= o->cfg.crit_buckets) {
             *state = NUDGE_DIAG_DEGRADED;
-        } else if (flips == 0u &&
-                   oot >= o->cfg.crit_buckets * OBS_BUCKET_MS) {
+        } else if (persistent_flips == 0u &&
+                   persistent_oot_ms >=
+                       o->cfg.crit_buckets * OBS_BUCKET_MS) {
             *state = NUDGE_DIAG_PERSISTENT;
         } else {
             *state = NUDGE_DIAG_ADJUSTING;
