@@ -28,8 +28,13 @@ build_and_run() {
   local name="$1"
   shift
   echo "::group::Build native NUDGE tests ($name)"
-  "$CC" "${COMMON[@]}" "$@" "$SOURCE" \
-    -Wl,--gc-sections -Wl,--wrap=clock_gettime -ldl \
+  "$CC" "${COMMON[@]}" "$@" \
+    "$ROOT/wmp/engine/mlclient/nudge_obs.c" \
+    "$ROOT/wmp/engine/mlclient/nudge_obs_queue.c" \
+    "$ROOT/wmp/engine/mlclient/nudge_obs_transport.c" \
+    "$ROOT/wmp/engine/mlclient/nudge_seek_event.c" \
+    "$SOURCE" \
+    -Wl,--gc-sections -Wl,--wrap=clock_gettime -ldl -lm \
     -o "$TMP/wmp-nudge-test"
   echo "::endgroup::"
   "$TMP/wmp-nudge-test"
