@@ -518,6 +518,20 @@ int64_t esplus_correction_us(void)
 {
     return __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
 }
+int esplus_get_nudge_diagnostic(NudgeObsTransportSnapshot *out)
+{
+    if (!out) return -1;
+    if (!nudge_obs_transport_is_enabled(&s_nudge_obs_transport)) {
+        memset(out, 0, sizeof(*out));
+        out->diagnostic.state = NUDGE_DIAG_UNAVAILABLE;
+        out->diagnostic.severity = NUDGE_SEVERITY_NONE;
+        out->candidate = NUDGE_DIAG_UNAVAILABLE;
+        return 0;
+    }
+    nudge_obs_transport_consume(
+        &s_nudge_obs_transport, esplus_mono_ms(), out);
+    return 0;
+}
 uint32_t esplus_sample_seq(void) { return s_tick_seq; }
 uint64_t esplus_mono_ms(void);
 int esplus_video_sync_status(void)
