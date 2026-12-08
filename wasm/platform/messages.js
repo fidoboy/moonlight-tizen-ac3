@@ -1036,13 +1036,22 @@ function ensurePerformanceStatsOverlayElements() {
     nudgeStatusGroup.appendChild(nudgeStatusIcon);
     nudgeStatusGroup.appendChild(nudgeStatusText);
     var nudgeDetailsText = document.createTextNode('');
+    var nudgeCatchupSeparator = document.createTextNode(' | ');
+    var nudgeCatchupIcon = document.createElement('i');
+    nudgeCatchupIcon.className = 'performance-stats-nudge-catchup-icon material-symbols-outlined';
+    nudgeCatchupIcon.setAttribute('aria-hidden', 'true');
+    var nudgeCatchupIconText = document.createTextNode('lock_open_right');
+    nudgeCatchupIcon.appendChild(nudgeCatchupIconText);
     nudgeRow.value.appendChild(nudgeStatusGroup);
     nudgeRow.value.appendChild(nudgeDetailsText);
+    nudgeRow.value.appendChild(nudgeCatchupSeparator);
+    nudgeRow.value.appendChild(nudgeCatchupIcon);
     nudgeRow.statusGroup = nudgeStatusGroup;
     nudgeRow.statusIcon = nudgeStatusIcon;
     nudgeRow.statusIconText = nudgeStatusIconText;
     nudgeRow.statusText = nudgeStatusTextNode;
     nudgeRow.detailsText = nudgeDetailsText;
+    nudgeRow.catchupIconText = nudgeCatchupIconText;
     setPerformanceStatsTextNode(nudgeStatusTextNode, t('Waiting for diagnostic data'));
     nudgeStatusGroup.classList.add('performance-stats-nudge-severity--none');
     setPerformanceStatsElementDisplay(nudgeRow.label, '');
@@ -1331,6 +1340,7 @@ function renderPerformanceStatsNudgeDiagnostic() {
     setPerformanceStatsTextNode(elements.nudgeRow.statusIconText, 'help_outline');
     setPerformanceStatsTextNode(elements.nudgeRow.statusText, t('Waiting for diagnostic data'));
     setPerformanceStatsTextNode(elements.nudgeRow.detailsText, '');
+    setPerformanceStatsTextNode(elements.nudgeRow.catchupIconText, 'lock_open_right');
     return;
   }
 
@@ -1345,6 +1355,8 @@ function renderPerformanceStatsNudgeDiagnostic() {
   var details = ' · ' + t('Error:') + ' ' + error +
     ' · ' + t('Correction:') + ' ' + correction;
   setPerformanceStatsTextNode(elements.nudgeRow.detailsText, details);
+  setPerformanceStatsTextNode(elements.nudgeRow.catchupIconText,
+    diagnostic.catchupCompleted === true ? 'lock' : 'lock_open_right');
 }
 
 function parsePerformanceStatsGraphSample(message) {
@@ -3202,7 +3214,7 @@ function handleMessage(msg) {
   } else if (msg.indexOf('WmpNudgeDiagnostic: v1|') === 0) {
     var nudgeValues = msg.slice('WmpNudgeDiagnostic: v1|'.length)
       .split('|').map(function(value) { return Number(value); });
-    if (nudgeValues.length === 8 && nudgeValues.every(Number.isFinite)) {
+    if (nudgeValues.length === 9 && nudgeValues.every(Number.isFinite)) {
       window._wmpNudgeDiagnostic = {
         state: nudgeValues[0],
         severity: nudgeValues[1],
@@ -3211,7 +3223,8 @@ function handleMessage(msg) {
         correctionMs: nudgeValues[4],
         windowSecs: nudgeValues[5],
         droppedRecords: nudgeValues[6],
-        epoch: nudgeValues[7]
+        epoch: nudgeValues[7],
+        catchupCompleted: nudgeValues[8] === 1
       };
       renderPerformanceStatsNudgeDiagnostic();
     }
