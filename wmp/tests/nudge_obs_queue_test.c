@@ -104,7 +104,7 @@ static void test_spsc_concurrency(void)
     assert(pthread_create(&c, NULL, consumer, &args) == 0);
     assert(pthread_join(p, NULL) == 0);
     assert(pthread_join(c, NULL) == 0);
-    assert(nudge_obs_queue_dropped_total(&q) > 0u);
+    /* The deterministic full-queue test above owns drop-count validation. */
     {
         NudgeObsRecord r;
         assert(!nudge_obs_queue_try_pop(&q, &r));
