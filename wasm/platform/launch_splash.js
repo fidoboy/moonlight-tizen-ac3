@@ -63,8 +63,7 @@
     var overlay = document.getElementById('html-launch-splash');
     var stage = document.getElementById('html-launch-splash-stage');
     var canvas = document.getElementById('html-launch-splash-stars');
-    var svg = document.getElementById('html-launch-splash-logo');
-    if (!overlay || !stage || !canvas || !svg) {
+    if (!overlay || !stage || !canvas) {
       if (typeof onComplete === 'function') onComplete();
       return false;
     }
@@ -107,6 +106,91 @@
       console.warn('[launch_splash.js] Could not initialize the Three.js starfield:', error);
     }
 
+ 
+    // Logo is rendered as part of the existing starfield WebGL frame.
+    var logoScene = new THREE.Scene();
+    var logoCamera = new THREE.OrthographicCamera(0, FRAME_WIDTH, 0, FRAME_HEIGHT, 0.1, 100);
+    logoCamera.position.z = 10;
+    var logoGroup = new THREE.Group();
+    logoScene.add(logoGroup);
+    var circleMaterial = new THREE.MeshBasicMaterial({
+      color: 0x565c64, transparent: true, opacity: 0, depthWrite: false
+    });
+    var backgroundCircle = new THREE.Mesh(new THREE.CircleGeometry(128, 96), circleMaterial);
+    backgroundCircle.position.set(128, 128, 0);
+    logoGroup.add(backgroundCircle);
+
+    var sectorMaterials = [];
+    var sectorVertexCount = 18;
+    for (var sectorIndex = 0; sectorIndex < 8; sectorIndex++) {
+      var vertices = [];
+      var startAngle = Math.atan2(32 - 128, 124 - 128);
+      var endAngle = Math.atan2(57.29 - 128, 62.95 - 128);
+      vertices.push(124, 32, 0);
+      for (var arcStep = 1; arcStep <= 16; arcStep++) {
+        var angle = startAngle + (endAngle - startAngle) * arcStep / 16;
+        vertices.push(128 + 96 * Math.cos(angle), 128 + 96 * Math.sin(angle), 0);
+      }
+      vertices.push(124, 118.34, 0);
+      var indices = [];
+      for (var tri = 1; tri < 18; tri++) indices.push(0, tri, tri + 1);
+      var sectorGeometry = new THREE.BufferGeometry();
+      sectorGeometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+      sectorGeometry.setIndex(indices);
+      var sectorMaterial = new THREE.MeshBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      var sector = new THREE.Mesh(sectorGeometry, sectorMaterial);
+      sector.rotation.z = sectorIndex * Math.PI / 4;
+      sector.position.set(0, 0, 0.1 + sectorIndex * 0.001);
+      logoGroup.add(sector);
+      sectorMaterials.push(sectorMaterial);
+    }
+
+    function makeCanvasTexture(width, height, draw) {
+      var textureCanvas = document.createElement('canvas');
+      textureCanvas.width = width;
+      textureCanvas.height = height;
+      draw(textureCanvas.getContext('2d'));
+      var texture = new THREE.CanvasTexture(textureCanvas);
+      texture.minFilter = THREE.LinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.generateMipmaps = false;
+      return texture;
+    }
+
+    var appNameTexture = makeCanvasTexture(1024, 128, function(context) {
+      context.clearRect(0, 0, 1024, 128);
+      context.fillStyle = '#f5f5f5';
+      context.textAlign = 'center';
+      context.textBaseline = 'alphabetic';
+      context.font = '108px "DejaVu Sans", sans-serif';
+      context.fillText('Moonlight', 512, 104);
+    });
+    var appNameMaterial = new THREE.MeshBasicMaterial({
+      map: appNameTexture, transparent: true, opacity: 0, depthWrite: false
+    });
+    var appNameMesh = new THREE.Mesh(new THREE.PlaneGeometry(512, 64), appNameMaterial);
+    appNameMesh.position.set(640, 485, 1);
+    logoScene.add(appNameMesh);
+
+    var dolbyTexture = makeCanvasTexture(96, 96, function(context) {
+      var path = new Path2D('M1 3.5H23V20.3H1Z M4.2 6.5166v10.9668h1.6172c3.0212 0 5.4847-2.4622 5.4847-5.4834s-2.4635-5.4834-5.4847-5.4834H4.2z M18.1828 6.5166c-3.0212 0-5.4847 2.4622-5.4847 5.4834s2.4635 5.4847 5.4847 5.4847H19.8V6.5166h-1.6172z');
+      context.translate(48, 48);
+      context.scale(2.2, 2.2);
+      context.translate(-12, -12);
+      context.translate(0, 3.7);
+      context.fillStyle = '#fff';
+      context.fill(path, 'evenodd');
+    });
+    var dolbyMaterial = new THREE.MeshBasicMaterial({
+      map: dolbyTexture, transparent: true, opacity: 0, depthWrite: false
+    });
+    var dolbyMesh = new THREE.Mesh(new THREE.PlaneGeometry(96, 96), dolbyMaterial);
+    dolbyMesh.position.set(640, 540, 1);
+    logoScene.add(dolbyMesh);
+
     function releaseSplashStarfield() {
       if (!starField) return;
       starField.dispose();
@@ -122,7 +206,6 @@
     function drawLogoFrame(frameNumber) {
       var scale;
       var fade;
-
       if (frameNumber < SECTOR_PHASE_FRAMES) {
         scale = 0.78 * 1.15;
         fade = 0.0;
@@ -132,30 +215,21 @@
         scale = settlingScale(progress);
         fade = progress;
       }
-
-      logoGroup.setAttribute(
-        'transform',
-        'translate(' + LOGO_CENTER_X + ' ' + LOGO_CENTER_Y + ') scale(' +
-          scale.toFixed(5) + ') translate(-128 -128)'
-      );
-      backgroundCircle.setAttribute('fill-opacity', fade.toFixed(4));
-      setOpacity(appName, fade);
-
+      logoGroup.position.set(LOGO_CENTER_X, LOGO_CENTER_Y, 0);
+      logoGroup.scale.set(scale, scale, 1);
+      circleMaterial.opacity = fade;
+      appNameMaterial.opacity = fade;
       var dolbyOpacity = 0.0;
       if (frameNumber >= DOLBY_LOGO_FADE_START_FRAME) {
-        var dolbyProgress = Math.min(
-          1.0,
-          (frameNumber - DOLBY_LOGO_FADE_START_FRAME + 1) / DOLBY_LOGO_FADE_IN_FRAMES
-        );
+        var dolbyProgress = Math.min(1.0,
+          (frameNumber - DOLBY_LOGO_FADE_START_FRAME + 1) / DOLBY_LOGO_FADE_IN_FRAMES);
         dolbyOpacity = smoothstep(dolbyProgress);
       }
-      setOpacity(dolbyLogo, dolbyOpacity);
-
-      for (var i = 0; i < sectors.length; i++) {
-        var startFrame = i * SECTOR_INTERVAL_FRAMES;
-        var opacity = frameNumber < startFrame ? 0.0 :
-          Math.min(1.0, (frameNumber - startFrame + 1) / SECTOR_FADE_FRAMES);
-        setOpacity(sectors[i], opacity);
+      dolbyMaterial.opacity = dolbyOpacity;
+      for (var i = 0; i < sectorMaterials.length; i++) {
+        var sectorStartFrame = i * SECTOR_INTERVAL_FRAMES;
+        sectorMaterials[i].opacity = frameNumber < sectorStartFrame ? 0.0 :
+          Math.min(1.0, (frameNumber - sectorStartFrame + 1) / SECTOR_FADE_FRAMES);
       }
     }
 
@@ -262,13 +336,16 @@
       var currentSpeed = targetFrame < ANIMATED_FRAME_COUNT
         ? starSpeedForFrame(targetFrame) : 0.0;
       var drawStartedAt = nowMilliseconds();
-      drawStarField(currentSpeed);
-      recordSplashPhase('drawTotalMs', 'drawMaxMs', nowMilliseconds() - drawStartedAt);
-      if (starField) splashPerformance.threeFrames++;
-
+      if (starField) starField.setSpeed(currentSpeed);
       var logoStartedAt = nowMilliseconds();
       drawLogoFrame(targetFrame);
       recordSplashPhase('logoTotalMs', 'logoMaxMs', nowMilliseconds() - logoStartedAt);
+      if (starField) {
+        var renderStartedAt = nowMilliseconds();
+        starField.renderWithOverlay(logoScene, logoCamera);
+        recordSplashPhase('drawTotalMs', 'drawMaxMs', nowMilliseconds() - renderStartedAt);
+        splashPerformance.threeFrames++;
+      }
     }
 
     var audioPlayback = null;
@@ -375,7 +452,8 @@
         if (starField) {
           starField.setSpeed(STAR_HOLD_SPEED);
           starField.update(elapsedFrames / FPS);
-          starField.render();
+          drawLogoFrame(TOTAL_FRAMES - 1);
+          starField.renderWithOverlay(logoScene, logoCamera);
         }
 
         if (mainUi && !mainUi.classList.contains('ui-inactive') &&
@@ -425,8 +503,9 @@
 
     function showPreparedStarfield() {
       // The audio context and decoded sound are prepared before exposing this frame.
-      drawStarField(0);
+      if (starField) starField.setSpeed(0);
       drawLogoFrame(-1);
+      if (starField) starField.renderWithOverlay(logoScene, logoCamera);
       overlay.classList.add('is-active');
     }
 
