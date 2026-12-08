@@ -1,4 +1,5 @@
 #include "nudge_obs_transport.h"
+#include "nudge_seek_event.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -98,6 +99,43 @@ static void test_seek_and_player_generation_events(void)
     assert(t.observer.grace_until_ms == 1900u);
 }
 
+static void test_seek_tracker_to_observer_integration(void)
+{
+    NudgeObsTransport t;
+    NudgeObsTransportSnapshot s;
+    NudgeSeekEvent seek;
+    NudgeSeekSnapshot seek_state;
+    NudgeObsRecord r = sample(100u);
+    uint32_t epoch;
+    uint64_t operation = 0;
+
+    nudge_obs_transport_init(&t, NULL);
+    nudge_obs_transport_set_enabled(&t, true);
+    epoch = nudge_obs_transport_epoch(&t);
+    nudge_seek_event_init(&seek);
+    assert(nudge_seek_event_begin(&seek, &operation));
+
+    nudge_seek_event_snapshot(&seek, &seek_state);
+    r.t_mono_ms = 100u;
+    r.flags |= NUDGE_OBS_F_SEEK_IN_FLIGHT;
+    r.seek_seq = seek_state.accepted_seek_seq;
+    assert(nudge_obs_transport_publish(&t, &r, epoch));
+
+    /* Native callback fires synchronously before the API return is resolved. */
+    nudge_seek_event_callback(&seek);
+    assert(nudge_seek_event_resolve(&seek, operation, true));
+    nudge_seek_event_snapshot(&seek, &seek_state);
+    assert(seek_state.accepted_seek_seq == 1u);
+    assert(!seek_state.seek_in_flight);
+
+    r.t_mono_ms = 200u;
+    r.flags &= (uint8_t)~NUDGE_OBS_F_SEEK_IN_FLIGHT;
+    r.seek_seq = seek_state.accepted_seek_seq;
+    assert(nudge_obs_transport_publish(&t, &r, epoch));
+    nudge_obs_transport_consume(&t, 200u, &s);
+    assert(t.observer.grace_until_ms == 1700u);
+}
+
 static void test_full_queue_reports_loss_and_recovers_sequence(void)
 {
     NudgeObsTransport t;
@@ -128,6 +166,7 @@ int main(void)
     test_stale_epoch_is_discarded();
     test_seek_and_player_generation_events();
     test_full_queue_reports_loss_and_recovers_sequence();
+    test_seek_tracker_to_observer_integration();
     puts("nudge_obs_transport_test: PASS");
     return 0;
 }
