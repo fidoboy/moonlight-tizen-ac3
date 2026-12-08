@@ -3,8 +3,9 @@
  *
  * The native seek callback has no operation token. Consequently this tracker
  * deliberately permits one attempt per player generation, matching the
- * engine's existing one-shot catch-up policy. The owner must serialize every
- * API call with its callback using one external lock.
+ * engine's existing one-shot catch-up policy. The owner must call every tracker
+ * method under one external lock. Release that lock around the native seek
+ * function itself; its callback acquires the same lock before recording itself.
  */
 #ifndef NUDGE_SEEK_EVENT_H
 #define NUDGE_SEEK_EVENT_H
