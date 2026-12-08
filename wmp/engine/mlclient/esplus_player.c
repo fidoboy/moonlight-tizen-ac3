@@ -32,6 +32,8 @@
 #include "esplus_stats.h"
 #include "mldiag.h"
 #include "mltrace.h"
+#include "nudge_obs_transport.h"
+#include "nudge_seek_event.h"
 
 /* The isolated NUDGE harness links this file without video_esplus.c. */
 #if defined(__GNUC__)
@@ -145,6 +147,24 @@ static void *s_pl;
 static void *s_disp, *s_win;
 static int s_ecore;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
+static NudgeObsTransport s_nudge_obs_transport;
+static NudgeSeekEvent s_nudge_seek_event;
+static int s_nudge_obs_transport_initialized;
+static int s_nudge_seek_event_initialized;
+
+/* Caller holds s_lock. Queue indices are initialized once and never reset
+ * while the sampler producer or host consumer can be running. */
+static void nudge_observer_ensure_init_locked(void)
+{
+    if (!s_nudge_obs_transport_initialized) {
+        nudge_obs_transport_init(&s_nudge_obs_transport, NULL);
+        s_nudge_obs_transport_initialized = 1;
+    }
+    if (!s_nudge_seek_event_initialized) {
+        nudge_seek_event_init(&s_nudge_seek_event);
+        s_nudge_seek_event_initialized = 1;
+    }
+}
 static pthread_mutex_t s_recovery_lock = PTHREAD_MUTEX_INITIALIZER;
 static int opus_recovery_worker_start(void);
 static void esplus_close_internal(void);
