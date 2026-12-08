@@ -6,6 +6,7 @@
 
 #include "wmp_esplus_adapter.h"
 #include "esplus_idr_gate.h"
+#include "nudge_obs_transport.h"
 
 int esplus_detect_abi_family(void);
 int esplus_create_open(void);
@@ -77,6 +78,8 @@ void esplus_frame_pacing_test_wait_stats(uint64_t *wait_calls,
 void esplus_frame_pacing_test_broadcast(void);
 #endif
 int64_t esplus_correction_us(void);
+/* Single-consumer diagnostic snapshot; called by WMP performance-stats worker. */
+int esplus_get_nudge_diagnostic(NudgeObsTransportSnapshot *out);
 typedef struct {
     uint64_t pts_ns_effective;
     uint64_t mono_submit_completed_ms;
