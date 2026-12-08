@@ -525,7 +525,7 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   }
   m_ConnectionTerminationState.store(
     ConnectionTerminationState::Active, std::memory_order_release);
-  m_RequestedTerminationError.store(ML_ERROR_VIDEO_RENDERER, std::memory_order_relaxed);
+  m_RequestedTerminationError.store(ML_ERROR_AUDIO_RENDERER, std::memory_order_relaxed);
   LiSetPerformanceStatsEnabled(false);
   m_ConnectionCancelled = false;
   m_SourceClosed = false;
