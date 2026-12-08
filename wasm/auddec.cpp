@@ -141,10 +141,7 @@ static AudioAppendStatus AppendAudioPacket(
   const char* packetDescription) {
   // A concurrent definitive rejection disables the track immediately. Do not
   // let callbacks that were already queued submit additional packets afterward.
-  if (g_Instance == nullptr ||
-      !g_Instance->IsAudioTrackStarted().load(std::memory_order_acquire) ||
-      g_Instance->m_ConnectionTerminationState.load(std::memory_order_acquire) !=
-        ConnectionTerminationState::Active) {
+  if (g_Instance == nullptr || !g_Instance->CanAppendAudioPacket()) {
     return AudioAppendStatus::Ignored;
   }
 
