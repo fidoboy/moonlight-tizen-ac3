@@ -126,6 +126,8 @@ typedef struct {
     NudgeObsRecord prev;
     uint64_t acct_until;
     uint64_t last_rec_ms;
+    uint64_t last_valid_ms;
+    bool have_valid;
     uint64_t grace_until_ms;
     uint32_t dropped_records;
     uint32_t dropped_seen;
