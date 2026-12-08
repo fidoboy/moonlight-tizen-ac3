@@ -29,6 +29,7 @@ for CC in $CC_LIST; do
         "$ROOT/wmp/engine/mlclient/nudge_obs.c" \
         "$ROOT/wmp/engine/mlclient/nudge_obs_queue.c" \
         "$ROOT/wmp/engine/mlclient/nudge_obs_transport.c" \
+        "$ROOT/wmp/engine/mlclient/nudge_seek_event.c" \
         "$ROOT/wmp/tests/nudge_obs_transport_test.c" \
         -lm -o "$TMP/nudge_obs_transport_test"
     "$TMP/nudge_obs_transport_test"
@@ -58,6 +59,7 @@ for CC in $CC_LIST; do
             "$ROOT/wmp/engine/mlclient/nudge_obs.c" \
             "$ROOT/wmp/engine/mlclient/nudge_obs_queue.c" \
             "$ROOT/wmp/engine/mlclient/nudge_obs_transport.c" \
+        "$ROOT/wmp/engine/mlclient/nudge_seek_event.c" \
             "$ROOT/wmp/tests/nudge_obs_transport_test.c" \
             -lm -o "$TMP/nudge_obs_transport_$SAN"
         "$TMP/nudge_obs_transport_$SAN"
