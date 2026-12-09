@@ -15,6 +15,9 @@ let navigationSoundData = null;
 let navigationSoundLoadPromise = null;
 let navigationSoundInitializationPromise = null;
 let navigationSoundSources = [];
+// Every AudioContext.close() operation is tracked until it settles. Failed closes
+// remain recorded so stream startup cannot mistake an unresolved release for success.
+let navigationAudioCloseOperations = [];
 // Invalidates late audio lifecycle completions when the preference changes again.
 let navigationSoundLifecycleId = 0;
 
@@ -156,6 +159,7 @@ function playLaunchSplashSound() {
 
 window.prepareLaunchSplashAudio = prepareLaunchSplashAudio;
 window.playLaunchSplashSound = playLaunchSplashSound;
+window.closeNavigationAudioEngine = closeNavigationAudioEngine;
 function initializeNavigationAudioEngine() {
   if (!navigationSoundEnabled) return Promise.resolve(false);
   if (navigationSoundContext && navigationSoundBuffer) return Promise.resolve(true);
@@ -180,10 +184,16 @@ function initializeNavigationAudioEngine() {
       navigationSoundContext = null;
       navigationSoundBuffer = null;
       launchSplashSoundBuffer = null;
-      try { context.close(); } catch (closeError) {}
     }
-    console.error('%c[navigation.js, audio]', 'color: red;', 'Could not initialize the local audio engine:', error);
-    throw error;
+    // Initialization failures can race stream startup. Track and await this close
+    // just like an ordinary handover; never fire-and-forget AudioContext.close().
+    return closeNavigationAudioContext(context).then(function() {
+      console.error('%c[navigation.js, audio]', 'color: red;', 'Could not initialize the local audio engine:', error);
+      throw error;
+    }, function(closeError) {
+      console.error('%c[navigation.js, audio]', 'color: red;', 'Audio engine initialization failed and its context could not be closed:', closeError);
+      throw closeError;
+    });
   }).finally(function() {
     // An older initialization must not clear a newer attempt started after shutdown.
     if (navigationSoundInitializationPromise === initializationPromise) {
@@ -195,8 +205,38 @@ function initializeNavigationAudioEngine() {
   return initializationPromise;
 }
 
+function closeNavigationAudioContext(context) {
+  if (!context) return Promise.resolve(false);
+
+  var existing = navigationAudioCloseOperations.find(function(operation) {
+    return operation.context === context;
+  });
+  if (existing) return existing.promise;
+  if (context.state === 'closed') return Promise.resolve(false);
+
+  context.onstatechange = null;
+  var closePromise;
+  try {
+    closePromise = Promise.resolve(context.close());
+  } catch (error) {
+    closePromise = Promise.reject(error);
+  }
+
+  var operation = {context: context, promise: null};
+  operation.promise = closePromise.then(function() {
+    console.log('%c[navigation.js, audio]', 'color: gray;', 'Local audio engine closed.');
+    return true;
+  });
+  navigationAudioCloseOperations.push(operation);
+  // Remove only successful closes. A failed close remains a hard startup barrier.
+  operation.promise.then(function() {
+    var index = navigationAudioCloseOperations.indexOf(operation);
+    if (index !== -1) navigationAudioCloseOperations.splice(index, 1);
+  }, function() {});
+  return operation.promise;
+}
+
 function closeNavigationAudioEngine() {
-  if (window._directSmartHubLaunch) return Promise.resolve(false);
   ++navigationSoundLifecycleId;
   navigationSoundEnabled = false;
 
@@ -225,16 +265,14 @@ function closeNavigationAudioEngine() {
 
   // The initialization promise is intentionally not awaited: its completion checks
   // the context identity and cannot publish a buffer for this now-detached context.
-  if (!context || context.state === 'closed') return Promise.resolve(false);
-  context.onstatechange = null;
-  try {
-    return Promise.resolve(context.close()).then(function() {
-      console.log('%c[navigation.js, audio]', 'color: gray;', 'Local audio engine closed.');
-      return true;
-    });
-  } catch (error) {
-    return Promise.reject(error);
-  }
+  // Its context close is tracked separately, including when initiated by an error path.
+  var closePromises = navigationAudioCloseOperations.map(function(operation) {
+    return operation.promise;
+  });
+  if (context) closePromises.push(closeNavigationAudioContext(context));
+  return Promise.all(closePromises).then(function(results) {
+    return results.some(function(closed) { return closed === true; });
+  });
 }
 
 function setNavigationSoundEnabled(enabled) {
