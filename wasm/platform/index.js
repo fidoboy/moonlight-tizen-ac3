@@ -9661,6 +9661,7 @@ function updateUiViewportAvailability() {
     var hidden = width > 1920 && !supports4k;
     this.hidden = hidden;
     this.disabled = hidden;
+    this.style.display = hidden ? 'none' : '';
     $(this).attr('aria-disabled', hidden ? 'true' : 'false');
   });
 }
