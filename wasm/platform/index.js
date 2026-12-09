@@ -9670,12 +9670,22 @@ function applyUiViewportPreference(value) {
     button.setAttribute('data-value', profile);
     $(button).data('value', profile);
   }
-  // Update WebGL backing-buffer resolution without touching CSS layout or zoom.
+  // Update WebGL backing buffers directly. Do not emit a window resize:
+  // that also resizes the unrelated WASM video surface and other UI components.
   if (window.MoonlightUiRenderResolution &&
       typeof window.MoonlightUiRenderResolution.setProfile === 'function') {
     window.MoonlightUiRenderResolution.setProfile(profile);
-    window.dispatchEvent(new Event('resize'));
   }
+
+  [
+    window.ThemeBackgroundWebGL,
+    window.AmbientGroundVanta,
+    window.AmbientCellsVanta
+  ].forEach(function(renderer) {
+    if (renderer && typeof renderer.resize === 'function') {
+      renderer.resize();
+    }
+  });
   return profile;
 }
 
