@@ -741,5 +741,6 @@
   "Optimized visuals": "Grafica ottimizzata",
   "Best quality": "Migliore qualità",
   "Maximum quality": "Qualità massima",
-  "UI viewport performance description": "Questa impostazione influisce solo sull’interfaccia di Moonlight (menu, sfondi e animazioni). Non influisce sulla qualità né sulle prestazioni dello streaming di gioco."
+  "UI viewport performance description": "Questa impostazione influisce solo sull’interfaccia di Moonlight (menu, sfondi e animazioni). Non influisce sulla qualità né sulle prestazioni dello streaming di gioco.",
+  "UI rendering resolution": "Risoluzione di rendering dell’interfaccia"
 }
