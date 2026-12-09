@@ -124,7 +124,11 @@
     var originalSetSize = renderer.setSize;
     var originalSetPixelRatio = renderer.setPixelRatio;
     renderer.setSize = function() {
-      var size = policy.getSize(container);
+      var profile = policy.getProfile();
+      // Keep Ground at least at the former 1280x720 baseline, then scale it
+      // at two-thirds of the selected profile for higher quality presets.
+      var resolutionScale = Math.max(1280 / profile.width, 2 / 3);
+      var size = policy.getSize(container, resolutionScale);
       return originalSetSize.call(renderer, size.width, size.height, false);
     };
     renderer.setPixelRatio = function() {
