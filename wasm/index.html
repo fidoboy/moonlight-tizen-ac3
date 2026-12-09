@@ -24,14 +24,12 @@
     var dimensions = profile.split(':');
     var viewportWidth = Number(dimensions[0]);
     var viewportHeight = Number(dimensions[1]);
-    // Increase the initial zoom in proportion to the selected logical viewport.
-    // This is the inverse of the former device/viewport calculation: higher
-    // viewport resolutions use a larger scale to preserve apparent UI size.
-    var deviceWidth = window.screen && window.screen.width > 0 ? window.screen.width : 1920;
-    var deviceHeight = window.screen && window.screen.height > 0 ? window.screen.height : 1080;
+    // Keep the apparent CSS size independent of the physical display.
+    // 1920x1080 is the fixed reference: each profile's initial zoom is its
+    // scale relative to that baseline, never derived from screen.width/height.
     var initialScale = Math.max(
-      viewportWidth / deviceWidth,
-      viewportHeight / deviceHeight
+      viewportWidth / 1920,
+      viewportHeight / 1080
     );
     document.write(
       '<meta name="viewport" content="width=' +
