@@ -25,16 +25,9 @@
     var viewportWidth = Number(dimensions[0]);
     var viewportHeight = Number(dimensions[1]);
     // Keep the apparent CSS size independent of the physical display.
-    // These are the calibrated initial zoom factors for each UI viewport profile.
-    // They are intentionally profile-specific rather than derived linearly from
-    // the viewport dimensions.
-    var initialScaleByProfile = {
-      '1280:720': 1.5,
-      '1920:1080': 1,
-      '2560:1440': 0.5,
-      '3840:2160': 0.25
-    };
-    var initialScale = initialScaleByProfile[profile] || 1;
+    // Scale inversely with the selected viewport dimensions, using 1920x1080 as
+    // the reference profile.
+    var initialScale = 1920 / viewportWidth;
     document.write(
       '<meta name="viewport" content="width=' +
       viewportWidth + ', height=' + viewportHeight +
