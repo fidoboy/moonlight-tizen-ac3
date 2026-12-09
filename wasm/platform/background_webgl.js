@@ -115,6 +115,7 @@ g.ThemeBackgroundWebGL={
   init:init,
   destroy:destroy,
   update:null,
+  resize:function(){if(resizeHandler)resizeHandler();},
   isActive:function(){return !!canvas&&!!gl;}
 };
 init();
