@@ -742,5 +742,6 @@
   "Best quality": "Наилучшее качество",
   "Maximum quality": "Максимальное качество",
   "UI viewport performance description": "Эта настройка влияет только на интерфейс Moonlight (меню, фон и анимацию). Она не влияет на качество или производительность игровой трансляции.",
-  "UI rendering resolution": "Разрешение рендеринга интерфейса"
+  "UI rendering resolution": "Разрешение рендеринга интерфейса",
+  "Interface visuals & performance": "Внешний вид и производительность интерфейса"
 }
