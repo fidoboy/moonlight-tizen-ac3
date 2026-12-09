@@ -6935,8 +6935,10 @@ var streamTransitionTeardownTimeout = null;
 var streamTransitionHideLayerTimeout = null;
 var streamTransitionStatusTimeout = null;
 var STREAM_TRANSITION_STAR_COUNT = 1800;
-var STREAM_TRANSITION_BASE_WIDTH = 1920;
-var STREAM_TRANSITION_BASE_HEIGHT = 1080;
+var STREAM_TRANSITION_BASE_WIDTH = window.MoonlightUiRenderResolution
+  ? window.MoonlightUiRenderResolution.baseWidth : 1920;
+var STREAM_TRANSITION_BASE_HEIGHT = window.MoonlightUiRenderResolution
+  ? window.MoonlightUiRenderResolution.baseHeight : 1080;
 var STREAM_TRANSITION_MAX_DEPTH = 1500;
 var STREAM_TRANSITION_SPEED = 15;
 var STREAM_TRANSITION_FRAME_INTERVAL_MS = 1000 / 60;
