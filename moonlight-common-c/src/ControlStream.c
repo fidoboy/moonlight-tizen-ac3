@@ -1709,7 +1709,12 @@ static void controlReceiveThreadFunc(void* context) {
                         // retransmission after the first notification. We can only
                         // assume the server died tragically, so go ahead and tear down.
                         PltUnlockMutex(&enetMutex);
-                        Limelog("Disconnect event timeout expired\n");
+                        Limelog("Disconnect event timeout expired: peerState=%d peerEventData=0x%08x peerRtt=%u peerRttVariance=%u disconnectPending=%d\\n",
+                                peer != NULL ? (int)peer->state : -1,
+                                peer != NULL ? (unsigned int)peer->eventData : 0,
+                                peer != NULL ? (unsigned int)peer->roundTripTime : 0,
+                                peer != NULL ? (unsigned int)peer->roundTripTimeVariance : 0,
+                                disconnectPending);
                         ListenerCallbacks.connectionTerminated(-1);
                         return;
                     }
