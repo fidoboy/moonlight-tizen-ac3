@@ -115,6 +115,25 @@
     }
   }
 
+  function applySharedResolution(effect, container) {
+    var policy = global.MoonlightUiRenderResolution;
+    var renderer = effect && effect.renderer;
+    if (!policy || !renderer || typeof renderer.setSize !== 'function' ||
+        typeof renderer.setPixelRatio !== 'function') return;
+
+    var originalSetSize = renderer.setSize;
+    var originalSetPixelRatio = renderer.setPixelRatio;
+    renderer.setSize = function() {
+      var size = policy.getSize(container);
+      return originalSetSize.call(renderer, size.width, size.height, false);
+    };
+    renderer.setPixelRatio = function() {
+      return originalSetPixelRatio.call(renderer, 1);
+    };
+
+    if (typeof effect.resize === 'function') effect.resize();
+  }
+
   function start(container) {
     if (!container || !global.THREE || !global.VANTA ||
         typeof global.VANTA.WAVES !== 'function') return false;
@@ -149,6 +168,7 @@
         stop();
         return false;
       }
+      applySharedResolution(effect, container);
       activeContainer = container;
       tuneTriangleContrast();
       var canvas = container.querySelector('canvas');
