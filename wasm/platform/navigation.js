@@ -3057,6 +3057,8 @@ const Navigation = (function() {
   let hasFocus = false;
 
   function loseFocus() {
+    // Mouse movement must not steal remote-control focus outside a stream.
+    if (!window.isInGame) return;
     if (hasFocus) {
       hasFocus = false;
       Stack.get().leave();
