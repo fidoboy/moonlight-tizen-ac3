@@ -158,6 +158,14 @@
       }
     }
 
+    const selectUiViewport = document.getElementById('selectUiViewport');
+    if (selectUiViewport) {
+      const selectedItem = document.querySelector(`.uiViewportMenu li[data-value="${selectUiViewport.dataset.value}"]`);
+      if (selectedItem) {
+        selectUiViewport.textContent = t(selectedItem.getAttribute('data-i18n') || selectedItem.textContent.trim());
+      }
+    }
+
     const selectFramerate = document.getElementById('selectFramerate');
     if (selectFramerate) {
       const selectedItem = document.querySelector(`.videoFramerateMenu li[data-value="${selectFramerate.dataset.value}"]`);
