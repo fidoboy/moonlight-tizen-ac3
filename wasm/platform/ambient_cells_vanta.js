@@ -162,6 +162,26 @@
     }
   }
 
+  function applySharedResolution(effect, container) {
+    var policy = global.MoonlightUiRenderResolution;
+    var renderer = effect && effect.renderer;
+    if (!policy || !renderer || typeof renderer.setSize !== 'function' ||
+        typeof renderer.setPixelRatio !== 'function') return;
+
+    var originalSetSize = renderer.setSize;
+    var originalSetPixelRatio = renderer.setPixelRatio;
+    renderer.setSize = function() {
+      var size = policy.getSize(container);
+      return originalSetSize.call(renderer, size.width, size.height, false);
+    };
+    renderer.setPixelRatio = function() {
+      return originalSetPixelRatio.call(renderer, 1);
+    };
+
+    if (typeof effect.resize === 'function') effect.resize();
+    if (effect.uniforms && effect.uniforms.iDpr) effect.uniforms.iDpr.value = 1;
+  }
+
   function start(container) {
     if (!container || !global.THREE || !global.VANTA ||
         typeof global.VANTA.CELLS !== 'function') return false;
@@ -182,8 +202,8 @@
         gyroControls: false,
         minHeight: 200,
         minWidth: 200,
-        scale: 3,
-        scaleMobile: 3,
+        scale: 1,
+        scaleMobile: 1,
         color1: themeColors.color1,
         color2: themeColors.color2,
         size: 3.0,
@@ -197,6 +217,7 @@
         return false;
       }
 
+      applySharedResolution(effect, container);
       activeContainer = container;
       var canvas = container.querySelector('canvas');
       if (canvas) {
