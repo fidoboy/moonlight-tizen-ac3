@@ -6920,7 +6920,7 @@ var streamTransitionHideLayerTimeout = null;
 var streamTransitionStatusTimeout = null;
 var STREAM_TRANSITION_STAR_COUNT = 4000;
 var STREAM_TRANSITION_MAX_DEPTH = 1500;
-var STREAM_TRANSITION_SPEED = 20;
+var STREAM_TRANSITION_SPEED = 15;
 var STREAM_TRANSITION_FRAME_INTERVAL_MS = 1000 / 60;
 var STREAM_TRANSITION_MAX_FRAME_SCALE = 2;
 
@@ -6974,7 +6974,7 @@ function initializeStreamTransitionRenderer(canvas) {
   try {
     if (!window.ThreeStarfield || !window.THREE) throw new Error('Three.js r134 starfield module is unavailable.');
     streamTransitionStarfield = window.ThreeStarfield.create(canvas, {
-      count: STREAM_TRANSITION_STAR_COUNT, spread: 50, pointSize: 0.15, farBrightness: 0.5,
+      count: STREAM_TRANSITION_STAR_COUNT, spread: 60, pointSize: 0.15, farBrightness: 0.5,
       width: Math.max(1, window.innerWidth), height: Math.max(1, window.innerHeight), background: 0x000007
     });
     streamTransitionStarfield.setSpeed(STREAM_TRANSITION_SPEED);
