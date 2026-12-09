@@ -18,13 +18,14 @@
   var DOLBY_LOGO_FADE_START_FRAME = 246;
   var DOLBY_LOGO_FADE_IN_FRAMES = 30;
 
-  var FRAME_WIDTH = 1280;
-  var FRAME_HEIGHT = 720;
+  var FRAME_WIDTH = 1920;
+  var FRAME_HEIGHT = 1080;
+  var DESIGN_SCALE = 1.5;
   var STAR_SPEED_START = 70.0;
   var STAR_SPEED_END = 3.0;
   var STAR_DECEL_LOG_STRENGTH = 2.5;
-  var LOGO_CENTER_X = 639.84;
-  var LOGO_CENTER_Y = 274.84;
+  var LOGO_CENTER_X = 639.84 * DESIGN_SCALE;
+  var LOGO_CENTER_Y = 274.84 * DESIGN_SCALE;
 
   function smoothstep(value) {
     value = Math.max(0.0, Math.min(1.0, value));
@@ -139,9 +140,13 @@
 
     function makeCanvasTexture(width, height, draw) {
       var textureCanvas = document.createElement('canvas');
-      textureCanvas.width = width;
-      textureCanvas.height = height;
-      draw(textureCanvas.getContext('2d'));
+      var textureScale = DESIGN_SCALE * (window.MoonlightUiRenderResolution
+        ? window.MoonlightUiRenderResolution.getPixelRatio() : 1);
+      textureCanvas.width = Math.max(1, Math.round(width * textureScale));
+      textureCanvas.height = Math.max(1, Math.round(height * textureScale));
+      var textureContext = textureCanvas.getContext('2d');
+      textureContext.scale(textureScale, textureScale);
+      draw(textureContext);
       var texture = new THREE.CanvasTexture(textureCanvas);
       texture.minFilter = THREE.LinearFilter;
       texture.magFilter = THREE.LinearFilter;
@@ -165,7 +170,8 @@
     });
     var appNameMesh = new THREE.Mesh(new THREE.PlaneGeometry(512, 64), appNameMaterial);
     // Keep the SVG's original text baseline at y=485 after correcting texture orientation.
-    appNameMesh.position.set(640, 465, 2);
+    appNameMesh.position.set(640 * DESIGN_SCALE, 465 * DESIGN_SCALE, 2);
+    appNameMesh.scale.set(DESIGN_SCALE, DESIGN_SCALE, 1);
     appNameMesh.renderOrder = 20;
     logoScene.add(appNameMesh);
 
@@ -183,7 +189,8 @@
       side: THREE.DoubleSide, depthWrite: false, depthTest: false
     });
     var dolbyMesh = new THREE.Mesh(new THREE.PlaneGeometry(96, 96), dolbyMaterial);
-    dolbyMesh.position.set(640, 540, 3);
+    dolbyMesh.position.set(640 * DESIGN_SCALE, 540 * DESIGN_SCALE, 3);
+    dolbyMesh.scale.set(DESIGN_SCALE, DESIGN_SCALE, 1);
     dolbyMesh.renderOrder = 21;
     logoScene.add(dolbyMesh);
 
@@ -221,7 +228,7 @@
         fade = progress;
       }
       logoGroup.position.set(LOGO_CENTER_X, LOGO_CENTER_Y, 0);
-      logoGroup.scale.set(scale, scale, 1);
+      logoGroup.scale.set(scale * DESIGN_SCALE, scale * DESIGN_SCALE, 1);
       circleMaterial.opacity = fade;
       appNameMaterial.opacity = fade;
       var dolbyOpacity = 0.0;
