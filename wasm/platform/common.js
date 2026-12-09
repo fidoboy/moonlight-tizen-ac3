@@ -208,6 +208,11 @@ var common = (function() {
 // Listen for the DOM content to be loaded. This event is fired when parsing of
 // the page's document has finished.
 document.addEventListener('DOMContentLoaded', function() {
+  // Remove the obsolete localStorage bootstrap value; IndexedDB is authoritative.
+  try {
+    window.localStorage.removeItem('moonlight.uiViewport');
+  } catch (error) {}
+
   // Direct Smart Hub launches load the WebGL profile with their stream settings.
   if (window._directSmartHubLaunch) {
     common.domContentLoaded();
