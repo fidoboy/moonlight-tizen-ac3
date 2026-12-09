@@ -178,6 +178,10 @@
       return originalSetPixelRatio.call(renderer, 1);
     };
 
+    if (renderer.domElement && renderer.domElement.style) {
+      renderer.domElement.style.width = '100%';
+      renderer.domElement.style.height = '100%';
+    }
     if (typeof effect.resize === 'function') effect.resize();
     if (effect.uniforms && effect.uniforms.iDpr) effect.uniforms.iDpr.value = 1;
   }
