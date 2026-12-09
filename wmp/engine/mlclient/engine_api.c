@@ -43,7 +43,9 @@ static uint32_t g_audio_sample_metadata_counts[4];
 static void log_audio_sample_metadata(char *sampleData, int sampleLength,
                                       const AUDIO_SAMPLE_METADATA *metadata)
 {
+#ifdef MLT_TRACE
   const char *origin_name;
+#endif
   uint32_t origin_index;
   uint32_t count;
 
@@ -58,19 +60,27 @@ static void log_audio_sample_metadata(char *sampleData, int sampleLength,
   switch (metadata->origin) {
     case AUDIO_SAMPLE_ORIGIN_RECEIVED:
       origin_index = 0;
+#ifdef MLT_TRACE
       origin_name = "received";
+#endif
       break;
     case AUDIO_SAMPLE_ORIGIN_FEC_RECOVERED:
       origin_index = 1;
+#ifdef MLT_TRACE
       origin_name = "fec_recovered";
+#endif
       break;
     case AUDIO_SAMPLE_ORIGIN_PLC:
       origin_index = 2;
+#ifdef MLT_TRACE
       origin_name = "plc";
+#endif
       break;
     default:
       origin_index = 3;
+#ifdef MLT_TRACE
       origin_name = "unknown";
+#endif
       break;
   }
 
