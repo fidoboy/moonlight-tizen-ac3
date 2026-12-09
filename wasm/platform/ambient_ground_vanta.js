@@ -188,7 +188,11 @@
     }
   }
 
-    return { start: start, pause: pause, resume: resume, stop: stop, updateThemeColor: updateThemeColor };
+    function resize() {
+      if (effect && typeof effect.resize === 'function') effect.resize();
+    }
+
+    return { start: start, pause: pause, resume: resume, resize: resize, stop: stop, updateThemeColor: updateThemeColor };
   }
 
   var defaultInstance = createInstance();
@@ -198,6 +202,7 @@
     resume: defaultInstance.resume,
     stop: defaultInstance.stop,
     updateThemeColor: defaultInstance.updateThemeColor,
+    resize: defaultInstance.resize,
     createInstance: createInstance
   };
 })(window);
