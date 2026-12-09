@@ -1609,11 +1609,30 @@ static void controlReceiveThreadFunc(void* context) {
     while (!PltIsThreadInterrupted(&controlReceiveThread)) {
         ENetEvent event;
         enet_uint32 waitTimeMs;
+        ENetPeerState peerStateBeforeService;
+        enet_uint32 peerEventDataBeforeService;
+        enet_uint32 peerRttBeforeService;
+        enet_uint32 peerRttVarianceBeforeService;
 
         PltLockMutex(&enetMutex);
 
+        // Snapshot the peer before servicing ENet. A disconnect event may reset
+        // these fields before it is returned to this thread.
+        peerStateBeforeService = peer != NULL ? peer->state : ENET_PEER_STATE_DISCONNECTED;
+        peerEventDataBeforeService = peer != NULL ? peer->eventData : 0;
+        peerRttBeforeService = peer != NULL ? peer->roundTripTime : 0;
+        peerRttVarianceBeforeService = peer != NULL ? peer->roundTripTimeVariance : 0;
+
         // Poll for new packets and process retransmissions
         err = serviceEnetHost(client, &event, 0);
+
+        if (err > 0 && event.type == ENET_EVENT_TYPE_DISCONNECT) {
+            Limelog("Control ENet disconnect event: eventData=0x%08x peerStateBefore=%d peerEventDataBefore=0x%08x peerRttBefore=%u peerRttVarianceBefore=%u peerStateAfter=%d disconnectPending=%d\n",
+                    (unsigned int)event.data, (int)peerStateBeforeService,
+                    (unsigned int)peerEventDataBeforeService, (unsigned int)peerRttBeforeService,
+                    (unsigned int)peerRttVarianceBeforeService,
+                    peer != NULL ? (int)peer->state : -1, disconnectPending);
+        }
 
         // Compute the next time we need to wake up to handle
         // the RTO timer or a ping.
