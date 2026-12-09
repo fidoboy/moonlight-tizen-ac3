@@ -3254,8 +3254,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     background: #000;
     transform: translate(-50%, -50%);
 }
-#html-launch-splash-stars,
-#html-launch-splash-logo {
+#html-launch-splash-stars {
     position: absolute;
     top: 0;
     left: 0;
@@ -3266,18 +3265,11 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #html-launch-splash-stars {
     z-index: 0;
 }
-#html-launch-splash-logo {
-    z-index: 1;
-}
 
-/* The launch canvas and SVG are promoted only for the visible startup splash. */
+/* The launch WebGL canvas is promoted only for the visible startup splash. */
 #html-launch-splash.is-active #html-launch-splash-stars {
     will-change: transform;
     transform: translate3d(0, 0, 0);
-}
-#html-launch-splash.is-active #html-launch-splash-logo,
-#html-launch-splash.is-active #html-splash-logo-group {
-    will-change: transform, opacity;
 }
 
 

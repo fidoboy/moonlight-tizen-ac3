@@ -44,7 +44,7 @@
     var renderer = new THREE.WebGLRenderer({
       canvas: canvas,
       alpha: true,
-      antialias: false,
+      antialias: options.antialias === true,
       powerPreference: 'high-performance'
     });
     renderer.setPixelRatio(pixelRatio);
@@ -170,6 +170,18 @@
 
       render: function() {
         if (!disposed) renderer.render(scene, camera);
+      },
+
+      // Render a caller-owned overlay in the same WebGL context and frame.
+      renderWithOverlay: function(overlayScene, overlayCamera) {
+        if (disposed || !overlayScene || !overlayCamera) return;
+        var previousAutoClear = renderer.autoClear;
+        renderer.autoClear = false;
+        renderer.setClearColor(background, 1);
+        renderer.clear(true, true, true);
+        renderer.render(scene, camera);
+        renderer.render(overlayScene, overlayCamera);
+        renderer.autoClear = previousAutoClear;
       },
 
       resize: resize,
