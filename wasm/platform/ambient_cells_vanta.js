@@ -178,12 +178,50 @@
       return originalSetPixelRatio.call(renderer, 1);
     };
 
+    // Vanta Cells maintains a separate iResolution uniform in its shader.
+    // Keep it synchronized with the shared profile, not the CSS dimensions
+    // that Vanta's own resize() derives from the container.
+    function applyShaderResolution() {
+      var size = policy.getSize(container);
+      var resolution = effect.uniforms && effect.uniforms.iResolution &&
+        effect.uniforms.iResolution.value;
+      if (resolution) {
+        if (typeof resolution.set === 'function') {
+          resolution.set(size.width, size.height);
+        } else {
+          resolution.x = size.width;
+          resolution.y = size.height;
+        }
+      }
+      if (effect.uniforms && effect.uniforms.iDpr) {
+        effect.uniforms.iDpr.value = 1;
+      }
+    }
+
+    if (typeof effect.resize === 'function') {
+      var originalResize = effect.resize;
+      effect.resize = function() {
+        var result = originalResize.apply(effect, arguments);
+        applyShaderResolution();
+        return result;
+      };
+    }
+
     if (renderer.domElement && renderer.domElement.style) {
       renderer.domElement.style.width = '100%';
       renderer.domElement.style.height = '100%';
     }
-    if (typeof effect.resize === 'function') effect.resize();
-    if (effect.uniforms && effect.uniforms.iDpr) effect.uniforms.iDpr.value = 1;
+
+    // Normalize the renderer's internal pixel ratio before its first
+    // profile-sized resize; the wrapper above keeps it at 1 thereafter.
+    renderer.setPixelRatio(1);
+    if (typeof effect.resize === 'function') {
+      effect.resize();
+    } else {
+      var size = policy.getSize(container);
+      originalSetSize.call(renderer, size.width, size.height, false);
+      applyShaderResolution();
+    }
   }
 
   function start(container) {
