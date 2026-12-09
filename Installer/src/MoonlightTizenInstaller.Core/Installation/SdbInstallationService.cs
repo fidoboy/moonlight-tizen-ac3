@@ -132,7 +132,11 @@ public sealed class SdbInstallationService
         {
             await device.ShellCommandAsync($"0 was_kill {packageId}", timeout.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
         {
             progress?.Report("Moonlight close request timed out; continuing with installation…");
         }
