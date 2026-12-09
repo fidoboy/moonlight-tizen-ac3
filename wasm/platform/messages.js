@@ -1020,7 +1020,7 @@ function ensurePerformanceStatsOverlayElements() {
     nudgeRow = createPerformanceStatsTextRow(textElement, 'nudge');
     nudgeRow.hasLabel = true;
     nudgeRow.valueStart = 0;
-    setPerformanceStatsTextNode(nudgeRow.labelText, t('Video drift control:'));
+    setPerformanceStatsTextNode(nudgeRow.labelText, t('Video drift:'));
     setPerformanceStatsTextNode(nudgeRow.prefixText, '');
     var nudgeStatusGroup = document.createElement('span');
     nudgeStatusGroup.className = 'performance-stats-nudge-status';
