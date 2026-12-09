@@ -11082,6 +11082,17 @@ function savePerformanceStats() {
 
 // Reset all settings to their default state and save the value data
 function restoreDefaultsSettingsValues() {
+  // Restore the UI rendering profile as well. The synchronous mirror is updated
+  // only after the canonical IndexedDB preference has been committed.
+  applyUiViewportPreference(UI_VIEWPORT_DEFAULT);
+  storeData('uiViewport', UI_VIEWPORT_DEFAULT, null).then(function() {
+    try {
+      localStorage.setItem('moonlight.uiViewport', UI_VIEWPORT_DEFAULT);
+    } catch (error) {
+      console.warn('%c[index.js, restoreDefaultsSettingsValues]', 'color: gray;', 'Could not refresh the UI viewport bootstrap value:', error);
+    }
+  });
+
   $('#selectStreamingEngine').text('EMSS').attr('data-value', 'EMSS').data('value', 'EMSS');
   storeData('streamingEngine', 'EMSS', null);
 
