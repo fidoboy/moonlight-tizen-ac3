@@ -2345,6 +2345,9 @@ function handleMessage(msg) {
     var streamVideoTrackCloseErrorMessage = pendingVideoTrackCloseErrorMessage;
     var streamVideoTrackCloseApiMessage = pendingVideoTrackCloseApiMessage;
     var hasESPlusPlayerStartupDiagnostic = isESPlusPlayerStartupDiagnostic(streamApiMessage);
+    var esPlusTerminationClassification = hasESPlusPlayerStartupDiagnostic
+      ? 'startup_failure'
+      : (streamConnectionWasConfirmedAtTermination ? 'stream_runtime' : 'unclassified');
     h264TrackRejectionClosingMessage = null;
     videoTrackNotSupportedClosingMessage = null;
     audioTrackNotSupportedClosingMessage = null;
@@ -2625,9 +2628,10 @@ function handleMessage(msg) {
           transitionStatusMessage = t('The TV media player reported an error.');
           break;
         default:
-          transitionStatusMessage = window._activeStreamingEngine === 'ESPLUSPLAYER' && hasESPlusPlayerStartupDiagnostic
-            ? t('Unable to launch the selected app.')
-            : t('Connection to %1$s lost.', activeStreamHostName);
+          transitionStatusMessage = window._activeStreamingEngine === 'ESPLUSPLAYER' &&
+            esPlusTerminationClassification === 'startup_failure'
+              ? t('Unable to launch the selected app.')
+              : t('Connection to %1$s lost.', activeStreamHostName);
           break;
       }
     }
