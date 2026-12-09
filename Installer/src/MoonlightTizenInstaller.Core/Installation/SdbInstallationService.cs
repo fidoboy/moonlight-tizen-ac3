@@ -76,6 +76,11 @@ public sealed class SdbInstallationService
             await device.PushAsync(package, remotePath, transferProgress, cancellationToken).ConfigureAwait(false);
         }
 
+        // Best-effort close immediately before replacing the installed package. The app may
+        // not be running, and some Samsung firmware refuses was_kill; neither case must prevent
+        // the normal installation from proceeding.
+        await TryStopRunningAppAsync(device, packageId, progress, cancellationToken).ConfigureAwait(false);
+
         progress?.Report("Requesting installation from Tizen…");
         var output = new StringBuilder();
         await foreach (var line in device.ShellCommandLinesAsync(
@@ -108,6 +113,34 @@ public sealed class SdbInstallationService
 
         progress?.Report("Tizen has confirmed the Moonlight installation.");
         return new InstallationResult(packageId, sdbPort, result.Trim());
+    }
+
+    private static async Task TryStopRunningAppAsync(
+        SdbTcpDevice device,
+        string packageId,
+        IProgress<string>? progress,
+        CancellationToken cancellationToken)
+    {
+        progress?.Report("Requesting Moonlight to close before updating…");
+
+        // Keep this attempt bounded: failure, refusal or an unresponsive launcher must
+        // never turn an otherwise working installation into a failed installation.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMilliseconds(1500));
+
+        try
+        {
+            await device.ShellCommandAsync($"0 was_kill {packageId}", timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            progress?.Report("Moonlight close request timed out; continuing with installation…");
+        }
+        catch (Exception)
+        {
+            // Best effort only. Continue with the existing install path regardless.
+            progress?.Report("Moonlight could not be closed through SDB; continuing with installation…");
+        }
     }
 
     public async Task<string> UninstallAsync(
