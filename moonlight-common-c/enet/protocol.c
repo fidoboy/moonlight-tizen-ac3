@@ -1169,7 +1169,6 @@ enet_protocol_handle_incoming_commands (ENetHost * host, ENetEvent * event)
 
        case ENET_PROTOCOL_COMMAND_DISCONNECT:
           if (event != NULL && peer != NULL &&
-              peer -> state == ENET_PEER_STATE_CONNECTED &&
               ! enet_list_empty (& peer -> dispatchedCommands))
           {
              peer -> pendingDisconnectCommand = * command;
