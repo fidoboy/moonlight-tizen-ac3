@@ -727,7 +727,7 @@
   "Stream synchronization is still pending. Playback continues with limited timing correction.": "Stream synchronization is still pending. Playback continues with limited timing correction.",
   "Host-client latency unavailable": "Host-client latency unavailable",
   "The TV does not support the H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.": "The TV does not support the H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.",
-  "Video drift control:": "Video drift control:",
+  "Video drift:": "Video drift:",
   "Unavailable": "Unavailable",
   "Settling": "Settling",
   "Optimal": "Optimal",
