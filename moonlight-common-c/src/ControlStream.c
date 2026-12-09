@@ -1197,6 +1197,14 @@ static int ignoreDisconnectIntercept(ENetHost* host, ENetEvent* event) {
         }
 
         if ((disconnect->header.command & ENET_PROTOCOL_COMMAND_MASK) == ENET_PROTOCOL_COMMAND_DISCONNECT) {
+            Limelog("ENet RX disconnect datagram: datagramLength=%zu peerId=%u sessionId=%u command=0x%02x channel=%u reliableSequence=%u disconnectData=0x%08x peerState=%d peerEventData=0x%08x rtt=%u rttVariance=%u addressMatch=%d\n",
+                    host->receivedDataLength, (unsigned int)peerID, (unsigned int)sessionID,
+                    (unsigned int)disconnect->header.command, (unsigned int)disconnect->header.channelID,
+                    (unsigned int)ENET_NET_TO_HOST_16(disconnect->header.reliableSequenceNumber),
+                    (unsigned int)ENET_NET_TO_HOST_32(disconnect->data), (int)peer->state,
+                    (unsigned int)peer->eventData, (unsigned int)peer->roundTripTime,
+                    (unsigned int)peer->roundTripTimeVariance,
+                    enet_address_equal(&host->receivedPeerAddress, &peer->address));
             Limelog("ENet disconnect event pending\n");
             disconnectPending = true;
             if (event) {
@@ -1703,6 +1711,10 @@ static void controlReceiveThreadFunc(void* context) {
             }
 
             ctlHdr = (PNVCTL_ENET_PACKET_HEADER_V1)event.packet->data;
+            Limelog("Control ENet packet received: channel=%u dataLength=%zu flags=0x%08x rawType=0x%04x encryptedStream=%d\n",
+                    (unsigned int)event.channelID, event.packet->dataLength,
+                    (unsigned int)event.packet->flags, (unsigned int)LE16(ctlHdr->type),
+                    encryptedControlStream);
             ctlHdr->type = LE16(ctlHdr->type);
 
             if (encryptedControlStream) {
@@ -1774,6 +1786,10 @@ static void controlReceiveThreadFunc(void* context) {
                 event.packet->data = NULL;
             }
 
+            Limelog("Control packet decoded: channel=%u type=0x%04x totalLength=%d payloadLength=%d encryptedStream=%d\n",
+                    (unsigned int)event.channelID, (unsigned int)ctlHdr->type,
+                    packetLength, packetLength - (int)sizeof(*ctlHdr), encryptedControlStream);
+
             // We're done with the packet struct
             enet_packet_destroy(event.packet);
 
@@ -1836,6 +1852,13 @@ static void controlReceiveThreadFunc(void* context) {
                     BbInitializeWrappedBuffer(&bb, (char*)ctlHdr, sizeof(*ctlHdr), packetLength - sizeof(*ctlHdr), BYTE_ORDER_BIG);
                     BbGet32(&bb, &terminationErrorCode);
 
+                    Limelog("IDX_TERMINATION received: type=0x%04x totalLength=%d payloadLength=%d format=HRESULT_BE reason=0x%08x payloadBytes=%02x %02x %02x %02x\n",
+                            (unsigned int)ctlHdr->type, packetLength,
+                            packetLength - (int)sizeof(*ctlHdr), (unsigned int)terminationErrorCode,
+                            (unsigned int)(unsigned char)((char*)ctlHdr)[2],
+                            (unsigned int)(unsigned char)((char*)ctlHdr)[3],
+                            (unsigned int)(unsigned char)((char*)ctlHdr)[4],
+                            (unsigned int)(unsigned char)((char*)ctlHdr)[5]);
                     Limelog("Server notified termination reason: 0x%08x\n", terminationErrorCode);
 
                     // Normalize the termination error codes for specific values we recognize
@@ -1868,6 +1891,11 @@ static void controlReceiveThreadFunc(void* context) {
                     BbInitializeWrappedBuffer(&bb, (char*)ctlHdr, sizeof(*ctlHdr), packetLength - sizeof(*ctlHdr), BYTE_ORDER_LITTLE);
                     BbGet16(&bb, &terminationReason);
 
+                    Limelog("IDX_TERMINATION received: type=0x%04x totalLength=%d payloadLength=%d format=reason_LE reason=0x%04x payloadBytes=%02x %02x\n",
+                            (unsigned int)ctlHdr->type, packetLength,
+                            packetLength - (int)sizeof(*ctlHdr), (unsigned int)terminationReason,
+                            (unsigned int)(unsigned char)((char*)ctlHdr)[2],
+                            (unsigned int)(unsigned char)((char*)ctlHdr)[3]);
                     Limelog("Server notified termination reason: 0x%04x\n", terminationReason);
 
                     // SERVER_TERMINATED_INTENDED
@@ -1907,6 +1935,9 @@ static void controlReceiveThreadFunc(void* context) {
             free(ctlHdr);
         }
         else if (event.type == ENET_EVENT_TYPE_DISCONNECT) {
+            Limelog("Control stream received unexpected disconnect event: eventData=0x%08x peerState=%d peerEventData=0x%08x disconnectPending=%d\n",
+                    (unsigned int)event.data, peer != NULL ? (int)peer->state : -1,
+                    peer != NULL ? (unsigned int)peer->eventData : 0, disconnectPending);
             Limelog("Control stream received unexpected disconnect event\n");
             ListenerCallbacks.connectionTerminated(-1);
             return;
