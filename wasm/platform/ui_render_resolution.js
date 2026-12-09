@@ -34,17 +34,19 @@
     };
   }
 
-  function getSize(target) {
+  function getSize(target, resolutionScale) {
     var viewport = getViewportSize();
+    var scaleFactor = Number(resolutionScale);
+    if (!Number.isFinite(scaleFactor) || scaleFactor <= 0) scaleFactor = 1;
     var bounds = target && typeof target.getBoundingClientRect === 'function'
       ? target.getBoundingClientRect() : null;
     var widthFraction = bounds && bounds.width > 0 ? bounds.width / viewport.width : 1;
     var heightFraction = bounds && bounds.height > 0 ? bounds.height / viewport.height : 1;
     return {
-      width: Math.max(1, Math.round(profile.width * widthFraction)),
-      height: Math.max(1, Math.round(profile.height * heightFraction)),
+      width: Math.max(1, Math.round(profile.width * widthFraction * scaleFactor)),
+      height: Math.max(1, Math.round(profile.height * heightFraction * scaleFactor)),
       profile: profileKey,
-      scale: scale
+      scale: scale * scaleFactor
     };
   }
 
