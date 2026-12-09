@@ -18,8 +18,10 @@
   var DOLBY_LOGO_FADE_START_FRAME = 246;
   var DOLBY_LOGO_FADE_IN_FRAMES = 30;
 
-  var FRAME_WIDTH = 1920;
-  var FRAME_HEIGHT = 1080;
+  var FRAME_WIDTH = window.MoonlightUiRenderResolution
+    ? window.MoonlightUiRenderResolution.baseWidth : 1920;
+  var FRAME_HEIGHT = window.MoonlightUiRenderResolution
+    ? window.MoonlightUiRenderResolution.baseHeight : 1080;
   // The source SVG/generator geometry is 1280x720; map it into the 1080p scene.
   var DESIGN_SCALE = FRAME_WIDTH / 1280;
   var STAR_SPEED_START = 70.0;
