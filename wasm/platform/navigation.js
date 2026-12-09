@@ -1892,10 +1892,10 @@ const Views = {
       'themeSelector',
       'selectAmbientBackground',
       'selectConfigSummaryPosition',
-      'selectUiViewport',
       'navigationSoundBtn',
       'screensaverBtn',
-      'streamTransitionBackgroundBtn'
+      'streamTransitionBackgroundBtn',
+      'selectUiViewport'
     ]),
     up: function() {
       this.view.prevOption();
