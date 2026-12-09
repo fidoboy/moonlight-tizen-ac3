@@ -2,7 +2,32 @@
 <html lang="en-US" class="app-starting">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=1920, height=1080">
+  <script type="text/javascript">
+  // The viewport must be established synchronously, before the document is laid out.
+  // IndexedDB is asynchronous, so localStorage holds a synchronous bootstrap mirror
+  // of the canonical uiViewport preference stored by the settings code.
+  (function() {
+    var profile = '1920:1080';
+    var allowedProfiles = {
+      '1280:720': true,
+      '1920:1080': true,
+      '2560:1440': true,
+      '3840:2160': true
+    };
+    try {
+      var savedProfile = localStorage.getItem('moonlight.uiViewport');
+      if (savedProfile && allowedProfiles[savedProfile]) profile = savedProfile;
+    } catch (error) {
+      console.warn('[index.html] Could not read the saved UI viewport; using 1920x1080:', error);
+    }
+
+    var dimensions = profile.split(':');
+    document.write(
+      '<meta name="viewport" content="width=' +
+      dimensions[0] + ', height=' + dimensions[1] + '">'
+    );
+  })();
+  </script>
   <script type="text/javascript">
   // Decide the launch route once, before the page can paint.
   // The static app-starting class keeps the UI hidden until normal-launch locales are ready.
@@ -360,6 +385,21 @@
                 <li class="mdl-menu__item" data-value="top" data-i18n="Top">Top</li>
                 <li class="mdl-menu__item" data-value="bottom" data-i18n="Bottom">Bottom</li>
                 <li class="mdl-menu__item" data-value="hidden" data-i18n="Hidden">Hidden</li>
+              </ul>
+            </div>
+            <div class="setting-option">
+              <label data-i18n="UI rendering resolution">UI rendering resolution</label>
+              <span class="mdl-list__item-text-body" data-i18n="- Choose the interface rendering resolution. Higher values may improve sharpness but can increase rendering cost. Changes take effect after closing and reopening Moonlight.">
+                - Choose the interface rendering resolution. Higher values may improve sharpness but can increase rendering cost. Changes take effect after closing and reopening Moonlight.
+              </span>
+              <div id="uiViewportMenu">
+                <button type="button" id="selectUiViewport" class="mdl-button mdl-js-button mdl-js-ripple-effect" data-value="1920:1080">Optimized visuals</button>
+              </div>
+              <ul class="uiViewportMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectUiViewport">
+                <li class="mdl-menu__item" data-value="1280:720" data-i18n="High performance">High performance</li>
+                <li class="mdl-menu__item" data-value="1920:1080" data-i18n="Optimized visuals">Optimized visuals</li>
+                <li class="mdl-menu__item" data-value="2560:1440" data-i18n="Best quality">Best quality</li>
+                <li class="mdl-menu__item" data-value="3840:2160" data-i18n="Maximum quality">Maximum quality</li>
               </ul>
             </div>
             <div class="setting-option">
