@@ -174,7 +174,7 @@
     // Vanta Cells maintains a separate iResolution uniform in its shader.
     // Synchronize it from the same profile dimensions used by the framebuffer.
     function applyShaderResolution() {
-      var size = policy.getSize(container);
+      var size = policy.getSize(container, 0.5);
       var resolution = effect.uniforms && effect.uniforms.iResolution &&
         effect.uniforms.iResolution.value;
       if (resolution) {
@@ -191,7 +191,7 @@
     }
 
     renderer.setSize = function() {
-      var size = policy.getSize(container);
+      var size = policy.getSize(container, 0.5);
       var result = originalSetSize.call(renderer, size.width, size.height, false);
       applyShaderResolution();
       return result;
@@ -267,7 +267,11 @@
     }
   }
 
-    return { start: start, pause: pause, resume: resume, stop: stop, updateThemeColors: updateThemeColors };
+    function resize() {
+      if (effect && typeof effect.resize === 'function') effect.resize();
+    }
+
+    return { start: start, pause: pause, resume: resume, resize: resize, stop: stop, updateThemeColors: updateThemeColors };
   }
 
   var defaultInstance = createInstance();
@@ -277,6 +281,7 @@
     resume: defaultInstance.resume,
     stop: defaultInstance.stop,
     updateThemeColors: defaultInstance.updateThemeColors,
+    resize: defaultInstance.resize,
     createInstance: createInstance
   };
 })(window);
