@@ -2260,12 +2260,19 @@ int stopControlStream(void) {
     if (peer != NULL) {
         // Gracefully disconnect to ensure the remote host receives all of our final
         // outbound traffic, including any key up events that might be sent.
+        Limelog("Control ENet teardown begin: peerState=%d eventData=0x%08x rtt=%u rttVariance=%u disconnectPending=%d\\n",
+                (int)peer->state, (unsigned int)peer->eventData,
+                (unsigned int)peer->roundTripTime, (unsigned int)peer->roundTripTimeVariance,
+                disconnectPending);
         gracefullyDisconnectEnetPeer(client, peer, CONTROL_STREAM_LINGER_TIMEOUT_SEC * 1000);
+        Limelog("Control ENet graceful disconnect completed\\n");
         peer = NULL;
     }
     if (client != NULL) {
+        Limelog("Control ENet host destroy begin\\n");
         enet_host_destroy(client);
         client = NULL;
+        Limelog("Control ENet host destroy completed\\n");
     }
 
     if (ctlSock != INVALID_SOCKET) {
