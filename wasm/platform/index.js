@@ -768,8 +768,9 @@ function handleAppVisibilityChange() {
   if (streamTransitionVisible && streamTransitionAnimationFrame === null) {
     var transitionCanvas = createStreamTransitionBackground();
     if (transitionCanvas) {
-      transitionCanvas.width = Math.max(1, window.innerWidth);
-      transitionCanvas.height = Math.max(1, window.innerHeight);
+      var transitionSize = getStreamTransitionRenderSize();
+      transitionCanvas.width = transitionSize.width;
+      transitionCanvas.height = transitionSize.height;
       if (initializeStreamTransitionRenderer(transitionCanvas) && streamTransitionBackgroundEnabled) {
         animateStreamTransitionBackground();
       }
@@ -6934,10 +6935,29 @@ var streamTransitionTeardownTimeout = null;
 var streamTransitionHideLayerTimeout = null;
 var streamTransitionStatusTimeout = null;
 var STREAM_TRANSITION_STAR_COUNT = 1800;
+var STREAM_TRANSITION_BASE_WIDTH = 1920;
+var STREAM_TRANSITION_BASE_HEIGHT = 1080;
 var STREAM_TRANSITION_MAX_DEPTH = 1500;
 var STREAM_TRANSITION_SPEED = 15;
 var STREAM_TRANSITION_FRAME_INTERVAL_MS = 1000 / 60;
 var STREAM_TRANSITION_MAX_FRAME_SCALE = 2;
+
+function getStreamTransitionRenderSize() {
+  return window.MoonlightUiRenderResolution
+    ? window.MoonlightUiRenderResolution.getSize()
+    : { width: STREAM_TRANSITION_BASE_WIDTH, height: STREAM_TRANSITION_BASE_HEIGHT, scale: 1 };
+}
+
+function configureStreamTransitionCanvas2d() {
+  if (!streamTransitionCanvas || !streamTransitionContext) return;
+  var size = getStreamTransitionRenderSize();
+  streamTransitionCanvas.width = size.width;
+  streamTransitionCanvas.height = size.height;
+  streamTransitionContext.setTransform(
+    size.width / STREAM_TRANSITION_BASE_WIDTH, 0,
+    0, size.height / STREAM_TRANSITION_BASE_HEIGHT, 0, 0
+  );
+}
 
 function createStreamTransitionBackground() {
   return document.getElementById('stream-transition-frame');
@@ -6963,7 +6983,7 @@ function releaseStreamTransitionRenderer() {
 }
 
 function resetStreamTransitionFallbackStar(star, randomDepth) {
-  var width = streamTransitionCanvas.width;
+  var width = STREAM_TRANSITION_BASE_WIDTH;
   var angle = Math.random() * Math.PI * 2;
   var distance = Math.sqrt(Math.random()) * (width / 2);
   star.x = Math.cos(angle) * distance;
@@ -6974,7 +6994,8 @@ function resetStreamTransitionFallbackStar(star, randomDepth) {
 
 function initializeStreamTransitionFallbackStars() {
   streamTransitionFallbackStars = [];
-  if (!streamTransitionCanvas || streamTransitionCanvas.width <= 0) return;
+  if (!streamTransitionCanvas || !streamTransitionContext) return;
+  configureStreamTransitionCanvas2d();
   for (var i = 0; i < STREAM_TRANSITION_STAR_COUNT; i++) {
     var star = {};
     resetStreamTransitionFallbackStar(star, true);
@@ -6990,7 +7011,7 @@ function initializeStreamTransitionRenderer(canvas) {
     if (!window.ThreeStarfield || !window.THREE) throw new Error('Three.js r134 starfield module is unavailable.');
     streamTransitionStarfield = window.ThreeStarfield.create(canvas, {
       count: STREAM_TRANSITION_STAR_COUNT, spread: 60, pointSize: 0.15, farBrightness: 0.5,
-      width: Math.max(1, window.innerWidth), height: Math.max(1, window.innerHeight), background: 0x000007
+      width: STREAM_TRANSITION_BASE_WIDTH, height: STREAM_TRANSITION_BASE_HEIGHT, background: 0x000007
     });
     streamTransitionStarfield.setSpeed(STREAM_TRANSITION_SPEED);
     streamTransitionRenderer = 'three';
@@ -7041,10 +7062,9 @@ function handleStreamTransitionWebGLContextLost(event) {
 function resizeStreamTransitionBackground() {
   if (!streamTransitionVisible || !streamTransitionCanvas) return;
   if (streamTransitionRenderer === 'three' && streamTransitionStarfield) {
-    streamTransitionStarfield.resize(window.innerWidth, window.innerHeight);
+    streamTransitionStarfield.resize(STREAM_TRANSITION_BASE_WIDTH, STREAM_TRANSITION_BASE_HEIGHT);
   } else if (streamTransitionRenderer === 'canvas2d' && streamTransitionContext) {
-    streamTransitionCanvas.width = Math.max(1, window.innerWidth);
-    streamTransitionCanvas.height = Math.max(1, window.innerHeight);
+    configureStreamTransitionCanvas2d();
     initializeStreamTransitionFallbackStars();
   }
 }
@@ -7091,8 +7111,8 @@ function animateStreamTransitionBackground(timestamp) {
     streamTransitionStarfield.render();
   } else {
     var ctx = streamTransitionContext;
-    var width = streamTransitionCanvas.width;
-    var height = streamTransitionCanvas.height;
+    var width = STREAM_TRANSITION_BASE_WIDTH;
+    var height = STREAM_TRANSITION_BASE_HEIGHT;
     ctx.fillStyle = '#000007';
     ctx.fillRect(0, 0, width, height);
     ctx.beginPath();
@@ -7441,8 +7461,9 @@ function showStreamTransitionBackground(onVisible, showStatusImmediately) {
     return;
   }
 
-  canvas.width = Math.max(1, window.innerWidth);
-  canvas.height = Math.max(1, window.innerHeight);
+  var transitionSize = getStreamTransitionRenderSize();
+  canvas.width = transitionSize.width;
+  canvas.height = transitionSize.height;
   streamTransitionVisible = true;
   streamTransitionLastFrameTime = 0;
   startStreamTransitionFrameMetrics();
@@ -7451,7 +7472,7 @@ function showStreamTransitionBackground(onVisible, showStatusImmediately) {
   // The opt-out keeps the transition layer but leaves its CSS background solid black.
   if (!streamTransitionBackgroundEnabled) {
     if (streamTransitionStarfield) streamTransitionStarfield.clear(0);
-    else if (streamTransitionContext) streamTransitionContext.clearRect(0, 0, streamTransitionCanvas.width, streamTransitionCanvas.height);
+    else if (streamTransitionContext) streamTransitionContext.clearRect(0, 0, STREAM_TRANSITION_BASE_WIDTH, STREAM_TRANSITION_BASE_HEIGHT);
     streamTransitionRevealTimeout = window.setTimeout(revealTransitionContent, 16);
     return;
   }
