@@ -741,7 +741,7 @@
   "Optimized visuals": "Visuels optimisés",
   "Best quality": "Meilleure qualité",
   "Maximum quality": "Qualité maximale",
-  "UI viewport performance description": "Ce réglage concerne uniquement l’interface de Moonlight (menus, arrière-plans et animations). Il n’a aucun effet sur la qualité ni sur les performances du streaming de jeux.",
   "UI rendering resolution": "Résolution de rendu de l’interface",
-  "Interface visuals & performance": "Rendu visuel et performances de l’interface"
+  "WebGL 2.0 rendering quality": "Qualité de rendu WebGL 2.0",
+  "WebGL 2.0 rendering quality description": "Définit la résolution de rendu interne des effets WebGL 2.0 : arrière-plans animés, écran de démarrage et transitions du streaming. Les réglages plus élevés sollicitent davantage le GPU. Cela ne modifie ni l’interface ni la résolution du streaming de jeux."
 }

@@ -746,6 +746,6 @@
   "Best quality": "Mejor calidad",
   "Maximum quality": "Calidad máxima",
   "The new UI rendering resolution will take effect the next time Moonlight starts. Would you like to close Moonlight now?": "La nueva resolución de renderizado de la interfaz se aplicará la próxima vez que se inicie Moonlight. ¿Desea cerrar Moonlight ahora?",
-  "UI viewport performance description": "Este ajuste solo afecta a la interfaz de Moonlight (menús, fondos y animaciones). No afecta a la calidad ni al rendimiento de las retransmisiones.",
-  "Interface visuals & performance": "Aspecto y rendimiento de la interfaz"
+  "WebGL 2.0 rendering quality": "Calidad de renderizado de WebGL 2.0",
+  "WebGL 2.0 rendering quality description": "Controla la resolución interna de renderizado de los efectos WebGL 2.0: fondos ambientales, pantalla de inicio y transiciones de streaming. Los ajustes más altos requieren más recursos de la GPU. No modifica la interfaz ni la resolución del streaming de juegos."
 }

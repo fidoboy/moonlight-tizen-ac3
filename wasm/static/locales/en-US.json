@@ -746,6 +746,6 @@
   "Best quality": "Best quality",
   "Maximum quality": "Maximum quality",
   "The new UI rendering resolution will take effect the next time Moonlight starts. Would you like to close Moonlight now?": "The new UI rendering resolution will take effect the next time Moonlight starts. Would you like to close Moonlight now?",
-  "UI viewport performance description": "This setting affects only Moonlight's interface (menus, backgrounds and animations). It does not affect the quality or performance of game streaming.",
-  "Interface visuals & performance": "Interface visuals & performance"
+  "WebGL 2.0 rendering quality": "WebGL 2.0 rendering quality",
+  "WebGL 2.0 rendering quality description": "Controls the internal rendering resolution of WebGL 2.0 effects: ambient backgrounds, the launch splash screen, and stream transitions. Higher settings use more GPU resources. This does not change the interface or game-stream resolution."
 }
