@@ -1288,6 +1288,7 @@ function attachListeners() {
   $('#framePacingSwitch').on('click', saveFramePacing);
   $('#ipAddressFieldModeSwitch').on('click', saveIpAddressFieldMode);
   $('.configSummaryPositionMenu li').on('click', saveConfigSummaryPosition);
+  $('.uiViewportMenu li').on('click', saveUiViewport);
   $('#navigationSoundSwitch').on('click', saveNavigationSoundPreference);
   $('#streamTransitionBackgroundSwitch').on('click', saveStreamTransitionBackground);
   $('#screensaverSwitch').on('click', saveScreensaverPreference);
@@ -1366,6 +1367,7 @@ function attachListeners() {
   registerMenu('selectPerformanceStatsPosition', Views.SelectPerformanceStatsPositionMenu);
   registerMenu('selectPerformanceStatsOpacity', Views.SelectPerformanceStatsOpacityMenu, true);
   registerMenu('selectConfigSummaryPosition', Views.ConfigSummaryPositionMenu);
+  registerMenu('selectUiViewport', Views.UiViewportMenu);
 
   $(window).resize(fullscreenWasmModule);
 
@@ -4831,6 +4833,7 @@ function handleSettingsView(category, sourceEvent) {
       navigateSettingsView(Views.BasicSettings);
       break;
     case 'interfaceSettings': // Navigate to the InterfaceSettings view
+      updateUiViewportAvailability();
       navigateSettingsView(Views.InterfaceSettings);
       break;
     case 'hostSettings': // Navigate to the HostSettings view
@@ -5651,10 +5654,14 @@ function exitApplication() {
 }
 
 // Show the Exit Moonlight dialog
-function exitAppDialog() {
+function exitAppDialog(message, preserveCurrentView) {
   // Find the existing overlay and dialog elements
   var exitAppOverlay = document.querySelector('#exitAppDialogOverlay');
   var exitAppDialog = document.querySelector('#exitAppDialog');
+  var exitAppDialogText = document.getElementById('exitAppDialogText');
+  if (exitAppDialogText) {
+    exitAppDialogText.textContent = message || t('Are you sure you want to exit Moonlight?');
+  }
 
   // Show the dialog and push the view
   fadeInUiElement(exitAppOverlay, 'flex');
@@ -5670,7 +5677,8 @@ function exitAppDialog() {
     closeUiDialog(exitAppDialog);
     isDialogOpen = false;
     Navigation.pop();
-    Navigation.change(Views.Hosts);
+    if (preserveCurrentView) Navigation.switch();
+    else Navigation.change(Views.Hosts);
   });
 
   // Exit the application if the Exit button is pressed
@@ -9619,6 +9627,72 @@ function applyConfigSummaryPosition(value) {
   return position;
 }
 
+var UI_VIEWPORT_DEFAULT = '1920:1080';
+var UI_VIEWPORT_PROFILES = {
+  '1280:720': 'High performance',
+  '1920:1080': 'Optimized visuals',
+  '2560:1440': 'Best quality',
+  '3840:2160': 'Maximum quality'
+};
+
+function normalizeUiViewport(value) {
+  return Object.prototype.hasOwnProperty.call(UI_VIEWPORT_PROFILES, value)
+    ? value : UI_VIEWPORT_DEFAULT;
+}
+
+function applyUiViewportPreference(value) {
+  var profile = normalizeUiViewport(value);
+  var button = document.getElementById('selectUiViewport');
+  if (button) {
+    var option = document.querySelector('.uiViewportMenu li[data-value="' + profile + '"]');
+    button.textContent = option ? option.textContent.trim() : t(UI_VIEWPORT_PROFILES[profile]);
+    button.setAttribute('data-value', profile);
+    $(button).data('value', profile);
+  }
+  return profile;
+}
+
+function updateUiViewportAvailability() {
+  // The panel capability query is performed when the user enters Moonlight Settings.
+  // Unknown capability is not enough to expose profiles above 1080p.
+  var supports4k = is4kPanel === true;
+  $('.uiViewportMenu li').each(function() {
+    var width = parseInt(String($(this).data('value')).split(':')[0], 10);
+    var hidden = width > 1920 && !supports4k;
+    this.hidden = hidden;
+    this.disabled = hidden;
+    $(this).attr('aria-disabled', hidden ? 'true' : 'false');
+  });
+}
+
+function saveUiViewport() {
+  var selected = normalizeUiViewport($(this).data('value'));
+  var previous = normalizeUiViewport($('#selectUiViewport').attr('data-value'));
+  if (selected === previous) return;
+
+  applyUiViewportPreference(selected);
+  storeData('uiViewport', selected, null).then(function() {
+    // Keep a synchronous bootstrap mirror; IndexedDB remains the canonical preference store.
+    try {
+      localStorage.setItem('moonlight.uiViewport', selected);
+    } catch (error) {
+      console.error('%c[index.js, saveUiViewport]', 'color: red;', 'Could not update the synchronous viewport bootstrap value:', error);
+      storeData('uiViewport', previous, null);
+      applyUiViewportPreference(previous);
+      return;
+    }
+
+    // Saving is complete before asking to close, so the next launch uses the new profile.
+    exitAppDialog(
+      t('The new UI rendering resolution will take effect the next time Moonlight starts. Would you like to close Moonlight now?'),
+      true
+    );
+  }).catch(function(error) {
+    console.error('%c[index.js, saveUiViewport]', 'color: red;', 'Could not save the UI rendering resolution:', error);
+    applyUiViewportPreference(previous);
+  });
+}
+
 function saveConfigSummaryPosition() {
   var position = normalizeConfigSummaryPosition($(this).data('value'));
   var button = document.getElementById('selectConfigSummaryPosition');
@@ -12022,6 +12096,18 @@ function loadUserDataCb() {
       document.querySelector('#automaticUpdateChecksBtn').MaterialSwitch.on();
     } else {
       document.querySelector('#automaticUpdateChecksBtn').MaterialSwitch.off();
+    }
+  });
+
+  console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored UI viewport preference.');
+  getData('uiViewport', function(previousValue) {
+    var profile = normalizeUiViewport(previousValue.uiViewport);
+    applyUiViewportPreference(profile);
+    // Refresh the bootstrap mirror from the canonical IndexedDB preference.
+    try {
+      localStorage.setItem('moonlight.uiViewport', profile);
+    } catch (error) {
+      console.warn('%c[index.js, loadUserDataCb]', 'color: gray;', 'Could not refresh the UI viewport bootstrap value:', error);
     }
   });
 
