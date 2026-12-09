@@ -170,17 +170,9 @@
 
     var originalSetSize = renderer.setSize;
     var originalSetPixelRatio = renderer.setPixelRatio;
-    renderer.setSize = function() {
-      var size = policy.getSize(container);
-      return originalSetSize.call(renderer, size.width, size.height, false);
-    };
-    renderer.setPixelRatio = function() {
-      return originalSetPixelRatio.call(renderer, 1);
-    };
 
     // Vanta Cells maintains a separate iResolution uniform in its shader.
-    // Keep it synchronized with the shared profile, not the CSS dimensions
-    // that Vanta's own resize() derives from the container.
+    // Synchronize it from the same profile dimensions used by the framebuffer.
     function applyShaderResolution() {
       var size = policy.getSize(container);
       var resolution = effect.uniforms && effect.uniforms.iResolution &&
@@ -198,14 +190,15 @@
       }
     }
 
-    if (typeof effect.resize === 'function') {
-      var originalResize = effect.resize;
-      effect.resize = function() {
-        var result = originalResize.apply(effect, arguments);
-        applyShaderResolution();
-        return result;
-      };
-    }
+    renderer.setSize = function() {
+      var size = policy.getSize(container);
+      var result = originalSetSize.call(renderer, size.width, size.height, false);
+      applyShaderResolution();
+      return result;
+    };
+    renderer.setPixelRatio = function() {
+      return originalSetPixelRatio.call(renderer, 1);
+    };
 
     if (renderer.domElement && renderer.domElement.style) {
       renderer.domElement.style.width = '100%';
@@ -213,7 +206,7 @@
     }
 
     // Normalize the renderer's internal pixel ratio before its first
-    // profile-sized resize; the wrapper above keeps it at 1 thereafter.
+    // profile-sized resize; the wrappers keep both resolutions in sync.
     renderer.setPixelRatio(1);
     if (typeof effect.resize === 'function') {
       effect.resize();
