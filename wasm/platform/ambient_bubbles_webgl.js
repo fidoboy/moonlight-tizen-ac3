@@ -104,10 +104,13 @@
 
   function createGlyphTexture() {
     var glyph = document.createElement('canvas');
-    glyph.width = 256;
-    glyph.height = 256;
+    var textureScale = global.MoonlightUiRenderResolution
+      ? global.MoonlightUiRenderResolution.getPixelRatio() : 1;
+    glyph.width = Math.max(1, Math.round(256 * textureScale));
+    glyph.height = Math.max(1, Math.round(256 * textureScale));
     var context = glyph.getContext('2d');
     if (!context) return false;
+    context.scale(textureScale, textureScale);
     context.clearRect(0, 0, 256, 256);
     context.fillStyle = '#fff';
     context.textAlign = 'center';
