@@ -1,6 +1,8 @@
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using MoonlightTizenInstaller.Core.Network;
@@ -22,6 +24,7 @@ public sealed class SdbInstallationService
 {
     private const string DefaultSdkToolPath = "/opt/usr/apps/tmp";
     private const string RemotePackageName = "MoonlightInstaller.wgt";
+    private static readonly HttpClient TelevisionApi = new() { Timeout = TimeSpan.FromMilliseconds(1500) };
     private static readonly Regex InstallProgress = new(@"installing\[(\d{1,3})\]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public sealed record InstallationResult(string PackageId, int SdbPort, string Output);
@@ -68,6 +71,10 @@ public sealed class SdbInstallationService
             : DefaultSdkToolPath;
         var remotePath = $"{sdkToolPath}/{RemotePackageName}";
 
+        // Ask the TV to close Moonlight before sending the replacement package. Both stop
+        // routes are best-effort; neither is allowed to prevent the normal install path.
+        await TryStopRunningAppAsync(device, televisionIp, packageId, progress, cancellationToken).ConfigureAwait(false);
+
         progress?.Report("Transferring the signed package to the TV…");
         await using (var package = File.OpenRead(packagePath))
         {
@@ -75,11 +82,6 @@ public sealed class SdbInstallationService
                 progress?.Report($"Transferring Moonlight.wgt… {Math.Clamp((int)Math.Round(fraction), 0, 100)} %"));
             await device.PushAsync(package, remotePath, transferProgress, cancellationToken).ConfigureAwait(false);
         }
-
-        // Best-effort close immediately before replacing the installed package. The app may
-        // not be running, and some Samsung firmware refuses was_kill; neither case must prevent
-        // the normal installation from proceeding.
-        await TryStopRunningAppAsync(device, packageId, progress, cancellationToken).ConfigureAwait(false);
 
         progress?.Report("Requesting installation from Tizen…");
         var output = new StringBuilder();
@@ -117,33 +119,85 @@ public sealed class SdbInstallationService
 
     private static async Task TryStopRunningAppAsync(
         SdbTcpDevice device,
+        string televisionIp,
         string packageId,
         IProgress<string>? progress,
         CancellationToken cancellationToken)
     {
         progress?.Report("Requesting Moonlight to close before updating…");
 
-        // Keep this attempt bounded: failure, refusal or an unresponsive launcher must
-        // never turn an otherwise working installation into a failed installation.
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromMilliseconds(1500));
+        // Apps2Samsung first sends the Samsung SDB launcher command, then checks the TV's
+        // application status and uses its REST DELETE endpoint if the app is still running.
+        using (var sdbTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            sdbTimeout.CancelAfter(TimeSpan.FromMilliseconds(1500));
+            try
+            {
+                await device.ShellCommandAsync($"0 was_kill {packageId}", sdbTimeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                progress?.Report($"SDB close request failed ({ex.Message}); checking the TV REST API…");
+            }
+        }
 
-        try
+        var appUri = $"http://{televisionIp}:8001/api/v2/applications/{Uri.EscapeDataString(packageId)}";
+        bool? isRunning = null;
+        using (var statusTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
-            await device.ShellCommandAsync($"0 was_kill {packageId}", timeout.Token).ConfigureAwait(false);
+            statusTimeout.CancelAfter(TimeSpan.FromMilliseconds(1500));
+            try
+            {
+                using var response = await TelevisionApi.GetAsync(appUri, statusTimeout.Token).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode)
+                {
+                    await using var stream = await response.Content.ReadAsStreamAsync(statusTimeout.Token).ConfigureAwait(false);
+                    using var document = await JsonDocument.ParseAsync(stream, cancellationToken: statusTimeout.Token).ConfigureAwait(false);
+                    if (document.RootElement.TryGetProperty("running", out var running) &&
+                        (running.ValueKind == JsonValueKind.True || running.ValueKind == JsonValueKind.False))
+                    {
+                        isRunning = running.GetBoolean();
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // Some firmware does not expose this endpoint. Still try the REST close below.
+            }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+
+        if (isRunning == false)
+            return;
+
+        progress?.Report(isRunning == true
+            ? "Moonlight is still running; requesting closure through the TV REST API…"
+            : "Moonlight status is unavailable; trying the TV REST close endpoint…");
+
+        using (var restTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
-            throw;
-        }
-        catch (OperationCanceledException)
-        {
-            progress?.Report("Moonlight close request timed out; continuing with installation…");
-        }
-        catch (Exception)
-        {
-            // Best effort only. Continue with the existing install path regardless.
-            progress?.Report("Moonlight could not be closed through SDB; continuing with installation…");
+            restTimeout.CancelAfter(TimeSpan.FromMilliseconds(1500));
+            try
+            {
+                using var response = await TelevisionApi.DeleteAsync(appUri, restTimeout.Token).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                    progress?.Report($"The TV REST close request returned HTTP {(int)response.StatusCode}; continuing with installation…");
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                progress?.Report("The TV REST close request failed; continuing with installation…");
+            }
         }
     }
 
