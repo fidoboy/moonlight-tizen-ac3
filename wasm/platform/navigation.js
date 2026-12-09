@@ -1892,6 +1892,7 @@ const Views = {
       'themeSelector',
       'selectAmbientBackground',
       'selectConfigSummaryPosition',
+      'selectUiViewport',
       'navigationSoundBtn',
       'screensaverBtn',
       'streamTransitionBackgroundBtn'
@@ -1964,6 +1965,37 @@ const Views = {
     switch: function() {},
     enter: function() {
       markSelectedMenuItem(this.view, 'selectConfigSummaryPosition');
+    },
+    leave: function() {
+      unmark(this.view.current());
+    },
+  },
+  UiViewportMenu: {
+    isActive: () => isPopupMenuActive('uiViewportMenu'),
+    view: new ListView(() => document.querySelectorAll('.uiViewportMenu .mdl-menu__item:not([hidden])')),
+    up: function() {
+      this.view.prevOption();
+    },
+    down: function() {
+      this.view.nextOption();
+    },
+    left: function() {},
+    right: function() {},
+    accept: function() {
+      var selected = this.view.current();
+      if (selected && !selected.hidden) clickElement(selected);
+      closeActiveVisibleMenu();
+      setTimeout(() => focusElement('selectUiViewport'), 250);
+    },
+    back: function() {
+      closePopupMenu('selectUiViewport');
+      closeActiveVisibleMenu();
+      focusElement('selectUiViewport');
+    },
+    press: function() {},
+    switch: function() {},
+    enter: function() {
+      markSelectedMenuItem(this.view, 'selectUiViewport');
     },
     leave: function() {
       unmark(this.view.current());
