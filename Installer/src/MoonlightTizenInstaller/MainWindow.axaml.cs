@@ -1098,7 +1098,9 @@ public sealed partial class MainWindow : Window
             previousResult.IsVisible = false;
         if (this.FindControl<ProgressBar>("InstallationProgressBar") is { } progressBar)
         {
-            progressBar.IsIndeterminate = false;
+            // Signing, connecting and stopping Moonlight have no measurable percentage.
+            // Keep the activity animation running until WGT transfer actually begins.
+            progressBar.IsIndeterminate = true;
             progressBar.Minimum = 0;
             progressBar.Maximum = 100;
             progressBar.Value = 0;
@@ -1273,12 +1275,16 @@ public sealed partial class MainWindow : Window
             var isInstallPhase = message.Contains("Instal", StringComparison.OrdinalIgnoreCase);
             var isTransferPhase = message.Contains("Transfer", StringComparison.OrdinalIgnoreCase) ||
                                   message.Contains("Transf", StringComparison.OrdinalIgnoreCase);
-            var overallProgress = isInstallPhase ? 50 + percent / 2.0
-                : isTransferPhase ? percent / 2.0 : percent;
-            if (this.FindControl<ProgressBar>("InstallationProgressBar") is { } progressBar)
+            if (isTransferPhase || isInstallPhase)
             {
-                progressBar.IsIndeterminate = false;
-                progressBar.Value = Math.Max(progressBar.Value, overallProgress);
+                var overallProgress = isInstallPhase ? 50 + percent / 2.0 : percent / 2.0;
+                if (this.FindControl<ProgressBar>("InstallationProgressBar") is { } progressBar)
+                {
+                    // Switch from activity animation to measurable progress only when
+                    // the transfer reports its first percentage.
+                    progressBar.IsIndeterminate = false;
+                    progressBar.Value = Math.Max(progressBar.Value, overallProgress);
+                }
             }
         }
 
