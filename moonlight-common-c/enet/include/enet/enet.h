@@ -323,10 +323,6 @@ typedef struct _ENetPeer
    enet_uint16   outgoingUnsequencedGroup;
    enet_uint32   unsequencedWindow [ENET_PEER_UNSEQUENCED_WINDOW_SIZE / 32];
    enet_uint32   eventData;
-   ENetProtocol  pendingDisconnectCommand;
-   enet_uint16   pendingDisconnectSentTime;
-   enet_uint8    pendingDisconnect;
-   enet_uint8    pendingDisconnectHasSentTime;
    size_t        totalWaitingData;
 } ENetPeer;
 

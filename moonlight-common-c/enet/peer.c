@@ -317,11 +317,6 @@ enet_peer_reset_queues (ENetPeer * peer)
 {
     ENetChannel * channel;
 
-    peer -> pendingDisconnect = 0;
-    peer -> pendingDisconnectHasSentTime = 0;
-    peer -> pendingDisconnectSentTime = 0;
-    memset (& peer -> pendingDisconnectCommand, 0, sizeof (peer -> pendingDisconnectCommand));
-
     if (peer -> flags & ENET_PEER_FLAG_NEEDS_DISPATCH)
     {
        enet_list_remove (& peer -> dispatchList);

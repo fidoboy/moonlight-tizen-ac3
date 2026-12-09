@@ -848,36 +848,6 @@ enet_protocol_handle_disconnect (ENetHost * host, ENetPeer * peer, const ENetPro
 }
 
 static int
-enet_protocol_queue_acknowledgement (ENetPeer * peer, const ENetProtocol * command, int hasSentTime, enet_uint16 sentTime)
-{
-    if (peer == NULL || (command -> header.command & ENET_PROTOCOL_COMMAND_FLAG_ACKNOWLEDGE) == 0)
-      return 0;
-
-    if (! hasSentTime)
-      return 1;
-
-    switch (peer -> state)
-    {
-    case ENET_PEER_STATE_DISCONNECTING:
-    case ENET_PEER_STATE_ACKNOWLEDGING_CONNECT:
-    case ENET_PEER_STATE_DISCONNECTED:
-    case ENET_PEER_STATE_ZOMBIE:
-       break;
-
-    case ENET_PEER_STATE_ACKNOWLEDGING_DISCONNECT:
-       if ((command -> header.command & ENET_PROTOCOL_COMMAND_MASK) == ENET_PROTOCOL_COMMAND_DISCONNECT)
-         enet_peer_queue_acknowledgement (peer, command, sentTime);
-       break;
-
-    default:
-       enet_peer_queue_acknowledgement (peer, command, sentTime);
-       break;
-    }
-
-    return 0;
-}
-
-static int
 enet_protocol_handle_acknowledge (ENetHost * host, ENetEvent * event, ENetPeer * peer, const ENetProtocol * command)
 {
     enet_uint32 roundTripTime,
@@ -1168,21 +1138,6 @@ enet_protocol_handle_incoming_commands (ENetHost * host, ENetEvent * event)
           break;
 
        case ENET_PROTOCOL_COMMAND_DISCONNECT:
-          if (event != NULL && peer != NULL &&
-              ! enet_list_empty (& peer -> dispatchedCommands))
-          {
-             peer -> pendingDisconnectCommand = * command;
-             peer -> pendingDisconnectSentTime =
-                 (flags & ENET_PROTOCOL_HEADER_FLAG_SENT_TIME) ?
-                 ENET_NET_TO_HOST_16 (header -> sentTime) : 0;
-             peer -> pendingDisconnectHasSentTime =
-                 (flags & ENET_PROTOCOL_HEADER_FLAG_SENT_TIME) != 0;
-             peer -> pendingDisconnect = 1;
-
-             /* Stop this receive batch so the queued packets can be delivered first. */
-             return 2;
-          }
-
           if (enet_protocol_handle_disconnect (host, peer, command))
             goto commandError;
           break;
@@ -1231,13 +1186,34 @@ enet_protocol_handle_incoming_commands (ENetHost * host, ENetEvent * event)
           goto commandError;
        }
 
-       if (enet_protocol_queue_acknowledgement (
-               peer,
-               command,
-               (flags & ENET_PROTOCOL_HEADER_FLAG_SENT_TIME) != 0,
-               (flags & ENET_PROTOCOL_HEADER_FLAG_SENT_TIME) ?
-                   ENET_NET_TO_HOST_16 (header -> sentTime) : 0))
-         break;
+       if (peer != NULL &&
+           (command -> header.command & ENET_PROTOCOL_COMMAND_FLAG_ACKNOWLEDGE) != 0)
+       {
+           enet_uint16 sentTime;
+
+           if (! (flags & ENET_PROTOCOL_HEADER_FLAG_SENT_TIME))
+             break;
+
+           sentTime = ENET_NET_TO_HOST_16 (header -> sentTime);
+
+           switch (peer -> state)
+           {
+           case ENET_PEER_STATE_DISCONNECTING:
+           case ENET_PEER_STATE_ACKNOWLEDGING_CONNECT:
+           case ENET_PEER_STATE_DISCONNECTED:
+           case ENET_PEER_STATE_ZOMBIE:
+              break;
+
+           case ENET_PEER_STATE_ACKNOWLEDGING_DISCONNECT:
+              if ((command -> header.command & ENET_PROTOCOL_COMMAND_MASK) == ENET_PROTOCOL_COMMAND_DISCONNECT)
+                enet_peer_queue_acknowledgement (peer, command, sentTime);
+              break;
+
+           default:   
+              enet_peer_queue_acknowledgement (peer, command, sentTime);        
+              break;
+           }
+       }
     }
 
 commandError:
@@ -1303,10 +1279,7 @@ enet_protocol_receive_incoming_commands (ENetHost * host, ENetEvent * event)
        {
        case 1:
           return 1;
-
-       case 2:
-          return 2;
-
+       
        case -1:
           return -1;
 
@@ -1807,42 +1780,6 @@ enet_protocol_compute_wait_timeout(ENetHost * host, enet_uint32 timeout)
     return timeout;
 }
 
-/*
- * Resume remote DISCONNECT commands only after all packets already queued for
- * delivery have been dispatched to the application.
- */
-static void
-enet_protocol_process_pending_disconnects (ENetHost * host)
-{
-    ENetPeer * peer;
-
-    for (peer = host -> peers; peer < & host -> peers [host -> peerCount]; ++ peer)
-    {
-        ENetProtocol command;
-        enet_uint16 sentTime;
-        int hasSentTime;
-
-        if (! peer -> pendingDisconnect)
-          continue;
-
-        command = peer -> pendingDisconnectCommand;
-        sentTime = peer -> pendingDisconnectSentTime;
-        hasSentTime = peer -> pendingDisconnectHasSentTime;
-
-        /* Clear first: handle_disconnect() resets queues and may reset the peer. */
-        peer -> pendingDisconnect = 0;
-        peer -> pendingDisconnectHasSentTime = 0;
-        peer -> pendingDisconnectSentTime = 0;
-        memset (& peer -> pendingDisconnectCommand, 0, sizeof (peer -> pendingDisconnectCommand));
-
-        if (enet_protocol_handle_disconnect (host, peer, & command))
-          continue;
-
-        /* There is no remaining datagram command loop to break out of here. */
-        (void) enet_protocol_queue_acknowledgement (peer, & command, hasSentTime, sentTime);
-    }
-}
-
 /** Sends any queued packets on the host specified to its designated peers.
 
     @param host   host to flush
@@ -1917,8 +1854,6 @@ enet_host_service (ENetHost * host, ENetEvent * event, enet_uint32 timeout)
         default:
             break;
         }
-
-        enet_protocol_process_pending_disconnects (host);
     }
 
     host -> serviceTime = enet_time_get ();
@@ -1950,10 +1885,6 @@ enet_host_service (ENetHost * host, ENetEvent * event, enet_uint32 timeout)
        {
        case 1:
           return 1;
-
-       case 2:
-          /* A deferred DISCONNECT ends this receive batch, but is not an event. */
-          break;
 
        case -1:
 #ifdef ENET_DEBUG
