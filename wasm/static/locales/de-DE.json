@@ -741,5 +741,6 @@
   "Optimized visuals": "Optimierte Darstellung",
   "Best quality": "Beste Qualität",
   "Maximum quality": "Maximale Qualität",
-  "UI viewport performance description": "Diese Einstellung wirkt sich ausschließlich auf die Moonlight-Oberfläche (Menüs, Hintergründe und Animationen) aus. Sie beeinflusst weder die Qualität noch die Leistung der Spieleübertragung."
+  "UI viewport performance description": "Diese Einstellung wirkt sich ausschließlich auf die Moonlight-Oberfläche (Menüs, Hintergründe und Animationen) aus. Sie beeinflusst weder die Qualität noch die Leistung der Spieleübertragung.",
+  "UI rendering resolution": "Rendering-Auflösung der Benutzeroberfläche"
 }
