@@ -2,39 +2,8 @@
 <html lang="en-US" class="app-starting">
 <head>
   <meta charset="UTF-8">
-  <script type="text/javascript">
-  // The viewport must be established synchronously, before the document is laid out.
-  // IndexedDB is asynchronous, so localStorage holds a synchronous bootstrap mirror
-  // of the canonical uiViewport preference stored by the settings code.
-  (function() {
-    var profile = '1920:1080';
-    var allowedProfiles = {
-      '1280:720': true,
-      '1920:1080': true,
-      '2560:1440': true,
-      '3840:2160': true
-    };
-    try {
-      var savedProfile = localStorage.getItem('moonlight.uiViewport');
-      if (savedProfile && allowedProfiles[savedProfile]) profile = savedProfile;
-    } catch (error) {
-      console.warn('[index.html] Could not read the saved UI viewport; using 1920x1080:', error);
-    }
+  <meta name="viewport" content="width=1920, height=1080">
 
-    var dimensions = profile.split(':');
-    var viewportWidth = Number(dimensions[0]);
-    var viewportHeight = Number(dimensions[1]);
-    // Keep the apparent CSS size independent of the physical display.
-    // Scale inversely with the selected viewport dimensions, using 1920x1080 as
-    // the reference profile.
-    var initialScale = 1920 / viewportWidth;
-    document.write(
-      '<meta name="viewport" content="width=' +
-      viewportWidth + ', height=' + viewportHeight +
-      ', initial-scale=' + initialScale + '">'
-    );
-  })();
-  </script>
   <script type="text/javascript">
   // Decide the launch route once, before the page can paint.
   // The static app-starting class keeps the UI hidden until normal-launch locales are ready.
@@ -395,9 +364,9 @@
               </ul>
             </div>
             <div class="setting-option">
-              <label data-i18n="Interface visuals & performance">Interface visuals & performance</label>
-              <span class="mdl-list__item-text-body" data-i18n="UI viewport performance description">
-                This setting affects only Moonlight's interface (menus, backgrounds and animations). It does not affect the quality or performance of game streaming.
+              <label data-i18n="WebGL 2.0 rendering quality">WebGL 2.0 rendering quality</label>
+              <span class="mdl-list__item-text-body" data-i18n="WebGL 2.0 rendering quality description">
+                Controls the internal rendering resolution of WebGL 2.0 effects: ambient backgrounds, the launch splash screen, and stream transitions. Higher settings use more GPU resources. This does not change the interface or game-stream resolution.
               </span>
               <div id="uiViewportMenu">
                 <button type="button" id="selectUiViewport" class="mdl-button mdl-js-button mdl-js-ripple-effect" data-value="1920:1080">Optimized visuals</button>
