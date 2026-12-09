@@ -88,7 +88,7 @@
         starField = window.ThreeStarfield.create(canvas, {
           count: 2000, spread: 50, pointSize: 0.15, farBrightness: 0.5,
           width: FRAME_WIDTH, height: FRAME_HEIGHT, centerX: LOGO_CENTER_X,
-          centerY: LOGO_CENTER_Y, background: 0x000007
+          centerY: LOGO_CENTER_Y, background: 0x000007, antialias: true
         });
       } else {
         console.warn('[launch_splash.js] Three.js starfield is unavailable.');
