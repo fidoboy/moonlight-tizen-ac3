@@ -3429,3 +3429,11 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     line-height: 1;
     vertical-align: -2px;
 }
+
+
+/* The pointer must not interact with the home UI; it is enabled only during streaming. */
+html:not(.streaming-active),
+html:not(.streaming-active) body,
+html:not(.streaming-active) body * {
+    pointer-events: none !important;
+}
