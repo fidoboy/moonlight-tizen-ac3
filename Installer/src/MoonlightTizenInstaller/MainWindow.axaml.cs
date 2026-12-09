@@ -1149,7 +1149,8 @@ public sealed partial class MainWindow : Window
                 }
                 if (this.FindControl<ProgressBar>("InstallationProgressBar") is { } installBar)
                 {
-                    installBar.IsIndeterminate = false;
+                    // The retry flow also has preliminary SDB work before transfer.
+                    installBar.IsIndeterminate = true;
                     installBar.Value = 0;
                 }
             }
