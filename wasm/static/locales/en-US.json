@@ -738,5 +738,12 @@
   "Saturated": "Saturated",
   "Waiting for diagnostic data": "Waiting for diagnostic data",
   "Error:": "Error:",
-  "Correction:": "Correction:"
+  "Correction:": "Correction:",
+  "UI rendering resolution": "UI rendering resolution",
+  "- Choose the interface rendering resolution. Higher values may improve sharpness but can increase rendering cost. Changes take effect after closing and reopening Moonlight.": "- Choose the interface rendering resolution. Higher values may improve sharpness but can increase rendering cost. Changes take effect after closing and reopening Moonlight.",
+  "High performance": "High performance",
+  "Optimized visuals": "Optimized visuals",
+  "Best quality": "Best quality",
+  "Maximum quality": "Maximum quality",
+  "The new UI rendering resolution will take effect the next time Moonlight starts. Would you like to close Moonlight now?": "The new UI rendering resolution will take effect the next time Moonlight starts. Would you like to close Moonlight now?"
 }
