@@ -1186,9 +1186,26 @@ static int ignoreDisconnectIntercept(ENetHost* host, ENetEvent* event) {
 
         peerID &= ~(ENET_PROTOCOL_HEADER_FLAG_MASK | ENET_PROTOCOL_HEADER_SESSION_MASK);
 
-        // This runs before ENet validates the packet at all, so only act on disconnects
-        // that are addressed to our peer and come from the address we're talking to.
-        // Anything else is left for ENet's own processing.
+        // This runs before ENet validates the packet at all. Log a disconnect
+        // candidate before checking whether it belongs to our active peer.
+        if ((disconnect->header.command & ENET_PROTOCOL_COMMAND_MASK) == ENET_PROTOCOL_COMMAND_DISCONNECT) {
+            Limelog("ENet RX disconnect candidate: datagramLength=%zu peerId=%u sessionId=%u command=0x%02x channel=%u reliableSequence=%u disconnectData=0x%08x peerPresent=%d peerIdMatch=%d sessionIdMatch=%d addressMatch=%d peerState=%d peerEventData=0x%08x rtt=%u rttVariance=%u\n",
+                    host->receivedDataLength, (unsigned int)peerID, (unsigned int)sessionID,
+                    (unsigned int)disconnect->header.command, (unsigned int)disconnect->header.channelID,
+                    (unsigned int)ENET_NET_TO_HOST_16(disconnect->header.reliableSequenceNumber),
+                    (unsigned int)ENET_NET_TO_HOST_32(disconnect->data),
+                    peer != NULL,
+                    peer != NULL && peerID == peer->incomingPeerID,
+                    peer != NULL && sessionID == peer->incomingSessionID,
+                    peer != NULL && enet_address_equal(&host->receivedPeerAddress, &peer->address),
+                    peer != NULL ? (int)peer->state : -1,
+                    peer != NULL ? (unsigned int)peer->eventData : 0,
+                    peer != NULL ? (unsigned int)peer->roundTripTime : 0,
+                    peer != NULL ? (unsigned int)peer->roundTripTimeVariance : 0);
+        }
+
+        // Only intercept disconnects addressed to our peer and coming from the
+        // address we're talking to. Anything else is left for ENet's own processing.
         if (peer == NULL ||
             peerID != peer->incomingPeerID ||
             sessionID != peer->incomingSessionID ||
