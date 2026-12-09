@@ -365,6 +365,7 @@ function isESPlusPlayerStartupDiagnostic(message) {
   // Keep this list aligned with Connection.c's STAGE_NONE .. STAGE_INPUT_STREAM_START.
   // Runtime callback labels such as "stream runtime" are deliberately excluded.
   return [
+    'settings',
     'none',
     'platform initialization',
     'name resolution',
