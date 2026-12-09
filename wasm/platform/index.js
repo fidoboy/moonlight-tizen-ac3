@@ -288,6 +288,13 @@ var myUniqueid;
 var api; // The `api` should only be set if we're in a host-specific screen, on the initial screen it should always be null
 var isInGame = false; // Flag indicating whether the game has started, initial value is false
 
+function setInGameState(active) {
+  isInGame = active === true;
+  if (!document.documentElement) return;
+  if (isInGame) document.documentElement.classList.add('streaming-active');
+  else document.documentElement.classList.remove('streaming-active');
+}
+
 var audioPlaybackSettingsLoadState = { streamingEngine: false, ac3AudioMode: false };
 var audioPlaybackCapabilities = { hasEmss: false, hasDecodingMode: false };
 var audioPlaybackCapabilitiesLoaded = false;
@@ -478,7 +485,7 @@ function streamStartupTimeoutFailure(stage, customMessage) {
     $('#loadingSpinnerTitle').text(t('Connection Error'));
     $('#loadingSpinnerMessage').text(transitionMessage);
     var finishFailure = function() {
-      isInGame = false;
+      setInGameState(false);
       startPollingHosts();
       showHosts(function() {
         hideStreamTransitionBackground(function() {
@@ -542,7 +549,7 @@ function streamStartupApiFailure(host, message, errorCode, apiMessage) {
 
     $('#loadingSpinnerTitle').text(t('Connection Error'));
     $('#loadingSpinnerMessage').text(message);
-    isInGame = false;
+    setInGameState(false);
 
     var showErrorDialog = function() {
       hideStreamTransitionBackground(function() {
@@ -5804,7 +5811,7 @@ function showAppsMode(keepInteractionLocked, afterShown, deferPostTransitionActi
   showUiLayer('main-ui-layer', afterShown);
   updateConfigSummaryBar();
   if (!deferPostTransitionActions) {
-    isInGame = false;
+    setInGameState(false);
     if (typeof setNavigationSoundEnabled === 'function') setNavigationSoundEnabled(navigationSoundPreferenceEnabled);
   }
   if (!deferPostTransitionActions && startupUpdateCheckPending && startupUpdateCheckTimeout === null) {
@@ -5824,7 +5831,7 @@ function finishAppsModeAfterStreamTransition(skipNavigationAudioRestore) {
   // Stream termination is final even when startup never reached video-ready.
   // Clear both lifecycle guards before another Smart Hub deeplink is evaluated.
   normalStreamStartupInProgress = false;
-  isInGame = false;
+  setInGameState(false);
   if (typeof syncScreensaverTimer === 'function') syncScreensaverTimer();
   if (!skipNavigationAudioRestore && typeof setNavigationSoundEnabled === 'function') {
     setNavigationSoundEnabled(navigationSoundPreferenceEnabled);
@@ -6918,7 +6925,7 @@ var streamTransitionRevealTimeout = null;
 var streamTransitionTeardownTimeout = null;
 var streamTransitionHideLayerTimeout = null;
 var streamTransitionStatusTimeout = null;
-var STREAM_TRANSITION_STAR_COUNT = 4000;
+var STREAM_TRANSITION_STAR_COUNT = 1500;
 var STREAM_TRANSITION_MAX_DEPTH = 1500;
 var STREAM_TRANSITION_SPEED = 15;
 var STREAM_TRANSITION_FRAME_INTERVAL_MS = 1000 / 60;
@@ -7442,7 +7449,7 @@ function showStreamTransitionBackground(onVisible, showStatusImmediately) {
   }
 
   // Let the first starfield frame render while the layer is still hidden. Reveal on a
-  // later task so canvas initialization and the first 4,000-star draw are not exposed
+  // later task so canvas initialization and the first 1,500-star draw are not exposed
   // as a visible hitch when the transition starts.
   streamTransitionFirstFrameCallback = function() {
     if (streamTransitionRevealTimeout !== null) window.clearTimeout(streamTransitionRevealTimeout);
@@ -7636,7 +7643,7 @@ function showStreamMode(streamWidth, streamHeight, startupGeneration) {
       // Stop all background host polling as the stream enters fullscreen.
       // In-flight callbacks also observe isInGame and cannot schedule another poll.
       stopPollingHosts();
-      isInGame = true;
+      setInGameState(true);
       if (typeof getSelectedStreamingEngine !== 'function' ||
           getSelectedStreamingEngine() !== 'ESPLUSPLAYER') {
         fullscreenWasmModule(streamWidth, streamHeight);
@@ -8271,7 +8278,7 @@ function stopGame(host, callbackFunction) {
   // Prevent a manual quit operation from racing the post-stream recovery sequence.
   if (window._streamTerminationRecoveryInProgress) return;
 
-  isInGame = false;
+  setInGameState(false);
 
   if (!host.paired) {
     return;
