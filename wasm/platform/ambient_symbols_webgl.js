@@ -91,11 +91,14 @@
 
   function createGlyphAtlas() {
     var glyphCanvas = document.createElement('canvas');
-    glyphCanvas.width = 768;
-    glyphCanvas.height = 256;
+    var textureScale = global.MoonlightUiRenderResolution
+      ? global.MoonlightUiRenderResolution.getPixelRatio() : 1;
+    glyphCanvas.width = Math.max(1, Math.round(768 * textureScale));
+    glyphCanvas.height = Math.max(1, Math.round(256 * textureScale));
     var context = glyphCanvas.getContext('2d');
     if (!context) return false;
-    context.clearRect(0, 0, glyphCanvas.width, glyphCanvas.height);
+    context.scale(textureScale, textureScale);
+    context.clearRect(0, 0, 768, 256);
     context.fillStyle = '#fff';
     context.textAlign = 'center';
     context.textBaseline = 'middle';
