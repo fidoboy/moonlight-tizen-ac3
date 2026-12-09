@@ -351,16 +351,42 @@ var pendingVideoTrackCloseApiMessage = null;
 var streamTerminationTransitionActive = false;
 var pendingMediaPipelineStopRequested = false;
 
+function getESPlusPlayerDiagnosticStage(message) {
+  if (typeof message !== 'string' || !/^ML-ERROR\b/.test(message)) return null;
+
+  var stageMatch = message.match(/\bstage=(.*?)(?=\s+[A-Za-z][A-Za-z0-9_-]*=|$)/);
+  if (!stageMatch || !stageMatch[1].trim()) return null;
+
+  return stageMatch[1].trim().replace(/[^A-Za-z0-9_.:/ -]/g, '').trim() || null;
+}
+
+function isESPlusPlayerStartupDiagnostic(message) {
+  var stage = getESPlusPlayerDiagnosticStage(message);
+  // Keep this list aligned with Connection.c's STAGE_NONE .. STAGE_INPUT_STREAM_START.
+  // Runtime callback labels such as "stream runtime" are deliberately excluded.
+  return [
+    'none',
+    'platform initialization',
+    'name resolution',
+    'audio stream initialization',
+    'RTSP handshake',
+    'control stream initialization',
+    'video stream initialization',
+    'input stream initialization',
+    'control stream establishment',
+    'video stream establishment',
+    'audio stream establishment',
+    'input stream establishment'
+  ].indexOf(stage) !== -1;
+}
+
 function formatESPlusPlayerStartupDiagnostic(message) {
   if (typeof message !== 'string' || !/^ML-ERROR\b/.test(message)) return message;
 
-  // ML-ERROR is a debug record containing internal state. Expose only the
-  // startup stage in the dialog, prefixed with its originating engine.
-  var stageMatch = message.match(/\bstage=(.*?)(?=\s+[A-Za-z][A-Za-z0-9_-]*=|$)/);
-  if (stageMatch && stageMatch[1].trim()) {
-    var stage = stageMatch[1].trim().replace(/[^A-Za-z0-9_.:/ -]/g, '').trim();
-    if (stage) return 'ESPlusPlayer::' + stage;
-  }
+  // ML-ERROR is a debug record containing internal state. Expose only its
+  // stage in the dialog, prefixed with its originating engine.
+  var stage = getESPlusPlayerDiagnosticStage(message);
+  if (stage) return 'ESPlusPlayer::' + stage;
 
   return 'ESPlusPlayer::Stream startup';
 }
@@ -2279,6 +2305,8 @@ function handleMessage(msg) {
     $('#loadingSpinnerTitle').text(t('Closing %1$s...', initialClosingAppName));
     $('#loadingSpinnerMessage').empty();
     var engineState = window.getStreamingEngineState();
+    // Preserve the established-connection boundary before clearing per-session state.
+    var streamConnectionWasConfirmedAtTermination = engineState.confirmed === true;
     engineState.confirmed = false;
     engineState.videoReady = false;
     window._activeStreamingEngineConfirmed = false;
@@ -2316,7 +2344,7 @@ function handleMessage(msg) {
     var streamMediaPipelineApiMessage = pendingMediaPipelineApiMessage;
     var streamVideoTrackCloseErrorMessage = pendingVideoTrackCloseErrorMessage;
     var streamVideoTrackCloseApiMessage = pendingVideoTrackCloseApiMessage;
-    var hasESPlusPlayerStartupDiagnostic = typeof streamApiMessage === 'string' && /^ML-ERROR\b/.test(streamApiMessage);
+    var hasESPlusPlayerStartupDiagnostic = isESPlusPlayerStartupDiagnostic(streamApiMessage);
     h264TrackRejectionClosingMessage = null;
     videoTrackNotSupportedClosingMessage = null;
     audioTrackNotSupportedClosingMessage = null;
