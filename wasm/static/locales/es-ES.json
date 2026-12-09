@@ -738,5 +738,12 @@
   "Saturated": "Saturado",
   "Waiting for diagnostic data": "Esperando datos de diagnóstico",
   "Error:": "Error:",
-  "Correction:": "Corrección:"
+  "Correction:": "Corrección:",
+  "UI rendering resolution": "Resolución de renderizado de la interfaz",
+  "- Choose the interface rendering resolution. Higher values may improve sharpness but can increase rendering cost. Changes take effect after closing and reopening Moonlight.": "- Elija la resolución de renderizado de la interfaz. Los valores más altos pueden mejorar la nitidez, pero también aumentar el coste de renderizado. Los cambios se aplican al cerrar y volver a abrir Moonlight.",
+  "High performance": "Alto rendimiento",
+  "Optimized visuals": "Calidad visual optimizada",
+  "Best quality": "Mejor calidad",
+  "Maximum quality": "Calidad máxima",
+  "The new UI rendering resolution will take effect the next time Moonlight starts. Would you like to close Moonlight now?": "La nueva resolución de renderizado de la interfaz se aplicará la próxima vez que se inicie Moonlight. ¿Desea cerrar Moonlight ahora?"
 }
