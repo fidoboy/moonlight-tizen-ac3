@@ -736,5 +736,10 @@
   "Saturated": "Насыщение",
   "Waiting for diagnostic data": "Ожидание диагностических данных",
   "Error:": "Ошибка:",
-  "Correction:": "Коррекция:"
+  "Correction:": "Коррекция:",
+  "High performance": "Высокая производительность",
+  "Optimized visuals": "Оптимизированное отображение",
+  "Best quality": "Наилучшее качество",
+  "Maximum quality": "Максимальное качество",
+  "UI viewport performance description": "Эта настройка влияет только на интерфейс Moonlight (меню, фон и анимацию). Она не влияет на качество или производительность игровой трансляции."
 }
