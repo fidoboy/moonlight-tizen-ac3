@@ -3,6 +3,11 @@
 
   // Shared shader-based starfield used by the launch splash and stream transition.
   // Time and speed are supplied by each caller so this module owns no animation loop.
+  function getSharedPixelRatio() {
+    return global.MoonlightUiRenderResolution
+      ? global.MoonlightUiRenderResolution.getPixelRatio() : 1;
+  }
+
   function create(canvas, options) {
     if (!global.THREE || !canvas) {
       throw new Error('Three.js r134 or a target canvas is unavailable.');
@@ -19,7 +24,7 @@
     var background = options.background == null ? 0x000007 : options.background;
     var width = Math.max(1, options.width || canvas.clientWidth || global.innerWidth || 960);
     var height = Math.max(1, options.height || canvas.clientHeight || global.innerHeight || 540);
-    var pixelRatio = Math.min(global.devicePixelRatio || 1, 2);
+    var pixelRatio = getSharedPixelRatio();
     var disposed = false;
     var speed = 0;
 
@@ -146,7 +151,7 @@
 
       width = Math.max(1, nextWidth || canvas.clientWidth || global.innerWidth || 1);
       height = Math.max(1, nextHeight || canvas.clientHeight || global.innerHeight || 1);
-      pixelRatio = Math.min(global.devicePixelRatio || 1, 2);
+      pixelRatio = getSharedPixelRatio();
 
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
