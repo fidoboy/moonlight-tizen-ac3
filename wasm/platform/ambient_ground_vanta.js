@@ -124,7 +124,6 @@
     var originalSetSize = renderer.setSize;
     var originalSetPixelRatio = renderer.setPixelRatio;
     renderer.setSize = function() {
-      var profile = policy.getProfile();
       // Render Ground at two-thirds of every selected profile's dimensions.
       var size = policy.getSize(container, 2 / 3);
       return originalSetSize.call(renderer, size.width, size.height, false);
