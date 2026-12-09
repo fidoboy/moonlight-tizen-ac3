@@ -22,18 +22,10 @@
     }
 
     var dimensions = profile.split(':');
-    var viewportWidth = Number(dimensions[0]);
-    var viewportHeight = Number(dimensions[1]);
-    // Keep the UI's apparent size constant while changing its logical render
-    // resolution. screen.width/height are the device's CSS-pixel dimensions;
-    // the scale compensates for the selected viewport dimensions.
-    var deviceWidth = window.screen && window.screen.width > 0 ? window.screen.width : 1920;
-    var deviceHeight = window.screen && window.screen.height > 0 ? window.screen.height : 1080;
-    var initialScale = Math.min(deviceWidth / viewportWidth, deviceHeight / viewportHeight);
     document.write(
       '<meta name="viewport" content="width=' +
-      viewportWidth + ', height=' + viewportHeight +
-      ', initial-scale=' + initialScale + '">'
+      dimensions[0] + ', height=' + dimensions[1] +
+      ', initial-scale=1.0">'
     );
   })();
   </script>
