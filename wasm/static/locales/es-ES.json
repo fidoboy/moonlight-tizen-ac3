@@ -746,5 +746,6 @@
   "Best quality": "Mejor calidad",
   "Maximum quality": "Calidad máxima",
   "The new UI rendering resolution will take effect the next time Moonlight starts. Would you like to close Moonlight now?": "La nueva resolución de renderizado de la interfaz se aplicará la próxima vez que se inicie Moonlight. ¿Desea cerrar Moonlight ahora?",
-  "UI viewport performance description": "Este ajuste solo afecta a la interfaz de Moonlight (menús, fondos y animaciones). No afecta a la calidad ni al rendimiento de las retransmisiones."
+  "UI viewport performance description": "Este ajuste solo afecta a la interfaz de Moonlight (menús, fondos y animaciones). No afecta a la calidad ni al rendimiento de las retransmisiones.",
+  "Interface visuals & performance": "Aspecto y rendimiento de la interfaz"
 }
