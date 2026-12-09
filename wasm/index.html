@@ -364,21 +364,6 @@
               </ul>
             </div>
             <div class="setting-option">
-              <label data-i18n="WebGL 2.0 rendering quality">WebGL 2.0 rendering quality</label>
-              <span class="mdl-list__item-text-body" data-i18n="WebGL 2.0 rendering quality description">
-                Controls the internal rendering resolution of WebGL 2.0 effects: ambient backgrounds, the launch splash screen, and stream transitions. Higher settings use more GPU resources. This does not change the interface or game-stream resolution.
-              </span>
-              <div id="uiViewportMenu">
-                <button type="button" id="selectUiViewport" class="mdl-button mdl-js-button mdl-js-ripple-effect" data-value="1920:1080">Optimized visuals</button>
-              </div>
-              <ul class="uiViewportMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectUiViewport">
-                <li class="mdl-menu__item" data-value="1280:720" data-i18n="High performance">High performance</li>
-                <li class="mdl-menu__item" data-value="1920:1080" data-i18n="Optimized visuals">Optimized visuals</li>
-                <li class="mdl-menu__item" data-value="2560:1440" data-i18n="Best quality">Best quality</li>
-                <li class="mdl-menu__item" data-value="3840:2160" data-i18n="Maximum quality">Maximum quality</li>
-              </ul>
-            </div>
-            <div class="setting-option">
               <label data-i18n="Navigation sounds">Navigation sounds</label>
               <span class="mdl-list__item-text-body" data-i18n="- Enable or disable navigation sounds in the Moonlight interface.">
                 - Enable or disable navigation sounds in the Moonlight interface.
@@ -417,6 +402,21 @@
                   </span>
                 </label>
               </div>
+            </div>
+            <div class="setting-option">
+              <label data-i18n="WebGL 2.0 rendering quality">WebGL 2.0 rendering quality</label>
+              <span class="mdl-list__item-text-body" data-i18n="WebGL 2.0 rendering quality description">
+                Controls the internal rendering resolution of WebGL 2.0 effects: ambient backgrounds, the launch splash screen, and stream transitions. Higher settings use more GPU resources. This does not change the interface or game-stream resolution.
+              </span>
+              <div id="uiViewportMenu">
+                <button type="button" id="selectUiViewport" class="mdl-button mdl-js-button mdl-js-ripple-effect" data-value="1920:1080">Optimized visuals</button>
+              </div>
+              <ul class="uiViewportMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectUiViewport">
+                <li class="mdl-menu__item" data-value="1280:720" data-i18n="High performance">High performance</li>
+                <li class="mdl-menu__item" data-value="1920:1080" data-i18n="Optimized visuals">Optimized visuals</li>
+                <li class="mdl-menu__item" data-value="2560:1440" data-i18n="Best quality">Best quality</li>
+                <li class="mdl-menu__item" data-value="3840:2160" data-i18n="Maximum quality">Maximum quality</li>
+              </ul>
             </div>
           </div>
           <div id="hostSettings" class="settings-options">
