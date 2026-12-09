@@ -7064,7 +7064,6 @@ function resizeStreamTransitionBackground() {
   if (streamTransitionRenderer === 'three' && streamTransitionStarfield) {
     streamTransitionStarfield.resize(STREAM_TRANSITION_BASE_WIDTH, STREAM_TRANSITION_BASE_HEIGHT);
   } else if (streamTransitionRenderer === 'canvas2d' && streamTransitionContext) {
-    configureStreamTransitionCanvas2d();
     initializeStreamTransitionFallbackStars();
   }
 }
