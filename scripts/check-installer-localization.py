@@ -123,7 +123,7 @@ for key in missing:
 # this catches stale keys left behind after UI copy is removed or renamed.
 normalized_source = all_source.replace("{{", "{").replace("}}", "}")
 normalized_interpolated_sources = [
-    normalize_interpolated(unescape_csharp(match.group(1)).replace("SDB", "conexión"))
+    normalize_interpolated(unescape_csharp(match.group(1)).replace("SDB", "connection"))
     for match in re.finditer(r'\$"((?:\\.|[^"\\])*)"', all_source)
 ]
 normalized_source += "\n" + "\n".join(normalized_interpolated_sources)
