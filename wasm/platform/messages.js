@@ -111,7 +111,15 @@ function startESPlusPlayerSession(args, sessionId) {
   var startupStatus = document.getElementById('loadingSpinnerMessage');
   if (startupStatus) startupStatus.textContent = t('Starting native video playback service...');
 
-  window.ESPlusPlayerTransport.startStream(parameters).catch(function(error) {
+  // ESPlusPlayer must not initialize its player or register either track until
+  // every local UI AudioContext has completed shutdown. This final barrier also
+  // covers direct Smart Hub launches and any startup path outside startGame().
+  var closeLocalAudio = typeof window.closeNavigationAudioEngine === 'function'
+    ? window.closeNavigationAudioEngine()
+    : Promise.reject(new Error('Cannot guarantee that the local audio context has been closed.'));
+  Promise.resolve(closeLocalAudio).then(function() {
+    return window.ESPlusPlayerTransport.startStream(parameters);
+  }).catch(function(error) {
     pendingStreamApiMessage = error && error.message
       ? error.message
       : String(error);
