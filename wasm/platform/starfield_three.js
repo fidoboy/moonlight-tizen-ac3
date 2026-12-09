@@ -57,14 +57,17 @@
 
     // One radial sprite texture is shared by all points.
     var spriteCanvas = document.createElement('canvas');
-    spriteCanvas.width = spriteCanvas.height = 64;
+    var spriteSize = Math.max(1, Math.round(64 * pixelRatio));
+    var spriteCenter = spriteSize / 2;
+    spriteCanvas.width = spriteCanvas.height = spriteSize;
     var spriteContext = spriteCanvas.getContext('2d');
-    var gradient = spriteContext.createRadialGradient(32, 32, 0, 32, 32, 32);
+    var gradient = spriteContext.createRadialGradient(
+      spriteCenter, spriteCenter, 0, spriteCenter, spriteCenter, spriteCenter);
     gradient.addColorStop(0, 'rgba(255,255,255,1)');
     gradient.addColorStop(0.25, 'rgba(220,235,255,0.8)');
     gradient.addColorStop(1, 'rgba(160,190,255,0)');
     spriteContext.fillStyle = gradient;
-    spriteContext.fillRect(0, 0, 64, 64);
+    spriteContext.fillRect(0, 0, spriteSize, spriteSize);
 
     var starTexture = new THREE.CanvasTexture(spriteCanvas);
     starTexture.minFilter = THREE.LinearFilter;
