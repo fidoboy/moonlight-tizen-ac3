@@ -118,6 +118,11 @@ function startESPlusPlayerSession(args, sessionId) {
     ? window.closeNavigationAudioEngine()
     : Promise.reject(new Error('Cannot guarantee that the local audio context has been closed.'));
   Promise.resolve(closeLocalAudio).then(function() {
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) {
+      console.debug('[esplusplayer] Local UI audio shutdown barrier passed; starting native stream initialization', {
+        timestamp: Date.now()
+      });
+    }
     return window.ESPlusPlayerTransport.startStream(parameters);
   }).catch(function(error) {
     pendingStreamApiMessage = error && error.message
