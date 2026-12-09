@@ -60,6 +60,7 @@ static void (*p_ecore_wl2_display_disconnect)(void *);
 static void *(*p_ecore_wl2_window_new)(void *, void *, int, int, int, int);
 static void (*p_ecore_wl2_window_show)(void *);
 static void (*p_ecore_wl2_window_lower)(void *);
+static void (*p_ecore_wl2_window_activate)(void *);
 static void (*p_ecore_wl2_window_alpha_set)(void *, unsigned char);
 static void (*p_ecore_wl2_window_free)(void *);
 static void (*p_ecore_wl2_display_flush)(void *);
@@ -114,6 +115,8 @@ static int ecore_runtime_load(void)
     /* Optional across firmware versions. Their absence is not a load failure. */
     *(void **)(&p_ecore_wl2_window_lower) =
         dlsym(s_ecore_wl2_lib, "ecore_wl2_window_lower");
+    *(void **)(&p_ecore_wl2_window_activate) =
+        dlsym(s_ecore_wl2_lib, "ecore_wl2_window_activate");
     LOAD_ECORE(s_ecore_wl2_lib, ecore_wl2_window_alpha_set);
     LOAD_ECORE(s_ecore_wl2_lib, ecore_wl2_window_free);
     LOAD_ECORE(s_ecore_wl2_lib, ecore_wl2_display_flush);
@@ -2698,9 +2701,13 @@ static void *window_reveal_main(void *arg)
 {
     (void)arg;
     if (s_win && p_ecore_wl2_window_alpha_set) {
+        /* Keep the native surface active during ESPlus startup; only move it
+         * behind the HTML UI once the first video packet has been accepted. */
+        if (p_ecore_wl2_window_lower)
+            ecore_wl2_window_lower(s_win);
         ecore_wl2_window_alpha_set(s_win, 1);
         if (s_disp) ecore_wl2_display_flush(s_disp);
-        MLT("Wayland video window revealed (alpha=1)");
+        MLT("Wayland video window lowered and revealed (alpha=1)");
     }
     return NULL;
 }
@@ -2775,10 +2782,10 @@ static void *win_create_main(void *arg)
     WINDOW_DIAG("before_window_show");
     ecore_wl2_window_show(s_win);
     WINDOW_DIAG("after_window_show");
-    if (ecore_wl2_window_lower) {
-        WINDOW_DIAG("before_window_lower");
-        ecore_wl2_window_lower(s_win);
-        WINDOW_DIAG("after_window_lower");
+    if (p_ecore_wl2_window_activate) {
+        WINDOW_DIAG("before_window_activate");
+        p_ecore_wl2_window_activate(s_win);
+        WINDOW_DIAG("after_window_activate");
     }
     WINDOW_DIAG("before_display_flush");
     ecore_wl2_display_flush(s_disp);
