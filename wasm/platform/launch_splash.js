@@ -20,7 +20,8 @@
 
   var FRAME_WIDTH = 1920;
   var FRAME_HEIGHT = 1080;
-  var DESIGN_SCALE = 1.5;
+  // The source SVG/generator geometry is 1280x720; map it into the 1080p scene.
+  var DESIGN_SCALE = FRAME_WIDTH / 1280;
   var STAR_SPEED_START = 70.0;
   var STAR_SPEED_END = 3.0;
   var STAR_DECEL_LOG_STRENGTH = 2.5;
