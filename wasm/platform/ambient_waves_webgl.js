@@ -100,9 +100,11 @@
   }
   function render(timestamp) {
     if (!gl || lost || paused || !canvas || !wrapper || document.hidden) return;
-    var width = Math.max(1, wrapper.clientWidth), height = Math.max(1, wrapper.clientHeight);
-    var ratio = Math.min(2, Math.max(1, global.devicePixelRatio || 1));
-    var pixelWidth = Math.max(1, Math.round(width * ratio)), pixelHeight = Math.max(1, Math.round(height * ratio));
+    var renderSize = global.MoonlightUiRenderResolution
+      ? global.MoonlightUiRenderResolution.getSize(wrapper)
+      : { width: wrapper.clientWidth, height: wrapper.clientHeight };
+    var pixelWidth = Math.max(1, renderSize.width);
+    var pixelHeight = Math.max(1, renderSize.height);
     if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
       canvas.width = pixelWidth; canvas.height = pixelHeight;
       gl.viewport(0, 0, pixelWidth, pixelHeight);
