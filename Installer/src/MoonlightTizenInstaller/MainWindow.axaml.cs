@@ -1278,7 +1278,7 @@ public sealed partial class MainWindow : Window
                                   message.Contains("Transf", StringComparison.OrdinalIgnoreCase);
             if (isTransferPhase || isInstallPhase)
             {
-                var overallProgress = isInstallPhase ? 50 + percent / 2.0 : percent / 2.0;
+                var overallProgress = isInstallPhase ? 80 + percent * 0.2 : percent * 0.8;
                 if (this.FindControl<ProgressBar>("InstallationProgressBar") is { } progressBar)
                 {
                     // Switch from activity animation to measurable progress only when
