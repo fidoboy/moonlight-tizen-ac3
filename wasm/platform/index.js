@@ -9655,7 +9655,7 @@ function applyUiViewportPreference(value) {
 function updateUiViewportAvailability() {
   // The panel capability query is performed when the user enters Moonlight Settings.
   // Unknown capability is not enough to expose profiles above 1080p.
-  var supports4k = is4kPanel === true;
+  var supports4k = is4kPanel === true || is8kPanel === true;
   $('.uiViewportMenu li').each(function() {
     var width = parseInt(String($(this).data('value')).split(':')[0], 10);
     var hidden = width > 1920 && !supports4k;
