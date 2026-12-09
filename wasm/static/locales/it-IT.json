@@ -736,5 +736,10 @@
   "Saturated": "Saturo",
   "Waiting for diagnostic data": "In attesa dei dati diagnostici",
   "Error:": "Errore:",
-  "Correction:": "Correzione:"
+  "Correction:": "Correzione:",
+  "High performance": "Prestazioni elevate",
+  "Optimized visuals": "Grafica ottimizzata",
+  "Best quality": "Migliore qualità",
+  "Maximum quality": "Qualità massima",
+  "UI viewport performance description": "Questa impostazione influisce solo sull’interfaccia di Moonlight (menu, sfondi e animazioni). Non influisce sulla qualità né sulle prestazioni dello streaming di gioco."
 }
