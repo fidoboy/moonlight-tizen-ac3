@@ -50,8 +50,9 @@ function init(){
   canvas=document.createElement('canvas');
   canvas.id='background-webgl-canvas';
   canvas.setAttribute('aria-hidden','true');
-  canvas.width=Math.max(1,g.innerWidth||1);
-  canvas.height=Math.max(1,g.innerHeight||1);
+  var initialSize=g.MoonlightUiRenderResolution?g.MoonlightUiRenderResolution.getSize(layer):{width:g.innerWidth||1,height:g.innerHeight||1};
+  canvas.width=Math.max(1,initialSize.width);
+  canvas.height=Math.max(1,initialSize.height);
   gl=canvas.getContext('webgl2');
   if(!gl){fallback();return false;}
   try{
@@ -83,8 +84,9 @@ function init(){
     observer.observe(document.body,{attributes:true,attributeFilter:['data-color-theme']});
     resizeHandler=function(){
       if(!gl||!canvas)return;
-      canvas.width=Math.max(1,g.innerWidth||1);
-      canvas.height=Math.max(1,g.innerHeight||1);
+      var nextSize=g.MoonlightUiRenderResolution?g.MoonlightUiRenderResolution.getSize(layer):{width:g.innerWidth||1,height:g.innerHeight||1};
+      canvas.width=Math.max(1,nextSize.width);
+      canvas.height=Math.max(1,nextSize.height);
       gl.viewport(0,0,canvas.width,canvas.height);
       draw();
     };
