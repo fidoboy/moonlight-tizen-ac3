@@ -438,6 +438,10 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
     void* audioContext, int arFlags, int audioOutputEnabled) {
     int err;
 
+    // Reset the previous connection's interruption state before exposing this
+    // new start attempt to LiInterruptConnection().
+    ConnectionInterrupted = false;
+
     // Keep the coordination mutex for the process lifetime. The detached
     // termination worker may still be unwinding after LiStopConnection().
     if (!atomic_load_explicit(&terminationMutexInitialized, memory_order_acquire)) {
@@ -528,7 +532,9 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
     terminationErrorCode = 0;
     terminationWorkerStarted = false;
     terminationDeadlineMs = 0;
-    ConnectionInterrupted = false;
+    if (ConnectionInterrupted) {
+        terminationState = TERMINATION_STATE_CANCELLED;
+    }
     unlockTerminationState();
     
     // Validate the audio configuration
