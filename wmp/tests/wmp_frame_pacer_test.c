@@ -313,7 +313,10 @@ static void test_real_deadline_uses_partial_waits_and_ignores_broadcast(void)
     assert(elapsed_ns < 500 * NS_PER_MS);
 
     esplus_frame_pacing_test_wait_stats(&wait_calls, &max_wait_ns);
-    assert(wait_calls >= 3);
+    /* The two waits observed before join prove the broadcast did not finish
+     * pacing. A third call is not deterministic: scheduler delay can consume
+     * the remaining real deadline before the waiter is scheduled again. */
+    assert(wait_calls >= 2);
     assert(max_wait_ns <= WMP_FRAME_PACING_MAX_WAIT_NS);
     esplus_set_frame_pacing_enabled(0);
 }
