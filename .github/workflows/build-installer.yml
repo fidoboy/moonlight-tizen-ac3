@@ -114,22 +114,8 @@ jobs:
               echo "::error::Python is required to validate the downloaded WGT archive." >&2
               exit 1
             fi
-            "$python_cmd" - "Installer/src/MoonlightTizenInstaller/$package" <<'PY'
-            from zipfile import BadZipFile, ZipFile
-            import sys
-
-            package = sys.argv[1]
-            try:
-                with ZipFile(package) as archive:
-                    corrupted_member = archive.testzip()
-            except (BadZipFile, OSError) as error:
-                raise SystemExit(f"Invalid WGT archive {package}: {error}")
-
-            if corrupted_member is not None:
-                raise SystemExit(f"CRC validation failed for {package}: {corrupted_member}")
-
-            print(f"Validated WGT archive: {package}")
-            PY
+            "$python_cmd" -c 'import sys, zipfile; path=sys.argv[1]; archive=zipfile.ZipFile(path); bad=archive.testzip(); archive.close(); print(f"CRC validation failed for {path}: {bad}", file=sys.stderr) if bad else print(f"Validated WGT archive: {path}"); sys.exit(1 if bad else 0)' \
+              "Installer/src/MoonlightTizenInstaller/$package"
           done
 
       - name: Restore
