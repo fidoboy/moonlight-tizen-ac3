@@ -56,6 +56,7 @@ function getSelectedStreamingEngine(args) {
 }
 
 function startESPlusPlayerSession(args, sessionId) {
+  window._wmpActiveSessionId = Number(sessionId) || 0;
   window._esplusStartupAudioHandoverRequested = false;
   if (!window.ESPlusPlayerTransport || typeof window.ESPlusPlayerTransport.startStream !== 'function') {
     pendingStreamApiMessage = 'ESPlusPlayer native transport is unavailable.';
@@ -111,7 +112,20 @@ function startESPlusPlayerSession(args, sessionId) {
   var startupStatus = document.getElementById('loadingSpinnerMessage');
   if (startupStatus) startupStatus.textContent = t('Starting native video playback service...');
 
-  window.ESPlusPlayerTransport.startStream(parameters).catch(function(error) {
+  // ESPlusPlayer must not initialize its player or register either track until
+  // every local UI AudioContext has completed shutdown. This final barrier also
+  // covers direct Smart Hub launches and any startup path outside startGame().
+  var closeLocalAudio = typeof window.closeNavigationAudioEngine === 'function'
+    ? window.closeNavigationAudioEngine()
+    : Promise.reject(new Error('Cannot guarantee that the local audio context has been closed.'));
+  Promise.resolve(closeLocalAudio).then(function() {
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) {
+      console.debug('[esplusplayer] Local UI audio shutdown barrier passed; starting native stream initialization', {
+        timestamp: Date.now()
+      });
+    }
+    return window.ESPlusPlayerTransport.startStream(parameters);
+  }).catch(function(error) {
     pendingStreamApiMessage = error && error.message
       ? error.message
       : String(error);
@@ -318,6 +332,7 @@ function replaceKnownStatsLabels(text) {
 // Startup synchronization and connection-quality warnings share one existing overlay.
 var startupSyncWarningMessage = null;
 var connectionWarningMessage = null;
+window._startupSyncDegradedWarningPendingMessage = null;
 function renderConnectionWarnings() {
   var message = connectionWarningMessage || startupSyncWarningMessage;
   if (message) {
@@ -330,6 +345,15 @@ function renderConnectionWarnings() {
       $('#connection-warnings').text('');
     });
   }
+}
+
+function renderPendingStartupSyncWarning() {
+  if (window._streamTransitionHiddenForSession !== true) return;
+  var pending = window._startupSyncDegradedWarningPendingMessage;
+  if (!pending) return;
+  startupSyncWarningMessage = pending;
+  window._startupSyncDegradedWarningPendingMessage = null;
+  renderConnectionWarnings();
 }
 
 // Ignore queued statistics messages after a stream has terminated.
@@ -351,16 +375,43 @@ var pendingVideoTrackCloseApiMessage = null;
 var streamTerminationTransitionActive = false;
 var pendingMediaPipelineStopRequested = false;
 
+function getESPlusPlayerDiagnosticStage(message) {
+  if (typeof message !== 'string' || !/^ML-ERROR\b/.test(message)) return null;
+
+  var stageMatch = message.match(/\bstage=(.*?)(?=\s+[A-Za-z][A-Za-z0-9_-]*=|$)/);
+  if (!stageMatch || !stageMatch[1].trim()) return null;
+
+  return stageMatch[1].trim().replace(/[^A-Za-z0-9_.:/ -]/g, '').trim() || null;
+}
+
+function isESPlusPlayerStartupDiagnostic(message) {
+  var stage = getESPlusPlayerDiagnosticStage(message);
+  // Keep this list aligned with Connection.c's STAGE_NONE .. STAGE_INPUT_STREAM_START.
+  // Runtime callback labels such as "stream runtime" are deliberately excluded.
+  return [
+    'settings',
+    'none',
+    'platform initialization',
+    'name resolution',
+    'audio stream initialization',
+    'RTSP handshake',
+    'control stream initialization',
+    'video stream initialization',
+    'input stream initialization',
+    'control stream establishment',
+    'video stream establishment',
+    'audio stream establishment',
+    'input stream establishment'
+  ].indexOf(stage) !== -1;
+}
+
 function formatESPlusPlayerStartupDiagnostic(message) {
   if (typeof message !== 'string' || !/^ML-ERROR\b/.test(message)) return message;
 
-  // ML-ERROR is a debug record containing internal state. Expose only the
-  // startup stage in the dialog, prefixed with its originating engine.
-  var stageMatch = message.match(/\bstage=(.*?)(?=\s+[A-Za-z][A-Za-z0-9_-]*=|$)/);
-  if (stageMatch && stageMatch[1].trim()) {
-    var stage = stageMatch[1].trim().replace(/[^A-Za-z0-9_.:/ -]/g, '').trim();
-    if (stage) return 'ESPlusPlayer::' + stage;
-  }
+  // ML-ERROR is a debug record containing internal state. Expose only its
+  // stage in the dialog, prefixed with its originating engine.
+  var stage = getESPlusPlayerDiagnosticStage(message);
+  if (stage) return 'ESPlusPlayer::' + stage;
 
   return 'ESPlusPlayer::Stream startup';
 }
@@ -1020,7 +1071,7 @@ function ensurePerformanceStatsOverlayElements() {
     nudgeRow = createPerformanceStatsTextRow(textElement, 'nudge');
     nudgeRow.hasLabel = true;
     nudgeRow.valueStart = 0;
-    setPerformanceStatsTextNode(nudgeRow.labelText, t('Video drift control:'));
+    setPerformanceStatsTextNode(nudgeRow.labelText, t('Video drift:'));
     setPerformanceStatsTextNode(nudgeRow.prefixText, '');
     var nudgeStatusGroup = document.createElement('span');
     nudgeStatusGroup.className = 'performance-stats-nudge-status';
@@ -2101,6 +2152,7 @@ var sendMessage = function(method, params) {
     if (method === 'startRequest') {
       // A new session has not crossed the startup success boundary yet.
       window._streamTransitionHiddenForSession = false;
+      window._startupSyncDegradedWarningPendingMessage = null;
       startupSyncWarningMessage = null;
       connectionWarningMessage = null;
       renderConnectionWarnings();
@@ -2274,11 +2326,14 @@ function handleMessage(msg) {
     var streamTransitionWasHiddenAtTermination = window._streamTransitionHiddenForSession === true;
     var manualStreamStopAtTermination = window._manualStreamStopRequested === true;
     window._streamTransitionHiddenForSession = false;
+    window._startupSyncDegradedWarningPendingMessage = null;
     window._remoteStreamAppLaunchRequested = false;
     var initialClosingAppName = window._activeStreamAppName || t('Apps');
     $('#loadingSpinnerTitle').text(t('Closing %1$s...', initialClosingAppName));
     $('#loadingSpinnerMessage').empty();
     var engineState = window.getStreamingEngineState();
+    // Preserve the established-connection boundary before clearing per-session state.
+    var streamConnectionWasConfirmedAtTermination = engineState.confirmed === true;
     engineState.confirmed = false;
     engineState.videoReady = false;
     window._activeStreamingEngineConfirmed = false;
@@ -2290,6 +2345,7 @@ function handleMessage(msg) {
       Module._resetGamepadMouseEmulation();
     }
     window._esplusActiveAudioCodec = null;
+    window._wmpActiveSessionId = 0;
     if (typeof clearStreamStartupWatchdog === 'function') clearStreamStartupWatchdog();
     // Stop encryption-status polling for every termination path, including negotiation failures.
     stopStreamEncryptionStatusPolling();
@@ -2316,7 +2372,10 @@ function handleMessage(msg) {
     var streamMediaPipelineApiMessage = pendingMediaPipelineApiMessage;
     var streamVideoTrackCloseErrorMessage = pendingVideoTrackCloseErrorMessage;
     var streamVideoTrackCloseApiMessage = pendingVideoTrackCloseApiMessage;
-    var hasESPlusPlayerStartupDiagnostic = typeof streamApiMessage === 'string' && /^ML-ERROR\b/.test(streamApiMessage);
+    var hasESPlusPlayerStartupDiagnostic = isESPlusPlayerStartupDiagnostic(streamApiMessage);
+    var esPlusTerminationClassification = hasESPlusPlayerStartupDiagnostic
+      ? 'startup_failure'
+      : (streamConnectionWasConfirmedAtTermination ? 'stream_runtime' : 'unclassified');
     h264TrackRejectionClosingMessage = null;
     videoTrackNotSupportedClosingMessage = null;
     audioTrackNotSupportedClosingMessage = null;
@@ -2597,9 +2656,10 @@ function handleMessage(msg) {
           transitionStatusMessage = t('The TV media player reported an error.');
           break;
         default:
-          transitionStatusMessage = window._activeStreamingEngine === 'ESPLUSPLAYER' && hasESPlusPlayerStartupDiagnostic
-            ? t('Unable to launch the selected app.')
-            : t('Connection to %1$s lost.', activeStreamHostName);
+          transitionStatusMessage = window._activeStreamingEngine === 'ESPLUSPLAYER' &&
+            esPlusTerminationClassification === 'startup_failure'
+              ? t('Unable to launch the selected app.')
+              : t('Connection to %1$s lost.', activeStreamHostName);
           break;
       }
     }
@@ -3193,16 +3253,20 @@ function handleMessage(msg) {
     }
 
   } else if (msg.indexOf('StartupSyncMsg: ') === 0) {
-    // This is a startup progress status, not a corner warning. Keep it in the
-    // transition panel below the animated progress bar with the other stages.
-    $('#loadingSpinnerMessage').text(t(msg.replace('StartupSyncMsg: ', '')));
-  } else if (msg.indexOf('StartupSyncPendingMsg:') === 0) {
-    // Only the fallback condition is exceptional enough for the corner warning.
-    $('#loadingSpinnerMessage').empty();
-    startupSyncWarningMessage = t('Stream synchronization is still pending. Playback continues with limited timing correction.');
+    // A new startup phase supersedes any previous session's convergence indicator.
+    $('#loadingSpinnerMessage').removeClass('startup-syncing')
+      .text(t(msg.replace('StartupSyncMsg: ', '')));
+  } else if (msg.indexOf('StartupSyncDegradedMsg:') === 0 ||
+             msg.indexOf('StartupSyncPendingMsg:') === 0) {
+    // The initial correction is still active; keep a compact translated status visible.
+    window._startupSyncDegradedWarningPendingMessage = null;
+    startupSyncWarningMessage = null;
+    $('#loadingSpinnerMessage').text(t('Syncing')).addClass('startup-syncing');
     renderConnectionWarnings();
-  } else if (msg.indexOf('StartupSyncDoneMsg:') === 0) {
-    $('#loadingSpinnerMessage').empty();
+  } else if (msg.indexOf('StartupSyncRecoveredMsg:') === 0 ||
+             msg.indexOf('StartupSyncDoneMsg:') === 0) {
+    $('#loadingSpinnerMessage').empty().removeClass('startup-syncing');
+    window._startupSyncDegradedWarningPendingMessage = null;
     startupSyncWarningMessage = null;
     renderConnectionWarnings();
   } else if (msg.indexOf('NoWarningMsg: ') === 0) {

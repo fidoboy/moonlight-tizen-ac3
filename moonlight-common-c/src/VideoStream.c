@@ -263,7 +263,7 @@ static void VideoReceiveThreadProc(void* context) {
         encryptedBuffer = (char*)malloc(receiveSize);
         if (encryptedBuffer == NULL) {
             Limelog("Video Receive: malloc() failed\n");
-            ListenerCallbacks.connectionTerminated(-1);
+            LiReportMediaError(-1);
             return;
         }
     }
@@ -279,7 +279,7 @@ static void VideoReceiveThreadProc(void* context) {
             buffer = (char*)malloc(bufferSize);
             if (buffer == NULL) {
                 Limelog("Video Receive: malloc() failed\n");
-                ListenerCallbacks.connectionTerminated(-1);
+                LiReportMediaError(-1);
                 break;
             }
         }
@@ -294,7 +294,7 @@ static void VideoReceiveThreadProc(void* context) {
                             &senderAddrLen);
         if (err < 0) {
             Limelog("Video Receive: recvUdpSocket() failed: %d\n", (int)LastSocketError());
-            ListenerCallbacks.connectionTerminated(LastSocketFail());
+            LiReportMediaError(LastSocketFail());
             break;
         }
         else if  (err == 0) {
@@ -316,7 +316,7 @@ static void VideoReceiveThreadProc(void* context) {
                     WMP_VDIAG("VideoReceiveThreadProc still waiting for UDP video; elapsed_without_packet_ms=%d", waitingForVideoMs);
                 if (waitingForVideoMs >= FIRST_FRAME_TIMEOUT_SEC * 1000) {
                     Limelog("Terminating connection due to lack of video traffic\n");
-                    ListenerCallbacks.connectionTerminated(ML_ERROR_NO_VIDEO_TRAFFIC);
+                    LiReportMediaError(ML_ERROR_NO_VIDEO_TRAFFIC);
                     break;
                 }
             }
@@ -360,7 +360,7 @@ static void VideoReceiveThreadProc(void* context) {
         if (!receivedFullFrame) {
             if (PltGetMillis() - firstDataTimeMs >= FIRST_FRAME_TIMEOUT_SEC * 1000) {
                 Limelog("Terminating connection due to lack of a successful video frame\n");
-                ListenerCallbacks.connectionTerminated(ML_ERROR_NO_VIDEO_FRAME);
+                LiReportMediaError(ML_ERROR_NO_VIDEO_FRAME);
                 break;
             }
         }

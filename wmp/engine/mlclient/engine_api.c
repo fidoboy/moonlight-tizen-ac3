@@ -1,8 +1,7 @@
 /*
  * engine_api.c - implements the libmlengine.so C ABI (mlengine.h).
  *
- * This is the former body of main.c, turned into a reusable, non-blocking engine
- * so the .NET host and the CLI harness can both drive it.
+ * The managed WMP host drives the engine through the per-step session API.
  */
 #define _GNU_SOURCE
 #include <stdarg.h>
@@ -24,7 +23,6 @@
 #include "mldiag.h"
 #include "mltrace.h"
 
-extern int  ml_cert_init(const char *dir);
 extern void VidEsplus_FillCallbacks(PDECODER_RENDERER_CALLBACKS cb);
 extern void AudEsplus_FillCallbacks(PAUDIO_RENDERER_CALLBACKS cb);  /* audio_opus.c */
 extern void AudEsplus_SetAudioMetadataObserver(
@@ -45,7 +43,9 @@ static uint32_t g_audio_sample_metadata_counts[4];
 static void log_audio_sample_metadata(char *sampleData, int sampleLength,
                                       const AUDIO_SAMPLE_METADATA *metadata)
 {
+#ifdef MLT_TRACE
   const char *origin_name;
+#endif
   uint32_t origin_index;
   uint32_t count;
 
@@ -60,19 +60,27 @@ static void log_audio_sample_metadata(char *sampleData, int sampleLength,
   switch (metadata->origin) {
     case AUDIO_SAMPLE_ORIGIN_RECEIVED:
       origin_index = 0;
+#ifdef MLT_TRACE
       origin_name = "received";
+#endif
       break;
     case AUDIO_SAMPLE_ORIGIN_FEC_RECOVERED:
       origin_index = 1;
+#ifdef MLT_TRACE
       origin_name = "fec_recovered";
+#endif
       break;
     case AUDIO_SAMPLE_ORIGIN_PLC:
       origin_index = 2;
+#ifdef MLT_TRACE
       origin_name = "plc";
+#endif
       break;
     default:
       origin_index = 3;
+#ifdef MLT_TRACE
       origin_name = "unknown";
+#endif
       break;
   }
 
@@ -89,13 +97,6 @@ static volatile int g_running;   /* 1 while a session is up */
 static volatile int g_video_ready_latched; /* 1 once ESPlus readiness is confirmed */
 static volatile int g_started;   /* 1 once LiStartConnection succeeded (needs LiStop) */
 
-/* The .NET host does not drive ml_engine_wait() as a blocking session loop. */
-extern int  gs_orchestrate(const char *host, unsigned short httpPort, unsigned short httpsPort,
-                           int appId, const char *pin, STREAM_CONFIGURATION *sc,
-                           SERVER_INFORMATION *si, const char *datadir);
-
-static char g_host[256];         /* si.address is held by moonlight-common-c for the
-                                    session, so the host string must outlive the call */
 static uint64_t g_stream_info_last_time_ms, g_stream_info_last_video_bytes, g_stream_info_last_audio_bytes;
 static uint64_t g_stream_info_last_received, g_stream_info_last_decoded, g_stream_info_last_rendered;
 static uint64_t g_stream_info_last_total_frames, g_stream_info_last_dropped;
@@ -342,51 +343,6 @@ static int start_connection(int game_mode) {
   return 0;
 }
 
-int ml_engine_start(const char *host, int appId, const char *pin,
-                    int width, int height, int fps, int bitrate_kbps,
-                    const char *datadir) {
-  MLT("ml_engine_start host=%s appId=%d pin=%s %dx%d@%d %dkbps datadir=%s",
-      host ? host : "(null)", appId, pin ? "(set)" : "(null)", width, height, fps,
-      bitrate_kbps, datadir ? datadir : "(null)");
-  if (g_running) { MLT("ml_engine_start -> 0 (already streaming)"); return 0; }
-  if (g_started) ml_engine_stop();  /* previous session ended by host drop but was never stopped */
-  g_audio_enabled = 1;
-  mldiag_reset(NULL);   /* an early failure must not report the previous session */
-  if (!host) { MLT("ml_engine_start -> 2 (no host)"); return 2; }
-  if (!datadir) datadir = "/tmp";
-  if (!width)  width = 1920;
-  if (!height) height = 1080;
-  if (!fps)    fps = 60;
-  if (!bitrate_kbps) bitrate_kbps = 20000;
-  snprintf(g_host, sizeof g_host, "%s", host);
-  const unsigned short httpPort = 47989, httpsPort = 47984;
-
-  int certrc = ml_cert_init(datadir);
-  MLT("cert init rc=%d", certrc);
-  if (certrc != 0) { fprintf(stderr, "[ml] cert init failed\n"); MLT("ml_engine_start -> 1 (cert)"); return 1; }
-
-  LiInitializeStreamConfiguration(&g_sc);
-  g_sc.width = width; g_sc.height = height; g_sc.fps = fps; g_sc.bitrate = bitrate_kbps;
-  g_sc.packetSize = 1392;   /* LAN packet size used by GameStream clients (fewer packets, less FEC overhead at high bitrates) */
-  g_sc.supportedVideoFormats = VIDEO_FORMAT_H264;   /* HEVC later */
-  g_sc.colorSpace = COLORSPACE_REC_709;
-  g_sc.colorRange = COLOR_RANGE_LIMITED;
-  g_sc.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
-
-  LiInitializeServerInformation(&g_si);
-  g_si.address = g_host;
-
-  if (gs_orchestrate(g_host, httpPort, httpsPort, appId, pin, &g_sc, &g_si, datadir) != 0) {
-    fprintf(stderr, "[ml] GameStream orchestration failed; cannot start stream.\n");
-    MLT("ml_engine_start -> 3 (orchestrate)");
-    return 3;
-  }
-  g_si.serverCodecModeSupport = SCM_H264;
-
-  if (start_connection(0) != 0) return 1;
-  MLT("ml_engine_start -> 0");
-  return 0;
-}
 
 void ml_engine_set_performance_stats_enabled(int enabled) {
   esplus_set_performance_stats_enabled(enabled);
@@ -449,6 +405,10 @@ int ml_engine_video_ready(void) {
   if (ready)
     ml_avoc_cloud_game_mode_on_video_ready_tick();
   return ready;
+}
+
+int ml_engine_transition_hidden(void) {
+  return esplus_session_activate();
 }
 
 int ml_engine_get_encryption_status(void) {

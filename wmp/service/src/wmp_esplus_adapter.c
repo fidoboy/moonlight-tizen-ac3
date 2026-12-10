@@ -163,7 +163,18 @@ static void emit_eos(void *context)
 static void emit_seek_done(void *context)
 {
     wmp_esplus_adapter_t *a = context;
-    if (a && a->callbacks.seek_done) a->callbacks.seek_done(a->context);
+    ABI_LOG("callback seek_done ENTER context=%p adapter=%p player=%p user_context=%p handler_present=%d",
+            context, (void *)a, a ? a->player : NULL,
+            a ? a->context : NULL,
+            a && a->callbacks.seek_done ? 1 : 0);
+    if (a && a->callbacks.seek_done) {
+        ABI_LOG("callback seek_done FORWARD adapter=%p player=%p user_context=%p",
+                (void *)a, a->player, a->context);
+        a->callbacks.seek_done(a->context);
+    } else {
+        ABI_LOG("callback seek_done DROPPED adapter_or_handler_missing adapter=%p",
+                (void *)a);
+    }
 }
 static void emit_ready(uint32_t stream, void *context)
 {

@@ -162,6 +162,61 @@
     }
   }
 
+  function applySharedResolution(effect, container) {
+    var policy = global.MoonlightUiRenderResolution;
+    var renderer = effect && effect.renderer;
+    if (!policy || !renderer || typeof renderer.setSize !== 'function' ||
+        typeof renderer.setPixelRatio !== 'function') return;
+
+    var originalSetSize = renderer.setSize;
+    var originalSetPixelRatio = renderer.setPixelRatio;
+
+    // Vanta Cells maintains a separate iResolution uniform in its shader.
+    // Synchronize it from the same profile dimensions used by the framebuffer.
+    function applyShaderResolution() {
+      var size = policy.getSize(container, 0.5);
+      var resolution = effect.uniforms && effect.uniforms.iResolution &&
+        effect.uniforms.iResolution.value;
+      if (resolution) {
+        if (typeof resolution.set === 'function') {
+          resolution.set(size.width, size.height);
+        } else {
+          resolution.x = size.width;
+          resolution.y = size.height;
+        }
+      }
+      if (effect.uniforms && effect.uniforms.iDpr) {
+        effect.uniforms.iDpr.value = 1;
+      }
+    }
+
+    renderer.setSize = function() {
+      var size = policy.getSize(container, 0.5);
+      var result = originalSetSize.call(renderer, size.width, size.height, false);
+      applyShaderResolution();
+      return result;
+    };
+    renderer.setPixelRatio = function() {
+      return originalSetPixelRatio.call(renderer, 1);
+    };
+
+    if (renderer.domElement && renderer.domElement.style) {
+      renderer.domElement.style.width = '100%';
+      renderer.domElement.style.height = '100%';
+    }
+
+    // Normalize the renderer's internal pixel ratio before its first
+    // profile-sized resize; the wrappers keep both resolutions in sync.
+    renderer.setPixelRatio(1);
+    if (typeof effect.resize === 'function') {
+      effect.resize();
+    } else {
+      var size = policy.getSize(container);
+      originalSetSize.call(renderer, size.width, size.height, false);
+      applyShaderResolution();
+    }
+  }
+
   function start(container) {
     if (!container || !global.THREE || !global.VANTA ||
         typeof global.VANTA.CELLS !== 'function') return false;
@@ -182,8 +237,8 @@
         gyroControls: false,
         minHeight: 200,
         minWidth: 200,
-        scale: 3,
-        scaleMobile: 3,
+        scale: 1,
+        scaleMobile: 1,
         color1: themeColors.color1,
         color2: themeColors.color2,
         size: 3.0,
@@ -197,6 +252,7 @@
         return false;
       }
 
+      applySharedResolution(effect, container);
       activeContainer = container;
       var canvas = container.querySelector('canvas');
       if (canvas) {
@@ -211,7 +267,11 @@
     }
   }
 
-    return { start: start, pause: pause, resume: resume, stop: stop, updateThemeColors: updateThemeColors };
+    function resize() {
+      if (effect && typeof effect.resize === 'function') effect.resize();
+    }
+
+    return { start: start, pause: pause, resume: resume, resize: resize, stop: stop, updateThemeColors: updateThemeColors };
   }
 
   var defaultInstance = createInstance();
@@ -221,6 +281,7 @@
     resume: defaultInstance.resume,
     stop: defaultInstance.stop,
     updateThemeColors: defaultInstance.updateThemeColors,
+    resize: defaultInstance.resize,
     createInstance: createInstance
   };
 })(window);

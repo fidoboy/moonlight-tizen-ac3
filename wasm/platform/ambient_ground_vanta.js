@@ -115,6 +115,30 @@
     }
   }
 
+  function applySharedResolution(effect, container) {
+    var policy = global.MoonlightUiRenderResolution;
+    var renderer = effect && effect.renderer;
+    if (!policy || !renderer || typeof renderer.setSize !== 'function' ||
+        typeof renderer.setPixelRatio !== 'function') return;
+
+    var originalSetSize = renderer.setSize;
+    var originalSetPixelRatio = renderer.setPixelRatio;
+    renderer.setSize = function() {
+      // Render Ground at two-thirds of every selected profile's dimensions.
+      var size = policy.getSize(container, 2 / 3);
+      return originalSetSize.call(renderer, size.width, size.height, false);
+    };
+    renderer.setPixelRatio = function() {
+      return originalSetPixelRatio.call(renderer, 1);
+    };
+
+    if (renderer.domElement && renderer.domElement.style) {
+      renderer.domElement.style.width = '100%';
+      renderer.domElement.style.height = '100%';
+    }
+    if (typeof effect.resize === 'function') effect.resize();
+  }
+
   function start(container) {
     if (!container || !global.THREE || !global.VANTA ||
         typeof global.VANTA.WAVES !== 'function') return false;
@@ -149,6 +173,7 @@
         stop();
         return false;
       }
+      applySharedResolution(effect, container);
       activeContainer = container;
       tuneTriangleContrast();
       var canvas = container.querySelector('canvas');
@@ -164,7 +189,11 @@
     }
   }
 
-    return { start: start, pause: pause, resume: resume, stop: stop, updateThemeColor: updateThemeColor };
+    function resize() {
+      if (effect && typeof effect.resize === 'function') effect.resize();
+    }
+
+    return { start: start, pause: pause, resume: resume, resize: resize, stop: stop, updateThemeColor: updateThemeColor };
   }
 
   var defaultInstance = createInstance();
@@ -174,6 +203,7 @@
     resume: defaultInstance.resume,
     stop: defaultInstance.stop,
     updateThemeColor: defaultInstance.updateThemeColor,
+    resize: defaultInstance.resize,
     createInstance: createInstance
   };
 })(window);

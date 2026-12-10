@@ -208,23 +208,56 @@ var common = (function() {
 // Listen for the DOM content to be loaded. This event is fired when parsing of
 // the page's document has finished.
 document.addEventListener('DOMContentLoaded', function() {
-  // Hold all normal application initialization until the HTML presentation ends.
-  // Direct Smart Hub launches bypass the presentation and keep their immediate path.
-  if (!window._directSmartHubLaunch && typeof window.startHtmlLaunchSplash === 'function') {
-    var completionCalled = false;
-    var started = window.startHtmlLaunchSplash(function() {
-      completionCalled = true;
-      common.domContentLoaded();
+  // Remove the obsolete localStorage bootstrap value; IndexedDB is authoritative.
+  try {
+    window.localStorage.removeItem('moonlight.uiViewport');
+  } catch (error) {}
 
-      // The window load event may have fired while the presentation was running.
-      // Replay its normal startup handler only after common listeners are installed.
-      if (window._normalLaunchWindowLoadPending && typeof window.onload === 'function') {
-        window._normalLaunchWindowLoadPending = false;
-        window.onload();
-      }
-    });
-    if (started || completionCalled) return;
+  // Direct Smart Hub launches load the WebGL profile with their stream settings.
+  if (window._directSmartHubLaunch) {
+    common.domContentLoaded();
+    return;
   }
 
-  common.domContentLoaded();
+  // Prevent window.onload from racing ahead during the asynchronous IndexedDB read.
+  window._normalLaunchSplashPreparing = true;
+
+  function startNormalInitialization() {
+    var completionCalled = false;
+    var started = false;
+    if (typeof window.startHtmlLaunchSplash === 'function') {
+      started = window.startHtmlLaunchSplash(function() {
+        completionCalled = true;
+        window._normalLaunchSplashPreparing = false;
+        common.domContentLoaded();
+        if (window._normalLaunchWindowLoadPending && typeof window.onload === 'function') {
+          window._normalLaunchWindowLoadPending = false;
+          window.onload();
+        }
+      });
+    }
+    if (started || completionCalled) return;
+
+    window._normalLaunchSplashPreparing = false;
+    common.domContentLoaded();
+    if (window._normalLaunchWindowLoadPending && typeof window.onload === 'function') {
+      window._normalLaunchWindowLoadPending = false;
+      window.onload();
+    }
+  }
+
+  var preferencesPromise = typeof window.ensurePersistedPreferencesLoaded === 'function'
+    ? window.ensurePersistedPreferencesLoaded() : Promise.resolve({});
+  Promise.resolve(preferencesPromise).then(function(preferences) {
+    if (typeof window.applyUiViewportPreference === 'function') {
+      window.applyUiViewportPreference(preferences && preferences.uiViewport);
+    }
+    startNormalInitialization();
+  }).catch(function(error) {
+    console.warn('[common.js] Could not load the saved WebGL rendering profile before splash:', error);
+    if (typeof window.applyUiViewportPreference === 'function') {
+      window.applyUiViewportPreference('1920:1080');
+    }
+    startNormalInitialization();
+  });
 });

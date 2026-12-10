@@ -561,6 +561,8 @@ Exit:
         free(responseBuffer);
     }
 
+    Limelog("RTSP TCP transaction closing transport: socket=%d result=%d error=%d\n",
+            (int)sock, ret, *error);
     closeSocket(sock);
     sock = INVALID_SOCKET;
     return ret;
@@ -1688,16 +1690,24 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
     ret = 0;
 
 Exit:
+    Limelog("RTSP handshake transport cleanup: useEnet=%d result=%d peer=%p client=%p socket=%d\n",
+            useEnet, ret, (void*)peer, (void*)client, (int)sock);
+
     // Cleanup the ENet stuff
     if (useEnet) {
         if (peer != NULL) {
+            Limelog("RTSP ENet peer teardown: state=%d eventData=0x%08x rtt=%u rttVariance=%u\n",
+                    (int)peer->state, (unsigned int)peer->eventData,
+                    (unsigned int)peer->roundTripTime, (unsigned int)peer->roundTripTimeVariance);
             enet_peer_disconnect_now(peer, 0);
             peer = NULL;
         }
 
         if (client != NULL) {
+            Limelog("RTSP ENet host destroy begin\n");
             enet_host_destroy(client);
             client = NULL;
+            Limelog("RTSP ENet host destroy completed\n");
         }
     }
 

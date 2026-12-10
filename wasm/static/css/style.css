@@ -2394,14 +2394,14 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     background-color: var(--theme-surface);
     border: 1px solid #FFA620;
 }
-#selectStreamingEngine, #selectResolution, #selectFramerate, #selectBitrate, #selectLanguage, #selectAmbientBackground, #selectConfigSummaryPosition, #removeAllHostsBtn,
+#selectStreamingEngine, #selectResolution, #selectFramerate, #selectBitrate, #selectLanguage, #selectAmbientBackground, #selectConfigSummaryPosition, #selectUiViewport, #removeAllHostsBtn,
 #selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #selectAudioJitter, #selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #navigationGuideBtn,
 #checkUpdatesBtn, #restartAppBtn {
     font-size: 1.45rem;
     letter-spacing: 0.5px;
     text-indent: 36px;
 }
-#selectStreamingEngine, #selectResolution, #selectFramerate, #selectBitrate, #framePacingBtn, #ambilightBtn, #selectLanguage, #selectAmbientBackground, #selectConfigSummaryPosition, #ipAddressFieldModeBtn, #navigationSoundBtn, #streamTransitionBackgroundBtn, #screensaverBtn,
+#selectStreamingEngine, #selectResolution, #selectFramerate, #selectBitrate, #framePacingBtn, #ambilightBtn, #selectLanguage, #selectAmbientBackground, #selectConfigSummaryPosition, #selectUiViewport, #ipAddressFieldModeBtn, #navigationSoundBtn, #streamTransitionBackgroundBtn, #screensaverBtn,
 #discoverNewHostsAtStartupBtn, #sortAppsListBtn, #sortAppsByUsageBtn, #optimizeGamesBtn, #quitAppAfterDisconnectBtn, #removeAllHostsBtn, #rumbleFeedbackBtn, #mouseEmulationBtn, #selectHoldStreamMenuBtn,
 #flipABfaceButtonsBtn, #flipXYfaceButtonsBtn, #selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #ac3AudioModeBtn, #audioSyncBtn, #forceSoftwareOpusBtn,
 #selectAudioJitter, #playHostAudioBtn, #decryptHostAudioBtn,
@@ -2521,14 +2521,14 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 .videoResolutionMenu, .videoFramerateMenu, .videoBitrateMenu, .performanceStatsOpacityMenu,
 .languageMenu, .audioBackendMenu, .audioConfigMenu, .dolbyChannelLayoutMenu, .audioJitterMenu,
-.videoCodecMenu, .performanceStatsPositionMenu, .configSummaryPositionMenu,
+.videoCodecMenu, .performanceStatsPositionMenu, .configSummaryPositionMenu, .uiViewportMenu,
 .mouseEmulationStickMenu, .mdl-menu__container {
     width: 59.4% !important;
 }
 
 .videoResolutionMenu, .videoFramerateMenu, .videoBitrateMenu, .performanceStatsOpacityMenu,
 .languageMenu, .streamingEngineMenu, .ambientBackgroundMenu, .audioBackendMenu, .audioConfigMenu, .dolbyChannelLayoutMenu, .audioJitterMenu,
-.videoCodecMenu, .performanceStatsPositionMenu, .configSummaryPositionMenu,
+.videoCodecMenu, .performanceStatsPositionMenu, .configSummaryPositionMenu, .uiViewportMenu,
 .mouseEmulationStickMenu, .mdl-menu__outline {
     width: 100% !important;
     top: 2.5px !important;
@@ -2647,7 +2647,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 #streamingEngineMenu > #selectStreamingEngine, #videoResolutionMenu > #selectResolution, #videoFramerateMenu > #selectFramerate,
 #videoBitrateMenu > #selectBitrate, #languageMenu > #selectLanguage,
-#ambientBackgroundMenu > #selectAmbientBackground, #configSummaryPositionMenu > #selectConfigSummaryPosition, #audioBackendMenu > #selectAudioBackend, #audioConfigMenu > #selectAudio,
+#ambientBackgroundMenu > #selectAmbientBackground, #configSummaryPositionMenu > #selectConfigSummaryPosition, #uiViewportMenu > #selectUiViewport, #audioBackendMenu > #selectAudioBackend, #audioConfigMenu > #selectAudio,
 #configSummaryPositionMenu > #selectConfigSummaryPosition, #dolbyChannelLayoutMenu > #selectDolbyChannelLayout,
 #audioJitterMenu > #selectAudioJitter, #videoCodecMenu > #selectCodec,
 #performanceStatsPositionMenu > #selectPerformanceStatsPosition,
@@ -2690,7 +2690,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #closeWarning:focus, #continueRestartApp:hover, #continueRestartApp:focus, #cancelRestartApp:hover, #cancelRestartApp:focus, #continueExitApp:hover,
 #continueExitApp:focus, #cancelExitApp:hover, #cancelExitApp:focus, #settingsBtn:hover, #settingsBtn:focus, #refreshHostsBtn:hover, #refreshHostsBtn:focus, #regenerateAppImagesBtn:hover, #regenerateAppImagesBtn:focus, #gamepadTestBtn:hover, #gamepadTestBtn:focus, #supportBtn:hover, #supportBtn:focus,
 #goBackBtn:hover, #goBackBtn:focus, #restoreDefaultsBtn:hover, #restoreDefaultsBtn:focus,
-#selectStreamingEngine:hover, #selectStreamingEngine:focus, #selectResolution:hover, #selectResolution:focus, #selectFramerate:hover, #selectFramerate:focus, #selectBitrate:hover, #selectBitrate:focus,
+#selectStreamingEngine:hover, #selectStreamingEngine:focus, #selectResolution:hover, #selectResolution:focus, #selectFramerate:hover, #selectFramerate:focus, #selectBitrate:hover, #selectBitrate:focus, #selectUiViewport:hover, #selectUiViewport:focus,
 #selectPerformanceStatsPosition:hover, #selectPerformanceStatsPosition:focus, #selectPerformanceStatsPosition.hovered,
 #selectPerformanceStatsOpacity:hover, #selectPerformanceStatsOpacity:focus, #selectPerformanceStatsOpacity.hovered,
 #framePacingBtn:hover, #framePacingBtn:focus, #ambilightBtn:hover, #ambilightBtn:focus, #selectLanguage:hover, #selectLanguage:focus, #selectAmbientBackground:hover, #selectAmbientBackground:focus, #selectConfigSummaryPosition:hover, #selectConfigSummaryPosition:focus, #ipAddressFieldModeBtn:hover, #ipAddressFieldModeBtn:focus,
@@ -3254,8 +3254,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     background: #000;
     transform: translate(-50%, -50%);
 }
-#html-launch-splash-stars,
-#html-launch-splash-logo {
+#html-launch-splash-stars {
     position: absolute;
     top: 0;
     left: 0;
@@ -3266,18 +3265,11 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #html-launch-splash-stars {
     z-index: 0;
 }
-#html-launch-splash-logo {
-    z-index: 1;
-}
 
-/* The launch canvas and SVG are promoted only for the visible startup splash. */
+/* The launch WebGL canvas is promoted only for the visible startup splash. */
 #html-launch-splash.is-active #html-launch-splash-stars {
     will-change: transform;
     transform: translate3d(0, 0, 0);
-}
-#html-launch-splash.is-active #html-launch-splash-logo,
-#html-launch-splash.is-active #html-splash-logo-group {
-    will-change: transform, opacity;
 }
 
 
@@ -3436,4 +3428,35 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     font-size: 14px;
     line-height: 1;
     vertical-align: -2px;
+}
+
+
+/* The pointer must not interact with the home UI; it is enabled only during streaming. */
+html:not(.streaming-active),
+html:not(.streaming-active) body,
+html:not(.streaming-active) body * {
+    pointer-events: none !important;
+}
+
+
+/* Startup synchronization remains visible while NUDGE is still converging. */
+#loadingSpinnerMessage.startup-syncing {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+}
+#loadingSpinnerMessage.startup-syncing::before {
+    content: "";
+    display: inline-block;
+    flex: 0 0 16px;
+    width: 16px;
+    height: 16px;
+    box-sizing: border-box;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: startup-sync-spin 0.8s linear infinite;
+}
+@keyframes startup-sync-spin {
+    to { transform: rotate(360deg); }
 }

@@ -91,11 +91,14 @@
 
   function createGlyphAtlas() {
     var glyphCanvas = document.createElement('canvas');
-    glyphCanvas.width = 768;
-    glyphCanvas.height = 256;
+    var textureScale = global.MoonlightUiRenderResolution
+      ? global.MoonlightUiRenderResolution.getPixelRatio() : 1;
+    glyphCanvas.width = Math.max(1, Math.round(768 * textureScale));
+    glyphCanvas.height = Math.max(1, Math.round(256 * textureScale));
     var context = glyphCanvas.getContext('2d');
     if (!context) return false;
-    context.clearRect(0, 0, glyphCanvas.width, glyphCanvas.height);
+    context.scale(textureScale, textureScale);
+    context.clearRect(0, 0, 768, 256);
     context.fillStyle = '#fff';
     context.textAlign = 'center';
     context.textBaseline = 'middle';
@@ -215,12 +218,14 @@
 
   function resize() {
     if (!canvas) return;
-    var bounds = targetElement ? targetElement.getBoundingClientRect() : null;
-    var width = Math.max(1, bounds ? bounds.width : (window.innerWidth || document.documentElement.clientWidth || 1));
-    var height = Math.max(1, bounds ? bounds.height : (window.innerHeight || document.documentElement.clientHeight || 1));
-    var ratio = Math.min(1.5, window.devicePixelRatio || 1);
-    var backingWidth = Math.max(1, Math.round(width * ratio));
-    var backingHeight = Math.max(1, Math.round(height * ratio));
+    var renderSize = global.MoonlightUiRenderResolution
+      ? global.MoonlightUiRenderResolution.getSize(targetElement)
+      : {
+          width: targetElement ? targetElement.clientWidth : (window.innerWidth || 1),
+          height: targetElement ? targetElement.clientHeight : (window.innerHeight || 1)
+        };
+    var backingWidth = Math.max(1, renderSize.width);
+    var backingHeight = Math.max(1, renderSize.height);
     if (backingWidth === lastWidth && backingHeight === lastHeight) return;
     lastWidth = backingWidth;
     lastHeight = backingHeight;

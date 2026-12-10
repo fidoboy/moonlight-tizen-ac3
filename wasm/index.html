@@ -2,9 +2,8 @@
 <html lang="en-US" class="app-starting">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Pragma" content="no-cache">
-  <meta http-equiv="Expires" content="-1">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=1920, height=1080">
+
   <script type="text/javascript">
   // Decide the launch route once, before the page can paint.
   // The static app-starting class keeps the UI hidden until normal-launch locales are ready.
@@ -95,29 +94,8 @@
 
   <div id="html-launch-splash" aria-hidden="true">
     <div id="html-launch-splash-stage">
-      <canvas id="html-launch-splash-stars" width="1280" height="720"></canvas>
-      <svg id="html-launch-splash-logo" xmlns="http://www.w3.org/2000/svg"
-           width="1280" height="720" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid meet">
-        <g id="html-splash-logo-group" transform="translate(639.84 274.84) scale(0.897) translate(-128 -128)">
-          <circle id="html-splash-background-circle" cx="128" cy="128" r="128"
-                  fill="#565c64" fill-opacity="0"/>
-          <path id="html-splash-sector-0" d="M 124 32 A 96 96 0 0 0 62.95 57.29 L 124 118.34 Z" fill="#ffffff" opacity="0"/>
-          <path id="html-splash-sector-1" d="M 124 32 A 96 96 0 0 0 62.95 57.29 L 124 118.34 Z" transform="rotate(45 128 128)" fill="#ffffff" opacity="0"/>
-          <path id="html-splash-sector-2" d="M 124 32 A 96 96 0 0 0 62.95 57.29 L 124 118.34 Z" transform="rotate(90 128 128)" fill="#ffffff" opacity="0"/>
-          <path id="html-splash-sector-3" d="M 124 32 A 96 96 0 0 0 62.95 57.29 L 124 118.34 Z" transform="rotate(135 128 128)" fill="#ffffff" opacity="0"/>
-          <path id="html-splash-sector-4" d="M 124 32 A 96 96 0 0 0 62.95 57.29 L 124 118.34 Z" transform="rotate(180 128 128)" fill="#ffffff" opacity="0"/>
-          <path id="html-splash-sector-5" d="M 124 32 A 96 96 0 0 0 62.95 57.29 L 124 118.34 Z" transform="rotate(225 128 128)" fill="#ffffff" opacity="0"/>
-          <path id="html-splash-sector-6" d="M 124 32 A 96 96 0 0 0 62.95 57.29 L 124 118.34 Z" transform="rotate(270 128 128)" fill="#ffffff" opacity="0"/>
-          <path id="html-splash-sector-7" d="M 124 32 A 96 96 0 0 0 62.95 57.29 L 124 118.34 Z" transform="rotate(315 128 128)" fill="#ffffff" opacity="0"/>
-        </g>
-        <text id="html-splash-app-name" x="640" y="485" font-family="DejaVu Sans, sans-serif"
-              font-size="54" fill="#f5f5f5" text-anchor="middle" opacity="0">Moonlight</text>
-        <g id="html-splash-dolby-logo" opacity="0"
-           transform="translate(640 540) scale(2.2) translate(-12 -12)">
-          <path fill="#fff" fill-rule="evenodd" transform="translate(0 3.7)"
-                d="M1 3.5H23V20.3H1Z M4.2 6.5166v10.9668h1.6172c3.0212 0 5.4847-2.4622 5.4847-5.4834s-2.4635-5.4834-5.4847-5.4834H4.2z M18.1828 6.5166c-3.0212 0-5.4847 2.4622-5.4847 5.4834s2.4635 5.4834 5.4847 5.4834H19.8V6.5166h-1.6172z"/>
-        </g>
-      </svg>
+      <canvas id="html-launch-splash-stars" width="1920" height="1080"></canvas>
+
     </div>
   </div>
   <div id="stream-transition-layer" aria-hidden="true">
@@ -424,6 +402,21 @@
                   </span>
                 </label>
               </div>
+            </div>
+            <div class="setting-option">
+              <label data-i18n="WebGL 2.0 rendering quality">WebGL 2.0 rendering quality</label>
+              <span class="mdl-list__item-text-body" data-i18n="WebGL 2.0 rendering quality description">
+                Controls the internal rendering resolution of WebGL 2.0 effects: ambient backgrounds, the launch splash screen, and stream transitions. Higher settings use more GPU resources. This does not change the interface or game-stream resolution.
+              </span>
+              <div id="uiViewportMenu">
+                <button type="button" id="selectUiViewport" class="mdl-button mdl-js-button mdl-js-ripple-effect" data-value="1920:1080">Optimized visuals</button>
+              </div>
+              <ul class="uiViewportMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectUiViewport">
+                <li class="mdl-menu__item" data-value="1280:720" data-i18n="High performance">High performance</li>
+                <li class="mdl-menu__item" data-value="1920:1080" data-i18n="Optimized visuals">Optimized visuals</li>
+                <li class="mdl-menu__item" data-value="2560:1440" data-i18n="Best quality">Best quality</li>
+                <li class="mdl-menu__item" data-value="3840:2160" data-i18n="Maximum quality">Maximum quality</li>
+              </ul>
             </div>
           </div>
           <div id="hostSettings" class="settings-options">
@@ -847,8 +840,8 @@
               <div id="performanceStatsMenu">
                 <label id="performanceStatsBtn" class="mdl-switch mdl-js-switch mdl-js-ripple-effect" for="performanceStatsSwitch">
                   <input type="checkbox" id="performanceStatsSwitch" class="mdl-switch__input">
-                  <span class="mdl-switch__label" data-i18n="Display real-time stream performance information while streaming">
-                    Display real-time stream performance information while streaming
+                  <span class="mdl-switch__label" data-i18n="Display stream performance information">
+                    Display stream performance information
                   </span>
                 </label>
               </div>
@@ -1005,6 +998,7 @@
   <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
   <script type="text/javascript" src="platform/ambilight.js"></script>
   <script type="text/javascript" src="platform/messages.js"></script>
+  <script type="text/javascript" src="platform/ui_render_resolution.js"></script>
   <script type="text/javascript" src="platform/i18n.js"></script>
   <script type="text/javascript" src="platform/launch_splash.js"></script>
    <script type="text/javascript" src="platform/common.js"></script>
@@ -1016,6 +1010,7 @@
   <script type="text/javascript" src="platform/ambient_symbols_webgl.js"></script>
   <script type="text/javascript" src="platform/ambient_bands_webgl.js"></script>
   <script type="text/javascript" src="static/vendor/three-r134.min.js"></script>
+  <script type="text/javascript" src="platform/starfield_three.js"></script>
   <script type="text/javascript" src="static/vendor/vanta-waves-0.5.24.min.js"></script>
   <script type="text/javascript" src="static/vendor/vanta-cells-0.5.24.min.js"></script>
   <script type="text/javascript" src="platform/ambient_ground_vanta.js"></script>
