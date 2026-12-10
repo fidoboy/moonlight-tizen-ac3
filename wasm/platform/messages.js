@@ -486,6 +486,7 @@ function getPerformanceStatsOverlayBackground() {
 
 const PERFORMANCE_STATS_GRAPH_SECONDS = 60;
 const PERFORMANCE_STATS_GRAPH_HEIGHT = 160;
+const PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X = 30;
 const PERFORMANCE_STATS_CAPTURE_GRAPH_HEIGHT = 80;
 
 function comparePerformanceStatsNumbers(a, b) { return a - b; }
@@ -1329,9 +1330,10 @@ function drawPerformanceStatsGraph(elements, width) {
 
   context.font = '10px sans-serif';
   context.fillStyle = 'rgba(255,255,255,0.85)';
-  context.fillText(String(scaleMaximum), 2, plotTop);
-  context.fillText(String(midpointRtt), 8, plotTop + plotHeight / 2);
-  context.fillText('0', 14, plotBottom);
+  context.textAlign = 'right';
+  context.fillText(String(scaleMaximum), PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotTop);
+  context.fillText(String(midpointRtt), PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotTop + plotHeight / 2);
+  context.fillText('0', PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotBottom);
 
   context.strokeStyle = 'rgba(255,255,255,0.20)';
   context.lineWidth = 1;
@@ -1620,9 +1622,10 @@ function drawHostProcessingLatencyGraph(elements, width) {
 
   context.font = '10px sans-serif';
   context.fillStyle = 'rgba(255,255,255,0.85)';
-  context.fillText(String(scaleMaximum), 2, plotTop);
-  context.fillText(String(midpointLatency), 8, plotTop + plotHeight / 2);
-  context.fillText('0', 14, plotBottom);
+  context.textAlign = 'right';
+  context.fillText(String(scaleMaximum), PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotTop);
+  context.fillText(String(midpointLatency), PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotTop + plotHeight / 2);
+  context.fillText('0', PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotBottom);
 
   context.strokeStyle = 'rgba(255,255,255,0.20)';
   context.lineWidth = 1;
@@ -1722,9 +1725,10 @@ function drawCaptureTimingLatencyGraph(elements, width) {
 
   context.font = '10px sans-serif';
   context.fillStyle = 'rgba(255,255,255,0.85)';
-  context.fillText(String(scaleMaximum), 2, plotTop);
-  context.fillText(String(midpointLatency), 8, plotTop + plotHeight / 2);
-  context.fillText('0', 14, plotBottom);
+  context.textAlign = 'right';
+  context.fillText(String(scaleMaximum), PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotTop);
+  context.fillText(String(midpointLatency), PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotTop + plotHeight / 2);
+  context.fillText('0', PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotBottom);
   // Keep the labelled scale sparse, with two additional unlabelled guides.
   context.strokeStyle = 'rgba(53,200,121,0.20)';
   context.lineWidth = 1;
