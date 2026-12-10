@@ -1275,6 +1275,7 @@ function drawPerformanceStatsGraph(elements, width) {
   var height = PERFORMANCE_STATS_GRAPH_HEIGHT;
   context.clearRect(0, 0, width, height);
   context.textBaseline = 'middle';
+  context.textAlign = 'left';
   context.font = '12px sans-serif';
   context.fillStyle = 'rgba(255,255,255,0.95)';
   context.fillText(graphTitle, 4, 9);
@@ -1326,10 +1327,12 @@ function drawPerformanceStatsGraph(elements, width) {
 
   context.font = '10px sans-serif';
   context.fillStyle = 'rgba(255,255,255,0.85)';
+  context.save();
   context.textAlign = 'right';
   context.fillText(String(scaleMaximum), PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotTop);
   context.fillText(String(midpointRtt), PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotTop + plotHeight / 2);
   context.fillText('0', PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotBottom);
+  context.restore();
 
   context.strokeStyle = 'rgba(255,255,255,0.20)';
   context.lineWidth = 1;
@@ -1580,6 +1583,7 @@ function drawHostProcessingLatencyGraph(elements, width) {
   var height = PERFORMANCE_STATS_GRAPH_HEIGHT;
   context.clearRect(0, 0, width, height);
   context.textBaseline = 'middle';
+  context.textAlign = 'left';
   context.font = '12px sans-serif';
   context.fillStyle = 'rgba(255,255,255,0.95)';
   var graphTitle = t('Host processing latency (ms)');
@@ -1618,10 +1622,12 @@ function drawHostProcessingLatencyGraph(elements, width) {
 
   context.font = '10px sans-serif';
   context.fillStyle = 'rgba(255,255,255,0.85)';
+  context.save();
   context.textAlign = 'right';
   context.fillText(String(scaleMaximum), PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotTop);
   context.fillText(String(midpointLatency), PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotTop + plotHeight / 2);
   context.fillText('0', PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotBottom);
+  context.restore();
 
   context.strokeStyle = 'rgba(255,255,255,0.20)';
   context.lineWidth = 1;
@@ -1703,6 +1709,7 @@ function drawCaptureTimingLatencyGraph(elements, width) {
   if (!context) return;
   context.clearRect(0, 0, width, PERFORMANCE_STATS_CAPTURE_GRAPH_HEIGHT);
   context.textBaseline = 'middle';
+  context.textAlign = 'left';
   context.font = '12px sans-serif';
   context.fillStyle = 'rgba(255,255,255,0.95)';
   context.fillText(t('Host-client latency'), 4, 9);
@@ -1721,10 +1728,12 @@ function drawCaptureTimingLatencyGraph(elements, width) {
 
   context.font = '10px sans-serif';
   context.fillStyle = 'rgba(255,255,255,0.85)';
+  context.save();
   context.textAlign = 'right';
   context.fillText(String(scaleMaximum), PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotTop);
   context.fillText(String(midpointLatency), PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotTop + plotHeight / 2);
   context.fillText('0', PERFORMANCE_STATS_GRAPH_SCALE_LABEL_X, plotBottom);
+  context.restore();
   // Keep the labelled scale sparse, with two additional unlabelled guides.
   context.strokeStyle = 'rgba(53,200,121,0.20)';
   context.lineWidth = 1;
