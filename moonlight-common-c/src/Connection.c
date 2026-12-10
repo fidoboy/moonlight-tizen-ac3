@@ -1,7 +1,5 @@
 #include "Limelight-internal.h"
 
-#include <limits.h>
-
 static int stage = STAGE_NONE;
 static ConnListenerConnectionTerminated originalTerminationCallback;
 static PLT_THREAD terminationCallbackThread;
@@ -385,7 +383,7 @@ static void reportConnectionTermination(int errorCode, bool mediaError)
 
     err = PltCreateThread("AsyncTerm", terminationCallbackThreadFunc, NULL, &terminationCallbackThread);
     if (err != 0) {
-        Limelog("Failed to create termination thread: %d\\n", err);
+        Limelog("Failed to create termination thread: %d\n", err);
         LC_ASSERT(err == 0);
         return;
     }
