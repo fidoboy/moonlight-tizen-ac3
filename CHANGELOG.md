@@ -6,7 +6,7 @@ All notable changes to the independently maintained fidoboy Moonlight Tizen fork
 ## v1.3.6
 
 ### Fixed
-- **Native WMP frame pacing:** Fixed and issue with wrong PTS being used before the nudge tries to relocate the video stream.
+- **Native WMP frame pacing:** Fixed an issue with wrong PTS being used before the nudge tries to relocate the video stream.
 
 ## v1.3.5
 
