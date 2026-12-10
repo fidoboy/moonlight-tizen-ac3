@@ -50,7 +50,7 @@ var serviceFileLogger = DEBUG_MODE ? (function() {
   function writeServiceLog(path, mode, line) {
     var file = tizen.filesystem.openFile(path, mode, true);
     try {
-      if (line) file.writeString(line + '\\n');
+      if (line) file.writeString(line + '\n');
     } finally {
       file.close();
     }
@@ -81,7 +81,7 @@ var serviceFileLogger = DEBUG_MODE ? (function() {
       } catch (primaryError) {
         serviceLogError = 'Primary log path unavailable (' + serviceLogPath + '): ' + primaryError.message;
         try {
-          writeServiceLog(serviceLogFallbackPath, 'a', serviceLogError + '\\n' + line);
+          writeServiceLog(serviceLogFallbackPath, 'a', serviceLogError + '\n' + line);
           activeServiceLogPath = serviceLogFallbackPath;
           return;
         } catch (fallbackError) {
@@ -98,7 +98,7 @@ var serviceFileLogger = DEBUG_MODE ? (function() {
       activeServiceLogPath = null;
       serviceLogError = 'Could not append to ' + failedPath + ': ' + writeError.message;
       try {
-        writeServiceLog(serviceLogFallbackPath, 'a', serviceLogError + '\\n' + line);
+        writeServiceLog(serviceLogFallbackPath, 'a', serviceLogError + '\n' + line);
         activeServiceLogPath = serviceLogFallbackPath;
       } catch (fallbackError) {
         serviceLogError += '; fallback log path unavailable (' + serviceLogFallbackPath + '): ' + fallbackError.message;
