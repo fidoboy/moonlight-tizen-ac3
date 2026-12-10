@@ -1,8 +1,7 @@
 /*
  * engine_api.c - implements the libmlengine.so C ABI (mlengine.h).
  *
- * This is the former body of main.c, turned into a reusable, non-blocking engine
- * so the .NET host and the CLI harness can both drive it.
+ * The managed WMP host drives the engine through the per-step session API.
  */
 #define _GNU_SOURCE
 #include <stdarg.h>
@@ -12,6 +11,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include <errno.h>
+#include <stddef.h>
 #include <dlfcn.h>
 
 #include "Limelight.h"
@@ -23,29 +23,80 @@
 #include "mldiag.h"
 #include "mltrace.h"
 
-extern int  ml_cert_init(const char *dir);
 extern void VidEsplus_FillCallbacks(PDECODER_RENDERER_CALLBACKS cb);
 extern void AudEsplus_FillCallbacks(PAUDIO_RENDERER_CALLBACKS cb);  /* audio_opus.c */
+extern void AudEsplus_SetAudioMetadataObserver(
+    void (*observer)(char *, int, const AUDIO_SAMPLE_METADATA *));  /* audio_opus.c */
 extern void AudEsplus_SetDolbyPassthroughEnabled(int enabled);      /* audio_opus.c */
+extern void AudEsplus_SetAudioPlaybackMode(int mode);                 /* audio_opus.c */
 extern int AudEsplus_GetActiveAudioCodec(void);
+extern int AudEsplus_GetAudioProcessingRoute(void);
 extern uint32_t AudEsplus_TakeOpusSoftwareDecodeAverageUs(void);
 
 static int g_dolby_passthrough_enabled;
 static int g_audio_enabled = 1;
+
+/* Per-origin counters keep rare FEC/PLC observations visible without logging
+ * every audio sample. This callback is diagnostic-only: it never touches audio. */
+static uint32_t g_audio_sample_metadata_counts[4];
+
+static void log_audio_sample_metadata(char *sampleData, int sampleLength,
+                                      const AUDIO_SAMPLE_METADATA *metadata)
+{
+#ifdef MLT_TRACE
+  const char *origin_name;
+#endif
+  uint32_t origin_index;
+  uint32_t count;
+
+  (void)sampleData;
+  (void)sampleLength;
+
+  if (!metadata) {
+    MLT("Audio sample metadata missing");
+    return;
+  }
+
+  switch (metadata->origin) {
+    case AUDIO_SAMPLE_ORIGIN_RECEIVED:
+      origin_index = 0;
+#ifdef MLT_TRACE
+      origin_name = "received";
+#endif
+      break;
+    case AUDIO_SAMPLE_ORIGIN_FEC_RECOVERED:
+      origin_index = 1;
+#ifdef MLT_TRACE
+      origin_name = "fec_recovered";
+#endif
+      break;
+    case AUDIO_SAMPLE_ORIGIN_PLC:
+      origin_index = 2;
+#ifdef MLT_TRACE
+      origin_name = "plc";
+#endif
+      break;
+    default:
+      origin_index = 3;
+#ifdef MLT_TRACE
+      origin_name = "unknown";
+#endif
+      break;
+  }
+
+  count = __atomic_add_fetch(&g_audio_sample_metadata_counts[origin_index], 1,
+                             __ATOMIC_RELAXED);
+  if (count <= 8 || (count & 31u) == 0) {
+    MLT("Audio sample metadata origin=%s count=%u seq=%u rtp_ts=%u receive_us=%llu recovery_us=%llu",
+        origin_name, count, metadata->sequenceNumber, metadata->rtpTimestamp,
+        (unsigned long long)metadata->receiveTimeUs,
+        (unsigned long long)metadata->recoveryTimeUs);
+  }
+}
 static volatile int g_running;   /* 1 while a session is up */
 static volatile int g_video_ready_latched; /* 1 once ESPlus readiness is confirmed */
 static volatile int g_started;   /* 1 once LiStartConnection succeeded (needs LiStop) */
 
-/* The .NET host does not drive ml_engine_wait() as a blocking session loop. */
-extern int  input_init(void);                                      /* input_evdev.c */
-extern void input_shutdown(void);
-extern unsigned input_get_capabilities(void);
-extern int  gs_orchestrate(const char *host, unsigned short httpPort, unsigned short httpsPort,
-                           int appId, const char *pin, STREAM_CONFIGURATION *sc,
-                           SERVER_INFORMATION *si, const char *datadir);
-
-static char g_host[256];         /* si.address is held by moonlight-common-c for the
-                                    session, so the host string must outlive the call */
 static uint64_t g_stream_info_last_time_ms, g_stream_info_last_video_bytes, g_stream_info_last_audio_bytes;
 static uint64_t g_stream_info_last_received, g_stream_info_last_decoded, g_stream_info_last_rendered;
 static uint64_t g_stream_info_last_total_frames, g_stream_info_last_dropped;
@@ -89,6 +140,11 @@ static void cl_connectionStatusUpdate(int status) {
 void ml_engine_set_dolby_passthrough_enabled(int enabled) {
   g_dolby_passthrough_enabled = enabled != 0;
   MLT("Dolby passthrough preference %s", g_dolby_passthrough_enabled ? "enabled" : "disabled");
+}
+
+void ml_engine_set_frame_pacing_enabled(int enabled) {
+  esplus_set_frame_pacing_enabled(enabled);
+  MLT("frame pacing %s", enabled ? "enabled" : "disabled");
 }
 
 void ml_engine_set_log_cb(ml_engine_log_cb cb) {
@@ -142,7 +198,7 @@ static int cc_log_is_important(const char *line) {
   static const char *const markers[] = {
     "failed", "FAILED", "error", "Error", "ERROR", "corrupt", "Corrupt",
     "overflow", "Overflow", "Unrecoverable", "Protected content",
-    "Received first video packet"
+    "Received first video packet", "[wmp-video-diag]", "Audio timing"
   };
   for (unsigned i = 0; i < sizeof(markers) / sizeof(markers[0]); ++i)
     if (strstr(line, markers[i])) return 1;
@@ -232,6 +288,10 @@ static int start_connection(int game_mode) {
   PAUDIO_RENDERER_CALLBACKS arCallbacks = NULL;
   if (g_audio_enabled) {
     AudEsplus_FillCallbacks(&ar);
+    /* Compose diagnostics with the ESPlus callback instead of replacing it:
+     * ar_decodePlayWithMetadata() must consume the producer's pending token. */
+    AudEsplus_SetAudioMetadataObserver(log_audio_sample_metadata);
+    MLT("Audio sample metadata observer active; AudioPacketDuration is milliseconds while RTP timestamps use 48 kHz ticks (existing FEC/PLC timestamp formula intentionally unchanged)");
     arCallbacks = &ar;
   }
   CONNECTION_LISTENER_CALLBACKS cl;
@@ -279,62 +339,16 @@ static int start_connection(int game_mode) {
   }
   MLT("LiStartConnection -> 0");
   g_started = 1;
-  int in = input_init();
-  MLT("input_init -> %d", in);
-  if (in != 0) fprintf(stderr, "[ml] evdev input unavailable; browser input bridge remains active\n");
   fprintf(stderr, "[ml] streaming\n");
   return 0;
 }
 
-int ml_engine_start(const char *host, int appId, const char *pin,
-                    int width, int height, int fps, int bitrate_kbps,
-                    const char *datadir) {
-  MLT("ml_engine_start host=%s appId=%d pin=%s %dx%d@%d %dkbps datadir=%s",
-      host ? host : "(null)", appId, pin ? "(set)" : "(null)", width, height, fps,
-      bitrate_kbps, datadir ? datadir : "(null)");
-  if (g_running) { MLT("ml_engine_start -> 0 (already streaming)"); return 0; }
-  if (g_started) ml_engine_stop();  /* previous session ended by host drop but was never stopped */
-  g_audio_enabled = 1;
-  mldiag_reset(NULL);   /* an early failure must not report the previous session */
-  if (!host) { MLT("ml_engine_start -> 2 (no host)"); return 2; }
-  if (!datadir) datadir = "/tmp";
-  if (!width)  width = 1920;
-  if (!height) height = 1080;
-  if (!fps)    fps = 60;
-  if (!bitrate_kbps) bitrate_kbps = 20000;
-  snprintf(g_host, sizeof g_host, "%s", host);
-  const unsigned short httpPort = 47989, httpsPort = 47984;
-
-  int certrc = ml_cert_init(datadir);
-  MLT("cert init rc=%d", certrc);
-  if (certrc != 0) { fprintf(stderr, "[ml] cert init failed\n"); MLT("ml_engine_start -> 1 (cert)"); return 1; }
-
-  LiInitializeStreamConfiguration(&g_sc);
-  g_sc.width = width; g_sc.height = height; g_sc.fps = fps; g_sc.bitrate = bitrate_kbps;
-  g_sc.packetSize = 1392;   /* LAN packet size used by GameStream clients (fewer packets, less FEC overhead at high bitrates) */
-  g_sc.supportedVideoFormats = VIDEO_FORMAT_H264;   /* HEVC later */
-  g_sc.colorSpace = COLORSPACE_REC_709;
-  g_sc.colorRange = COLOR_RANGE_LIMITED;
-  g_sc.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
-
-  LiInitializeServerInformation(&g_si);
-  g_si.address = g_host;
-
-  if (gs_orchestrate(g_host, httpPort, httpsPort, appId, pin, &g_sc, &g_si, datadir) != 0) {
-    fprintf(stderr, "[ml] GameStream orchestration failed; cannot start stream.\n");
-    MLT("ml_engine_start -> 3 (orchestrate)");
-    return 3;
-  }
-  g_si.serverCodecModeSupport = SCM_H264;
-
-  if (start_connection(0) != 0) return 1;
-  MLT("ml_engine_start -> 0");
-  return 0;
-}
 
 void ml_engine_set_performance_stats_enabled(int enabled) {
   esplus_set_performance_stats_enabled(enabled);
   LiSetPerformanceStatsEnabled(enabled != 0);
+  __atomic_store_n(&esplus_stats.frame_queue_delay_window_total_us, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&esplus_stats.frame_queue_delay_window_count, 0, __ATOMIC_RELAXED);
   g_stream_info_last_time_ms = 0;
   g_stream_info_last_video_bytes = 0;
   g_stream_info_last_audio_bytes = 0;
@@ -356,6 +370,11 @@ int ml_engine_get_active_audio_codec(void) {
   return AudEsplus_GetActiveAudioCodec();
 }
 
+/* 0=unknown, 1=hardware/direct, 2=software processing. */
+int ml_engine_get_audio_processing_route(void) {
+  return AudEsplus_GetAudioProcessingRoute();
+}
+
 int ml_engine_get_requested_audio_quality(void) {
   return LiGetRequestedAudioQuality();
 }
@@ -366,6 +385,14 @@ int ml_engine_get_host_reported_audio_quality(void) {
 
 uint32_t ml_engine_take_opus_software_decode_average_us(void) {
   return AudEsplus_TakeOpusSoftwareDecodeAverageUs();
+}
+
+int ml_engine_video_sync_status(void) {
+  return esplus_video_sync_status();
+}
+
+int ml_engine_video_start_completed(void) {
+  return esplus_video_start_completed_mono_ms() != 0;
 }
 
 int ml_engine_video_ready(void) {
@@ -380,12 +407,12 @@ int ml_engine_video_ready(void) {
   return ready;
 }
 
-int ml_engine_get_encryption_status(void) {
-  return LiGetEncryptionStatus();
+int ml_engine_transition_hidden(void) {
+  return esplus_session_activate();
 }
 
-int ml_engine_input_capabilities(void) {
-  return (int)input_get_capabilities();
+int ml_engine_get_encryption_status(void) {
+  return LiGetEncryptionStatus();
 }
 
 int ml_engine_get_stats(ml_engine_stats *out) {
@@ -397,6 +424,24 @@ int ml_engine_get_stats(ml_engine_stats *out) {
   out->fps_submitted = s->fps_submitted; out->underruns = s->underruns; out->overruns = s->overruns;
   out->errors = s->errors; out->last_error = s->last_error;
   out->recoveries = s->recoveries; out->recovery_state = s->recovery_state;
+  return 0;
+}
+
+int ml_engine_get_nudge_diagnostic(ml_engine_nudge_diagnostic *out) {
+  NudgeObsTransportSnapshot snapshot;
+  const int32_t legacy_size = (int32_t)offsetof(ml_engine_nudge_diagnostic, catchup_completed);
+  if (!out || out->struct_size < legacy_size) return GS_INVALID;
+  if (esplus_get_nudge_diagnostic(&snapshot) != 0) return GS_INVALID;
+  out->state = (int32_t)snapshot.diagnostic.state;
+  out->severity = (int32_t)snapshot.diagnostic.severity;
+  out->candidate = (int32_t)snapshot.candidate;
+  out->error_ms = snapshot.diagnostic.error_ms;
+  out->correction_ms = snapshot.diagnostic.correction_ms;
+  out->window_secs = snapshot.diagnostic.window_secs;
+  out->dropped_records = snapshot.dropped_records;
+  out->epoch = snapshot.epoch;
+  if (out->struct_size >= (int32_t)(offsetof(ml_engine_nudge_diagnostic, catchup_completed) + sizeof out->catchup_completed))
+    out->catchup_completed = esplus_catchup_completed() ? 1u : 0u;
   return 0;
 }
 
@@ -423,10 +468,12 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
   out->video_height = __atomic_load_n(&esplus_stats.video_height, __ATOMIC_RELAXED);
   out->video_fps = __atomic_load_n(&esplus_stats.video_fps, __ATOMIC_RELAXED);
   out->h264_level_idc = __atomic_load_n(&esplus_stats.h264_level_idc, __ATOMIC_RELAXED);
+  /* Report the output format successfully registered with ESPlusPlayer. */
   out->audio_codec = __atomic_load_n(&esplus_stats.audio_codec, __ATOMIC_RELAXED);
   out->audio_channels = __atomic_load_n(&esplus_stats.audio_channels, __ATOMIC_RELAXED);
   out->audio_sample_rate = __atomic_load_n(&esplus_stats.audio_sample_rate, __ATOMIC_RELAXED);
   out->audio_input_channels = __atomic_load_n(&esplus_stats.audio_input_channels, __ATOMIC_RELAXED);
+  out->audio_input_codec = __atomic_load_n(&esplus_stats.audio_input_codec, __ATOMIC_RELAXED);
   out->audio_transcode_latency_us = 0;
   out->video_bitrate_kbps = 0;
   out->audio_bitrate_kbps = 0;
@@ -448,12 +495,24 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
   out->host_latency_min_tenths_ms = 0;
   out->host_latency_max_tenths_ms = 0;
   out->host_latency_avg_tenths_ms = 0;
+  out->average_frame_queue_delay_us = 0;
+  out->frame_queue_delay_sample_count = 0;
 
   // Ambilight and other session consumers need the immutable stream metadata
   // above even when the statistics overlay is disabled. Skip all overlay-only
   // sampling and rolling calculations unless the overlay is currently requested.
   if (!__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
     return 0;
+
+  {
+    uint64_t queue_total_us = __atomic_exchange_n(
+        &esplus_stats.frame_queue_delay_window_total_us, 0, __ATOMIC_RELAXED);
+    uint32_t queue_count = __atomic_exchange_n(
+        &esplus_stats.frame_queue_delay_window_count, 0, __ATOMIC_RELAXED);
+    out->frame_queue_delay_sample_count = queue_count;
+    if (queue_count != 0)
+      out->average_frame_queue_delay_us = (uint32_t)(queue_total_us / queue_count);
+  }
 
   clock_gettime(CLOCK_MONOTONIC, &ts);
   now_ms = (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
@@ -532,10 +591,10 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
   combined_decode_us = interval_decode_us + g_stream_info_prev_decode_us;
   combined_render_us = interval_render_us + g_stream_info_prev_render_us;
   if (combined_elapsed != 0) {
-    out->video_fps_received = (uint32_t)((combined_received * 1000ull) / combined_elapsed);
-    out->video_fps_decoded = (uint32_t)((combined_decoded * 1000ull) / combined_elapsed);
-    out->video_fps_rendered = (uint32_t)((combined_rendered * 1000ull) / combined_elapsed);
-    out->video_fps_total = (uint32_t)((combined_total_frames * 1000ull) / combined_elapsed);
+    out->video_fps_received = (float)(((double)combined_received * 1000.0) / (double)combined_elapsed);
+    out->video_fps_decoded = (float)(((double)combined_decoded * 1000.0) / (double)combined_elapsed);
+    out->video_fps_rendered = (float)(((double)combined_rendered * 1000.0) / (double)combined_elapsed);
+    out->video_fps_total = (float)(((double)combined_total_frames * 1000.0) / (double)combined_elapsed);
   }
   if (combined_total_frames != 0)
     out->network_dropped_percent_x100 =
@@ -553,12 +612,13 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
    * Mode state. These rolling averages come from total_decode_us /
    * total_render_us deltas; depth_ms is the current playback-queue depth.
    */
-  MLT("ESPlus pipeline: game_mode=%d depth_ms=%d avg_decode_us=%u avg_render_us=%u decoded=%llu rendered=%llu window_ms=%llu",
+  MLT("ESPlus pipeline: game_mode=%d depth_ms=%d avg_decode_us=%u avg_render_us=%u decoded=%llu rendered=%llu decoded_rendered_delta=%lld window_ms=%llu",
       ml_avoc_cloud_game_mode_status(),
       __atomic_load_n(&esplus_stats.depth_ms, __ATOMIC_RELAXED),
       out->average_decode_us, out->average_render_us,
       (unsigned long long)combined_decoded,
       (unsigned long long)combined_rendered,
+      (long long)combined_decoded - (long long)combined_rendered,
       (unsigned long long)combined_elapsed);
 #endif
 
@@ -623,11 +683,11 @@ int ml_engine_get_capture_timing_info(ml_engine_capture_timing_info *out) {
   if (!out || out->struct_size < (int32_t)sizeof(*out)) return GS_INVALID;
   out->supported = out->synchronized = out->sample_count = 0;
   out->min_latency_us = out->max_latency_us = out->average_latency_us = 0;
-  if (!__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
-    return 0;
   if (!LiGetCaptureTimingInfo(&timing) || !timing.supported) return 0;
   out->supported = 1;
   out->synchronized = timing.synchronized ? 1u : 0u;
+  if (!__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
+    return 0;
   total_us = __atomic_exchange_n(&esplus_stats.capture_timing_window_total_us, 0, __ATOMIC_RELAXED);
   count = __atomic_exchange_n(&esplus_stats.capture_timing_window_count, 0, __ATOMIC_RELAXED);
   min_us = __atomic_exchange_n(&esplus_stats.capture_timing_window_min_us, UINT64_MAX, __ATOMIC_RELAXED);
@@ -665,22 +725,23 @@ void ml_engine_wait(void) {
 void ml_engine_stop(void) {
   __atomic_store_n(&g_video_ready_latched, 0, __ATOMIC_RELEASE);
   ml_engine_set_performance_stats_enabled(0);
-  MLT("ml_engine_stop started=%d", g_started);
+  MLT("ml_engine_stop phase=begin started=%d reason=host_stop_request", g_started);
   g_running = 0;
   if (g_started) {
     g_started = 0;
+    MLT("ml_engine_stop phase=connection_stop_begin");
     fprintf(stderr, "[ml] stopping, releasing overlay\n");
-    input_shutdown();
     LiStopConnection();   /* tears down stages -> video sink cleanup -> esplus_close */
+    MLT("ml_engine_stop phase=connection_stop_complete");
   } else {
-    MLT("ml_engine_stop -> no active connection to tear down");
+    MLT("ml_engine_stop phase=connection_stop_skipped reason=no_active_connection");
   }
   /*
    * End the AVOC session only after ESPlus releases the player. The AVOC
    * module serializes this OFF against any in-flight activation or rollback.
    */
   ml_avoc_cloud_game_mode_session_end();
-  MLT("ml_engine_stop -> done");
+  MLT("ml_engine_stop phase=complete");
 }
 
 /* Copy for the session lifetime: moonlight-common-c keeps these pointers. */
@@ -803,4 +864,32 @@ int ml_engine_start_session_v2(const char *host, int width, int height, int fps,
   return start_session_impl(host, width, height, fps, bitrate_kbps, rikey_hex, rikeyid, app_version,
                             gfe_version, rtsp_url, server_codec_mode_support, video_codec, hdr,
                             audio_config, full_range, audio_enabled, game_mode);
+}
+
+int ml_engine_start_session_config(const ml_engine_session_config *config) {
+  if (!config || config->struct_size < (int32_t)offsetof(ml_engine_session_config, audio_playback_mode))
+    return GS_INVALID;
+
+  /* Apply startup preferences in the native process before renderer callbacks.
+   * This also makes the AudioSync flag visible to libc getenv() in audio_opus.c. */
+  setenv("MLENGINE_DIAGNOSTICS", config->debug_mode ? "1" : "0", 1);
+  setenv("MLENGINE_AUDIO_SYNC",
+         config->audio_enabled && config->audio_sync_enabled ? "1" : "0", 1);
+  setenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS",
+         config->debug_mode && config->audio_enabled && config->audio_sync_enabled
+           ? "1" : "0", 1);
+  ml_engine_set_frame_pacing_enabled(config->frame_pacing_enabled);
+  AudEsplus_SetAudioPlaybackMode(config->struct_size >= (int32_t)sizeof(*config)
+      ? config->audio_playback_mode : ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+  ml_engine_set_dolby_passthrough_enabled(
+      config->audio_enabled && config->dolby_passthrough_enabled);
+  ml_engine_set_performance_stats_enabled(config->performance_stats_enabled);
+  ml_engine_set_connection_warnings_enabled(config->connection_warnings_enabled);
+
+  return ml_engine_start_session_v2(
+      config->host, config->width, config->height, config->fps, config->bitrate_kbps,
+      config->rikey_hex, config->rikeyid, config->app_version, config->gfe_version,
+      config->rtsp_url, config->server_codec_mode_support, config->video_codec,
+      config->hdr, config->audio_config, config->full_range, config->audio_enabled,
+      config->game_mode);
 }

@@ -88,6 +88,49 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
+      - name: Log in to GitHub Container Registry
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Pull and verify Tizen build image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          docker pull "$image"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            "$image" node tools/patch-embind-string.js --check /opt/emscripten-release-bundle/emsdk/fastcomp/emscripten/src/embind/embind.js
+
+      - name: Diagnose Samsung WASM API declarations
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          docker run --rm --user root "$image" bash -lc '
+            set -u
+            emxx=/opt/emscripten-release-bundle/emsdk/fastcomp/emscripten/em++
+            echo "::group::Emscripten compiler version"
+            "$emxx" --version || true
+            echo "::endgroup::"
+            echo "::group::Samsung WASM API header locations"
+            find /opt/emscripten-release-bundle -type f -path "*/samsung/wasm/tizen_tv_api_info.h" -print
+            echo "::endgroup::"
+            echo "::group::Samsung WASM API declarations"
+            grep -R -n -E "GetAvailableApis|TizenTVApiInfo" /opt/emscripten-release-bundle/emsdk/fastcomp/emscripten/system/include/samsung 2>&1 || true
+            echo "::endgroup::"
+            echo "::group::tizen_tv_api_info.h contents"
+            while IFS= read -r header; do
+              echo "--- $header ---"
+              sed -n "1,260p" "$header"
+            done < <(find /opt/emscripten-release-bundle -type f -path "*/samsung/wasm/tizen_tv_api_info.h" -print)
+            echo "::endgroup::"
+          '
       - name: Prepare persistent ccache directory
         shell: bash
         run: mkdir -p "$RUNNER_TEMP/moonlight-home/.cache/ccache" "$RUNNER_TEMP/moonlight-home/.emscripten_cache"
@@ -102,18 +145,6 @@ jobs:
             moonlight-web-ccache-${{ runner.os }}-${{ github.ref_name }}-
             moonlight-web-ccache-${{ runner.os }}-
 
-
-      - name: Log in to GitHub Container Registry
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-
-      - name: Pull Tizen build image from GHCR
-        shell: bash
-        run: docker pull "ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
 
       - name: Restore native ARM32 FFmpeg build cache
         id: restore-ffmpeg-arm-cache
@@ -145,6 +176,9 @@ jobs:
               node tests/wmp_transport_test.js
               cc -std=c99 -Wall -Wextra -Werror -pthread -Imoonlight-common-c/src -Iwmp/engine/mlclient -Iwmp/service/src -Iopus/include wmp/tests/wmp_audio_passthrough_test.c -o /runner-temp/wmp-audio-passthrough-test
               /runner-temp/wmp-audio-passthrough-test
+              bash wmp/tests/audio_lifecycle_barrier_test.sh
+              cc -std=c99 -Wall -Wextra -Werror wmp/tests/wmp_video_pts_test.c -o /runner-temp/wmp-video-pts-test
+              /runner-temp/wmp-video-pts-test
               bash wmp/tests/wmp_esplus_abi_test.sh
               echo "::endgroup::"
               ARM_GCC="$WMP_DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin/arm-linux-gnueabi-gcc"

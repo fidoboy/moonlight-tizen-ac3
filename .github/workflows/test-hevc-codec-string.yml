@@ -1,0 +1,23 @@
+name: Test HEVC codec string
+
+on:
+  push:
+    branches:
+      - 1.3.5-pre-stats-pill-refresh
+    paths:
+      - "wasm/hevc_codec_string.hpp"
+      - "wasm/tests/hevc_codec_string_test.cpp"
+      - "wasm/tests/hevc_codec_string_test.sh"
+      - ".github/workflows/test-hevc-codec-string.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run HEVC codec string tests
+        run: sh wasm/tests/hevc_codec_string_test.sh

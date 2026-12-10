@@ -115,8 +115,14 @@ constexpr const char* kCanvasName = "#wasm_module";
 
 // The local video pipeline could not be initialized or did not start before its timeout.
 #define ERROR_VIDEO_SETUP_FAILED -200
-// The TV explicitly rejected the selected H.264 video-track configuration.
-#define ERROR_H264_TRACK_REJECTED -201
+// EMSS explicitly rejected the selected video-track format/configuration as unsupported.
+#define ERROR_VIDEO_TRACK_NOT_SUPPORTED -201
+// EMSS failed to create an audio track without identifying an unsupported format.
+#define ERROR_AUDIO_TRACK_ADD_FAILED -203
+// EMSS failed to create a video track without identifying an unsupported format.
+#define ERROR_VIDEO_TRACK_ADD_FAILED -204
+// EMSS explicitly rejected the selected audio-track configuration as unsupported.
+#define ERROR_AUDIO_TRACK_NOT_SUPPORTED -202
 
 class MoonlightInstance {
   public:
@@ -127,8 +133,8 @@ class MoonlightInstance {
     bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
     std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
     std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-    std::string h264Level, bool selectHoldStreamMenu, std::string mouseEmulationStick);
-  void SetDolbyAudioOptions(const std::string& channelLayout, const std::string& decodingMode);
+    bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId);
+  void SetDolbyChannelLayout(const std::string& channelLayout);
   std::string GetNegotiatedAudioInfo() const;
   MessageResult StopStream();
 
@@ -187,15 +193,20 @@ class MoonlightInstance {
   static void ClConnectionStatusUpdate(int connectionStatus);
 
   void DidChangeFocus(bool got_focus);
-  bool InitializeRenderingSurface(int width, int height);
 
   static int VidDecSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags);
   static int StartupVidDecSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags);
+  static int StartupEmssVideoTrack(int videoFormat, int width, int height, int redrawRate,
+    uint8_t h264ProfileIdc, uint8_t h264ConstraintFlags, uint8_t h264LevelIdc,
+    const std::string& hevcCodecString, const std::string& av1CodecString);
+  static void* VideoBootstrapThreadFunc(void* context);
+  static void VidDecStop(void);
   static void VidDecCleanup(void);
   static int VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
   static void AddVideoStats(VIDEO_STATS& src, VIDEO_STATS& dst);
   static void FormatVideoSessionInfo(char* output, int length);
   static void FormatVideoStats(VIDEO_STATS& stats, char* output, int length);
+  void TryPublishPerformanceStatsLayout();
   bool TryBeginPerformanceStatsCallback();
   void EndPerformanceStatsCallback();
   void DisableAndDrainPerformanceStatsCallbacks();
@@ -255,6 +266,7 @@ class MoonlightInstance {
   public:
     MediaElementListener(MoonlightInstance* instance);
     void OnError(samsung::html::MediaError error_code, const char* error_msg) override;
+    void OnCanPlay() override;
   private:
     MoonlightInstance* m_Instance;
   };
@@ -289,9 +301,9 @@ class MoonlightInstance {
   bool m_FlipXYfaceButtonsEnabled;
   AudioBackend m_AudioBackend;
   bool m_OpticalOutputEnabled {false};
+  std::string m_AudioPlaybackMode {"EMSS_OPUS_HARDWARE"};
   int m_AudioConfig;
   std::string m_DolbyChannelLayout {"Back"};
-  std::string m_DolbyDecodingMode {"Hardware"};
   std::atomic<uint64_t> m_AudioBytesReceived {0};
   std::atomic<uint64_t> m_AudioBytesOutput {0};
   bool m_AudioSyncEnabled;
@@ -299,7 +311,6 @@ class MoonlightInstance {
   bool m_PlayHostAudioEnabled;
   bool m_DecryptHostAudioEnabled;
   bool m_HdrModeEnabled;
-  std::string m_H264Level {"Auto"};
   bool m_FullRangeEnabled;
   bool m_GameModeEnabled;
   bool m_DisableWarningsEnabled;
@@ -311,6 +322,10 @@ class MoonlightInstance {
   std::condition_variable m_PerformanceStatsCallbacksDrained;
   std::atomic<uint32_t> m_PerformanceStatsGeneration{0};
   std::atomic<bool> m_PerformanceStatsSessionInfoSent{false};
+  uint32_t m_StatsLayoutSessionId{0};
+  std::atomic<bool> m_StatsLayoutAudioReady{false};
+  std::atomic<bool> m_StatsLayoutVideoReady{false};
+  std::atomic<bool> m_StatsLayoutSent{false};
   pthread_t m_PerformanceStatsThread{0};
   bool m_PerformanceStatsThreadStarted{false};
   bool m_PerformanceStatsThreadStop{false};
@@ -327,8 +342,9 @@ class MoonlightInstance {
   STREAM_CONFIGURATION m_StreamConfig;
   bool m_Running;
 
-  pthread_t m_ConnectionThread;
-  pthread_t m_InputThread;
+  // A startup failure can request teardown before the connection worker exists.
+  pthread_t m_ConnectionThread{0};
+  pthread_t m_InputThread{0};
 
   OpusMSDecoder* m_OpusDecoder;
 
@@ -349,25 +365,33 @@ class MoonlightInstance {
   std::condition_variable m_EmssStateChanged;
   std::condition_variable m_EmssAudioStateChanged;
   std::condition_variable m_EmssVideoStateChanged;
+  std::condition_variable m_EmssAudioTrackAdded;
+  bool m_AudioTrackAddCompleted{false};
+  int m_AudioTrackAddResult{-1};
+  std::condition_variable m_EmssVideoTrackAdded;
+  bool m_VideoTrackAddCompleted{false};
+  int m_VideoTrackAddResult{-1};
   EmssReadyState m_EmssReadyState;
   std::atomic<bool> m_AudioStarted;
-  std::atomic<bool> m_OpusProbeAttempted{false};
-  std::atomic<bool> m_OpusTrackAddCompleted{false};
-  std::atomic<bool> m_OpusTrackAddSucceeded{false};
   std::atomic<bool> m_OpusPassthrough{false};
-  // Learned per-device preference: request longer host Opus packets on future EMSS sessions.
-  std::atomic<bool> m_SlowOpusDecoderRequired{false};
-  // True only when this session actually advertises CAPABILITY_SLOW_OPUS_DECODER.
+  // Whether the active EMSS session uses the slow Opus decoder capability.
   std::atomic<bool> m_SlowOpusDecoderActive{false};
   std::atomic<bool> m_OpusHardwareActive{false};
   std::atomic<bool> m_DolbyHardwareActive{false};
   std::atomic<bool> m_DolbySoftwareDecode{false};
+  std::atomic<int> m_AudioTrackCodec{0};
+  std::atomic<int> m_AudioTrackChannels{0};
+  // 0=unknown, 1=hardware, 2=software; populated from the active EMSS track.
+  std::atomic<int> m_AudioTrackDecodingMode{0};
   std::atomic<bool> m_OpusToDolbyTranscode{false};
   std::atomic<double> m_OpusDolbyTranscodeLatencyMs{0.0};
-  std::condition_variable m_OpusTrackAddChanged;
   std::atomic<bool> m_VideoStarted;
+  std::atomic<bool> m_VideoBootstrapCancelled{false};
+  std::atomic<bool> m_VideoBootstrapThreadStarted{false};
+  pthread_t m_VideoBootstrapThread{0};
   std::atomic<bool> m_ConnectionCancelled;
   pthread_t m_StopThread;
+  int m_TerminationError{0};
   std::atomic<samsung::wasm::SessionId> m_AudioSessionId;
   std::atomic<samsung::wasm::SessionId> m_VideoSessionId;
   MediaElementListener m_MediaElementListener;
@@ -379,6 +403,7 @@ class MoonlightInstance {
   samsung::wasm::ElementaryMediaTrack m_AudioTrack;
   samsung::wasm::ElementaryMediaTrack m_VideoTrack;
   std::atomic<bool> m_SourceClosed;
+  std::atomic<bool> m_SourceCloseCallbackCompleted{false};
   std::condition_variable m_SourceClosedCV;
   std::atomic<bool> m_SourceAttached;
 };
@@ -400,7 +425,7 @@ MessageResult startStream(std::string host, int httpPort, std::string width, std
   bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
   std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
   std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-  std::string h264Level, bool selectHoldStreamMenu, std::string mouseEmulationStick);
+  bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId);
 MessageResult stopStream();
 
 MessageResult cancelRequest();

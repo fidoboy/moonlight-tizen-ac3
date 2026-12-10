@@ -11,11 +11,87 @@ const infoEntries = [];
 const errorEntries = [];
 const manifest = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/tizen-manifest.xml'), 'utf8');
 const hostProtocol = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/HostProtocol.cs'), 'utf8');
+const engineApiCs = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/EngineApi.cs'), 'utf8');
 const engineAvoc = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_avoc.c'), 'utf8');
 const engineApi = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_api.c'), 'utf8');
+const engineApiHeader = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/mlengine.h'), 'utf8');
+const buildEngineScript = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/build-engine-so.sh'), 'utf8');
+const esplusPlayer = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/esplus_player.c'), 'utf8');
+const videoEsplus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/video_esplus.c'), 'utf8');
 const messagesJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
+const commonJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/common.js'), 'utf8');
+const audioOpus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/audio_opus.c'), 'utf8');
+const settingsJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/index.js'), 'utf8');
+const wmpTransport = fs.readFileSync(path.join(__dirname, '../wasm/platform/wmp_transport.js'), 'utf8');
+const emssMain = fs.readFileSync(path.join(__dirname, '../wasm/main.cpp'), 'utf8');
+const emssPlayer = fs.readFileSync(path.join(__dirname, '../wasm/wasmplayer.cpp'), 'utf8');
 const supervisor = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/WmpSupervisor.cs'), 'utf8');
+
+assert.ok(commonJs.includes("const canvas = document.getElementById('canvas')") &&
+  commonJs.includes("typeof canvas.getContext !== 'function'") &&
+  commonJs.includes('canvas: canvas,'),
+  'Emscripten SDL/WebGL must receive the existing HTML canvas explicitly through Module.canvas');
 const avocInvestigation = fs.readFileSync(path.join(__dirname, '../wmp/AVOC-TIZEN60-INVESTIGATION.md'), 'utf8');
+// EMSS terminal notification is a teardown-complete signal, not a stop request.
+const emssStopHandler = emssMain.slice(
+  emssMain.indexOf('void MoonlightInstance::OnConnectionStopped'),
+  emssMain.indexOf('void MoonlightInstance::StopConnection')
+);
+const emssStopWorker = emssMain.slice(
+  emssMain.indexOf('void* MoonlightInstance::StopThreadFunc'),
+  emssMain.indexOf('void MoonlightInstance::CloseMediaSource')
+);
+
+const emssStopWorkerThreadJoin = emssStopWorker.slice(
+  emssStopWorker.indexOf('// We must join the connection thread first'),
+  emssStopWorker.indexOf('// Force raise all modifier keys')
+);
+assert.ok(emssStopWorkerThreadJoin.includes('if (g_Instance->m_ConnectionThread != 0)') &&
+  emssStopWorkerThreadJoin.includes('pthread_join(g_Instance->m_ConnectionThread, NULL)') &&
+  emssStopWorkerThreadJoin.includes('g_Instance->m_ConnectionThread = 0'),
+  'EMSS startup teardown must skip pthread_join when no connection worker was created');
+const emssCloseSource = emssMain.slice(
+  emssMain.indexOf('void MoonlightInstance::CloseMediaSource'),
+  emssMain.indexOf('void* MoonlightInstance::InputThreadFunc')
+);
+assert.ok(!emssStopHandler.includes('MSG_STREAM_TERMINATED') &&
+  emssStopHandler.includes('m_TerminationError'),
+  'EMSS must not notify the UI from the stop-request callback');
+assert.ok(emssStopWorker.indexOf('LiStopConnection()') <
+  emssStopWorker.indexOf('CloseMediaSource()') &&
+  emssStopWorker.indexOf('CloseMediaSource()') <
+  emssStopWorker.indexOf('MSG_STREAM_TERMINATED'),
+  'EMSS terminal notification must follow connection and media-source teardown');
+assert.ok(emssCloseSource.includes('m_SourceClosedCV.wait(') &&
+  !emssCloseSource.includes('wait_for(') &&
+  emssCloseSource.includes('m_MediaElement.SetSrc(nullptr)') &&
+  emssCloseSource.includes('m_Source.reset()') &&
+  emssCloseSource.includes('m_SourceCloseCallbackCompleted.load') &&
+  emssCloseSource.includes('m_SourceClosed.load') &&
+  emssCloseSource.includes('m_EmssReadyState == EmssReadyState::kClosed') &&
+  !emssCloseSource.includes('m_SourceClosed = true'),
+  'EMSS teardown must wait for close completion, detach the source, and destroy it without timeout success');
+const emssSourceClosed = emssPlayer.slice(
+  emssPlayer.indexOf('void MoonlightInstance::SourceListener::OnSourceClosed'),
+  emssPlayer.indexOf('MoonlightInstance::AudioTrackListener::AudioTrackListener')
+);
+assert.ok(emssSourceClosed.includes('m_SourceClosed.store(true') &&
+  emssSourceClosed.includes('m_SourceClosedCV.notify_all()'),
+  'only the actual EMSS OnSourceClosed state callback may release the teardown barrier');
+const emssConnectionThread = emssMain.slice(
+  emssMain.indexOf('void* MoonlightInstance::ConnectionThreadFunc'),
+  emssMain.indexOf('static void HexStringToBytes')
+);
+const emssStartupFailure = emssConnectionThread.slice(
+  emssConnectionThread.indexOf('if (err != 0) {'),
+  emssConnectionThread.indexOf('// Set running state before starting connection-specific threads')
+);
+assert.ok(emssStartupFailure.includes('if (!me->m_ConnectionCancelled)') &&
+  emssStartupFailure.indexOf('me->CloseMediaSource()') <
+    emssStartupFailure.indexOf('MSG_STREAM_TERMINATED') &&
+  !emssStartupFailure.includes('std::to_string(me->m_ConnectionCancelled ? 0 : err)'),
+  'failed setup must close EMSS before notification, while cancellation leaves teardown to the stop worker');
+
 assert.ok(/typedef int \(\*avoc_set_cloud_game_mode_fn\)\(int onoff\)/.test(engineAvoc) &&
   engineAvoc.includes('s_set_cloud_game_mode(enabled)') &&
   engineAvoc.includes('ml_avoc_set_cloud_game_mode_with_retry(int on, int max_retries)'),
@@ -33,6 +109,32 @@ assert.ok(engineApi.includes('ESPlus pipeline: game_mode=%d depth_ms=%d avg_deco
   engineApi.includes('out->average_render_us') &&
   engineApi.includes('__atomic_load_n(&esplus_stats.depth_ms'),
   'Debug traces must compare ESPlus decode/render averages and queue depth against confirmed Cloud Game Mode state');
+assert.ok(engineApi.includes('decoded_rendered_delta=%lld') &&
+  engineApi.includes('(long long)combined_decoded - (long long)combined_rendered'),
+  'persistent pipeline telemetry must expose the signed decoded/rendered interval delta');
+assert.ok(esplusPlayer.includes('nudge sample active=1 video_depth_ms=%d audio_depth_ms=%d audio_depth_aligned_ms=%d') &&
+  esplusPlayer.includes('esplus_stats.audio_depth_ms') &&
+  esplusPlayer.includes('esplus_stats.audio_depth_aligned_ms'),
+  'periodic NUDGE diagnostics must log raw and NUDGE-aligned audio queue depths alongside video depth');
+assert.ok(esplusPlayer.includes('sat_consecutive_samples=%u') &&
+  esplusPlayer.includes('sat_duration_ms=%llu') &&
+  esplusPlayer.includes('sat_total_ms=%llu') &&
+  esplusPlayer.includes('s_nudge_sat_max_consecutive_samples') &&
+  esplusPlayer.includes('Count every sampler observation'),
+  'NUDGE telemetry must count every sampler observation and report consecutive samples, duration, cumulative time, and maximum run');
+assert.ok(esplusPlayer.includes('ESPlus close phase=adapter_stop_return status=%d raw=%d') &&
+  esplusPlayer.includes('ESPlus close phase=adapter_close_return status=%d raw=%d') &&
+  esplusPlayer.includes('nudge_sat_total_ms=%llu'),
+  'ESPlus close diagnostics must persist stop/close results and final NUDGE saturation totals');
+assert.ok(videoEsplus.includes('video transport stop phase=begin') &&
+  videoEsplus.includes('video transport stop phase=consumer_join_begin') &&
+  videoEsplus.includes('video transport stop phase=consumer_join_complete') &&
+  videoEsplus.includes('video transport stop phase=complete'),
+  'video transport shutdown diagnostics must expose each join and completion phase');
+assert.ok(hostProtocol.includes('session_stop_requested reason=stop_session_command') &&
+  hostProtocol.includes('PersistDiagnosticLines("NATIVE"') &&
+  hostProtocol.includes('PersistDiagnosticLines("ESPLUS"'),
+  'the explicit stop reason and native/ESPlus diagnostic streams must use the existing asynchronous persistent writer');
 assert.ok(engineAvoc.includes('log_avoc_state(phase)') &&
   engineAvoc.includes('attempt %d/%d returned rc=%d') &&
   engineAvoc.includes('avoc_set_cloud_game_mode_locked(1, CGM_SET_MAX_RETRIES)'),
@@ -52,6 +154,83 @@ assert.ok(!avocInvestigation.includes('typedef int (*avoc_get_game_mode_fn)(int 
 assert.ok(engineApi.includes('ml_avoc_cloud_game_mode_session_begin(game_mode)') &&
   engineApi.includes('ml_avoc_cloud_game_mode_session_end()'),
   'WMP must initialize and end AVOC session state around the native connection lifecycle');
+
+const transportConsumerStart = videoEsplus.indexOf('static void *video_transport_consumer');
+const transportConsumerEnd = videoEsplus.indexOf('static int video_transport_start', transportConsumerStart);
+const transportConsumer = videoEsplus.slice(transportConsumerStart, transportConsumerEnd);
+const transportAbortHelperStart = videoEsplus.indexOf('static int video_transport_should_abort_submit(');
+const transportAbortHelperEnd = videoEsplus.indexOf('\n}', transportAbortHelperStart);
+const transportAbortHelper = videoEsplus.slice(transportAbortHelperStart, transportAbortHelperEnd);
+const transportSubmitCall = transportConsumer.indexOf(
+  'result = esplus_submit_video(&entry.packet, &submit_diagnostic);'
+);
+const transportRetryAbortChecks = [];
+let transportRetryAbortOffset = transportConsumer.indexOf(
+  'video_transport_should_abort_submit(&transition_aborted)'
+);
+while (transportRetryAbortOffset >= 0) {
+  transportRetryAbortChecks.push(transportRetryAbortOffset);
+  transportRetryAbortOffset = transportConsumer.indexOf(
+    'video_transport_should_abort_submit(&transition_aborted)',
+    transportRetryAbortOffset + 1
+  );
+}
+const transportBackpressureBranch = transportConsumer.indexOf(
+  'if (result.status != WMP_ESPLUS_SUBMIT_BACKPRESSURE)',
+  transportSubmitCall
+);
+const transportRetrySleep = transportConsumer.indexOf('nanosleep(&delay, NULL)', transportSubmitCall);
+const transportTransitionOutcome = transportConsumer.indexOf('if (transition_aborted) {', transportSubmitCall);
+assert.ok(
+  transportConsumerStart >= 0 &&
+  transportConsumerEnd > transportConsumerStart &&
+  transportAbortHelper.includes('s_video_transport_transitioning') &&
+  transportAbortHelper.includes('s_video_transport_stopping') &&
+  transportAbortHelper.includes('s_video_transport_paused') &&
+  transportAbortHelper.includes('s_video_transport_fatal') &&
+  transportConsumer.includes('int transition_aborted = 0;') &&
+  transportSubmitCall >= 0 &&
+  transportRetryAbortChecks.length >= 2 &&
+  transportRetryAbortChecks[0] < transportSubmitCall &&
+  transportBackpressureBranch > transportSubmitCall &&
+  transportRetryAbortChecks[1] > transportBackpressureBranch &&
+  transportRetryAbortChecks[1] < transportRetrySleep &&
+  transportRetrySleep > transportRetryAbortChecks[1] &&
+  transportConsumer.includes('result.status != WMP_ESPLUS_SUBMIT_BACKPRESSURE') &&
+  transportTransitionOutcome > transportRetrySleep,
+  'each native submit must be guarded by a transport-state check, and BACKPRESSURE must recheck the transition before sleeping/retrying');
+const transportCleanupStart = transportConsumer.indexOf(
+  'video_transport_release_slot();',
+  transportTransitionOutcome
+);
+const transportReturnBuffer = transportConsumer.indexOf(
+  'video_transport_return_buffer_locked(entry.buffer_index);',
+  transportCleanupStart
+);
+const transportClearInflight = transportConsumer.indexOf(
+  's_video_transport_submit_inflight = 0;',
+  transportReturnBuffer
+);
+const transportWakeWaiters = transportConsumer.indexOf(
+  'pthread_cond_broadcast(&s_video_transport_cond);',
+  transportClearInflight
+);
+assert.ok(
+  transportTransitionOutcome >= 0 &&
+  transportCleanupStart > transportTransitionOutcome &&
+  transportReturnBuffer > transportCleanupStart &&
+  transportClearInflight > transportReturnBuffer &&
+  transportWakeWaiters > transportClearInflight,
+  'transition-aborted submits must reach common cleanup that releases the SPSC slot and payload, clears inflight, and wakes transition waiters'
+);
+const idrSuccessStart = videoEsplus.indexOf('if (entry.is_idr) {', transportConsumerStart + transportSubmitCall);
+const idrSuccessEnd = videoEsplus.indexOf('if (entry.hdr_active', idrSuccessStart);
+const idrSuccessBlock = videoEsplus.slice(idrSuccessStart, idrSuccessEnd);
+assert.ok(idrSuccessBlock.includes('entry.generation == observed_generation') &&
+  idrSuccessBlock.includes('!observed_transitioning') &&
+  idrSuccessBlock.includes('pthread_mutex_lock(&s_video_transport_mutex)') &&
+  idrSuccessBlock.includes('esplus_take_need_idr()'),
+  'only an IDR SUCCESS from the current, non-transitioning transport generation may clear recovery gates');
 assert.ok(engineApi.includes('return ml_avoc_cloud_game_mode_status();'),
   'the host-visible Cloud Game Mode status must reflect the deferred session worker result');
 assert.ok(hostProtocol.includes('_engine.GetCloudGameModeStatus()') &&
@@ -69,6 +248,74 @@ assert.ok(videoReadyFunction.includes('esplus_video_ready()') &&
   videoReadyFunction.includes('g_video_ready_latched') &&
   !videoReadyFunction.includes('ml_avoc_set_cloud_game_mode_with_retry'),
   'VideoReady polling must schedule deferred activation without performing AVOC I/O or repeatedly querying ESPlus');
+
+const startupReadyFunction = esplusPlayer.slice(
+  esplusPlayer.indexOf('int esplus_video_ready(void)'),
+  esplusPlayer.indexOf('int esplus_session_active(void)')
+);
+const startupTick = esplusPlayer.slice(
+  esplusPlayer.indexOf('void esplus_sample_tick(uint64_t now_ms)'),
+  esplusPlayer.indexOf('static void on_seek_done(void *context)')
+);
+const startupSeekBlock = startupTick.slice(
+  startupTick.indexOf('if (do_startup_seek)'),
+  startupTick.indexOf('/* Consume diagnostic milestones')
+);
+const framePacingEnabled = esplusPlayer.slice(
+  esplusPlayer.indexOf('int esplus_frame_pacing_enabled(void)'),
+  esplusPlayer.indexOf('void esplus_frame_pacing_invalidate(void)')
+);
+const nudgePtsStart = esplusPlayer.indexOf(
+  'if (packet && packet->type == WMP_ESPLUS_STREAM_VIDEO &&\n        __atomic_load_n(&s_session_active'
+);
+const nudgePtsBlock = esplusPlayer.slice(nudgePtsStart, nudgePtsStart + 320);
+assert.ok(startupReadyFunction.includes('s_startup_seek_done') &&
+  startupReadyFunction.includes('s_startup_idr_ready') &&
+  startupReadyFunction.includes('s_native_seek_in_flight') &&
+  startupReadyFunction.includes('playing_ms > s_startup_clock_sample_ms') &&
+  startupReadyFunction.includes('AudEsplus_EndCatchupSeek(1)'),
+  'startup readiness must wait for seek completion, target-generation IDR and native clock advancement before reopening audio');
+assert.ok(startupSeekBlock.includes('AudEsplus_BeginCatchupSeek()') &&
+  startupSeekBlock.includes('startup_arm_seek_generation(prev_gen)') &&
+  !startupSeekBlock.includes('CATCHUP_') &&
+  !startupSeekBlock.includes('diag_arm_seek_generation'),
+  'the preliminary seek must use the native seek primitive without consuming or changing ordinary catch-up state');
+assert.ok(startupTick.includes('s_session_active') &&
+  startupTick.includes('nudge(lead, now_ms)') &&
+  startupTick.includes('esplus_cfg.catchup_ms > 0') &&
+  nudgePtsBlock.includes('s_session_active'),
+  'NUDGE calculation, catch-up evaluation and NUDGE PTS correction must all be gated until session activation');
+const audioSyncActivation = audioOpus.slice(
+  audioOpus.indexOf('void AudEsplus_ActivateSessionAudioSync(void)'),
+  audioOpus.indexOf('static void audio_sync_diagnostic_begin(void)')
+);
+assert.ok(framePacingEnabled.includes('s_session_active') &&
+  audioOpus.includes('if (esplus_session_active() &&') &&
+  audioSyncActivation.includes('s_audio_pending_head') &&
+  audioSyncActivation.includes('entry->packet.duration_ns') &&
+  audioSyncActivation.includes('s_audio_sync_diag.estimated_end_ns'),
+  'frame pacing and audio-sync policy must remain inactive during startup and rebase from any local audio FIFO backlog at activation');
+assert.ok(!esplusPlayer.includes('STARTUP_FALLBACK_RELEASED') &&
+  !esplusPlayer.includes('STARTUP_SYNC_FALLBACK_MS'),
+  'startup must never release the transition through the old elapsed-time fallback');
+assert.ok(engineApi.includes('int ml_engine_transition_hidden(void)') &&
+  engineApiHeader.includes('int ml_engine_transition_hidden(void);') &&
+  buildEngineScript.includes('ml_engine_transition_hidden') &&
+  engineApiCs.includes('TransitionHidden = Bind<TransitionHiddenFn>(resolve, "ml_engine_transition_hidden")'),
+  'the native transition-hidden activation API must be declared, exported and bound by the managed host');
+assert.ok(hostProtocol.includes('case "transition_hidden":') &&
+  hostProtocol.includes('_activeSessionId != sessionId') &&
+  hostProtocol.includes('engine.TransitionHidden()') &&
+  hostProtocol.includes('StartupSyncDegradedMsg:'),
+  'the host must validate the acknowledgement against the active session and publish degraded startup status');
+assert.ok(messagesJs.includes('window._wmpActiveSessionId = Number(sessionId) || 0') &&
+  messagesJs.includes('StartupSyncDegradedMsg:') &&
+  settingsJs.indexOf('hideStreamTransitionBackground(function()') <
+    settingsJs.indexOf("request('transition_hidden'") &&
+  settingsJs.includes("Number(window._wmpActiveSessionId) !== wmpSessionId") &&
+  wmpTransport.includes("command === 'transition_hidden' ? 5000") &&
+  wmpTransport.includes("command === 'cancel_request' || command === 'transition_hidden'"),
+  'the WebApp must acknowledge the real transition-hide callback with the matching session ID and a bounded request timeout');
 const engineStopFunction = engineApi.slice(
   engineApi.indexOf('void ml_engine_stop(void)'),
   engineApi.indexOf('/* Copy for the session lifetime')
@@ -84,10 +331,56 @@ assert.ok(!engineApi.includes('g_avoc_cloud_game_mode_request_sent') &&
 assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   messagesJs.includes("function togglePerformanceStatsOverlay()") &&
   messagesJs.includes("performanceStatsInitialPreference === true") &&
-  messagesJs.includes("performanceStatsFirstRevealTimeout = window.setTimeout") &&
-  !messagesJs.includes("}, 1500);") &&
+  messagesJs.includes('function preparePerformanceStatsFirstReveal()') &&
+  !messagesJs.includes('performanceStatsFirstRevealTimeout') &&
+  messagesJs.includes('performanceStatsLayoutContract') &&
+  !messagesJs.includes('buildPerformanceStatsFixedRows') &&
+  messagesJs.includes('initializePerformanceStatsLayout()') &&
+  messagesJs.includes("layoutContract.indicators.join('|')") &&
+  hostProtocol.includes('slowOpusActive') &&
+  emssPlayer.includes('slowOpusActive') &&
   messagesJs.includes("setPerformanceStatsPill('game', window._confirmedGameMode);"),
-  'JavaScript must own the two overlay request paths, enforce the three-second deadline, and keep Game Mode on the common indicator path');
+  'JavaScript must reveal only after the session layout contract, reserve all rows, and keep Game Mode on the common indicator path');
+const statsTransitionHandler = messagesJs.slice(
+  messagesJs.indexOf('function onPerformanceStatsStreamTransitionHidden()'),
+  messagesJs.indexOf('function preparePerformanceStatsFirstReveal()')
+);
+assert.ok(statsTransitionHandler.includes('window.setTimeout(function()') &&
+  statsTransitionHandler.includes('}, 1000);') &&
+  statsTransitionHandler.includes('requestPerformanceStatsOverlay();') &&
+  !statsTransitionHandler.includes('performanceStatsRequestTimer') &&
+  !statsTransitionHandler.includes('performanceStatsRevealNotBefore'),
+  'automatic statistics collection must be requested one second after the transition is hidden');
+const statsLayoutInitializer = messagesJs.slice(
+  messagesJs.indexOf('function initializePerformanceStatsLayout()'),
+  messagesJs.indexOf('function renderPerformanceStatsText(')
+);
+const statsLayoutHandler = messagesJs.slice(
+  messagesJs.indexOf("msg.indexOf('StatsLayoutMsg: ') === 0"),
+  messagesJs.indexOf("msg.indexOf('StatsSessionInfoMsg: ') === 0")
+);
+assert.ok(statsLayoutInitializer.includes('ensurePerformanceStatsOverlayElements()') &&
+  !statsLayoutInitializer.includes('renderPerformanceStatsText(') &&
+  !statsLayoutInitializer.includes('performanceStatsPresentationInitialized = true') &&
+  statsLayoutHandler.includes('initializePerformanceStatsLayout();'),
+  'the immutable layout contract must construct the DOM immediately without consuming the first real render');
+const statsRenderer = messagesJs.slice(
+  messagesJs.indexOf('function renderPerformanceStatsText('),
+  messagesJs.indexOf('function beginPerformanceStatsStream()')
+);
+assert.ok(!statsRenderer.includes('buildPerformanceStatsFixedRows') &&
+  statsRenderer.includes('var lines = String(text || \'\').split(\'\\n\');') &&
+  statsRenderer.includes('if (initializeLayout) {') &&
+  statsRenderer.includes("var valueToken = valueText.match(/^(\\S+)([\\s\\S]*)$/);") &&
+  statsRenderer.includes("var marker = valueToken && valueToken[1].match(/\\|HQ(G)?$/);") &&
+  !statsRenderer.includes('sourceValueText') &&
+  !statsRenderer.includes('sourceToken') &&
+  !statsRenderer.includes('if (!marker)') &&
+  statsRenderer.includes("var confirmed = !!(marker && marker[1] === 'G');") &&
+  statsRenderer.includes("var hqClass = 'performance-stats-audio-hq' + (confirmed ? ' performance-stats-audio-hq--confirmed' : '');") &&
+  statsRenderer.includes("setPerformanceStatsElementDisplay(slot.hq, '');"),
+  'statistics rendering must preserve native message order and detect HQ exclusively from the first valueText token while updating the HQ marker');
+
 const inputCpp = fs.readFileSync(path.join(__dirname, '../wasm/input.cpp'), 'utf8');
 const wasmMain = fs.readFileSync(path.join(__dirname, '../wasm/main.cpp'), 'utf8');
 const streamUi = fs.readFileSync(path.join(__dirname, '../wasm/platform/index.js'), 'utf8');
@@ -95,6 +388,43 @@ const statMessageHandler = messagesJs.slice(
   messagesJs.indexOf("} else if (msg.indexOf('StatMsg: ') === 0) {"),
   messagesJs.indexOf("} else if (msg.indexOf('HostLatencyMsg: ') === 0) {")
 );
+assert.ok(!hostProtocol.includes('if (stream.VideoFpsReceived > 0)') &&
+  !hostProtocol.includes('if (stream.VideoFpsRendered > 0)') &&
+  hostProtocol.includes('Video FPS: ') &&
+  hostProtocol.includes('VideoFpsRendered > 0'),
+  'WMP must publish its statistics rows at zero FPS and use unavailable markers for render timing');
+assert.ok(!emssPlayer.includes('if (stats.receivedFps > 0 && std::isfinite(stats.receivedFps))') &&
+  !emssPlayer.includes('if (stats.renderedFrames != 0)') &&
+  emssPlayer.includes('Average frame queue delay: -'),
+  'EMSS must publish its statistics rows before the first received/rendered frame and mark unavailable timing values');
+
+const captureTimingApiStart = engineApi.indexOf('int ml_engine_get_capture_timing_info(');
+const captureTimingApiEnd = engineApi.indexOf('\nint ml_engine_last_error', captureTimingApiStart);
+const captureTimingApi = engineApi.slice(captureTimingApiStart, captureTimingApiEnd);
+assert.ok(captureTimingApi.includes('LiGetCaptureTimingInfo(&timing)') &&
+  captureTimingApi.indexOf('LiGetCaptureTimingInfo(&timing)') <
+    captureTimingApi.indexOf('if (!__atomic_load_n(&esplus_performance_stats_enabled') &&
+  captureTimingApi.includes('out->supported = 1'),
+  'WMP capture-timing capability must be reported independently of overlay collection');
+
+const queueDelayMeasurementStart = videoEsplus.indexOf('Measure residence at dequeue');
+const queueDelayMeasurementEnd = videoEsplus.indexOf('Snapshot the pacer cancellation epoch', queueDelayMeasurementStart);
+const queueDelayMeasurement = videoEsplus.slice(queueDelayMeasurementStart, queueDelayMeasurementEnd);
+assert.ok(queueDelayMeasurement.includes('entry.collect_stats') &&
+  queueDelayMeasurement.includes('video_pacing_now_ns()') &&
+  queueDelayMeasurement.includes('frame_queue_delay_window_total_us') &&
+  videoEsplus.includes('entry.enqueue_mono_ns = video_pacing_now_ns()'),
+  'WMP must measure transport-queue residence at dequeue, before frame pacing');
+
+assert.ok(engineApiHeader.includes('uint32_t average_frame_queue_delay_us;') &&
+  engineApiHeader.includes('uint32_t frame_queue_delay_sample_count;') &&
+  engineApi.includes('out->average_frame_queue_delay_us') &&
+  engineApi.includes('out->frame_queue_delay_sample_count') &&
+  engineApiCs.includes('AverageFrameQueueDelayUs') &&
+  engineApiCs.includes('FrameQueueDelaySampleCount') &&
+  hostProtocol.includes('Average frame queue delay:') &&
+  hostProtocol.includes('stream.FrameQueueDelaySampleCount > 0'),
+  'WMP must expose the measured queue-delay average consistently through the native and managed ABI and stats text');
 const statsMenuAction = streamUi.slice(
   streamUi.indexOf("id: 'streamMenuToggleStats'"),
   streamUi.indexOf("id: 'streamMenuDisconnect'")
@@ -109,6 +439,80 @@ assert.ok(messagesJs.includes("msg === 'toggleStatsRequest'") &&
   !statMessageHandler.includes('schedulePerformanceStatsFirstRevealTimeout') &&
   !statMessageHandler.includes('fadeInUiElement'),
   'menu and keyboard requests must share JavaScript, EMSS must start idle, and StatMsg must never request or reveal the overlay');
+assert.ok(hostProtocol.includes('audioDepthMs') &&
+  hostProtocol.includes('stats.AudioDepthMs == Int32.MinValue') &&
+  hostProtocol.includes('stats.AudioDepthMs.ToString(CultureInfo.InvariantCulture)'),
+  'WMP status must publish ESPlus audio queue depth and represent unavailable samples as null');
+
+assert.ok(engineApiCs.includes('internal delegate int LastErrorFn([Out] byte[] buffer, int capacity);') &&
+  /LastError = Bind<LastErrorFn>\(resolve, "ml_engine_last_error"\)/.test(engineApiCs) &&
+  engineApiCs.includes('int code = LastError(bytes, bytes.Length);'),
+  'EngineApi must bind the native last-error delegate before ReadLastError can invoke it');
+
+// WMP's startup contract is expressed through named properties. Do not
+// couple this test to the positional layout of Moonlight's startRequest array.
+const wmpStartupProperties = [
+  'host', 'w', 'h', 'fps', 'bitrate', 'rikey', 'rikeyid', 'appVer',
+  'gfeVer', 'rtspUrl', 'codecMode', 'framePacing', 'debugMode',
+  'audioEnabled', 'audioConfig', 'opticalOutputEnabled', 'audioSyncEnabled',
+  'videoCodec', 'hdr', 'fullRange', 'gameMode', 'disableWarnings',
+  'performanceStats', 'sessionId'
+];
+wmpStartupProperties.forEach(function(name) {
+  assert.ok(new RegExp('\\b' + name + '\\s*:').test(messagesJs),
+    'messages.js must provide the WMP startup property "' + name + '"');
+});
+assert.ok(messagesJs.includes("layoutContract.sessionId !== performanceStatsSessionId") &&
+  messagesJs.includes("!performanceStatsLayoutContract") &&
+  hostProtocol.includes("StatsLayoutMsg: {") &&
+  hostProtocol.includes("request.SessionId.ToString(CultureInfo.InvariantCulture)") &&
+  hostProtocol.includes('TryUInt(Arg(bundle, "sessionId"), out value.SessionId)') &&
+  hostProtocol.includes('StatsSessionInfoMsg: v1|') &&
+  emssPlayer.includes('StatsSessionInfoMsg: v1|') &&
+  messagesJs.includes("sessionInfoHeader[0] === 'v1'") &&
+  emssPlayer.includes("TryPublishPerformanceStatsLayout") &&
+  emssPlayer.includes("m_StatsLayoutVideoReady.store(true") &&
+  emssMain.includes("uint32_t statsSessionId"),
+  'both native engines must publish a session-correlated immutable layout contract after setup');
+assert.ok(wmpTransport.includes('requestParameters[key] = parameters[key]') &&
+  wmpTransport.includes("return request('start_session', requestParameters)") &&
+  wmpTransport.includes("if (key !== 'mouseEmulationStick')"),
+  'the WMP transport must forward named startup properties while keeping mouseEmulationStick WebApp-local');
+assert.ok(hostProtocol.includes('internal int AudioSyncEnabled;') &&
+  hostProtocol.includes('Arg(bundle, "audioSyncEnabled")') &&
+  hostProtocol.includes('TryBool(Arg(bundle, "audioSyncEnabled"), out value.AudioSyncEnabled)') &&
+  hostProtocol.includes('nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;') &&
+  hostProtocol.includes('_engine.StartConfiguredSession(ref nativeConfig)') &&
+  engineApi.includes('ml_engine_start_session_config(const ml_engine_session_config *config)') &&
+  engineApi.includes('config->debug_mode && config->audio_enabled && config->audio_sync_enabled') &&
+  engineApi.includes('setenv("MLENGINE_AUDIO_SYNC",') &&
+  engineApi.includes('config->audio_enabled && config->audio_sync_enabled ? "1" : "0"') &&
+  engineApi.includes('setenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS"') &&
+  hostProtocol.includes('audio sync policy: ') &&
+  hostProtocol.includes('audio sync diagnostics: ') &&
+  !hostProtocol.includes('enabled (observe-only)'),
+  'WMP must parse the named audio-sync preference and apply native policy with diagnostics separately gated');
+
+assert.ok(settingsJs.includes("$('#audioSyncOption').show();") &&
+  settingsJs.includes("$('#audioSyncNativeNote').show();") &&
+  settingsJs.includes("backend === 'EMSS' || backend === 'ESPLUSPLAYER'"),
+  'audio sync must remain visible and enabled for native WMP while staying hidden for Web Audio');
+
+const audioSyncSubmitStart = audioOpus.indexOf('static void audio_submit_or_queue(');
+const audioSyncSubmitEnd = audioOpus.indexOf('static uint64_t opus_monotonic_ns(', audioSyncSubmitStart);
+const audioSyncSubmit = audioOpus.slice(audioSyncSubmitStart, audioSyncSubmitEnd);
+assert.ok(audioOpus.includes('AUDIO_SYNC_MARGIN_NS 100000000ull') &&
+  audioOpus.includes('hypothetical_drops=%llu') &&
+  audioOpus.includes('policy_enabled=%d') &&
+  audioOpus.includes('getenv("MLENGINE_AUDIO_SYNC")') &&
+  audioOpus.includes('getenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS")') &&
+  audioOpus.includes('s_audio_sync_diag.policy_enabled') &&
+  audioOpus.includes('s_audio_sync_diag.diagnostics_enabled') &&
+  audioSyncSubmit.includes('audio_sync_update_locked(packet->duration_ns') &&
+  audioSyncSubmit.includes('if (sync_admit)') &&
+  audioSyncSubmit.includes('esplus_submit(&candidate)') &&
+  !audioSyncSubmit.includes('if (sync_report) return'),
+  'WMP must enforce the 100 ms virtual-input model, keep policy and diagnostics independently configurable, and preserve FIFO draining before optional admission of the new packet');
 assert.ok(hostProtocol.includes('_statsEnabled = false;') &&
   hostProtocol.includes('request.PerformanceStats != 0 ? "1" : "0"') &&
   hostProtocol.includes('_engine.SetPerformanceStatsEnabled(0);') &&
@@ -303,7 +707,7 @@ const source = fs.readFileSync(
 );
 assert.ok(source.includes("getLogs: function() { return request('get_new_logs'); }"),
   'public getLogs must never request a historical replay');
-vm.runInNewContext(source, {
+const transportContext = {
   window,
   tizen: window.tizen,
   Promise,
@@ -312,7 +716,15 @@ vm.runInNewContext(source, {
   Array,
   String,
   Error
+};
+// In a browser, a top-level var binding is also a window property. Mirror that
+// relationship so DEBUG_MODE lookups in the VM observe the same runtime switch.
+Object.defineProperty(transportContext, 'DEBUG_MODE', {
+  configurable: true,
+  get: function() { return window.DEBUG_MODE; },
+  set: function(value) { window.DEBUG_MODE = value; }
 });
+vm.runInNewContext(source, transportContext);
 
 (async function() {
   runningServiceContexts = [{id: 'stale-wmp-context', appId: expectedServiceAppId}];
@@ -368,6 +780,8 @@ vm.runInNewContext(source, {
     gfeVer: '3.0',
     rtspUrl: 'rtsp://host/session',
     codecMode: 1,
+    framePacing: true,
+    audioSyncEnabled: true,
     audioEnabled: false,
     disableWarnings: true,
     mouseEmulation: true,
@@ -387,12 +801,18 @@ vm.runInNewContext(source, {
   assert.strictEqual(startMessage.arg_host, '192.168.0.10');
   assert.strictEqual(startMessage.arg_rikey, '00112233445566778899aabbccddeeff');
   assert.strictEqual(startMessage.arg_videoCodec, 'H264');
+  assert.strictEqual(startMessage.arg_framePacing, 'true',
+    'the saved frame-pacing preference must reach the native WMP service');
   assert.strictEqual(startMessage.arg_audioEnabled, 'false');
+  assert.strictEqual(startMessage.arg_audioSyncEnabled, 'true',
+    'the saved audio-sync preference must reach the native WMP service by name');
   assert.strictEqual(startMessage.arg_disableWarnings, 'true',
     'the native service must receive the saved connection-warning preference');
   assert.strictEqual(startMessage.arg_debugMode, 'true',
     'Debug Mode must be forwarded to the native service for Common C diagnostic gating');
   assert.strictEqual(startMessage.arg_opticalOutputEnabled, 'true');
+  assert.ok(Number(startMessage.arg_sessionId) > 0,
+    'the WMP native start request must carry a per-stream statistics identity');
   assert.strictEqual(startMessage.arg_mouseEmulation, 'true',
     'the native transport must receive the mouse emulation preference');
   assert.strictEqual(startMessage.arg_mouseEmulationStick, undefined,
@@ -532,8 +952,18 @@ vm.runInNewContext(source, {
     type: 'esplusgamepadstate',
     detail: {gamepadIndex: 0, buttons: startHeld, axes: [0.5, 0, 0, 0]}
   });
+  assert.strictEqual(pendingMessages.filter(message => message.command === 'mouse_move').length, mouseMoveCount,
+    'the default right-stick selection must not move the pointer with the physical left stick');
+  window.dispatchEvent({
+    type: 'esplusgamepadstate',
+    detail: {gamepadIndex: 0, buttons: startHeld, axes: [0, 0, 0, 0]}
+  });
+  window.dispatchEvent({
+    type: 'esplusgamepadstate',
+    detail: {gamepadIndex: 0, buttons: startHeld, axes: [0, 0, 0.5, 0]}
+  });
   assert.ok(pendingMessages.filter(message => message.command === 'mouse_move').length > mouseMoveCount,
-    'the default right stick must use Tizen physical right-stick axes for native mouse movement');
+    'the default right stick must use the physical right-stick axes for mouse movement');
   const mouseMoveCountAfterAxisChange = pendingMessages.filter(message => message.command === 'mouse_move').length;
   await new Promise(resolve => setTimeout(resolve, 40));
   assert.ok(pendingMessages.filter(message => message.command === 'mouse_move').length > mouseMoveCountAfterAxisChange,
@@ -553,14 +983,9 @@ vm.runInNewContext(source, {
     'holding Start again must deactivate native mouse emulation');
 
 
-  // When evdev owns a device class, the browser must not forward duplicate
-  // events for that class through MessagePort.
-  messageListener([
-    {key: 'protocol', value: 'moonlight-wmp/1'},
-    {key: 'type', value: 'event'},
-    {key: 'event', value: 'wmpInputCapabilities: 4'}
-  ]);
-  const nativeGamepadMessageCount = gamepadStateMessages().length;
+  // Browser gamepad input remains the active path; no evdev capability
+  // report may suppress forwarding through MessagePort.
+  const browserGamepadMessageCount = gamepadStateMessages().length;
   window.dispatchEvent({
     type: 'esplusgamepadconnected',
     detail: {gamepadIndex: 0, id: 'Xbox Controller', buttonCount: 16}
@@ -569,8 +994,8 @@ vm.runInNewContext(source, {
     type: 'esplusgamepadstate',
     detail: {gamepadIndex: 0, buttons: neutralButtons, axes: [0.5, 0, 0, 0]}
   });
-  assert.strictEqual(gamepadStateMessages().length, nativeGamepadMessageCount,
-    'evdev gamepad capture must suppress duplicate browser gamepad forwarding');
+  assert.ok(gamepadStateMessages().length > browserGamepadMessageCount,
+    'browser gamepad events must be forwarded through MessagePort');
 
   const killedBeforeSecondStream = killedServiceContexts.length;
   // Native ParseStart diagnostics must reach the caller with the rejected field.
@@ -812,6 +1237,118 @@ vm.runInNewContext(source, {
   );
   assert.strictEqual(runningServiceContexts.length, 0,
     'a failed launch handshake must terminate the half-started WMP process and supervisor');
+
+
+  // Verify only the JavaScript-to-WMP startup contract here. Audio preferences
+  // owned exclusively by EMSS (for example forceSoftwareOpus) do not belong in
+  // this transport test.
+  const indexSource = require('fs').readFileSync('wasm/platform/index.js', 'utf8');
+  const messagesSource = require('fs').readFileSync('wasm/platform/messages.js', 'utf8');
+  const styleSource = require('fs').readFileSync('wasm/static/css/style.css', 'utf8');
+  const backgroundWebglSource = require('fs').readFileSync('wasm/platform/background_webgl.js', 'utf8');
+  const startRequestCalls = indexSource.split("sendMessage('startRequest', [").slice(1);
+  assert.strictEqual(startRequestCalls.length, 2,
+    'both resume and launch paths must issue exactly one startRequest');
+  assert.ok(startRequestCalls.every(function(call) {
+    var argumentsEnd = call.indexOf(']);');
+    return argumentsEnd >= 0 &&
+      call.slice(0, argumentsEnd).includes('streamSettings.streamingEngine,');
+  }), 'both resume and launch requests must pass the selected engine so WMP can be selected');
+
+  const startRequestStart = messagesSource.indexOf("'startRequest': (...args) => {");
+  const stopRequestStart = messagesSource.indexOf("'stopRequest':", startRequestStart);
+  const startRequestHandler = messagesSource.slice(startRequestStart, stopRequestStart);
+  assert.ok(startRequestStart >= 0 && stopRequestStart > startRequestStart &&
+    startRequestHandler.includes('var activeStatsSessionId = beginPerformanceStatsStream();') &&
+    startRequestHandler.includes('const activeStreamingEngine = getSelectedStreamingEngine(args);') &&
+    startRequestHandler.includes("if (activeStreamingEngine === 'ESPLUSPLAYER')") &&
+    startRequestHandler.includes('startESPlusPlayerSession(args, activeStatsSessionId);'),
+    'startRequest must route an ESPlusPlayer selection into the native WMP transport with the active statistics session ID');
+
+  assert.ok(indexSource.includes('window._streamStartupSettingsSnapshot = streamSettings;') &&
+    indexSource.includes('var selectedEngine = window._streamStartupSettingsSnapshot'),
+    'WMP failure cleanup must identify the engine from the current startup snapshot');
+  assert.ok(!messagesSource.includes("getElementById('selectStreamingEngine')"),
+    'WMP startup must not depend on reading the streaming-engine HTML control');
+  assert.ok(/\bframePacing\s*:/.test(messagesSource),
+    'the native WMP request must provide frame pacing by its contract property name');
+
+
+  const showStreamModeStart = indexSource.indexOf('function showStreamMode(');
+  const showHostsModeStart = indexSource.indexOf('function showHostsMode(');
+  assert.ok(showStreamModeStart >= 0 && showHostsModeStart >= 0 &&
+    indexSource.slice(showStreamModeStart, showStreamModeStart + 650)
+      .includes("backgroundLayer.classList.add('stream-background-black')") &&
+    indexSource.slice(showHostsModeStart, showHostsModeStart + 500)
+      .includes("backgroundLayer.classList.remove('stream-background-black')"),
+    'the interface background must turn black before stream transition and restore its theme only on return to Hosts');
+  assert.ok(styleSource.includes('#background-layer.stream-background-black') &&
+    /#background-layer\.stream-background-black\s*\{\s*background:\s*#000\s*!important;/s.test(styleSource),
+    'the stream background class must override theme and CSS fallback backgrounds with black');
+
+  assert.ok(backgroundWebglSource.includes('function init()') &&
+    backgroundWebglSource.includes('function destroy()') &&
+    backgroundWebglSource.includes('canvas.width=0;') &&
+    backgroundWebglSource.includes('canvas.height=0;') &&
+    backgroundWebglSource.includes("getExtension('WEBGL_lose_context')"),
+    'the theme WebGL gradient must expose a full destroy/recreate lifecycle and release its drawing buffer/context');
+  const transitionEntryStart = indexSource.indexOf('function showStreamTransitionBackground(');
+  const transitionHideStart = indexSource.indexOf('function hideStreamTransitionBackground(');
+  const transitionHideEnd = indexSource.indexOf('// Restore focus only for a confirmed EMSS', transitionHideStart);
+  const transitionEntry = indexSource.slice(transitionEntryStart, transitionHideStart);
+  const transitionHide = indexSource.slice(transitionHideStart, transitionHideEnd);
+  assert.ok(transitionEntry.includes('window.ThemeBackgroundWebGL.destroy()') &&
+    transitionEntry.indexOf('showUiLayer(\'stream-transition-layer\'') < transitionEntry.indexOf('window.ThemeBackgroundWebGL.destroy()'),
+    'the theme gradient must be destroyed only after the startup transition entrance');
+  assert.ok(transitionHide.includes('window.ThemeBackgroundWebGL.init()') &&
+    transitionHide.indexOf('window.ThemeBackgroundWebGL.init()') < transitionHide.indexOf('hideUiLayer(\'stream-transition-layer\''),
+    'the theme gradient must be recreated before the transition reveals the interface');
+
+
+  // The local Web Audio shutdown is a hard precondition for every native WMP
+  // start, including direct Smart Hub launches that bypass the normal UI flow.
+  const navigationSource = fs.readFileSync(path.join(__dirname, '../wasm/platform/navigation.js'), 'utf8');
+  const closeContextStart = navigationSource.indexOf('function closeNavigationAudioContext(context)');
+  const closeEngineStart = navigationSource.indexOf('function closeNavigationAudioEngine()');
+  const closeEngineEnd = navigationSource.indexOf('\nfunction ', closeEngineStart + 10);
+  const closeContextFunction = navigationSource.slice(closeContextStart, closeEngineStart);
+  const closeEngineFunction = navigationSource.slice(closeEngineStart, closeEngineEnd);
+  assert.ok(closeContextStart >= 0 && closeEngineStart > closeContextStart &&
+    closeContextFunction.includes('if (existing) return existing.promise;') &&
+    closeContextFunction.includes('navigationAudioCloseOperations.push(operation)') &&
+    closeContextFunction.includes('operation.promise.then(function()') &&
+    closeContextFunction.includes('A failed close remains a hard startup barrier'),
+    'every AudioContext close must be tracked, deduplicated and retained as a barrier when it fails');
+  assert.ok(closeEngineFunction.includes('navigationAudioCloseOperations.map') &&
+    closeEngineFunction.includes('closeNavigationAudioContext(context)') &&
+    closeEngineFunction.includes('Promise.all(closePromises)'),
+    'stream startup must await all pending and newly requested local AudioContext shutdowns');
+
+  const selectedEngineStart = messagesSource.indexOf('function getSelectedStreamingEngine(args) {');
+  const selectedEngineEnd = messagesSource.indexOf('function startESPlusPlayerSession(args, sessionId)', selectedEngineStart);
+  const selectedEngineFunction = messagesSource.slice(selectedEngineStart, selectedEngineEnd);
+  const nativeStartStart = messagesSource.indexOf('function startESPlusPlayerSession(args, sessionId) {');
+  const nativeStartEnd = messagesSource.indexOf('const SyncFunctions', nativeStartStart);
+  const nativeStartFunction = messagesSource.slice(nativeStartStart, nativeStartEnd);
+  const audioBarrierIndex = nativeStartFunction.indexOf('window.closeNavigationAudioEngine()');
+  const nativeStartIndex = nativeStartFunction.indexOf('window.ESPlusPlayerTransport.startStream(parameters)');
+  assert.ok(selectedEngineFunction.includes('window._directSmartHubStreamSettings') &&
+    selectedEngineFunction.includes('window._streamStartupSettingsSnapshot'),
+    'direct Smart Hub and normal startup must resolve the selected engine from their respective settings snapshots');
+  assert.ok(audioBarrierIndex >= 0 && nativeStartIndex > audioBarrierIndex &&
+    nativeStartFunction.includes('Promise.resolve(closeLocalAudio).then') &&
+    nativeStartFunction.includes('Promise.reject(new Error('),
+    'ESPlusPlayer must not initialize until the local audio shutdown promise resolves, and must fail closed if the barrier is unavailable');
+  assert.ok(startRequestHandler.includes("if (activeStreamingEngine === 'ESPLUSPLAYER')") &&
+    startRequestHandler.includes('startESPlusPlayerSession(args, activeStatsSessionId);'),
+    'the direct-launch engine selection must pass through the same audio shutdown barrier before WMP starts');
+
+  assert.ok(messagesSource.includes("window._wmpActiveSessionId = 0;") &&
+    hostProtocol.includes('StartupSyncRecoveredMsg:') &&
+    hostProtocol.includes('StartupSyncDegradedMsg:') &&
+    hostProtocol.includes('case "transition_hidden":') &&
+    hostProtocol.includes('_activeSessionId != sessionId'),
+    'session termination, degraded/recovered synchronization notifications and transition acknowledgements must remain session-correlated');
 
   console.log('ESPlusPlayer trusted MessagePort bridge tests passed.');
 })().catch(error => {

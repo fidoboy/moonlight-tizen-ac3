@@ -48,6 +48,7 @@ RUN apt-get update \
         libxcb-render-util0 \
         libxcb-shape0 \
         ninja-build \
+        openjdk-11-jre-headless \
         nodejs \
         python2 \
         python3 \
@@ -147,6 +148,9 @@ RUN installer=/tmp/tizen-web-cli.bin \
 USER root
 ENV HOME=/root
 
+# Apply the Embind heap-safety patch while the shared SDK is writable (image build runs as root).
+COPY tools/patch-embind-string.js /tmp/patch-embind-string.js
+
 # Samsung's pinned Emscripten 1.39.4.7 SDK is part of the shared image.
 # Its bundle omits emnm's launcher, so expose the SDK's matching llvm-nm binary.
 # Moonlight Web is built directly in this image; no secondary project Dockerfile.
@@ -154,6 +158,8 @@ RUN mkdir -p /opt \
     && aria2c -x 5 -s 5 -o /tmp/emscripten-1.39.4.7-linux64.zip \
         https://developer.samsung.com/smarttv/file/a5013a65-af11-4b59-844f-2d34f14d19a9 \
     && unzip -q /tmp/emscripten-1.39.4.7-linux64.zip -d /opt \
+    && node /tmp/patch-embind-string.js /opt/emscripten-release-bundle/emsdk/fastcomp/emscripten/src/embind/embind.js \
+    && rm -f /tmp/patch-embind-string.js \
     && sed -i 's|https://www.openssl.org/source/old/1.1.1/openssl-|https://github.com/openssl/openssl/releases/download/OpenSSL_1_1_1d/openssl-|g' \
         /opt/emscripten-release-bundle/emsdk/fastcomp/emscripten/tools/ports/tizen/ssl.py \
         /opt/emscripten-release-bundle/emsdk/fastcomp/emscripten/tools/ports/tizen/crypto.py \
@@ -221,6 +227,8 @@ RUN set -euo pipefail \
 # runner filesystem after it has already been pushed to GHCR.
 RUN set -euo pipefail \
     && tz --version \
+    && command -v java \
+    && java -version \
     && /usr/share/dotnet/dotnet --list-sdks | grep -E '^8\.' \
     && test -d /usr/share/dotnet/packs/Samsung.Tizen.Ref/10.0.120 \
     && test -x /home/tizen/tizen-studio/tools/ide/bin/tizen \

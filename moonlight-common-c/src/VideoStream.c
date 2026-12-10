@@ -9,6 +9,13 @@
 #define WMP_VDIAG(format, ...) \
     Limelog("[wmp-video-diag] " format "\n", ##__VA_ARGS__)
 
+#if defined(LC_DEBUG)
+#define WMP_NET_DIAG(format, ...) \
+    Limelog("[wmp-net-diag] " format "\n", ##__VA_ARGS__)
+#else
+#define WMP_NET_DIAG(...) ((void)0)
+#endif
+
 #define FIRST_FRAME_MAX 1500
 #define FIRST_FRAME_TIMEOUT_SEC 10
 
@@ -24,6 +31,91 @@ static PPLT_CRYPTO_CONTEXT decryptionCtx;
 static PLT_THREAD udpPingThread;
 static PLT_THREAD receiveThread;
 static PLT_THREAD decoderThread;
+static atomic_bool decoderThreadStarted;
+
+static PLT_MUTEX videoBootstrapMutex;
+static PLT_COND videoBootstrapCond;
+static bool videoBootstrapInitialized;
+static bool videoBootstrapDone;
+static bool videoBootstrapCancelled;
+static VIDEO_FRAME_HANDLE videoBootstrapFrameHandle;
+static PDECODE_UNIT videoBootstrapDecodeUnit;
+
+static int initializeVideoBootstrap(void) {
+    if ((VideoCallbacks.capabilities & CAPABILITY_VIDEO_BOOTSTRAP) == 0) {
+        return 0;
+    }
+
+    if (PltCreateMutex(&videoBootstrapMutex) != 0) {
+        return -1;
+    }
+    if (PltCreateConditionVariable(&videoBootstrapCond, &videoBootstrapMutex) != 0) {
+        PltDeleteMutex(&videoBootstrapMutex);
+        return -1;
+    }
+
+    videoBootstrapDone = false;
+    videoBootstrapCancelled = false;
+    videoBootstrapFrameHandle = NULL;
+    videoBootstrapDecodeUnit = NULL;
+    videoBootstrapInitialized = true;
+    atomic_store_explicit(&decoderThreadStarted, false, memory_order_release);
+    return 0;
+}
+
+bool LiPublishVideoBootstrapFrame(VIDEO_FRAME_HANDLE frameHandle, PDECODE_UNIT decodeUnit) {
+    bool published = false;
+    if (!videoBootstrapInitialized || frameHandle == NULL || decodeUnit == NULL) {
+        return false;
+    }
+
+    PltLockMutex(&videoBootstrapMutex);
+    if (!videoBootstrapCancelled && !videoBootstrapDone &&
+        videoBootstrapFrameHandle == NULL) {
+        videoBootstrapFrameHandle = frameHandle;
+        videoBootstrapDecodeUnit = decodeUnit;
+        videoBootstrapDone = true;
+        PltBroadcastConditionVariable(&videoBootstrapCond);
+        published = true;
+    }
+    PltUnlockMutex(&videoBootstrapMutex);
+    return published;
+}
+
+void LiCancelVideoBootstrap(void) {
+    VIDEO_FRAME_HANDLE discardHandle = NULL;
+    if (!videoBootstrapInitialized) {
+        return;
+    }
+
+    PltLockMutex(&videoBootstrapMutex);
+    videoBootstrapCancelled = true;
+    if (videoBootstrapFrameHandle != NULL) {
+        discardHandle = videoBootstrapFrameHandle;
+        videoBootstrapFrameHandle = NULL;
+        videoBootstrapDecodeUnit = NULL;
+    }
+    if (atomic_load_explicit(&decoderThreadStarted, memory_order_acquire)) {
+        PltInterruptThread(&decoderThread);
+    }
+    PltBroadcastConditionVariable(&videoBootstrapCond);
+    PltUnlockMutex(&videoBootstrapMutex);
+
+    if (discardHandle != NULL) {
+        LiDiscardVideoFrame(discardHandle);
+    }
+}
+
+void LiDestroyVideoBootstrap(void) {
+    if (!videoBootstrapInitialized) {
+        return;
+    }
+
+    LiCancelVideoBootstrap();
+    PltDeleteConditionVariable(&videoBootstrapCond);
+    PltDeleteMutex(&videoBootstrapMutex);
+    videoBootstrapInitialized = false;
+}
 
 static atomic_bool receivedDataFromPeer;
 static uint64_t firstDataTimeMs;
@@ -79,6 +171,17 @@ static void VideoPingThreadProc(void* context) {
     // to sending a packet prior to the host PC binding to that port.
     int pingCount = 0;
     int firstSendLogged = 0;
+    unsigned int pingAttempts = 0;
+    unsigned int pingFailures = 0;
+    int lastSendError = 0;
+    uint64_t reportTimeMs = PltGetMillis();
+    char remoteIp[URLSAFESTRING_LEN];
+
+    addrToUrlSafeString(&RemoteAddr, remoteIp, sizeof(remoteIp));
+    WMP_NET_DIAG("video UDP ping target=%s:%u payload=%s",
+                 remoteIp, (unsigned int)VideoPortNumber,
+                 VideoPingPayload.payload[0] != 0 ? "Sunshine" : "legacy");
+
     while (!PltIsThreadInterrupted(&udpPingThread)) {
         SOCK_RET sent;
         if (VideoPingPayload.payload[0] != 0) {
@@ -91,13 +194,28 @@ static void VideoPingThreadProc(void* context) {
             sent = sendto(rtpSocket, legacyPingData, sizeof(legacyPingData), 0, (struct sockaddr*)&saddr, AddrLen);
         }
 
+        pingAttempts++;
+        lastSendError = sent < 0 ? LastSocketError() : 0;
+        if (sent < 0) {
+            pingFailures++;
+        }
+
         if (!firstSendLogged) {
-            int sendError = sent < 0 ? LastSocketError() : 0;
             WMP_VDIAG("FIRST video UDP ping send result=%lld expected_bytes=%u error=%d",
                       (long long)sent,
                       VideoPingPayload.payload[0] != 0 ? (unsigned)sizeof(VideoPingPayload) : (unsigned)sizeof(legacyPingData),
-                      sendError);
+                      lastSendError);
             firstSendLogged = 1;
+        }
+
+        {
+            uint64_t nowMs = PltGetMillis();
+            if (nowMs - reportTimeMs >= 5000) {
+                WMP_NET_DIAG("video UDP ping stats target=%s:%u attempts=%u failures=%u last_error=%d",
+                             remoteIp, (unsigned int)VideoPortNumber,
+                             pingAttempts, pingFailures, lastSendError);
+                reportTimeMs = nowMs;
+            }
         }
 
         PltSleepMsInterruptible(&udpPingThread, 500);
@@ -114,6 +232,14 @@ static void VideoReceiveThreadProc(void* context) {
     bool useSelect;
     int waitingForVideoMs;
     bool encrypted;
+    struct sockaddr_storage senderAddr;
+    SOCKADDR_LEN senderAddrLen;
+    char senderIp[URLSAFESTRING_LEN] = "none";
+    unsigned int senderPort = 0;
+    uint64_t receivedPackets = 0;
+    uint64_t receivedBytes = 0;
+    uint64_t lastPacketMs = PltGetMillis();
+    uint64_t reportTimeMs = lastPacketMs;
 
     WMP_VDIAG("VideoReceiveThreadProc ENTER encrypted=%d socket_valid=%d", !!(EncryptionFeaturesEnabled & SS_ENC_VIDEO), rtpSocket != INVALID_SOCKET);
     encrypted = !!(EncryptionFeaturesEnabled & SS_ENC_VIDEO);
@@ -137,7 +263,7 @@ static void VideoReceiveThreadProc(void* context) {
         encryptedBuffer = (char*)malloc(receiveSize);
         if (encryptedBuffer == NULL) {
             Limelog("Video Receive: malloc() failed\n");
-            ListenerCallbacks.connectionTerminated(-1);
+            LiReportMediaError(-1);
             return;
         }
     }
@@ -153,23 +279,35 @@ static void VideoReceiveThreadProc(void* context) {
             buffer = (char*)malloc(bufferSize);
             if (buffer == NULL) {
                 Limelog("Video Receive: malloc() failed\n");
-                ListenerCallbacks.connectionTerminated(-1);
+                LiReportMediaError(-1);
                 break;
             }
         }
 
+        memset(&senderAddr, 0, sizeof(senderAddr));
+        senderAddrLen = sizeof(senderAddr);
         err = recvUdpSocket(rtpSocket,
                             encrypted ? encryptedBuffer : buffer,
                             receiveSize,
                             useSelect,
-                            NULL,
-                            NULL);
+                            &senderAddr,
+                            &senderAddrLen);
         if (err < 0) {
             Limelog("Video Receive: recvUdpSocket() failed: %d\n", (int)LastSocketError());
-            ListenerCallbacks.connectionTerminated(LastSocketFail());
+            LiReportMediaError(LastSocketFail());
             break;
         }
         else if  (err == 0) {
+            uint64_t nowMs = PltGetMillis();
+            if (nowMs - reportTimeMs >= 5000) {
+                WMP_NET_DIAG("video UDP receive stats packets=%llu bytes=%llu last_source=%s:%u last_packet_age_ms=%llu waiting_first_packet=%d",
+                             (unsigned long long)receivedPackets,
+                             (unsigned long long)receivedBytes,
+                             senderIp, senderPort,
+                             (unsigned long long)(nowMs - lastPacketMs),
+                             !atomic_load_explicit(&receivedDataFromPeer, memory_order_relaxed));
+                reportTimeMs = nowMs;
+            }
             if (!atomic_load_explicit(&receivedDataFromPeer, memory_order_relaxed)) {
                 // If we wait many seconds without ever receiving a video packet,
                 // assume something is broken and terminate the connection.
@@ -178,7 +316,7 @@ static void VideoReceiveThreadProc(void* context) {
                     WMP_VDIAG("VideoReceiveThreadProc still waiting for UDP video; elapsed_without_packet_ms=%d", waitingForVideoMs);
                 if (waitingForVideoMs >= FIRST_FRAME_TIMEOUT_SEC * 1000) {
                     Limelog("Terminating connection due to lack of video traffic\n");
-                    ListenerCallbacks.connectionTerminated(ML_ERROR_NO_VIDEO_TRAFFIC);
+                    LiReportMediaError(ML_ERROR_NO_VIDEO_TRAFFIC);
                     break;
                 }
             }
@@ -187,8 +325,31 @@ static void VideoReceiveThreadProc(void* context) {
             continue;
         }
 
-        if (!__atomic_exchange_n(&s_diag_first_udp_packet, 1, __ATOMIC_ACQ_REL))
+        receivedPackets++;
+        receivedBytes += (uint64_t)err;
+        lastPacketMs = PltGetMillis();
+        addrToUrlSafeString(&senderAddr, senderIp, sizeof(senderIp));
+        if (senderAddr.ss_family == AF_INET) {
+            senderPort = (unsigned int)ntohs(((struct sockaddr_in*)&senderAddr)->sin_port);
+        }
+#ifdef AF_INET6
+        else if (senderAddr.ss_family == AF_INET6) {
+            senderPort = (unsigned int)ntohs(((struct sockaddr_in6*)&senderAddr)->sin6_port);
+        }
+#endif
+
+        if (!__atomic_exchange_n(&s_diag_first_udp_packet, 1, __ATOMIC_ACQ_REL)) {
             WMP_VDIAG("FIRST UDP video datagram received bytes=%d after_wait_ms=%d", err, waitingForVideoMs);
+            WMP_NET_DIAG("FIRST video UDP datagram source=%s:%u bytes=%d",
+                         senderIp, senderPort, err);
+        }
+        if (lastPacketMs - reportTimeMs >= 5000) {
+            WMP_NET_DIAG("video UDP receive stats packets=%llu bytes=%llu last_source=%s:%u last_packet_age_ms=0 waiting_first_packet=0",
+                         (unsigned long long)receivedPackets,
+                         (unsigned long long)receivedBytes,
+                         senderIp, senderPort);
+            reportTimeMs = lastPacketMs;
+        }
         if (!atomic_exchange_explicit(&receivedDataFromPeer, true, memory_order_relaxed)) {
             Limelog("Received first video packet after %d ms\n", waitingForVideoMs);
 
@@ -199,7 +360,7 @@ static void VideoReceiveThreadProc(void* context) {
         if (!receivedFullFrame) {
             if (PltGetMillis() - firstDataTimeMs >= FIRST_FRAME_TIMEOUT_SEC * 1000) {
                 Limelog("Terminating connection due to lack of a successful video frame\n");
-                ListenerCallbacks.connectionTerminated(ML_ERROR_NO_VIDEO_FRAME);
+                LiReportMediaError(ML_ERROR_NO_VIDEO_FRAME);
                 break;
             }
         }
@@ -285,6 +446,39 @@ void notifyKeyFrameReceived(void) {
 
 // Decoder thread proc
 static void VideoDecoderThreadProc(void* context) {
+    if ((VideoCallbacks.capabilities & CAPABILITY_VIDEO_BOOTSTRAP) != 0) {
+        VIDEO_FRAME_HANDLE frameHandle = NULL;
+        PDECODE_UNIT decodeUnit = NULL;
+
+        PltLockMutex(&videoBootstrapMutex);
+        while (!videoBootstrapDone && !videoBootstrapCancelled &&
+               !PltIsThreadInterrupted(&decoderThread)) {
+            PltWaitForConditionVariable(&videoBootstrapCond, &videoBootstrapMutex);
+        }
+
+        if (videoBootstrapCancelled || PltIsThreadInterrupted(&decoderThread)) {
+            PltUnlockMutex(&videoBootstrapMutex);
+            return;
+        }
+
+        frameHandle = videoBootstrapFrameHandle;
+        decodeUnit = videoBootstrapDecodeUnit;
+        videoBootstrapFrameHandle = NULL;
+        videoBootstrapDecodeUnit = NULL;
+        PltUnlockMutex(&videoBootstrapMutex);
+
+        if (frameHandle == NULL || decodeUnit == NULL) {
+            return;
+        }
+
+        if (PltIsThreadInterrupted(&decoderThread)) {
+            LiDiscardVideoFrame(frameHandle);
+            return;
+        }
+
+        LiCompleteVideoFrame(frameHandle, VideoCallbacks.submitDecodeUnit(decodeUnit));
+    }
+
     while (!PltIsThreadInterrupted(&decoderThread)) {
         VIDEO_FRAME_HANDLE frameHandle;
         PDECODE_UNIT decodeUnit;
@@ -316,6 +510,10 @@ void stopVideoStream(void) {
 
     VideoCallbacks.stop();
 
+    // Cancel bootstrap ownership and wake the decoder before shutting down
+    // the decode-unit queue.
+    LiCancelVideoBootstrap();
+
     // Wake up client code that may be waiting on the decode unit queue
     stopVideoDepacketizer();
 
@@ -333,6 +531,7 @@ void stopVideoStream(void) {
     PltJoinThread(&receiveThread);
     if ((VideoCallbacks.capabilities & (CAPABILITY_DIRECT_SUBMIT | CAPABILITY_PULL_RENDERER)) == 0) {
         PltJoinThread(&decoderThread);
+        atomic_store_explicit(&decoderThreadStarted, false, memory_order_release);
     }
 
     if (firstFrameSocket != INVALID_SOCKET) {
@@ -345,6 +544,7 @@ void stopVideoStream(void) {
     }
 
     VideoCallbacks.cleanup();
+    LiDestroyVideoBootstrap();
 }
 
 // Start the video stream
@@ -368,6 +568,11 @@ int startVideoStream(void* rendererContext, int drFlags) {
         return err;
     }
 
+    if (initializeVideoBootstrap() != 0) {
+        VideoCallbacks.cleanup();
+        return -1;
+    }
+
     WMP_VDIAG("startVideoStream calling bindUdpSocket");
     rtpSocket = bindUdpSocket(RemoteAddr.ss_family, &LocalAddr, AddrLen,
                               RTP_RECV_PACKETS_BUFFERED * (StreamConfig.packetSize + MAX_RTP_HEADER_SIZE),
@@ -387,8 +592,14 @@ int startVideoStream(void* rendererContext, int drFlags) {
                 localPort = (unsigned int)ntohs(((struct sockaddr_in6*)&boundAddr)->sin6_port);
             }
 #endif
-            WMP_VDIAG("video UDP socket bound local_family=%d local_port=%u",
-                      (int)boundAddr.ss_family, localPort);
+            {
+                char localIp[URLSAFESTRING_LEN];
+                addrToUrlSafeString(&boundAddr, localIp, sizeof(localIp));
+                WMP_VDIAG("video UDP socket bound local_family=%d local_port=%u",
+                          (int)boundAddr.ss_family, localPort);
+                WMP_NET_DIAG("video UDP receive socket local=%s:%u family=%d",
+                             localIp, localPort, (int)boundAddr.ss_family);
+            }
         }
         else {
             WMP_VDIAG("video UDP socket getsockname FAILED error=%d", LastSocketError());
@@ -397,6 +608,7 @@ int startVideoStream(void* rendererContext, int drFlags) {
     if (rtpSocket == INVALID_SOCKET) {
         WMP_VDIAG("startVideoStream bindUdpSocket FAILED");
         VideoCallbacks.cleanup();
+        LiDestroyVideoBootstrap();
         return LastSocketError();
     }
 
@@ -410,6 +622,7 @@ int startVideoStream(void* rendererContext, int drFlags) {
         VideoCallbacks.stop();
         closeSocket(rtpSocket);
         VideoCallbacks.cleanup();
+        LiDestroyVideoBootstrap();
         return err;
     }
 
@@ -417,12 +630,15 @@ int startVideoStream(void* rendererContext, int drFlags) {
         err = PltCreateThread("VideoDec", VideoDecoderThreadProc, NULL, &decoderThread);
         if (err != 0) {
             VideoCallbacks.stop();
+            LiCancelVideoBootstrap();
             PltInterruptThread(&receiveThread);
             PltJoinThread(&receiveThread);
             closeSocket(rtpSocket);
             VideoCallbacks.cleanup();
+            LiDestroyVideoBootstrap();
             return err;
         }
+        atomic_store_explicit(&decoderThreadStarted, true, memory_order_release);
     }
 
     if (AppVersionQuad[0] == 3) {
@@ -431,6 +647,7 @@ int startVideoStream(void* rendererContext, int drFlags) {
                                             FIRST_FRAME_PORT, FIRST_FRAME_TIMEOUT_SEC);
         if (firstFrameSocket == INVALID_SOCKET) {
             VideoCallbacks.stop();
+            LiCancelVideoBootstrap();
             stopVideoDepacketizer();
             PltInterruptThread(&receiveThread);
             if ((VideoCallbacks.capabilities & (CAPABILITY_DIRECT_SUBMIT | CAPABILITY_PULL_RENDERER)) == 0) {
@@ -439,9 +656,11 @@ int startVideoStream(void* rendererContext, int drFlags) {
             PltJoinThread(&receiveThread);
             if ((VideoCallbacks.capabilities & (CAPABILITY_DIRECT_SUBMIT | CAPABILITY_PULL_RENDERER)) == 0) {
                 PltJoinThread(&decoderThread);
+                atomic_store_explicit(&decoderThreadStarted, false, memory_order_release);
             }
             closeSocket(rtpSocket);
             VideoCallbacks.cleanup();
+            LiDestroyVideoBootstrap();
             return LastSocketError();
         }
     }
@@ -452,6 +671,7 @@ int startVideoStream(void* rendererContext, int drFlags) {
     WMP_VDIAG("startVideoStream VideoPing thread create RETURN err=%d", err);
     if (err != 0) {
         VideoCallbacks.stop();
+        LiCancelVideoBootstrap();
         stopVideoDepacketizer();
         PltInterruptThread(&receiveThread);
         if ((VideoCallbacks.capabilities & (CAPABILITY_DIRECT_SUBMIT | CAPABILITY_PULL_RENDERER)) == 0) {
@@ -460,6 +680,7 @@ int startVideoStream(void* rendererContext, int drFlags) {
         PltJoinThread(&receiveThread);
         if ((VideoCallbacks.capabilities & (CAPABILITY_DIRECT_SUBMIT | CAPABILITY_PULL_RENDERER)) == 0) {
             PltJoinThread(&decoderThread);
+            atomic_store_explicit(&decoderThreadStarted, false, memory_order_release);
         }
         closeSocket(rtpSocket);
         if (firstFrameSocket != INVALID_SOCKET) {
@@ -467,6 +688,7 @@ int startVideoStream(void* rendererContext, int drFlags) {
             firstFrameSocket = INVALID_SOCKET;
         }
         VideoCallbacks.cleanup();
+        LiDestroyVideoBootstrap();
         return err;
     }
 

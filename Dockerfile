@@ -32,8 +32,7 @@ RUN chmod a+x web-cli_Tizen_Studio_6.1_ubuntu-64.bin
 RUN ./web-cli_Tizen_Studio_6.1_ubuntu-64.bin --accept-license /home/moonlight/tizen-studio
 ENV PATH=/home/moonlight/tizen-studio/tools/ide/bin:/home/moonlight/tizen-studio/tools:${PATH}
 
-# Install only the Samsung Certificate Extension. The Package Manager's default
-# extension repository provides this package; no TV SDK extension is required.
+# Install only the Samsung Certificate Extension.
 RUN package-manager-cli install --accept-license --no-java-check "Samsung Certificate Extension" && \
 	CERT_MANAGER="/home/moonlight/tizen-studio/tools/certificate-manager/certificate-manager" && \
 	test -x "$CERT_MANAGER" && \
@@ -81,6 +80,8 @@ COPY --chown=moonlight wasm/*.c ./moonlight-tizen/wasm/
 COPY --chown=moonlight wasm/*.cpp ./moonlight-tizen/wasm/
 COPY --chown=moonlight wasm/*.hpp ./moonlight-tizen/wasm/
 COPY --chown=moonlight wasm/dispatcher ./moonlight-tizen/wasm/dispatcher/
+COPY --chown=moonlight tools/patch-embind-string.js ./moonlight-tizen/tools/
+RUN /home/moonlight/emscripten-release-bundle/emsdk/node/12.9.1_64bit/bin/node moonlight-tizen/tools/patch-embind-string.js /home/moonlight/emscripten-release-bundle/emsdk/fastcomp/emscripten/src/embind/embind.js
 
 # Share the debug switch with the native C/C++ build as well as the frontend.
 ARG DEBUG_MODE=false
@@ -117,6 +118,7 @@ RUN \
     # Always inject the build type, repo owner, and repo name regardless of the build type
 	sed -i "s/__BUILD_TYPE__/$BUILD_TYPE/g" moonlight-tizen/wasm/platform/index.js && \
     sed -i "s/var DEBUG_MODE = false;/var DEBUG_MODE = $DEBUG_MODE;/" moonlight-tizen/wasm/platform/index.js && \
+    sed -i "s/var SERVICE_DEBUG_MODE = false;/var SERVICE_DEBUG_MODE = $DEBUG_MODE;/" moonlight-tizen/res/service/service.js && \
     sed -i "s/var LOG_SHOW_PRIVATE_DATA = false;/var LOG_SHOW_PRIVATE_DATA = (DEBUG_MODE \\&\\& $LOG_SHOW_PRIVATE_DATA);/" moonlight-tizen/wasm/platform/index.js && \
     sed -i "s/__OFFICIAL_RELEASE__/$OFFICIAL_RELEASE/g" moonlight-tizen/wasm/platform/index.js && \
     if [ -n "$REPO_OWNER" ]; then \
@@ -143,8 +145,6 @@ RUN \
     /home/moonlight/emscripten-release-bundle/emsdk/node/12.9.1_64bit/bin/node --check moonlight-tizen/wasm/platform/index.js
 
 RUN cmake --install build --prefix build
-COPY --chown=moonlight tools/patch-embind-string.js ./moonlight-tizen/tools/
-RUN /home/moonlight/emscripten-release-bundle/emsdk/node/12.9.1_64bit/bin/node moonlight-tizen/tools/patch-embind-string.js build/widget/moonlight-wasm.js
 RUN cp moonlight-tizen/res/icon.png build/widget/
 
 # Inject Game Mode metadata into the Tizen config.xml file, which is required for building the ForceGM variant later

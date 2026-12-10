@@ -1,7 +1,7 @@
 ## Highlights
 
-- **Faster, more responsive streaming:** Added native TV Game Mode support to the WMP engine, reducing frame queue depth and improving control response. The performance overlay also gains a host-to-client latency graph when supported by the host.
-- **Improved app navigation and startup:** Made navigation more responsive, shortened startup work, and separated app-list rendering from background artwork and Smart Hub Preview processing.
-- **More reliable streaming and Smart Hub launches:** Improved quick stream startup from Smart Hub, hardened the native WMP control-channel lifecycle, and made performance-statistics collection and overlay transitions more reliable across both streaming engines.
-- **Performance and usability improvements:** Added WebGL ambient background animations on compatible devices, enabled automatic bitrate and host-side game settings optimization by default for new installations, and fixed initial Settings dropdown selections.
-- **Installer refinements:** Improved TV discovery by adding direct SDB detection to manual retries when the REST API scan finds no devices, alongside device-detection and interface refinements.
+- **More reliable native WMP streaming:** Improved stream startup synchronization with the native seek and playback clock, added frame pacing and optional audio synchronization, and strengthened audio/video registration with preroll buffering and enabled nudge/catch-up mechanisms.
+- **More flexible audio compatibility:** Refactored the audio-routing policies and exposed them through a selector in Sound settings. Users can try different handling modes to accommodate a wider range of audio configurations and TV models.
+- **Accurate stream diagnostics:** Corrected the statistics overlay so its audio/video codec and channel count reflect exactly what is passed to the TV firmware when the stream is active, independently of saved preferences, host negotiation, or earlier derived values.
+- **Improved reliability across TV features:** Fixed repeated Smart Hub quick launches, enforced Samsung Smart Hub Preview's minimum publication interval, and hardened Ambilight capture against uninitialized frames and missing dimensions.
+- **Interface and performance refinements:** Added new ambient backgrounds, improved the performance of the app background with a WebGL gradient for slower devices, and reorganized settings for clearer navigation.

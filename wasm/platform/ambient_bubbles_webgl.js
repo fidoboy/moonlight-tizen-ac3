@@ -2,14 +2,19 @@
 (function(global) {
   'use strict';
 
+  function createInstance() {
+
   var PARTICLE_COUNT = 18;
   var canvas = null;
   var targetElement = null;
   var gl = null;
   var program = null;
   var vertexBuffer = null;
+  var vertexArray = null;
   var texture = null;
   var frameHandle = 0;
+  var paused = false;
+  var pauseStartedAt = null;
   var particles = [];
   var vertexData = new Float32Array(PARTICLE_COUNT * 6 * 6);
   var active = false;
@@ -99,10 +104,13 @@
 
   function createGlyphTexture() {
     var glyph = document.createElement('canvas');
-    glyph.width = 256;
-    glyph.height = 256;
+    var textureScale = global.MoonlightUiRenderResolution
+      ? global.MoonlightUiRenderResolution.getPixelRatio() : 1;
+    glyph.width = Math.max(1, Math.round(256 * textureScale));
+    glyph.height = Math.max(1, Math.round(256 * textureScale));
     var context = glyph.getContext('2d');
     if (!context) return false;
+    context.scale(textureScale, textureScale);
     context.clearRect(0, 0, 256, 256);
     context.fillStyle = '#fff';
     context.textAlign = 'center';
@@ -132,7 +140,9 @@
   function randomizeParticle(particle) {
     // Every new appearance gets an independent size and horizontal position.
     particle.size = 1 + Math.random() * 14;
-    particle.duration = 4 + ((particle.size - 1) / 14) * 8;
+    // Rise speed is inversely proportional to the gamepad size: small glyphs
+    // cross the same vertical path much faster than large ones.
+    particle.duration = particle.size * 1.2;
     particle.x = -0.05 + Math.random() * 1.05;
     // Larger gamepads are more opaque; opacity scales linearly with size.
     particle.opacity = 0.2 + ((particle.size - 1) / 14) * 0.5;
@@ -155,12 +165,14 @@
 
   function resize() {
     if (!canvas) return;
-    var bounds = targetElement ? targetElement.getBoundingClientRect() : null;
-    var width = Math.max(1, bounds ? bounds.width : (window.innerWidth || document.documentElement.clientWidth || 1));
-    var height = Math.max(1, bounds ? bounds.height : (window.innerHeight || document.documentElement.clientHeight || 1));
-    var ratio = Math.min(1.5, window.devicePixelRatio || 1);
-    var backingWidth = Math.max(1, Math.round(width * ratio));
-    var backingHeight = Math.max(1, Math.round(height * ratio));
+    var renderSize = global.MoonlightUiRenderResolution
+      ? global.MoonlightUiRenderResolution.getSize(targetElement)
+      : {
+          width: targetElement ? targetElement.clientWidth : (window.innerWidth || 1),
+          height: targetElement ? targetElement.clientHeight : (window.innerHeight || 1)
+        };
+    var backingWidth = Math.max(1, renderSize.width);
+    var backingHeight = Math.max(1, renderSize.height);
     if (backingWidth === lastWidth && backingHeight === lastHeight) return;
     lastWidth = backingWidth;
     lastHeight = backingHeight;
@@ -192,7 +204,7 @@
   }
 
   function draw(now) {
-    if (!active || !gl || contextLost) return;
+    if (!active || paused || !gl || contextLost) return;
     resize();
     readAccent();
     var width = lastWidth;
@@ -234,23 +246,20 @@
     gl.uniform1i(samplerLocation, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertexData, 0, count * 36);
-    gl.enableVertexAttribArray(positionLocation);
-    gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 24, 0);
-    gl.enableVertexAttribArray(uvLocation);
-    gl.vertexAttribPointer(uvLocation, 2, gl.FLOAT, false, 24, 8);
-    gl.enableVertexAttribArray(alphaLocation);
-    gl.vertexAttribPointer(alphaLocation, 1, gl.FLOAT, false, 24, 16);
-    gl.enableVertexAttribArray(blurLocation);
-    gl.vertexAttribPointer(blurLocation, 1, gl.FLOAT, false, 24, 20);
+    gl.bindVertexArray(vertexArray);
     gl.drawArrays(gl.TRIANGLES, 0, count * 6);
     frameHandle = requestAnimationFrame(draw);
   }
 
   function release(loseContext) {
     active = false;
+    paused = false;
+    pauseStartedAt = null;
     if (frameHandle) cancelAnimationFrame(frameHandle);
     frameHandle = 0;
+    if (canvas) canvas.removeEventListener('webglcontextlost', handleContextLost, false);
     if (gl && !contextLost) {
+      if (vertexArray) gl.deleteVertexArray(vertexArray);
       if (vertexBuffer) gl.deleteBuffer(vertexBuffer);
       if (texture) gl.deleteTexture(texture);
       if (program) gl.deleteProgram(program);
@@ -259,6 +268,7 @@
         if (extension) extension.loseContext();
       }
     }
+    vertexArray = null;
     vertexBuffer = null;
     texture = null;
     program = null;
@@ -277,6 +287,7 @@
 
   function handleContextLost(event) {
     event.preventDefault();
+    if (event.currentTarget !== canvas) return;
     contextLost = true;
     release(false);
     contextLost = false;
@@ -318,8 +329,23 @@
         release(true);
         return false;
       }
+      vertexArray = gl.createVertexArray();
+      if (!vertexArray) {
+        release(true);
+        return false;
+      }
+      gl.bindVertexArray(vertexArray);
       gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, vertexData.byteLength, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(positionLocation);
+      gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(uvLocation);
+      gl.vertexAttribPointer(uvLocation, 2, gl.FLOAT, false, 24, 8);
+      gl.enableVertexAttribArray(alphaLocation);
+      gl.vertexAttribPointer(alphaLocation, 1, gl.FLOAT, false, 24, 16);
+      gl.enableVertexAttribArray(blurLocation);
+      gl.vertexAttribPointer(blurLocation, 1, gl.FLOAT, false, 24, 20);
+      gl.bindVertexArray(null);
       gl.disable(gl.DEPTH_TEST);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -330,7 +356,8 @@
       resize();
       startTime = performance.now();
       active = true;
-      frameHandle = requestAnimationFrame(draw);
+      if (paused) pauseStartedAt = startTime;
+      else frameHandle = requestAnimationFrame(draw);
       return true;
     } catch (error) {
       release(true);
@@ -383,6 +410,25 @@
     return true;
   }
 
+  function pause() {
+    if (paused) return;
+    paused = true;
+    if (active) {
+      pauseStartedAt = performance.now();
+      if (frameHandle) cancelAnimationFrame(frameHandle);
+      frameHandle = 0;
+    }
+  }
+
+  function resume() {
+    if (!paused) return;
+    var now = performance.now();
+    if (active && pauseStartedAt !== null) startTime += Math.max(0, now - pauseStartedAt);
+    pauseStartedAt = null;
+    paused = false;
+    if (active && gl && !contextLost && !frameHandle) frameHandle = requestAnimationFrame(draw);
+  }
+
   function stop() {
     startRequestId++;
     pendingStart = false;
@@ -390,9 +436,15 @@
     fallbackCallback = null;
   }
 
-  global.AmbientBubblesWebGL = {
-    start: start,
-    stop: stop,
-    isActive: function() { return active && !!gl && !contextLost; }
-  };
+    return {
+      start: start,
+      pause: pause,
+      resume: resume,
+      stop: stop,
+      isActive: function() { return active && !!gl && !contextLost; }
+    };
+  }
+
+  global.AmbientBubblesWebGL = createInstance();
+  global.AmbientBubblesWebGLFactory = { createInstance: createInstance };
 })(window);

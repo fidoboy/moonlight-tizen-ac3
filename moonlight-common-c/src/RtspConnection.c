@@ -9,6 +9,13 @@
 #define RTSP_RETRY_DELAY_MS 500
 #define MAX_RTSP_RESPONSE_SIZE (1024 * 1024)
 
+#if defined(LC_DEBUG)
+#define WMP_NET_DIAG(format, ...) \
+    Limelog("[wmp-net-diag] " format "\n", ##__VA_ARGS__)
+#else
+#define WMP_NET_DIAG(...) ((void)0)
+#endif
+
 static int currentSeqNumber;
 static char rtspTargetUrl[256];
 static char* sessionIdString;
@@ -554,6 +561,8 @@ Exit:
         free(responseBuffer);
     }
 
+    Limelog("RTSP TCP transaction closing transport: socket=%d result=%d error=%d\n",
+            (int)sock, ret, *error);
     closeSocket(sock);
     sock = INVALID_SOCKET;
     return ret;
@@ -988,13 +997,13 @@ static bool parseUrlAddrFromRtspUrlString(const char* rtspUrlString, char* desti
 // a=x-nv-bwe.bwuSafeZoneLowLimit:70\r\n
 bool parseSdpAttributeToUInt(const char* payload, const char* name, uint32_t* val) {
     // Find the entry for the specified attribute name
-    char* attribute = strstr(payload, name);
+    const char* attribute = strstr(payload, name);
     if (!attribute) {
         return false;
     }
 
     // Locate the start of the value
-    char* valst = strstr(attribute, ":");
+    const char* valst = strstr(attribute, ":");
     if (!valst) {
         return false;
     }
@@ -1408,6 +1417,12 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
         RTSP_MESSAGE response;
         int error = -1;
         char* pingPayload;
+        char* transportHeader;
+        bool videoPortParsed;
+        size_t pingPayloadLen;
+        size_t pingPayloadIndex;
+        char pingPayloadHex[sizeof(VideoPingPayload.payload) * 2 + 1];
+        char remoteIp[URLSAFESTRING_LEN];
 
         if (!setupStream(&response,
                          AppVersionQuad[0] >= 5 ? "streamid=video/0/0" : "streamid=video",
@@ -1433,7 +1448,8 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
 
         // Parse the video port out of the RTSP SETUP response
         LC_ASSERT(VideoPortNumber == 0);
-        if (!parseServerPortFromTransport(&response, &VideoPortNumber)) {
+        videoPortParsed = parseServerPortFromTransport(&response, &VideoPortNumber);
+        if (!videoPortParsed) {
             // Use the well known port if parsing fails
             VideoPortNumber = 47998;
 
@@ -1442,6 +1458,22 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
         else {
             Limelog("Video port: %u\n", VideoPortNumber);
         }
+
+        transportHeader = getOptionContent(response.options, "Transport");
+        pingPayloadLen = pingPayload != NULL ? strlen(pingPayload) : 0;
+        for (pingPayloadIndex = 0; pingPayloadIndex < sizeof(VideoPingPayload.payload); pingPayloadIndex++) {
+            snprintf(&pingPayloadHex[pingPayloadIndex * 2], 3, "%02x",
+                     (unsigned char)VideoPingPayload.payload[pingPayloadIndex]);
+        }
+        pingPayloadHex[sizeof(VideoPingPayload.payload) * 2] = '\0';
+        addrToUrlSafeString(&RemoteAddr, remoteIp, sizeof(remoteIp));
+        WMP_NET_DIAG("RTSP video SETUP accepted status=%d remote=%s rtsp_port=%u transport=%s server_port_parsed=%d video_port=%u ping_payload_present=%d ping_payload_len=%u ping_payload_hex=%s",
+                     response.message.response.statusCode,
+                     remoteIp, (unsigned int)RtspPortNumber,
+                     transportHeader != NULL ? transportHeader : "(missing)",
+                     videoPortParsed, (unsigned int)VideoPortNumber,
+                     pingPayload != NULL, (unsigned int)pingPayloadLen,
+                     pingPayloadHex);
 
         // With no audio SETUP, the video SETUP provides the RTSP session token.
         if (!AudioTransportEnabled) {
@@ -1532,6 +1564,9 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             goto Exit;
         }
 
+        WMP_NET_DIAG("RTSP ANNOUNCE accepted status=%d",
+                     response.message.response.statusCode);
+
         // The codec is active only when the server explicitly confirms the exact selection.
         // A missing or mismatched header leaves the existing Opus path unchanged.
         // Try both SDP attributes and RTSP response headers. The current Dolby
@@ -1602,6 +1637,9 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             goto Exit;
         }
 
+        WMP_NET_DIAG("RTSP PLAY accepted status=%d target=/ video_port=%u",
+                     response.message.response.statusCode,
+                     (unsigned int)VideoPortNumber);
         freeMessage(&response);
     }
     else {
@@ -1652,16 +1690,24 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
     ret = 0;
 
 Exit:
+    Limelog("RTSP handshake transport cleanup: useEnet=%d result=%d peer=%p client=%p socket=%d\n",
+            useEnet, ret, (void*)peer, (void*)client, (int)sock);
+
     // Cleanup the ENet stuff
     if (useEnet) {
         if (peer != NULL) {
+            Limelog("RTSP ENet peer teardown: state=%d eventData=0x%08x rtt=%u rttVariance=%u\n",
+                    (int)peer->state, (unsigned int)peer->eventData,
+                    (unsigned int)peer->roundTripTime, (unsigned int)peer->roundTripTimeVariance);
             enet_peer_disconnect_now(peer, 0);
             peer = NULL;
         }
 
         if (client != NULL) {
+            Limelog("RTSP ENet host destroy begin\n");
             enet_host_destroy(client);
             client = NULL;
+            Limelog("RTSP ENet host destroy completed\n");
         }
     }
 

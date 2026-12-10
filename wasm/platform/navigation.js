@@ -15,6 +15,9 @@ let navigationSoundData = null;
 let navigationSoundLoadPromise = null;
 let navigationSoundInitializationPromise = null;
 let navigationSoundSources = [];
+// Every AudioContext.close() operation is tracked until it settles. Failed closes
+// remain recorded so stream startup cannot mistake an unresolved release for success.
+let navigationAudioCloseOperations = [];
 // Invalidates late audio lifecycle completions when the preference changes again.
 let navigationSoundLifecycleId = 0;
 
@@ -156,6 +159,7 @@ function playLaunchSplashSound() {
 
 window.prepareLaunchSplashAudio = prepareLaunchSplashAudio;
 window.playLaunchSplashSound = playLaunchSplashSound;
+window.closeNavigationAudioEngine = closeNavigationAudioEngine;
 function initializeNavigationAudioEngine() {
   if (!navigationSoundEnabled) return Promise.resolve(false);
   if (navigationSoundContext && navigationSoundBuffer) return Promise.resolve(true);
@@ -180,10 +184,16 @@ function initializeNavigationAudioEngine() {
       navigationSoundContext = null;
       navigationSoundBuffer = null;
       launchSplashSoundBuffer = null;
-      try { context.close(); } catch (closeError) {}
     }
-    console.error('%c[navigation.js, audio]', 'color: red;', 'Could not initialize the local audio engine:', error);
-    throw error;
+    // Initialization failures can race stream startup. Track and await this close
+    // just like an ordinary handover; never fire-and-forget AudioContext.close().
+    return closeNavigationAudioContext(context).then(function() {
+      console.error('%c[navigation.js, audio]', 'color: red;', 'Could not initialize the local audio engine:', error);
+      throw error;
+    }, function(closeError) {
+      console.error('%c[navigation.js, audio]', 'color: red;', 'Audio engine initialization failed and its context could not be closed:', closeError);
+      throw closeError;
+    });
   }).finally(function() {
     // An older initialization must not clear a newer attempt started after shutdown.
     if (navigationSoundInitializationPromise === initializationPromise) {
@@ -195,8 +205,38 @@ function initializeNavigationAudioEngine() {
   return initializationPromise;
 }
 
+function closeNavigationAudioContext(context) {
+  if (!context) return Promise.resolve(false);
+
+  var existing = navigationAudioCloseOperations.find(function(operation) {
+    return operation.context === context;
+  });
+  if (existing) return existing.promise;
+  if (context.state === 'closed') return Promise.resolve(false);
+
+  context.onstatechange = null;
+  var closePromise;
+  try {
+    closePromise = Promise.resolve(context.close());
+  } catch (error) {
+    closePromise = Promise.reject(error);
+  }
+
+  var operation = {context: context, promise: null};
+  operation.promise = closePromise.then(function() {
+    console.log('%c[navigation.js, audio]', 'color: gray;', 'Local audio engine closed.');
+    return true;
+  });
+  navigationAudioCloseOperations.push(operation);
+  // Remove only successful closes. A failed close remains a hard startup barrier.
+  operation.promise.then(function() {
+    var index = navigationAudioCloseOperations.indexOf(operation);
+    if (index !== -1) navigationAudioCloseOperations.splice(index, 1);
+  }, function() {});
+  return operation.promise;
+}
+
 function closeNavigationAudioEngine() {
-  if (window._directSmartHubLaunch) return Promise.resolve(false);
   ++navigationSoundLifecycleId;
   navigationSoundEnabled = false;
 
@@ -225,16 +265,14 @@ function closeNavigationAudioEngine() {
 
   // The initialization promise is intentionally not awaited: its completion checks
   // the context identity and cannot publish a buffer for this now-detached context.
-  if (!context || context.state === 'closed') return Promise.resolve(false);
-  context.onstatechange = null;
-  try {
-    return Promise.resolve(context.close()).then(function() {
-      console.log('%c[navigation.js, audio]', 'color: gray;', 'Local audio engine closed.');
-      return true;
-    });
-  } catch (error) {
-    return Promise.reject(error);
-  }
+  // Its context close is tracked separately, including when initiated by an error path.
+  var closePromises = navigationAudioCloseOperations.map(function(operation) {
+    return operation.promise;
+  });
+  if (context) closePromises.push(closeNavigationAudioContext(context));
+  return Promise.all(closePromises).then(function(results) {
+    return results.some(function(closed) { return closed === true; });
+  });
 }
 
 function setNavigationSoundEnabled(enabled) {
@@ -426,6 +464,8 @@ function clickElement(target) {
 // Mark one element, ensuring no previous selection remains highlighted anywhere.
 function mark(target) {
   unmark();
+  // Empty dynamic views have no current item; clearing the previous highlight is enough.
+  if (!target) return;
   const element = resolveElement(target);
   if (element && !isDisabledNavigationTarget(element)) {
     element.classList.add(hoveredClassName);
@@ -1064,7 +1104,19 @@ function moveStreamMenuFocus(direction) {
     }
   });
 
-  if (bestIndex === -1) return;
+  // Keep vertical navigation circular at the menu boundaries. Preserve the
+  // geometric navigation within the menu, but wrap to the opposite end when
+  // there is no item in the requested direction.
+  if (bestIndex === -1) {
+    if (direction === 'up') {
+      bestIndex = items.length - 1;
+    } else if (direction === 'down') {
+      bestIndex = 0;
+    } else {
+      return;
+    }
+  }
+
   unmark(current);
   view.index = bestIndex;
   mark(items[bestIndex]);
@@ -1669,8 +1721,6 @@ const Views = {
         'selectResolution',
         'selectFramerate',
         'selectBitrate',
-        'framePacingBtn',
-        'selectStreamingEngine',
         'ambilightBtn'
       ];
       if ($('#ambilightSwitch').prop('checked')) {
@@ -1883,7 +1933,7 @@ const Views = {
       'navigationSoundBtn',
       'screensaverBtn',
       'streamTransitionBackgroundBtn',
-      'ipAddressFieldModeBtn'
+      'selectUiViewport'
     ]),
     up: function() {
       this.view.prevOption();
@@ -1953,6 +2003,37 @@ const Views = {
     switch: function() {},
     enter: function() {
       markSelectedMenuItem(this.view, 'selectConfigSummaryPosition');
+    },
+    leave: function() {
+      unmark(this.view.current());
+    },
+  },
+  UiViewportMenu: {
+    isActive: () => isPopupMenuActive('uiViewportMenu'),
+    view: new ListView(() => document.querySelectorAll('.uiViewportMenu .mdl-menu__item:not([hidden])')),
+    up: function() {
+      this.view.prevOption();
+    },
+    down: function() {
+      this.view.nextOption();
+    },
+    left: function() {},
+    right: function() {},
+    accept: function() {
+      var selected = this.view.current();
+      if (selected && !selected.hidden) clickElement(selected);
+      closeActiveVisibleMenu();
+      setTimeout(() => focusElement('selectUiViewport'), 250);
+    },
+    back: function() {
+      closePopupMenu('selectUiViewport');
+      closeActiveVisibleMenu();
+      focusElement('selectUiViewport');
+    },
+    press: function() {},
+    switch: function() {},
+    enter: function() {
+      markSelectedMenuItem(this.view, 'selectUiViewport');
     },
     leave: function() {
       unmark(this.view.current());
@@ -2113,8 +2194,8 @@ const Views = {
       'selectAudioBackend',
       'ac3AudioModeBtn',
       'selectDolbyChannelLayout',
-      'selectDolbyDecodingMode',
       'selectAudio',
+      ...($('#forceSoftwareOpusOption').is(':visible') ? ['forceSoftwareOpusBtn'] : []),
       'selectAudioJitter',
       'audioSyncBtn',
       'playHostAudioBtn',
@@ -2229,16 +2310,6 @@ const Views = {
     press: function() {}, switch: function() {},
     enter: function() { markSelectedMenuItem(this.view, 'selectDolbyChannelLayout'); }, leave: function() { unmark(this.view.current()); },
   },
-  SelectDolbyDecodingModeMenu: {
-    isActive: () => isPopupMenuActive('dolbyDecodingModeMenu'),
-    view: new ListView(() => document.querySelectorAll('.dolbyDecodingModeMenu .mdl-menu__item')),
-    up: function() { this.view.prevOption(); }, down: function() { this.view.nextOption(); },
-    left: function() {}, right: function() {},
-    accept: function() { clickElement(this.view.current()); closeActiveVisibleMenu(); setTimeout(() => focusElement('selectDolbyDecodingMode'), 250); },
-    back: function() { closePopupMenu('selectDolbyDecodingMode'); closeActiveVisibleMenu(); focusElement('selectDolbyDecodingMode'); },
-    press: function() {}, switch: function() {},
-    enter: function() { markSelectedMenuItem(this.view, 'selectDolbyDecodingMode'); }, leave: function() { unmark(this.view.current()); },
-  },
   SelectAudioJitterMenu: {
     isActive: () => isPopupMenuActive('audioJitterMenu'),
     view: new ListView(() =>
@@ -2276,7 +2347,7 @@ const Views = {
   VideoSettings: {
     view: new ListView(() => [
       'selectCodec',
-      ...(document.getElementById('selectCodec') && document.getElementById('selectCodec').dataset.value === 'H264' ? ['selectH264Level'] : []),
+      'framePacingBtn',
       'hdrModeBtn',
       'fullRangeBtn',
       'gameModeBtn'
@@ -2347,26 +2418,6 @@ const Views = {
     leave: function() {
       unmark(this.view.current());
     },
-  },
-  SelectH264LevelMenu: {
-    isActive: () => isPopupMenuActive('h264LevelMenu'),
-    view: new ListView(() => document.querySelectorAll('.h264LevelMenu .mdl-menu__item')),
-    up: function() { this.view.prevOption(); },
-    down: function() { this.view.nextOption(); },
-    left: function() {}, right: function() {},
-    accept: function() {
-      clickElement(this.view.current());
-      closeActiveVisibleMenu();
-      setTimeout(() => focusElement('selectH264Level'), 250);
-    },
-    back: function() {
-      closePopupMenu('selectH264Level');
-      closeActiveVisibleMenu();
-      focusElement('selectH264Level');
-    },
-    press: function() {}, switch: function() {},
-    enter: function() { markSelectedMenuItem(this.view, 'selectH264Level'); },
-    leave: function() { unmark(this.view.current()); },
   },
   SelectMouseEmulationStickMenu: {
     isActive: () => isPopupMenuActive('selectMouseEmulationStick'),
@@ -2462,12 +2513,16 @@ const Views = {
   },
   AdvancedSettings: {
     view: new ListView(() => [
+      'selectStreamingEngine',
+      'forceVideoTextureBtn',
       'unlockAllFpsBtn',
       'optimizeBitrateBtn',
       'disableWarningsBtn',
       'performanceStatsBtn',
       'selectPerformanceStatsPosition',
-      'selectPerformanceStatsOpacity'
+      'selectPerformanceStatsOpacity',
+      'decryptHostAudioBtn',
+      'ipAddressFieldModeBtn'
     ]),
     up: function() {
       this.view.prevOption();
@@ -3072,6 +3127,8 @@ const Navigation = (function() {
   let hasFocus = false;
 
   function loseFocus() {
+    // Mouse movement must not steal remote-control focus outside a stream.
+    if (!window.isInGame) return;
     if (hasFocus) {
       hasFocus = false;
       Stack.get().leave();

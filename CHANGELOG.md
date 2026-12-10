@@ -3,6 +3,28 @@
 All notable changes to the independently maintained fidoboy Moonlight Tizen fork are recorded here.
 
 
+## v1.3.5
+
+### Added
+- **New ambient backgrounds:** Added several new ambient backgrounds to the available list in Moonlight settings.
+- **Native WMP frame pacing:** Implemented frame pacing in Moonlight's native WMP engine to improve video presentation and bring it in line with the comparable frame-pacing capabilities already available in Moonlight's classic EMSS engine.
+- **Native WMP audio sync:** Added an optional *Audio sync* setting to the native WMP engine, analogous to the existing EMSS setting. When enabled, it attempts to keep the audio track synchronized with the video track throughout the streaming session.
+- **Native WMP startup synchronization:** Improved stream startup reliability by synchronizing video playback with the native seek and playback clock, with a fallback to prevent prolonged startup delays.
+- **Refactored audio output policies:** Refactored the logical design of the audio routing paths and exposed the available handling policies through a dropdown in Moonlight's Sound settings. This gives users control over virtually all possible audio configurations, improving compatibility across different TV models and allowing them to experiment with the available modes to find the one that best suits their setup.
+
+### Changed
+- **Moonlight settings organization:** Relocated several settings to sections that better match their purpose, improving the clarity and consistency of the settings layout.
+- **Moonlight Common C SDP parser const-correctness:** Applied the compatible upstream pointer-qualification fix to the unsigned SDP attribute parser while preserving the fork's stricter line-oriented integer parser.
+- **Better performance in ambient backgrounds:** The app background has been replaced with a WebGL gradient to gain better performance on slow devices.
+
+### Fixed
+- **Samsung Smart Hub Preview publication interval:** Persist the timestamp of the last successful Preview publication in the app's existing IndexedDB store and check it before launching the Preview service. Moonlight now enforces Samsung's minimum 10-minute interval with an additional 10-second safety margin, preventing premature publication requests and unnecessary service launches.
+- **Repeated Smart Hub quick launches:** Fixed stream-lifecycle flags that could remain set after a stream launched from a Smart Hub app card had ended while Moonlight was already open. The completed transition now clears its hiding state, and stream termination clears the normal-startup guard, allowing subsequent Smart Hub deeplinks to start another stream normally.
+- **Ambilight empty video-plane frames:** Ignore captures whose NV12 chroma buffer is still uninitialized, preventing invalid colour output while the TV video plane is waking up.
+- **Ambilight intermittent 0×0 capture dimensions:** Reuse the last validated video-plane dimensions when a successful capture omits them, avoiding incorrect request-size geometry and frame distortion.
+- **Statistics overlay effective codec reporting:** Fixed an issue where the audio/video codec or channel count shown in the statistics overlay could differ from the encoder's effective configuration. The overlay now reports exactly what is passed to the TV firmware, regardless of user settings, host-negotiated capabilities, or values derived before the stream actually starts.
+- **Better native stream engine:** Added some enhancements and preroll buffers to make audio/video registration more reliable and robust. Also the nudge and catchup mechanisms have been enabled.
+
 ## v1.3.4
 
 ### Added

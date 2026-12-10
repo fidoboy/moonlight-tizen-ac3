@@ -50,7 +50,7 @@
   function debugLog(stage, details) {
     // The runtime log policy also filters console.debug, but keep this guard
     // here so ESPlusPlayer diagnostics can never leak into a non-Debug build.
-    if (global.DEBUG_MODE !== true ||
+    if (DEBUG_MODE !== true ||
         !global.console ||
         typeof global.console.debug !== 'function') return;
     try {
@@ -79,6 +79,7 @@
       audioEnabled: payload.audioEnabled === true,
       audioConfig: payload.audioConfig,
       opticalOutputEnabled: !!payload.opticalOutputEnabled,
+      audioSyncEnabled: payload.audioSyncEnabled === true,
       videoCodec: payload.videoCodec,
       hdr: !!payload.hdr,
       fullRange: !!payload.fullRange,
@@ -153,7 +154,7 @@
   function stopExistingApplication(applicationId, label) {
     return getRunningServiceContexts(applicationId).then(function(contexts) {
       if (contexts.length === 0) {
-        debugLog('no previous native application process is running', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('no previous native application process is running', {
           serviceAppId: applicationId
         });
         return true;
@@ -162,7 +163,7 @@
         throw makeError('Tizen application termination is unavailable; cannot guarantee a clean service start');
       }
 
-      debugLog('stopping previous native application process', {
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('stopping previous native application process', {
         serviceAppId: applicationId,
         runningInstances: contexts.length
       });
@@ -185,7 +186,7 @@
             }
             try {
               tizen.application.kill(context.id, function() {
-                debugLog('previous native application process termination requested', {
+                if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('previous native application process termination requested', {
                   serviceAppId: applicationId,
                   contextId: context.id
                 });
@@ -242,7 +243,7 @@
             throw makeError('trusted WMP supervisor control port is unavailable');
           }
           supervisorRemotePort = candidate;
-          debugLog('independent WMP process supervisor is ready', {
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('independent WMP process supervisor is ready', {
             supervisorAppId: SUPERVISOR_APP_ID,
             controlPort: SUPERVISOR_CONTROL_PORT,
             attempts: attempt
@@ -261,16 +262,16 @@
       }
 
       try {
-        debugLog('launching independent WMP process supervisor', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('launching independent WMP process supervisor', {
           supervisorAppId: SUPERVISOR_APP_ID
         });
         tizen.application.launch(SUPERVISOR_APP_ID, function() {
-          debugLog('independent WMP supervisor launch callback succeeded', {
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('independent WMP supervisor launch callback succeeded', {
             supervisorAppId: SUPERVISOR_APP_ID
           });
           openSupervisorPort();
         }, function(error) {
-          debugLog('independent WMP supervisor launch failed', {
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('independent WMP supervisor launch failed', {
             supervisorAppId: SUPERVISOR_APP_ID,
             error: errorDetails(error)
           });
@@ -309,13 +310,13 @@
         if (appId !== SERVICE_APP_ID) return;
         if (isActive) {
           serviceStatusWasActive = true;
-          debugLog('Tizen reports the native service as active', {serviceAppId: SERVICE_APP_ID});
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('Tizen reports the native service as active', {serviceAppId: SERVICE_APP_ID});
           return;
         }
 
         if (!serviceStatusWasActive) return;
         serviceStatusWasActive = false;
-        debugLog('Tizen reports the native service as inactive; verifying its process context', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('Tizen reports the native service as inactive; verifying its process context', {
           serviceAppId: SERVICE_APP_ID,
           startSessionPending: startSessionPending,
           startSessionAccepted: startSessionAccepted,
@@ -333,7 +334,7 @@
               // An inactive application can still have a live process. Do not
               // turn an activation-state change into a stream failure.
               serviceStatusWasActive = true;
-              debugLog('native service became inactive but its process is still running', {
+              if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native service became inactive but its process is still running', {
                 serviceAppId: SERVICE_APP_ID
               });
               return;
@@ -410,7 +411,7 @@
       },
       SERVICE_APP_ID
     );
-    debugLog('Tizen native service status listener registered', {
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('Tizen native service status listener registered', {
       serviceAppId: SERVICE_APP_ID,
       listenerId: appStatusListenerId
     });
@@ -427,7 +428,7 @@
       });
     }
     global.pendingStreamApiMessage = message;
-    stopStartupDiagnosticPolling('native_service_exited_unexpectedly');
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) stopStartupDiagnosticPolling('native_service_exited_unexpectedly');
     close();
     if (typeof global.handleMessage === 'function') {
       global.handleMessage('streamTerminated: -1');
@@ -454,7 +455,7 @@
   function handleMessage(items) {
     var message = readMessage(items);
     if (message.protocol !== PROTOCOL) {
-      debugLog('ignored MessagePort message with unexpected protocol', {
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('ignored MessagePort message with unexpected protocol', {
         receivedProtocol: message.protocol || null
       });
       return;
@@ -468,7 +469,7 @@
       if (message.event === 'wmpSupervisorTerminated') {
         supervisorTerminationObserved = true;
         supervisorTerminationDetail = message.detail || 'Tizen ApplicationManager reported WMP termination';
-        debugLog('independent Tizen supervisor reported WMP process termination', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('independent Tizen supervisor reported WMP process termination', {
           detail: supervisorTerminationDetail,
           startSessionPending: startSessionPending,
           startSessionAccepted: startSessionAccepted
@@ -497,53 +498,43 @@
         // This event marks the StartSessionV2 call boundary, not video readiness.
         // Incremental polling already retrieves the buffered startup trace; avoid
         // a full snapshot here, which would flood MessagePort during initialization.
-        debugLog('native StartSessionV2 call returned; incremental diagnostics remain active', {});
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native StartSessionV2 call returned; incremental diagnostics remain active', {});
       } else if (message.event === 'displayVideo') {
         // The native host emits displayVideo after confirming that video output is ready.
         startupDiagnosticTerminalEventSeen = true;
-        stopStartupDiagnosticPolling('video_ready');
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) stopStartupDiagnosticPolling('video_ready');
         startupDiagnosticFinalSnapshotRequested = false;
-        requestFinalStartupDiagnosticSnapshot('video_ready');
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) requestFinalStartupDiagnosticSnapshot('video_ready');
       } else if (/^streamTerminated:/.test(String(message.event || ''))) {
         startupDiagnosticTerminalEventSeen = true;
-        stopStartupDiagnosticPolling('stream_terminated');
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) stopStartupDiagnosticPolling('stream_terminated');
         // Take a second snapshot after native teardown; StartSessionV2's
         // return snapshot may predate its final error/cleanup records.
         startupDiagnosticFinalSnapshotRequested = false;
-        requestFinalStartupDiagnosticSnapshot('stream_terminated');
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) requestFinalStartupDiagnosticSnapshot('stream_terminated');
       }
       if (message.event === 'Connection Established') {
         nativeGamepadMask = 0;
-      }
-      if (message.event && /^wmpInputCapabilities: \d+$/.test(String(message.event))) {
-        nativeInputCapabilities = Number(String(message.event).slice('wmpInputCapabilities: '.length)) | 0;
-        debugLog('native evdev input capabilities received', {
-          capabilities: nativeInputCapabilities,
-          keyboard: !!(nativeInputCapabilities & 1),
-          mouse: !!(nativeInputCapabilities & 2),
-          gamepad: !!(nativeInputCapabilities & 4)
-        });
-        return;
       }
       if (message.event === 'wmpDiagnosticReady') {
         return;
       }
       if (message.event === 'wmpNativeDiag') {
-        if (global.DEBUG_MODE === true && global.console &&
+        if (DEBUG_MODE === true && global.console &&
             typeof global.console.info === 'function') {
           global.console.info('[esplusplayer/diag]', message.detail || '');
         }
         return;
       }
       if (message.event === 'wmpNativeLog') {
-        if (global.DEBUG_MODE === true && global.console &&
+        if (DEBUG_MODE === true && global.console &&
             typeof global.console.info === 'function') {
           global.console.info('[esplusplayer/native]', message.detail || '');
         }
         return;
       }
       if (message.event === 'wmpHostDiagnostic') {
-        if (global.DEBUG_MODE === true && global.console &&
+        if (DEBUG_MODE === true && global.console &&
             typeof global.console.info === 'function') {
           global.console.info('[esplusplayer/host]', message.detail || '');
         }
@@ -556,9 +547,9 @@
       }
       // Forward performance samples to the WebApp overlay, but keep their
       // high-frequency payloads out of the transport diagnostic log.
-      var isPerformanceStatsSample = /^(StatMsg: |StatsSessionInfoMsg: |GraphMsg: |HostLatencyMsg: |ProgressMsg: )/.test(String(message.event || ''));
+      var isPerformanceStatsSample = /^(StatMsg: |StatsSessionInfoMsg: |StatsLayoutMsg: |GraphMsg: |HostLatencyMsg: |ProgressMsg: )/.test(String(message.event || ''));
       if (!isPerformanceStatsSample) {
-        debugLog('native event received', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native event received', {
           event: message.event || null,
           detail: message.detail || null
         });
@@ -566,7 +557,7 @@
       if (message.event && /^wmpPlayerError: /.test(String(message.event))) {
         var playerErrorCode = String(message.event).slice('wmpPlayerError: '.length);
         global.pendingStreamApiMessage = message.detail || ('ESPlus player error ' + playerErrorCode);
-        debugLog('native player error reported', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native player error reported', {
           code: playerErrorCode,
           detail: message.detail || null
         });
@@ -576,12 +567,38 @@
         // the final error dialog for both ESPlusPlayer and EMSS.
         return;
       }
+      var audioProcessingEvent = message.event && String(message.event).match(
+        /^wmpAudioProcessing: (Hardware|Software)$/
+      );
+      if (audioProcessingEvent) {
+        if (typeof global.updatePerformanceStatsAudioProcessingRoute === 'function') {
+          global.updatePerformanceStatsAudioProcessingRoute(audioProcessingEvent[1]);
+        }
+        return;
+      }
+      var audioInputCodecEvent = message.event && String(message.event).match(
+        /^wmpAudioInputCodec: (OPUS|AC-3|E-AC-3)$/
+      );
+      if (audioInputCodecEvent) {
+        global._esplusActiveAudioInputCodec = audioInputCodecEvent[1];
+        if (global._esplusActiveAudioCodec &&
+            typeof global.updatePerformanceStatsAudioInputLabel === 'function') {
+          global.updatePerformanceStatsAudioInputLabel(
+            global._esplusActiveAudioInputCodec,
+            global._esplusActiveAudioCodec
+          );
+        }
+      }
       var audioCodecEvent = message.event && String(message.event).match(
-        /^wmpAudioCodec: (PENDING|OPUS|AC-3|E-AC-3)(?:\|([01]))?$/
+        /^wmpAudioCodec: (PENDING|OPUS|AC-3|E-AC-3|PCM)(?:\|([01]))?$/
       );
       if (audioCodecEvent) {
         var activeCodec = audioCodecEvent[1];
         global._esplusActiveAudioCodec = activeCodec === 'PENDING' ? null : activeCodec;
+        if (global._esplusActiveAudioCodec &&
+            typeof global.updatePerformanceStatsPillsFromNegotiatedAudio === 'function') {
+          global.updatePerformanceStatsPillsFromNegotiatedAudio(global._negotiatedAudioInfo || '');
+        }
         var nativeAudioQuality = message.audioQuality != null
           ? Number(message.audioQuality)
           : (audioCodecEvent[2] != null ? Number(audioCodecEvent[2]) : null);
@@ -623,7 +640,7 @@
     var id = String(message.id || '');
     var pendingRequest = pending[id];
     if (!pendingRequest) {
-      debugLog('ignored response without a pending request', {
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('ignored response without a pending request', {
         id: id,
         status: message.status || null
       });
@@ -644,7 +661,7 @@
     try {
       response.payload = JSON.parse(String(message.payload || '{}'));
     } catch (error) {
-      debugLog('native response contained invalid JSON', {
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native response contained invalid JSON', {
         id: id,
         command: pendingRequest.command,
         error: errorDetails(error),
@@ -654,7 +671,7 @@
       return;
     }
 
-    debugLog('native response received', {
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native response received', {
       id: id,
       command: pendingRequest.command,
       status: response.status,
@@ -679,7 +696,7 @@
       // Concurrent callers share an in-progress launch. Once a connection is
       // established, a new start_session explicitly requests a fresh process.
       if (!forceFreshStart || !connectionReady) {
-        debugLog('reusing in-progress ESPlusPlayer service connection', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('reusing in-progress ESPlusPlayer service connection', {
           serviceAppId: SERVICE_APP_ID
         });
         return connectPromise;
@@ -692,7 +709,7 @@
     }
 
     var connectStartedAt = Date.now();
-    debugLog('preparing a clean ESPlusPlayer native service start', {
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('preparing a clean ESPlusPlayer native service start', {
       serviceAppId: SERVICE_APP_ID,
       controlPort: CONTROL_PORT,
       replyPort: REPLY_PORT,
@@ -713,23 +730,23 @@
             throw makeError('required Tizen APIs are unavailable');
           }
 
-          debugLog('requesting fresh trusted local reply MessagePort', {replyPort: REPLY_PORT});
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('requesting fresh trusted local reply MessagePort', {replyPort: REPLY_PORT});
           localPort = tizen.messageport.requestTrustedLocalMessagePort(REPLY_PORT);
           if (!localPort) throw makeError('trusted local reply MessagePort is unavailable');
-          debugLog('trusted local reply MessagePort acquired', {
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('trusted local reply MessagePort acquired', {
             replyPort: REPLY_PORT,
             portAvailable: true
           });
           listenerId = localPort.addMessagePortListener(handleMessage);
-          debugLog('fresh local MessagePort listener registered', {listenerId: listenerId});
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('fresh local MessagePort listener registered', {listenerId: listenerId});
 
           launchSupervisorAndWait().then(function() {
-            debugLog('launching fresh ESPlusPlayer ServiceApp', {
+            if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('launching fresh ESPlusPlayer ServiceApp', {
               serviceAppId: SERVICE_APP_ID,
               supervisorAppId: SUPERVISOR_APP_ID
             });
             tizen.application.launch(SERVICE_APP_ID, function() {
-            debugLog('ESPlusPlayer ServiceApp launch callback succeeded', {
+            if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('ESPlusPlayer ServiceApp launch callback succeeded', {
               serviceAppId: SERVICE_APP_ID,
               elapsedMs: Date.now() - connectStartedAt
             });
@@ -740,7 +757,7 @@
             function openRemoteControlPort(lastError) {
               remotePortAttempt++;
               try {
-                debugLog('requesting trusted remote control MessagePort', {
+                if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('requesting trusted remote control MessagePort', {
                   serviceAppId: SERVICE_APP_ID,
                   controlPort: CONTROL_PORT,
                   attempt: remotePortAttempt,
@@ -760,7 +777,7 @@
 
                 remotePort = candidatePort;
                 connectionReady = true;
-                debugLog('fresh remote control MessagePort acquired', {
+                if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('fresh remote control MessagePort acquired', {
                   serviceAppId: SERVICE_APP_ID,
                   controlPort: CONTROL_PORT,
                   portAvailable: true,
@@ -780,7 +797,7 @@
                   /port.{0,80}not found|not found.{0,80}port/i.test(errorMessage);
 
                 if (portNotReady && remotePortAttempt < maxRemotePortAttempts) {
-                  debugLog('fresh trusted remote control MessagePort is not registered yet; retrying', {
+                  if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('fresh trusted remote control MessagePort is not registered yet; retrying', {
                     serviceAppId: SERVICE_APP_ID,
                     controlPort: CONTROL_PORT,
                     attempt: remotePortAttempt,
@@ -795,7 +812,7 @@
                   return;
                 }
 
-                debugLog('could not open fresh trusted remote control MessagePort', {
+                if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('could not open fresh trusted remote control MessagePort', {
                   serviceAppId: SERVICE_APP_ID,
                   controlPort: CONTROL_PORT,
                   attempts: remotePortAttempt,
@@ -810,7 +827,7 @@
 
             openRemoteControlPort(null);
           }, function(error) {
-            debugLog('ESPlusPlayer ServiceApp launch failed', {
+            if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('ESPlusPlayer ServiceApp launch failed', {
               serviceAppId: SERVICE_APP_ID,
               elapsedMs: Date.now() - connectStartedAt,
               error: errorDetails(error)
@@ -824,7 +841,7 @@
             reject(error);
           });
         } catch (error) {
-          debugLog('ESPlusPlayer clean service startup failed synchronously', {
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('ESPlusPlayer clean service startup failed synchronously', {
             serviceAppId: SERVICE_APP_ID,
             elapsedMs: Date.now() - connectStartedAt,
             error: errorDetails(error)
@@ -840,13 +857,13 @@
       // If launch succeeded but the reply port never appeared, do not leave
       // the half-started ServiceApplication behind for the next attempt.
       return stopExistingSupervisor().catch(function(cleanupError) {
-        debugLog('native supervisor cleanup after startup failure was unsuccessful', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native supervisor cleanup after startup failure was unsuccessful', {
           serviceAppId: SUPERVISOR_APP_ID,
           error: errorDetails(cleanupError)
         });
       }).then(function() {
         return stopExistingService().catch(function(cleanupError) {
-          debugLog('native service cleanup after startup failure was unsuccessful', {
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native service cleanup after startup failure was unsuccessful', {
             serviceAppId: SERVICE_APP_ID,
             error: errorDetails(cleanupError)
           });
@@ -891,7 +908,7 @@
             items.push({key: 'arg_' + key, value: String(value)});
           });
         }
-        debugLog('sending native command over fresh MessagePort', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('sending native command over fresh MessagePort', {
           id: id,
           command: command,
           itemCount: items.length
@@ -900,7 +917,7 @@
       } catch (error) {
         delete pending[id];
         if (timeoutId !== null) global.clearTimeout(timeoutId);
-        debugLog('native command send failed', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native command send failed', {
           id: id,
           command: command,
           error: errorDetails(error)
@@ -930,7 +947,7 @@
     return getRunningServiceContexts(SUPERVISOR_APP_ID).then(function(contexts) {
       if (!contexts.length)
         throw makeError('WMP supervisor process is not running');
-      debugLog('WMP preflight completed successfully', {
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('WMP preflight completed successfully', {
         libraryLoaded: status.libraryLoaded,
         esplus: status.esplus,
         sessionState: status.sessionState,
@@ -967,7 +984,7 @@
     startupDiagnosticPollingActive = false;
     var elapsedMs = startupDiagnosticPollStartedAt
       ? Date.now() - startupDiagnosticPollStartedAt : 0;
-    debugLog('passive startup log polling stopped', {
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('passive startup log polling stopped', {
       reason: reason || 'unspecified',
       polls: startupDiagnosticPollCount,
       elapsedMs: elapsedMs
@@ -975,10 +992,10 @@
   }
 
   function requestFinalStartupDiagnosticSnapshot(reason) {
-    if (global.DEBUG_MODE !== true || startupDiagnosticFinalSnapshotRequested)
+    if (DEBUG_MODE !== true || startupDiagnosticFinalSnapshotRequested)
       return;
     startupDiagnosticFinalSnapshotRequested = true;
-    debugLog('draining final incremental native diagnostics', {reason: reason});
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('draining final incremental native diagnostics', {reason: reason});
 
     // get_logs replays the complete retained ring buffer. Native log events
     // have already streamed most of those entries through wmpNativeLog, so a
@@ -1002,12 +1019,12 @@
           (payload.gateBusy === true));
       }
     }).catch(function(error) {
-      debugLog('could not drain final incremental native diagnostics', errorDetails(error));
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('could not drain final incremental native diagnostics', errorDetails(error));
     });
   }
 
   function pollStartupDiagnosticLogs() {
-    if (global.DEBUG_MODE !== true || !startupDiagnosticPollingActive)
+    if (DEBUG_MODE !== true || !startupDiagnosticPollingActive)
       return;
     startupDiagnosticPollTimer = global.setTimeout(function() {
       startupDiagnosticPollTimer = null;
@@ -1016,7 +1033,7 @@
       var pollRequest = sendConnectedRequest('get_new_logs', '{}', {}, 5000).then(function(response) {
         var payload = response && response.payload ? response.payload : {};
         if (startupDiagnosticPollCount === 1 || startupDiagnosticPollCount % 10 === 0) {
-          debugLog('passive startup log poll completed', {
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('passive startup log poll completed', {
             poll: startupDiagnosticPollCount,
             sent: Number(payload.sent || 0),
             sequence: Number(payload.sequence || 0),
@@ -1034,7 +1051,7 @@
       }).catch(function(error) {
         var details = errorDetails(error);
         startupDiagnosticPollDelayMs = 2000;
-        debugLog('startup diagnostic log poll failed; will retry', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('startup diagnostic log poll failed; will retry', {
           poll: startupDiagnosticPollCount,
           errorName: details.name,
           errorMessage: details.message,
@@ -1053,13 +1070,13 @@
   }
 
   function startStartupDiagnosticPolling() {
-    stopStartupDiagnosticPolling('restarted');
-    if (global.DEBUG_MODE !== true || startupDiagnosticTerminalEventSeen) return;
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) stopStartupDiagnosticPolling('restarted');
+    if (DEBUG_MODE !== true || startupDiagnosticTerminalEventSeen) return;
     startupDiagnosticPollCount = 0;
     startupDiagnosticPollDelayMs = 1000;
     startupDiagnosticPollStartedAt = Date.now();
     startupDiagnosticPollingActive = true;
-    debugLog('passive startup log polling started; continues until video is ready or the session terminates', {});
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('passive startup log polling started; continues until video is ready or the session terminates', {});
     pollStartupDiagnosticLogs();
   }
 
@@ -1077,7 +1094,7 @@
         ? '{}'
         : JSON.stringify(payload === undefined ? {} : payload);
     } catch (error) {
-      debugLog('request payload serialization failed', {
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('request payload serialization failed', {
         command: command,
         error: errorDetails(error)
       });
@@ -1085,7 +1102,7 @@
     }
 
     if (serializedPayload.length > 2048) {
-      debugLog('request rejected because payload is too large', {
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('request rejected because payload is too large', {
         command: command,
         payloadLength: serializedPayload.length,
         maximumLength: 2048
@@ -1093,7 +1110,7 @@
       return Promise.reject(makeError('control payload exceeds 2048 characters'));
     }
 
-    debugLog('native command queued', {
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native command queued', {
       command: command,
       payloadLength: serializedPayload.length,
       parameters: summarizePayload(command, payload)
@@ -1101,11 +1118,12 @@
 
     // Network-backed native operations need bounded reply waits. Existing
     // commands retain their previous timeout behavior.
-    var commandTimeoutMs = command === 'open_url' ? 30000 :
+    var commandTimeoutMs = command === 'transition_hidden' ? 5000 :
+      (command === 'open_url' ? 30000 :
       (command === 'pair' ? 60000 :
       (command === 'release_session' ? 60000 :
       (command === 'make_cert' || command === 'http_init' ||
-       command === 'cancel_request' ? 10000 : undefined)));
+       command === 'cancel_request' ? 10000 : undefined))));
 
     return connect(false).then(function() {
       if (command === 'start_session') {
@@ -1123,7 +1141,7 @@
       var engineCommands = command === 'start_session' ||
         command === 'make_cert' || command === 'http_init' ||
         command === 'open_url' || command === 'pair' ||
-        command === 'cancel_request';
+        command === 'cancel_request' || command === 'transition_hidden';
       return engineCommands ? waitForServiceReady(0) : true;
     }).then(function() {
       if (command === 'start_session' && supervisorTerminationObserved) {
@@ -1139,7 +1157,7 @@
         if (serviceExitObservedDuringStart) {
           reportUnexpectedServiceExit();
         } else {
-          startStartupDiagnosticPolling();
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) startStartupDiagnosticPolling();
         }
       }
       return response;
@@ -1158,7 +1176,7 @@
           });
         }
       }
-      debugLog('native command failed before receiving a response', {
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native command failed before receiving a response', {
         command: command,
         error: errorDetails(error)
       });
@@ -1168,13 +1186,13 @@
       // just-launched service process behind as a partial startup.
       close();
       return stopExistingSupervisor().catch(function(cleanupError) {
-        debugLog('native supervisor cleanup after rejected stream startup was unsuccessful', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native supervisor cleanup after rejected stream startup was unsuccessful', {
           serviceAppId: SUPERVISOR_APP_ID,
           error: errorDetails(cleanupError)
         });
       }).then(function() {
         return stopExistingService().catch(function(cleanupError) {
-          debugLog('native service cleanup after rejected stream startup was unsuccessful', {
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native service cleanup after rejected stream startup was unsuccessful', {
             serviceAppId: SERVICE_APP_ID,
             error: errorDetails(cleanupError)
           });
@@ -1218,7 +1236,7 @@
     try {
       return sendInputNow(command, payload);
     } catch (error) {
-      debugLog('native input forwarding failed', {
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native input forwarding failed', {
         command: command,
         error: errorDetails(error)
       });
@@ -1265,13 +1283,13 @@
   }
 
   function close() {
-    stopStartupDiagnosticPolling('transport_closed');
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) stopStartupDiagnosticPolling('transport_closed');
     if (appStatusListenerId !== null && global.tizen && tizen.application &&
         typeof tizen.application.removeAppStatusChangeListener === 'function') {
       try {
         tizen.application.removeAppStatusChangeListener(appStatusListenerId);
       } catch (error) {
-        debugLog('failed to remove Tizen native service status listener', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('failed to remove Tizen native service status listener', {
           listenerId: appStatusListenerId,
           error: errorDetails(error)
         });
@@ -1291,9 +1309,8 @@
     lastSentGamepadTriggers = Object.create(null);
     lastSentGamepadFlags = Object.create(null);
     nativeGamepadMask = 0;
-    nativeInputCapabilities = 0;
     var pendingCount = Object.keys(pending).length;
-    debugLog('closing ESPlusPlayer transport', {
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('closing ESPlusPlayer transport', {
       localPortAvailable: !!localPort,
       remotePortAvailable: !!remotePort,
       listenerRegistered: listenerId !== null,
@@ -1303,7 +1320,7 @@
       try {
         localPort.removeMessagePortListener(listenerId);
       } catch (error) {
-        debugLog('failed to remove local MessagePort listener', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('failed to remove local MessagePort listener', {
           listenerId: listenerId,
           error: errorDetails(error)
         });
@@ -1326,7 +1343,7 @@
   }
 
   var nativeGamepadMask = 0;
-  var nativeInputCapabilities = 0;
+  var fallbackStatsSessionId = 0;
   // The browser gamepad API is polled every 5 ms. Forwarding every tiny axis
   // fluctuation through Tizen MessagePort can build a queue in the ServiceApp.
   // Keep button transitions immediate, but coalesce analog state to 60 Hz.
@@ -1545,18 +1562,17 @@
   }
 
   function updateMouseEmulation(state) {
-    // Tizen reports the physical left and right stick axis pairs in reverse order.
-    // Match the WASM gamepad path so the setting retains its physical-stick meaning.
-    var pointerX = (mouseEmulationStick === 'left' ? state.rsX : state.lsX) / 32767;
-    var pointerY = (mouseEmulationStick === 'left' ? state.rsY : state.lsY) / 32767;
+    // The selected physical stick controls the pointer; the other stick controls scrolling.
+    var pointerX = (mouseEmulationStick === 'left' ? state.lsX : state.rsX) / 32767;
+    var pointerY = (mouseEmulationStick === 'left' ? state.lsY : state.rsY) / 32767;
     var pointerMagnitude = Math.min(1, Math.sqrt(pointerX * pointerX + pointerY * pointerY));
     var mouseSpeed = 10 * pointerMagnitude;
     var deltaX = Math.round(pointerX * mouseSpeed);
     var deltaY = Math.round(-pointerY * mouseSpeed);
     if (deltaX || deltaY) sendMouseMove(deltaX, deltaY);
 
-    var scrollX = (mouseEmulationStick === 'left' ? state.lsX : state.rsX) / 32767;
-    var scrollY = (mouseEmulationStick === 'left' ? state.lsY : state.rsY) / 32767;
+    var scrollX = (mouseEmulationStick === 'left' ? state.rsX : state.lsX) / 32767;
+    var scrollY = (mouseEmulationStick === 'left' ? state.rsY : state.lsY) / 32767;
     var scrollMagnitude = Math.min(1, Math.sqrt(scrollX * scrollX + scrollY * scrollY));
     var scroll = Math.round(-scrollY * scrollMagnitude);
     if (scroll) sendMouseScroll(scroll);
@@ -1629,15 +1645,15 @@
   }
 
   function browserKeyboardInputActive() {
-    return nativeInputActive() && !(nativeInputCapabilities & 1);
+    return nativeInputActive();
   }
 
   function browserMouseInputActive() {
-    return nativeInputActive() && !(nativeInputCapabilities & 2);
+    return nativeInputActive();
   }
 
   function browserGamepadInputActive() {
-    return nativeInputActive() && !(nativeInputCapabilities & 4);
+    return nativeInputActive();
   }
 
   function controllerType(id) {
@@ -1765,7 +1781,7 @@
     try {
       pads = Array.prototype.slice.call(list || []);
     } catch (error) {
-      debugLog('could not enumerate gamepads for native synchronization', errorDetails(error));
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('could not enumerate gamepads for native synchronization', errorDetails(error));
       return;
     }
     for (var i = 0; i < pads.length && i < 16; i++) {
@@ -1931,12 +1947,7 @@
     if (!nativeInputActive() || inputUiBlocked()) return;
     if (event.button < 0 || event.button > 2) return;
     if (event.type === 'mousedown') {
-      /*
-       * ESPlusPlayer receives physical mouse input through the native evdev
-       * service, so the browser fallback may be disabled. Pointer Lock is
-       * still required to hide Tizen's local cursor; it does not replace the
-       * native input path that forwards movement to the host.
-       */
+      // Pointer Lock hides Tizen's local cursor and enables relative mouse movement.
       acquireStreamPointerLock();
     }
     if (browserMouseInputActive())
@@ -2015,7 +2026,7 @@
       close();
       function stopQuietly(stop, label) {
         return stop().catch(function(error) {
-          debugLog(label + ' did not stop on the first attempt; cleanup will verify again', {
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog(label + ' did not stop on the first attempt; cleanup will verify again', {
             error: errorDetails(error)
           });
         });
@@ -2084,7 +2095,6 @@
         mouseEmulationTimer = null;
       }
       mouseEmulationLastState = null;
-      nativeInputCapabilities = 0;
       nativeGamepadMask = 0;
       mouseEmulationEnabled = parameters && parameters.mouseEmulation === true;
       mouseEmulationStick = parameters && parameters.mouseEmulationStick === 'left' ? 'left' : 'right';
@@ -2099,6 +2109,7 @@
         });
       }
       requestParameters.debugMode = global.DEBUG_MODE === true;
+      requestParameters.sessionId = Number(parameters && parameters.sessionId) || (fallbackStatsSessionId = fallbackStatsSessionId >= 2147483646 ? 1 : fallbackStatsSessionId + 1);
       requestParameters.deferExitUntilReleased = !!global._directSmartHubLaunch;
       startupDiagnosticTerminalEventSeen = false;
       startupDiagnosticFinalSnapshotRequested = false;

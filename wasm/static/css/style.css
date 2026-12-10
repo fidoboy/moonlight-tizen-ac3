@@ -105,6 +105,23 @@ body {
     z-index: 0;
     background: transparent;
 }
+#canvas {
+    position: fixed;
+    inset: 0;
+    visibility: hidden;
+    width: 100vw;
+    height: 100vh;
+    z-index: 1;
+    background: #000;
+    object-fit: contain;
+    pointer-events: none;
+}
+html.video-texture-active #canvas {
+    visibility: visible;
+}
+html.video-texture-active #wasm_module {
+    opacity: 0;
+}
 #main-ui-layer,
 #stream-transition-layer,
 #stream-diagnostics-layer,
@@ -123,6 +140,7 @@ body {
     opacity: 0;
     background: transparent;
 }
+/* The theme background is rendered exclusively by the WebGL 2.0 canvases. */
 #background-layer {
     position: absolute;
     top: 0;
@@ -131,6 +149,18 @@ body {
     height: 100%;
     z-index: 0;
     pointer-events: none;
+    /* Startup state: a flat theme color, with no CSS gradient. */
+    background-color: var(--theme-background);
+    background-image: none;
+}
+
+/* Keep the interface's CSS background black throughout stream startup, playback and shutdown. */
+#background-layer.stream-background-black {
+    background: #000 !important;
+}
+
+/* CSS background is strictly a fallback when WebGL 2.0 cannot be used. */
+#background-layer.background-css-fallback-active {
     background: linear-gradient(
         to bottom,
         var(--theme-background) 0%,
@@ -139,25 +169,28 @@ body {
     );
 }
 
-/* The Black and orange theme is uniformly black, so this layer has no gradient to render. */
-body[data-color-theme="black-orange"] #background-layer {
+/* The Black and orange theme has no CSS-gradient fallback. */
+body[data-color-theme="black-orange"] #background-layer.background-css-fallback-active {
+    background: none;
+}
+
+/* WebGL hosts are separate from all fallback wrapper classes. */
+#main-content.settings-view-active > .ambient-webgl-host {
+    display: none !important;
+}
+#main-ui-layer.ambient-background-hidden > .ambient-webgl-host {
     display: none !important;
 }
 
-/* Tiled grain overlay; avoids applying an SVG filter to the full background layer. */
-#background-layer::after {
-    content: '';
+/* Single WebGL 2.0 surface renders the complete background gradient. */
+#background-webgl-canvas {
     position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
-    opacity: 0.08;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-    background-repeat: repeat;
-    background-size: 180px 180px;
 }
+
 /* This root state overrides every descendant's visibility and interaction state. */
 #main-ui-layer.ui-inactive {
     display: none !important;
@@ -2361,19 +2394,19 @@ body[data-color-theme="black-orange"] #background-layer {
     background-color: var(--theme-surface);
     border: 1px solid #FFA620;
 }
-#selectStreamingEngine, #selectResolution, #selectFramerate, #selectBitrate, #selectLanguage, #selectAmbientBackground, #selectConfigSummaryPosition, #removeAllHostsBtn,
-#selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #selectDolbyDecodingMode, #selectAudioJitter, #selectCodec, #selectH264Level, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #navigationGuideBtn,
+#selectStreamingEngine, #selectResolution, #selectFramerate, #selectBitrate, #selectLanguage, #selectAmbientBackground, #selectConfigSummaryPosition, #selectUiViewport, #removeAllHostsBtn,
+#selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #selectAudioJitter, #selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #navigationGuideBtn,
 #checkUpdatesBtn, #restartAppBtn {
     font-size: 1.45rem;
     letter-spacing: 0.5px;
     text-indent: 36px;
 }
-#selectStreamingEngine, #selectResolution, #selectFramerate, #selectBitrate, #framePacingBtn, #ambilightBtn, #selectLanguage, #selectAmbientBackground, #selectConfigSummaryPosition, #ipAddressFieldModeBtn, #navigationSoundBtn, #streamTransitionBackgroundBtn, #screensaverBtn,
+#selectStreamingEngine, #selectResolution, #selectFramerate, #selectBitrate, #framePacingBtn, #ambilightBtn, #selectLanguage, #selectAmbientBackground, #selectConfigSummaryPosition, #selectUiViewport, #ipAddressFieldModeBtn, #navigationSoundBtn, #streamTransitionBackgroundBtn, #screensaverBtn,
 #discoverNewHostsAtStartupBtn, #sortAppsListBtn, #sortAppsByUsageBtn, #optimizeGamesBtn, #quitAppAfterDisconnectBtn, #removeAllHostsBtn, #rumbleFeedbackBtn, #mouseEmulationBtn, #selectHoldStreamMenuBtn,
-#flipABfaceButtonsBtn, #flipXYfaceButtonsBtn, #selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #selectDolbyDecodingMode, #ac3AudioModeBtn, #audioSyncBtn,
+#flipABfaceButtonsBtn, #flipXYfaceButtonsBtn, #selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #ac3AudioModeBtn, #audioSyncBtn, #forceSoftwareOpusBtn,
 #selectAudioJitter, #playHostAudioBtn, #decryptHostAudioBtn,
-#selectCodec, #selectH264Level, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #hdrModeBtn, #fullRangeBtn, #gameModeBtn, #unlockAllFpsBtn, #optimizeBitrateBtn,
-#disableWarningsBtn, #performanceStatsBtn, #automaticUpdateChecksBtn, #navigationGuideBtn, #checkUpdatesBtn, #restartAppBtn {
+#selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #hdrModeBtn, #fullRangeBtn, #gameModeBtn, #unlockAllFpsBtn, #optimizeBitrateBtn,
+#disableWarningsBtn, #performanceStatsBtn, #forceVideoTextureBtn, #automaticUpdateChecksBtn, #navigationGuideBtn, #checkUpdatesBtn, #restartAppBtn {
     color: var(--theme-text-primary);
     background-color: var(--theme-surface);
     width: 100%;
@@ -2385,11 +2418,12 @@ body[data-color-theme="black-orange"] #background-layer {
 }
 #systemInfoBtn {
     position: relative;
+    isolation: isolate;
     overflow: hidden;
 }
 #systemInfoText {
     position: relative;
-    z-index: 1;
+    z-index: 2;
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -2401,6 +2435,12 @@ body[data-color-theme="black-orange"] #background-layer {
 }
 #systemInfoText > span {
     display: block;
+}
+#systemInfoText .system-info-label {
+    opacity: 0.5;
+}
+#systemInfoText .system-info-value {
+    opacity: 1;
 }
 #systemInfoWebGLPreview {
     position: absolute;
@@ -2417,9 +2457,7 @@ body[data-color-theme="black-orange"] #background-layer {
     pointer-events: none;
 }
 
-/* Waves occupy the same lower-quarter band as on the main screen. The
-   negative horizontal offsets cancel the information button's 12px padding
-   so the animation reaches both side edges. */
+/* Waves intentionally occupy only the lower quarter of the information card. */
 #systemInfoWebGLPreview[data-preview-preset="waves"] {
     top: auto;
     right: -12px;
@@ -2427,7 +2465,7 @@ body[data-color-theme="black-orange"] #background-layer {
     left: -12px;
     height: 25%;
 }
-#systemInfoWebGLPreview .ambient-wave-webgl {
+#systemInfoWebGLPreview canvas {
     position: absolute;
     inset: 0;
     display: block;
@@ -2482,15 +2520,15 @@ body[data-color-theme="black-orange"] #background-layer {
     background-color: var(--theme-accent);
 }
 .videoResolutionMenu, .videoFramerateMenu, .videoBitrateMenu, .performanceStatsOpacityMenu,
-.languageMenu, .audioBackendMenu, .audioConfigMenu, .dolbyChannelLayoutMenu, .dolbyDecodingModeMenu, .audioJitterMenu,
-.videoCodecMenu, .h264LevelMenu, .performanceStatsPositionMenu, .configSummaryPositionMenu,
+.languageMenu, .audioBackendMenu, .audioConfigMenu, .dolbyChannelLayoutMenu, .audioJitterMenu,
+.videoCodecMenu, .performanceStatsPositionMenu, .configSummaryPositionMenu, .uiViewportMenu,
 .mouseEmulationStickMenu, .mdl-menu__container {
     width: 59.4% !important;
 }
 
 .videoResolutionMenu, .videoFramerateMenu, .videoBitrateMenu, .performanceStatsOpacityMenu,
-.languageMenu, .streamingEngineMenu, .ambientBackgroundMenu, .audioBackendMenu, .audioConfigMenu, .dolbyChannelLayoutMenu, .dolbyDecodingModeMenu, .audioJitterMenu,
-.videoCodecMenu, .h264LevelMenu, .performanceStatsPositionMenu, .configSummaryPositionMenu,
+.languageMenu, .streamingEngineMenu, .ambientBackgroundMenu, .audioBackendMenu, .audioConfigMenu, .dolbyChannelLayoutMenu, .audioJitterMenu,
+.videoCodecMenu, .performanceStatsPositionMenu, .configSummaryPositionMenu, .uiViewportMenu,
 .mouseEmulationStickMenu, .mdl-menu__outline {
     width: 100% !important;
     top: 2.5px !important;
@@ -2609,10 +2647,10 @@ body[data-color-theme="black-orange"] #background-layer {
 }
 #streamingEngineMenu > #selectStreamingEngine, #videoResolutionMenu > #selectResolution, #videoFramerateMenu > #selectFramerate,
 #videoBitrateMenu > #selectBitrate, #languageMenu > #selectLanguage,
-#ambientBackgroundMenu > #selectAmbientBackground, #configSummaryPositionMenu > #selectConfigSummaryPosition, #audioBackendMenu > #selectAudioBackend, #audioConfigMenu > #selectAudio,
-#configSummaryPositionMenu > #selectConfigSummaryPosition, #dolbyChannelLayoutMenu > #selectDolbyChannelLayout, #dolbyDecodingModeMenu > #selectDolbyDecodingMode,
+#ambientBackgroundMenu > #selectAmbientBackground, #configSummaryPositionMenu > #selectConfigSummaryPosition, #uiViewportMenu > #selectUiViewport, #audioBackendMenu > #selectAudioBackend, #audioConfigMenu > #selectAudio,
+#configSummaryPositionMenu > #selectConfigSummaryPosition, #dolbyChannelLayoutMenu > #selectDolbyChannelLayout,
 #audioJitterMenu > #selectAudioJitter, #videoCodecMenu > #selectCodec,
-#h264LevelMenu > #selectH264Level, #performanceStatsPositionMenu > #selectPerformanceStatsPosition,
+#performanceStatsPositionMenu > #selectPerformanceStatsPosition,
 #performanceStatsOpacityMenu > #selectPerformanceStatsOpacity, #mouseEmulationStickMenu > #selectMouseEmulationStick {
     color: var(--theme-text-primary);
     background: url('../res/ic_arrow_drop_down_48px.svg') 94.8% 50% no-repeat var(--theme-surface);
@@ -2652,7 +2690,7 @@ body[data-color-theme="black-orange"] #background-layer {
 #closeWarning:focus, #continueRestartApp:hover, #continueRestartApp:focus, #cancelRestartApp:hover, #cancelRestartApp:focus, #continueExitApp:hover,
 #continueExitApp:focus, #cancelExitApp:hover, #cancelExitApp:focus, #settingsBtn:hover, #settingsBtn:focus, #refreshHostsBtn:hover, #refreshHostsBtn:focus, #regenerateAppImagesBtn:hover, #regenerateAppImagesBtn:focus, #gamepadTestBtn:hover, #gamepadTestBtn:focus, #supportBtn:hover, #supportBtn:focus,
 #goBackBtn:hover, #goBackBtn:focus, #restoreDefaultsBtn:hover, #restoreDefaultsBtn:focus,
-#selectStreamingEngine:hover, #selectStreamingEngine:focus, #selectResolution:hover, #selectResolution:focus, #selectFramerate:hover, #selectFramerate:focus, #selectBitrate:hover, #selectBitrate:focus,
+#selectStreamingEngine:hover, #selectStreamingEngine:focus, #selectResolution:hover, #selectResolution:focus, #selectFramerate:hover, #selectFramerate:focus, #selectBitrate:hover, #selectBitrate:focus, #selectUiViewport:hover, #selectUiViewport:focus,
 #selectPerformanceStatsPosition:hover, #selectPerformanceStatsPosition:focus, #selectPerformanceStatsPosition.hovered,
 #selectPerformanceStatsOpacity:hover, #selectPerformanceStatsOpacity:focus, #selectPerformanceStatsOpacity.hovered,
 #framePacingBtn:hover, #framePacingBtn:focus, #ambilightBtn:hover, #ambilightBtn:focus, #selectLanguage:hover, #selectLanguage:focus, #selectAmbientBackground:hover, #selectAmbientBackground:focus, #selectConfigSummaryPosition:hover, #selectConfigSummaryPosition:focus, #ipAddressFieldModeBtn:hover, #ipAddressFieldModeBtn:focus,
@@ -2661,10 +2699,10 @@ body[data-color-theme="black-orange"] #background-layer {
 #rumbleFeedbackBtn:focus, #mouseEmulationBtn:hover, #mouseEmulationBtn:focus, #selectHoldStreamMenuBtn:hover, #selectHoldStreamMenuBtn:focus, #flipABfaceButtonsBtn:hover, #flipABfaceButtonsBtn:focus,
 #flipXYfaceButtonsBtn:hover, #flipXYfaceButtonsBtn:focus, #selectAudioBackend:hover, #selectAudioBackend:focus, #selectAudio:hover,
 #selectAudio:focus, #selectDolbyChannelLayout:hover, #selectDolbyChannelLayout:focus,
-#selectDolbyDecodingMode:hover, #selectDolbyDecodingMode:focus, #ac3AudioModeBtn:hover, #ac3AudioModeBtn:focus, #audioSyncBtn:hover, #audioSyncBtn:focus, #selectAudioJitter:hover, #selectAudioJitter:focus,
-#playHostAudioBtn:hover, #playHostAudioBtn:focus, #decryptHostAudioBtn:hover, #decryptHostAudioBtn:focus, #selectCodec:hover, #selectCodec:focus, #selectH264Level:hover, #selectH264Level:focus, #hdrModeBtn:hover, #hdrModeBtn:focus, #fullRangeBtn:hover,
+ #ac3AudioModeBtn:hover, #ac3AudioModeBtn:focus, #audioSyncBtn:hover, #audioSyncBtn:focus, #forceSoftwareOpusBtn:hover, #forceSoftwareOpusBtn:focus, #selectAudioJitter:hover, #selectAudioJitter:focus,
+#playHostAudioBtn:hover, #playHostAudioBtn:focus, #decryptHostAudioBtn:hover, #decryptHostAudioBtn:focus, #selectCodec:hover, #selectCodec:focus, #hdrModeBtn:hover, #hdrModeBtn:focus, #fullRangeBtn:hover,
 #fullRangeBtn:focus, #gameModeBtn:hover, #gameModeBtn:focus, #unlockAllFpsBtn:hover, #unlockAllFpsBtn:focus, #optimizeBitrateBtn:hover,
-#optimizeBitrateBtn:focus, #disableWarningsBtn:hover, #disableWarningsBtn:focus, #performanceStatsBtn:hover, #performanceStatsBtn:focus,
+#optimizeBitrateBtn:focus, #disableWarningsBtn:hover, #disableWarningsBtn:focus, #performanceStatsBtn:hover, #performanceStatsBtn:focus, #forceVideoTextureBtn:hover, #forceVideoTextureBtn:focus,
 #automaticUpdateChecksBtn:hover, #automaticUpdateChecksBtn:focus,
 #systemInfoBtn:hover, #systemInfoBtn:focus, #navigationGuideBtn:hover, #navigationGuideBtn:focus, #checkUpdatesBtn:hover, #checkUpdatesBtn:focus,
 #restartAppBtn:hover, #restartAppBtn:focus {
@@ -2953,19 +2991,8 @@ body[data-color-theme="black-orange"] #background-layer {
     overflow: hidden;
     pointer-events: none;
     z-index: 0;
-    opacity: 0;
-    transition: opacity 700ms ease-in-out;
     -webkit-transform: translate3d(0, 0, 0);
     transform: translate3d(0, 0, 0);
-}
-#main-ui-layer[data-ambient-background="waves"].waves-active .ambient-wave-wrapper {
-    will-change: transform, opacity;
-}
-#main-ui-layer[data-ambient-background="waves"].waves-active .ambient-wave-wrapper.ambient-wave-webgl-active #ambient-wave-svg {
-    visibility: hidden;
-}
-.ambient-wave-wrapper.ambient-wave-webgl-active #ambient-wave-svg path {
-    animation-play-state: paused;
 }
 .ambient-wave-webgl {
     position: absolute;
@@ -2978,9 +3005,6 @@ body[data-color-theme="black-orange"] #background-layer {
 
 #ambient-wave-svg {
     will-change: transform;
-}
-#main-ui-layer[data-ambient-background="waves"].waves-active.ambient-trails-ready .ambient-wave-wrapper {
-    opacity: 0.35;
 }
 #main-content.settings-view-active > .ambient-wave-wrapper {
     display: none !important;
@@ -3000,17 +3024,11 @@ body[data-color-theme="black-orange"] #background-layer {
     overflow: hidden;
     pointer-events: none;
     z-index: 0;
-    opacity: 0;
-    transition: opacity 700ms ease-in-out;
     -webkit-transform: translate3d(0, 0, 0);
     transform: translate3d(0, 0, 0);
 }
 #main-ui-layer[data-ambient-background="bubbles"].bubbles-active .bubbles-background {
-    will-change: transform, opacity;
     display: block;
-}
-#main-ui-layer[data-ambient-background="bubbles"].bubbles-active.ambient-trails-ready .bubbles-background {
-    opacity: 1;
 }
 #main-content.settings-view-active > .bubbles-background {
     display: none !important;
@@ -3032,17 +3050,11 @@ body[data-color-theme="black-orange"] #background-layer {
     overflow: hidden;
     pointer-events: none;
     z-index: 0;
-    opacity: 0;
-    transition: opacity 700ms ease-in-out;
-    -webkit-transform: translate3d(0, 0, 0);
+-webkit-transform: translate3d(0, 0, 0);
     transform: translate3d(0, 0, 0);
 }
 #main-ui-layer[data-ambient-background="symbols"].symbols-active .symbols-background {
-    will-change: transform, opacity;
     display: block;
-}
-#main-ui-layer[data-ambient-background="symbols"].symbols-active.ambient-trails-ready .symbols-background {
-    opacity: 1;
 }
 #main-content.settings-view-active > .symbols-background {
     display: none !important;
@@ -3143,6 +3155,35 @@ body[data-color-theme="black-orange"] #background-layer {
     transform: translateZ(0);
 }
 
+
+/* WebGL-only Bands ambient background. */
+.bands-background {
+    display: none;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 0;
+
+}
+#main-ui-layer[data-ambient-background="bands"].bands-active .bands-background {
+    display: block;
+}
+#main-content.settings-view-active > .bands-background,
+#main-ui-layer.ambient-background-hidden .bands-background {
+    display: none !important;
+}
+.ambient-bands-webgl {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
 /* Minimal idle screensaver, contained in the existing popup layer. */
 #screensaver-overlay {
     position: absolute;
@@ -3213,8 +3254,7 @@ body[data-color-theme="black-orange"] #background-layer {
     background: #000;
     transform: translate(-50%, -50%);
 }
-#html-launch-splash-stars,
-#html-launch-splash-logo {
+#html-launch-splash-stars {
     position: absolute;
     top: 0;
     left: 0;
@@ -3225,18 +3265,11 @@ body[data-color-theme="black-orange"] #background-layer {
 #html-launch-splash-stars {
     z-index: 0;
 }
-#html-launch-splash-logo {
-    z-index: 1;
-}
 
-/* The launch canvas and SVG are promoted only for the visible startup splash. */
+/* The launch WebGL canvas is promoted only for the visible startup splash. */
 #html-launch-splash.is-active #html-launch-splash-stars {
     will-change: transform;
     transform: translate3d(0, 0, 0);
-}
-#html-launch-splash.is-active #html-launch-splash-logo,
-#html-launch-splash.is-active #html-splash-logo-group {
-    will-change: transform, opacity;
 }
 
 
@@ -3268,6 +3301,32 @@ body[data-color-theme="black-orange"] #background-layer {
     display: inline-block;
     margin-left: 3px;
 }
+/* NUDGE status text deliberately shares the severity color of its leading icon. */
+#performance-stats .performance-stats-nudge-status {
+    display: inline-flex;
+    align-items: baseline;
+    margin-right: 2px;
+}
+#performance-stats .performance-stats-nudge-status-icon {
+    display: inline-block;
+    position: relative;
+    top: 2px;
+    margin-right: 2px;
+    font-size: 14px;
+    line-height: 1;
+}
+#performance-stats .performance-stats-nudge-severity--none {
+    color: #858b96;
+}
+#performance-stats .performance-stats-nudge-severity--ok {
+    color: #35c879;
+}
+#performance-stats .performance-stats-nudge-severity--warn {
+    color: #f2cc45;
+}
+#performance-stats .performance-stats-nudge-severity--error {
+    color: #ff4d4f;
+}
 #performance-stats .performance-stats-audio-mode-icon--hardware {
     color: #35c879;
 }
@@ -3277,7 +3336,7 @@ body[data-color-theme="black-orange"] #background-layer {
 #performance-stats .performance-stats-audio-hq {
     display: inline-block;
     margin-left: 2px;
-    color: inherit;
+    color: #fff;
     font-size: 0.68em;
     font-weight: 700;
     line-height: 1;
@@ -3297,4 +3356,107 @@ body[data-color-theme="black-orange"] #background-layer {
     display: inline-block;
     margin-right: 0.65em;
     color: #ffbf47;
+}
+
+
+/* Vanta Waves ambient background (Ground). */
+.ground-background {
+    display: none;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 0;
+
+}
+#main-ui-layer[data-ambient-background="ground"].ground-active .ground-background {
+    display: block;
+}
+#main-content.settings-view-active > .ground-background,
+#main-ui-layer.ambient-background-hidden .ground-background {
+    display: none !important;
+}
+.ambient-ground-vanta {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+
+/* Vanta Cells ambient background. The canvas opacity lets the app background show through. */
+.cells-background {
+    display: none;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 0;
+
+}
+#main-ui-layer[data-ambient-background="cells"].cells-active .cells-background {
+    display: block;
+}
+#main-content.settings-view-active > .cells-background,
+#main-ui-layer.ambient-background-hidden .cells-background {
+    display: none !important;
+}
+.ambient-cells-vanta {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+
+/* The catch-up one-shot indicator is visually separated from NUDGE status details. */
+#performance-stats .performance-stats-nudge-catchup-separator {
+    color: #fff;
+}
+#performance-stats .performance-stats-nudge-catchup-icon {
+    display: inline-block;
+    margin-left: 3px;
+    color: #fff;
+    font-size: 14px;
+    line-height: 1;
+    vertical-align: -2px;
+}
+
+
+/* The pointer must not interact with the home UI; it is enabled only during streaming. */
+html:not(.streaming-active),
+html:not(.streaming-active) body,
+html:not(.streaming-active) body * {
+    pointer-events: none !important;
+}
+
+
+/* Startup synchronization remains visible while NUDGE is still converging. */
+#loadingSpinnerMessage.startup-syncing {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+}
+#loadingSpinnerMessage.startup-syncing::before {
+    content: "";
+    display: inline-block;
+    flex: 0 0 16px;
+    width: 16px;
+    height: 16px;
+    box-sizing: border-box;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: startup-sync-spin 0.8s linear infinite;
+}
+@keyframes startup-sync-spin {
+    to { transform: rotate(360deg); }
 }

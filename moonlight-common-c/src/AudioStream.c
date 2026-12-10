@@ -18,6 +18,68 @@ static bool pingThreadStarted;
 static atomic_bool receivedDataFromPeer;
 static uint64_t firstReceiveTime;
 
+/*
+ * Audio timing diagnostics. Keep a short sequence-indexed history so the
+ * decoder callback can report receive-to-submit delay without changing the
+ * public audio callback ABI. Missing history for a delivered sequence can
+ * indicate FEC recovery or that the packet aged out of this ring.
+ */
+#define AUDIO_TIMING_RX_HISTORY_SIZE 256u
+
+typedef struct _AUDIO_TIMING_RX_RECORD {
+    uint32_t sequence;
+    uint64_t mono_us;
+} AUDIO_TIMING_RX_RECORD;
+
+static AUDIO_TIMING_RX_RECORD audioTimingRxHistory[AUDIO_TIMING_RX_HISTORY_SIZE];
+static uint32_t audioTimingRxLogCount;
+static uint32_t audioTimingDecodeLogCount;
+static uint32_t audioTimingCallbackLogCount;
+static uint32_t audioTimingSubmitLogCount;
+
+static void recordAudioTimingReceive(PRTP_PACKET rtp) {
+    uint64_t monoUs;
+    uint32_t sample;
+
+    monoUs = PltGetMicroseconds();
+    AUDIO_TIMING_RX_RECORD* record =
+        &audioTimingRxHistory[rtp->sequenceNumber % AUDIO_TIMING_RX_HISTORY_SIZE];
+    __atomic_store_n(&record->mono_us, monoUs, __ATOMIC_RELAXED);
+    __atomic_store_n(&record->sequence, (uint32_t)rtp->sequenceNumber, __ATOMIC_RELEASE);
+
+    sample = __atomic_add_fetch(&audioTimingRxLogCount, 1, __ATOMIC_RELAXED);
+    if (sample <= 4 || (rtp->sequenceNumber & 31u) == 0) {
+        Limelog("Audio timing RX packets=%u seq=%u rtp_ts=%u payload_type=%u mono_us=%llu\n",
+                sample, rtp->sequenceNumber, rtp->timestamp, rtp->packetType,
+                (unsigned long long)monoUs);
+    }
+}
+
+static void logAudioTimingSubmit(PRTP_PACKET rtp) {
+    uint64_t monoUs = PltGetMicroseconds();
+    uint64_t receiveMonoUs = 0;
+    uint32_t sample;
+    uint32_t recovered;
+    AUDIO_TIMING_RX_RECORD* record =
+        &audioTimingRxHistory[rtp->sequenceNumber % AUDIO_TIMING_RX_HISTORY_SIZE];
+
+    if (__atomic_load_n(&record->sequence, __ATOMIC_ACQUIRE) == (uint32_t)rtp->sequenceNumber) {
+        receiveMonoUs = __atomic_load_n(&record->mono_us, __ATOMIC_RELAXED);
+    }
+
+    sample = __atomic_add_fetch(&audioTimingSubmitLogCount, 1, __ATOMIC_RELAXED);
+    if (sample <= 4 || (rtp->sequenceNumber & 31u) == 0) {
+        recovered = atomic_load_explicit(&rtpAudioQueue.stats.packetCountFecRecovered,
+                                         memory_order_relaxed);
+        Limelog("Audio timing SUBMIT seq=%u rtp_ts=%u payload_type=%u rx_mono_us=%llu submit_mono_us=%llu rx_to_submit_us=%llu fec_recovered_total=%u\n",
+                rtp->sequenceNumber, rtp->timestamp, rtp->packetType,
+                (unsigned long long)receiveMonoUs, (unsigned long long)monoUs,
+                (unsigned long long)(receiveMonoUs != 0 && monoUs >= receiveMonoUs
+                    ? monoUs - receiveMonoUs : 0),
+                recovered);
+    }
+}
+
 #ifdef LC_DEBUG
 #define INVALID_OPUS_HEADER 0x00
 static uint8_t opusHeaderByte;
@@ -30,6 +92,7 @@ static uint8_t opusHeaderByte;
 typedef struct _QUEUE_AUDIO_PACKET_HEADER {
     LINKED_BLOCKING_QUEUE_ENTRY lentry;
     int size;
+    AUDIO_SAMPLE_METADATA metadata;
 } QUEUED_AUDIO_PACKET_HEADER, *PQUEUED_AUDIO_PACKET_HEADER;
 
 typedef struct _QUEUED_AUDIO_PACKET {
@@ -74,6 +137,11 @@ int initializeAudioStream(void) {
     atomic_store_explicit(&receivedDataFromPeer, false, memory_order_relaxed);
     pingThreadStarted = false;
     firstReceiveTime = 0;
+    memset(audioTimingRxHistory, 0, sizeof(audioTimingRxHistory));
+    audioTimingRxLogCount = 0;
+    audioTimingDecodeLogCount = 0;
+    audioTimingCallbackLogCount = 0;
+    audioTimingSubmitLogCount = 0;
     audioDecryptionCtx = PltCreateCryptoContext(0);
 #ifdef LC_DEBUG
     opusHeaderByte = INVALID_OPUS_HEADER;
@@ -161,16 +229,45 @@ static bool queuePacketToLbq(PQUEUED_AUDIO_PACKET* packet) {
     return err == LBQ_SUCCESS;
 }
 
+static void submitAudioSample(PRTP_PACKET rtp, char* data, int length,
+                              const AUDIO_SAMPLE_METADATA* metadata) {
+    uint32_t sample = __atomic_add_fetch(&audioTimingCallbackLogCount, 1, __ATOMIC_RELAXED);
+
+    if (sample <= 4 || (sample & 31u) == 0) {
+        Limelog("Audio timing CALLBACK deliveries=%u seq=%u rtp_ts=%u payload_type=%u bytes=%d\n",
+                sample, rtp != NULL ? rtp->sequenceNumber : 0,
+                rtp != NULL ? rtp->timestamp : 0,
+                rtp != NULL ? rtp->packetType : 0, length);
+    }
+
+    // Preserve the legacy delivery callback. The metadata callback is an
+    // additional synchronous observation and does not decode or submit audio.
+    AudioCallbacks.decodeAndPlaySample(data, length);
+    if (AudioCallbacks.decodeAndPlaySampleWithMetadata != NULL) {
+        AudioCallbacks.decodeAndPlaySampleWithMetadata(data, length, metadata);
+    }
+}
+
 static void decodeInputData(PQUEUED_AUDIO_PACKET packet) {
+    uint32_t decodeSample = __atomic_add_fetch(&audioTimingDecodeLogCount, 1, __ATOMIC_RELAXED);
+    PRTP_PACKET rtp = packet->header.size > 0 ? (PRTP_PACKET)&packet->data[0] : NULL;
+
+    if (decodeSample <= 4 || (decodeSample & 31u) == 0) {
+        Limelog("Audio timing DECODE packets=%u bytes=%d seq=%u rtp_ts=%u payload_type=%u\n",
+                decodeSample, packet->header.size,
+                rtp != NULL ? rtp->sequenceNumber : 0,
+                rtp != NULL ? rtp->timestamp : 0,
+                rtp != NULL ? rtp->packetType : 0);
+    }
     // If the packet size is zero, this is a placeholder for a missing
     // packet. Trigger packet loss concealment logic in libopus by
     // invoking the decoder with a NULL buffer.
     if (packet->header.size == 0) {
-        AudioCallbacks.decodeAndPlaySample(NULL, 0);
+        submitAudioSample(NULL, NULL, 0, &packet->header.metadata);
         return;
     }
 
-    PRTP_PACKET rtp = (PRTP_PACKET)&packet->data[0];
+    logAudioTimingSubmit(rtp);
     if (lastSeq != 0 && (unsigned short)(lastSeq + 1) != rtp->sequenceNumber) {
         Limelog("Network dropped audio data (expected %d, but received %d)\n", lastSeq + 1, rtp->sequenceNumber);
     }
@@ -221,7 +318,7 @@ static void decodeInputData(PQUEUED_AUDIO_PACKET packet) {
             return;
         }
 
-        AudioCallbacks.decodeAndPlaySample((char*)decryptedOpusData, dataLength);
+        submitAudioSample(rtp, (char*)decryptedOpusData, dataLength, &packet->header.metadata);
     }
     else {
         if (dataLength == 0) {
@@ -243,7 +340,7 @@ static void decodeInputData(PQUEUED_AUDIO_PACKET packet) {
         }
 #endif
 
-        AudioCallbacks.decodeAndPlaySample((char*)(rtp + 1), packet->header.size - sizeof(*rtp));
+        submitAudioSample(rtp, (char*)(rtp + 1), packet->header.size - sizeof(*rtp), &packet->header.metadata);
     }
 }
 
@@ -254,6 +351,7 @@ static void AudioReceiveThreadProc(void* context) {
     bool useSelect;
     uint32_t packetsToDrop;
     int waitingForAudioMs;
+    uint64_t receiveTimeUs;
 
     packet = NULL;
     packetsToDrop = AudioOutputEnabled && AudioPacketDuration > 0 ? 500 / AudioPacketDuration : 0;
@@ -273,15 +371,16 @@ static void AudioReceiveThreadProc(void* context) {
             packet = (PQUEUED_AUDIO_PACKET)malloc(sizeof(*packet));
             if (packet == NULL) {
                 Limelog("Audio Receive: malloc() failed\n");
-                ListenerCallbacks.connectionTerminated(-1);
+                LiReportMediaError(-1);
                 break;
             }
         }
 
         packet->header.size = recvUdpSocket(rtpSocket, &packet->data[0], MAX_PACKET_SIZE, useSelect, NULL, NULL);
+        receiveTimeUs = packet->header.size > 0 ? PltGetMicroseconds() : 0;
         if (packet->header.size < 0) {
             Limelog("Audio Receive: recvUdpSocket() failed: %d\n", (int)LastSocketError());
-            ListenerCallbacks.connectionTerminated(LastSocketFail());
+            LiReportMediaError(LastSocketFail());
             break;
         }
         else if (packet->header.size == 0) {
@@ -311,6 +410,7 @@ static void AudioReceiveThreadProc(void* context) {
         }
 
         rtp = (PRTP_PACKET)&packet->data[0];
+        memset(&packet->header.metadata, 0, sizeof(packet->header.metadata));
 
         if (!atomic_exchange_explicit(&receivedDataFromPeer, true, memory_order_relaxed)) {
             Limelog("Received first audio packet after %d ms\n", waitingForAudioMs);
@@ -339,7 +439,16 @@ static void AudioReceiveThreadProc(void* context) {
         rtp->timestamp = BE32(rtp->timestamp);
         rtp->ssrc = BE32(rtp->ssrc);
 
-        queueStatus = RtpaAddPacket(&rtpAudioQueue, (PRTP_PACKET)&packet->data[0], (uint16_t)packet->header.size);
+        if (rtp->packetType == 97) {
+            packet->header.metadata.sequenceNumber = rtp->sequenceNumber;
+            packet->header.metadata.rtpTimestamp = rtp->timestamp;
+            packet->header.metadata.receiveTimeUs = receiveTimeUs;
+            packet->header.metadata.origin = AUDIO_SAMPLE_ORIGIN_RECEIVED;
+        }
+
+        recordAudioTimingReceive(rtp);
+        queueStatus = RtpaAddPacket(&rtpAudioQueue, (PRTP_PACKET)&packet->data[0],
+                                    (uint16_t)packet->header.size, &packet->header.metadata);
         if (RTPQ_HANDLE_NOW(queueStatus)) {
             if ((AudioCallbacks.capabilities & CAPABILITY_DIRECT_SUBMIT) == 0) {
                 if (!queuePacketToLbq(&packet)) {
@@ -364,10 +473,13 @@ static void AudioReceiveThreadProc(void* context) {
             if (RTPQ_PACKET_READY(queueStatus)) {
                 // If packets are ready, pull them and send them to the decoder
                 uint16_t length;
+                AUDIO_SAMPLE_METADATA metadata;
                 PQUEUED_AUDIO_PACKET queuedPacket;
-                while ((queuedPacket = (PQUEUED_AUDIO_PACKET)RtpaGetQueuedPacket(&rtpAudioQueue, sizeof(QUEUED_AUDIO_PACKET_HEADER), &length)) != NULL) {
-                    // Populate header data (not preserved in queued packets)
+                while ((queuedPacket = (PQUEUED_AUDIO_PACKET)RtpaGetQueuedPacket(
+                            &rtpAudioQueue, sizeof(QUEUED_AUDIO_PACKET_HEADER), &length, &metadata)) != NULL) {
+                    // Populate custom header data (not preserved in queued packets).
                     queuedPacket->header.size = length;
+                    queuedPacket->header.metadata = metadata;
 
                     if ((AudioCallbacks.capabilities & CAPABILITY_DIRECT_SUBMIT) == 0) {
                         if (!queuePacketToLbq(&queuedPacket)) {
@@ -444,6 +556,9 @@ void stopAudioStream(void) {
 
 int startAudioStream(void* audioContext, int arFlags) {
     int err;
+
+    Limelog("Audio timing START output_enabled=%d packet_duration_ms=%d\n",
+            AudioOutputEnabled, AudioPacketDuration);
     OPUS_MULTISTREAM_CONFIGURATION chosenConfig;
 
     if (!AudioOutputEnabled) {
@@ -475,6 +590,9 @@ int startAudioStream(void* audioContext, int arFlags) {
     }
 
     AudioCallbacks.start();
+    Limelog("Audio timing STARTED capabilities=0x%x direct_submit=%d\n",
+            AudioCallbacks.capabilities,
+            (AudioCallbacks.capabilities & CAPABILITY_DIRECT_SUBMIT) != 0);
 
     err = PltCreateThread("AudioRecv", AudioReceiveThreadProc, NULL, &receiveThread);
     if (err != 0) {

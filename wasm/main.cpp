@@ -15,7 +15,6 @@ extern "C" int NegotiatedVideoFormat;
 #include <emscripten.h>
 #include <emscripten/html5.h>
 
-#include "samsung/wasm/emss_version_info.h"
 
 #include <openssl/evp.h>
 #include <openssl/rand.h>
@@ -138,12 +137,9 @@ void MoonlightInstance::StopPerformanceStatsThread() {
   }
 }
 
-void MoonlightInstance::SetDolbyAudioOptions(const std::string& channelLayout, const std::string& decodingMode) {
+void MoonlightInstance::SetDolbyChannelLayout(const std::string& channelLayout) {
   m_DolbyChannelLayout = channelLayout == "Normal" ? "Normal" : "Back";
-  m_DolbyDecodingMode = (decodingMode == "HardwareWithFallback" || decodingMode == "Software")
-    ? decodingMode : "Hardware";
   PostToJs("Setting Dolby channel layout to: " + m_DolbyChannelLayout);
-  PostToJs("Setting Dolby decoding mode to: " + m_DolbyDecodingMode);
 }
 
 void MoonlightInstance::OnConnectionStarted(uint32_t unused) {
@@ -193,11 +189,17 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error) {
   // Unlock the mouse
   UnlockMouse();
 
-  // Spawn teardown thread to cleanup EMSS pipeline
-  pthread_create(&m_StopThread, NULL, MoonlightInstance::StopThreadFunc, NULL);
+  // Stop pending WebGL frame callbacks before the EMSS track is torn down.
 
-  // Notify the JS code that the stream has ended
-  PostToJs(std::string(MSG_STREAM_TERMINATED + std::to_string((int)error)));
+  // The teardown worker owns the terminal notification. The UI must not
+  // leave the streaming view until LiStopConnection and EMSS destruction finish.
+  m_TerminationError = static_cast<int>(error);
+  const int stopThreadResult = pthread_create(&m_StopThread, NULL,
+    MoonlightInstance::StopThreadFunc, NULL);
+  if (stopThreadResult != 0) {
+    ClLogMessage("FATAL: could not start stream teardown worker (pthread_create=%d); "
+      "keeping the session in closing state\n", stopThreadResult);
+  }
 }
 
 void MoonlightInstance::StopConnection() {
@@ -210,8 +212,12 @@ void MoonlightInstance::StopConnection() {
 
 void* MoonlightInstance::StopThreadFunc(void* context) {
   // We must join the connection thread first, because LiStopConnection must
-  // not be invoked during LiStartConnection.
-  pthread_join(g_Instance->m_ConnectionThread, NULL);
+  // not be invoked during LiStartConnection. Startup can fail before that
+  // worker is created, so never pass a null pthread handle to pthread_join.
+  if (g_Instance->m_ConnectionThread != 0) {
+    pthread_join(g_Instance->m_ConnectionThread, NULL);
+    g_Instance->m_ConnectionThread = 0;
+  }
 
   // Force raise all modifier keys to avoid leaving them down after disconnecting
   LiSendKeyboardEvent(0xA0, KEY_ACTION_UP, 0);
@@ -231,6 +237,10 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
 
   LiStopConnection();
   g_Instance->CloseMediaSource();
+
+  // Both the connection pipeline and EMSS source are now fully torn down.
+  PostToJs(std::string(MSG_STREAM_TERMINATED) +
+    std::to_string(g_Instance->m_TerminationError));
   return NULL;
 }
 
@@ -246,36 +256,49 @@ void MoonlightInstance::CancelPendingSetup() {
 
 void MoonlightInstance::CloseMediaSource() {
   if (!m_Source) {
+    m_EmssReadyState = EmssReadyState::kDetached;
+    m_AudioStarted = false;
+    m_VideoStarted = false;
+    m_AudioSessionId = 0;
+    m_VideoSessionId = 0;
+    m_SourceAttached = false;
     return;
   }
 
   {
     std::unique_lock<std::mutex> lock(m_Mutex);
-    m_SourceClosed = false;
+    // A media-source error may have closed EMSS before the connection teardown
+    // starts. Preserve that already-observed state instead of waiting for a
+    // second OnSourceClosed event that cannot occur.
+    m_SourceClosed = (m_EmssReadyState == EmssReadyState::kClosed);
+    m_SourceCloseCallbackCompleted = false;
   }
 
   m_Source->Close([](samsung::wasm::OperationResult err) {
     g_Instance->m_AudioTrack = samsung::wasm::ElementaryMediaTrack();
     g_Instance->m_VideoTrack = samsung::wasm::ElementaryMediaTrack();
 
+    // The operation callback alone is not proof that the source reached
+    // ReadyState::kClosed. SourceListener::OnSourceClosed owns that barrier.
     std::unique_lock<std::mutex> lock(g_Instance->m_Mutex);
-    g_Instance->m_SourceClosed = true;
+    g_Instance->m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
     g_Instance->m_SourceClosedCV.notify_all();
   });
 
-  // Bound the wait: the next StartStream waits for teardown, so an unbounded wait
-  // here could freeze the UI if the media source never reports that it closed.
+  // Require both independent completion signals: the source must actually
+  // reach ReadyState::kClosed, and the Close operation callback must finish.
+  // Never turn a timeout into successful teardown; remain in closing state.
   std::unique_lock<std::mutex> lock(m_Mutex);
-  const bool sourceClosed = m_SourceClosedCV.wait_for(lock, std::chrono::seconds(5), [this] {
-    return m_SourceClosed.load();
+  m_SourceClosedCV.wait(lock, [this] {
+    return m_SourceClosed.load(std::memory_order_acquire) &&
+      m_SourceCloseCallbackCompleted.load(std::memory_order_acquire);
   });
-  if (!sourceClosed) {
-    ClLogMessage("Timed out waiting for the media source to close\n");
-  } else {
-    // Detach the closed source from the persistent HTML media element so Tizen
-    // does not keep displaying its final decoded frame between streaming sessions.
-    m_MediaElement.SetSrc(nullptr);
-  }
+  lock.unlock();
+
+  // Detach before releasing the C++ source object.
+  m_MediaElement.SetSrc(nullptr);
+  m_Source.reset();
+  ClLogMessage("EMSS source object destroyed successfully\n");
 
   m_EmssReadyState = EmssReadyState::kDetached;
   m_AudioStarted = false;
@@ -349,20 +372,8 @@ void* MoonlightInstance::ConnectionThreadFunc(void* context) {
     PostToJs("Selecting the fallback server code mode to: SCM_H264");
   }
 
-  // Initialize the audio renderer capabilities with the value shared by both audio backends.
-  // The learned preference is applied only to EMSS Opus sessions where Dolby passthrough
-  // is not enabled; it must not affect Web Audio or native Dolby sessions.
-  const bool requestSlowOpusDecoder =
-    me->m_SlowOpusDecoderRequired.load(std::memory_order_relaxed) &&
-    me->m_AudioBackend == AudioBackend::Emss &&
-    !me->m_OpticalOutputEnabled;
-  me->m_SlowOpusDecoderActive.store(requestSlowOpusDecoder, std::memory_order_relaxed);
+  // Audio capabilities are selected from the negotiated codec and Samsung's codec API.
   MoonlightInstance::s_ArCallbacks.capabilities = CAPABILITY_DIRECT_SUBMIT;
-  if (me->m_SlowOpusDecoderActive.load(std::memory_order_relaxed)) {
-    MoonlightInstance::s_ArCallbacks.capabilities |= CAPABILITY_SLOW_OPUS_DECODER;
-    PostToJs("Requesting 10 ms Opus packets because this TV previously rejected hardware Opus passthrough");
-  } else {
-  }
   // Handle setting of the audio renderer capabilities based on the selected audio backend
   if (me->m_AudioBackend == AudioBackend::WebAudio) { // Web Audio
     // The Web Audio backend reads the samples per frame from the Opus configuration, so it can
@@ -373,8 +384,11 @@ void* MoonlightInstance::ConnectionThreadFunc(void* context) {
     // EMSS can submit compressed AC-3/E-AC-3 packets directly to Tizen's native player.
     // Advertise support for any chosen layout; the negotiated codec determines the track.
     if (me->m_AudioBackend == AudioBackend::Emss && me->m_OpticalOutputEnabled) {
+      // Dolby negotiation remains enabled for every playback route. If the host
+      // falls back to Opus, the selected route decides whether to transcode,
+      // decode to PCM, or pass Opus through.
       MoonlightInstance::s_ArCallbacks.capabilities |= CAPABILITY_SUPPORTS_AC3_PASSTHROUGH;
-      PostToJs("Advertising optional AC-3/E-AC-3 passthrough support via EMSS");
+      PostToJs("Advertising optional AC-3/E-AC-3 input support via EMSS");
     }
     PostToJs("Selecting the audio renderer capabilities to: CAPABILITY_DIRECT_SUBMIT");
   }
@@ -394,18 +408,13 @@ void* MoonlightInstance::ConnectionThreadFunc(void* context) {
     LiSetPerformanceStatsEnabled(false);
     me->StopPerformanceStatsThread();
 
-    // A failed media setup may leave the source attached. Clean it up before
-    // telling JavaScript the stream ended, so the next session can start cleanly.
-    if (!me->m_ConnectionCancelled && me->m_SourceAttached) {
+    // A user/host stop already owns teardown through StopThreadFunc, which
+    // is waiting for this connection thread to return. Do not close EMSS twice
+    // or publish an early terminal event from this thread.
+    if (!me->m_ConnectionCancelled) {
+      // A failed setup can leave an allocated or attached EMSS source.
       me->CloseMediaSource();
-    }
-
-    // Notify the JS code that the stream has ended!
-    // NB: We pass error code 0 here to avoid triggering a "Connection terminated" warning message.
-    if (me->m_ConnectionCancelled) {
-      PostToJs(MSG_STREAM_TERMINATED + std::to_string(0));
-    } else {
-      PostToJs(MSG_STREAM_TERMINATED + std::to_string(err));
+      PostToJs(std::string(MSG_STREAM_TERMINATED) + std::to_string(err));
     }
     return NULL;
   }
@@ -429,8 +438,12 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
   std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
   std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-  std::string h264Level, bool selectHoldStreamMenu, std::string mouseEmulationStick) {
+  bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId) {
   
+  m_StatsLayoutSessionId = statsSessionId;
+  m_StatsLayoutAudioReady.store(false, std::memory_order_relaxed);
+  m_StatsLayoutVideoReady.store(false, std::memory_order_relaxed);
+  m_StatsLayoutSent.store(false, std::memory_order_relaxed);
   DisableAndDrainPerformanceStatsCallbacks();
   {
     std::lock_guard<std::mutex> workerLock(m_PerformanceStatsWorkerMutex);
@@ -450,25 +463,14 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   m_ConnectionCancelled = false;
   m_SourceClosed = false;
 
-  // Read the learned TV-specific preference before starting the connection thread,
-  // so the capability is present when Moonlight builds the RTSP/SDP negotiation.
-  m_SlowOpusDecoderRequired.store(EM_ASM_INT({
-    try {
-      return localStorage.getItem('moonlight.slowOpusDecoderRequired') === 'true' ? 1 : 0;
-    } catch (error) {
-      return 0;
-    }
-  }) != 0, std::memory_order_relaxed);
-  m_SlowOpusDecoderActive.store(false, std::memory_order_relaxed);
   m_SourceAttached = false;
   m_InputThread = 0;
 
-  // Reset Opus passthrough probing once per streaming session, independent of EMSS latency mode.
-  m_OpusProbeAttempted.store(false);
-  m_OpusTrackAddCompleted.store(false);
-  m_OpusTrackAddSucceeded.store(false);
+  // Reset codec-route and decoder telemetry state for the new streaming session.
   m_OpusPassthrough.store(false);
   m_OpusHardwareActive.store(false);
+  m_DolbyHardwareActive.store(false);
+  m_DolbySoftwareDecode.store(false);
   m_OpusToDolbyTranscode.store(false);
   m_OpusDolbyTranscodeLatencyMs.store(0.0, std::memory_order_relaxed);
 
@@ -492,13 +494,13 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   PostToJs("Setting the Audio configuration to: " + audioConfig);
   PostToJs("Optical output enabled: " + std::to_string(opticalOutputEnabled));
   m_OpticalOutputEnabled = opticalOutputEnabled;
+  m_AudioPlaybackMode = audioPlaybackMode;
+  PostToJs("Selected audio playback mode: " + m_AudioPlaybackMode);
   PostToJs("Setting the Audio synchronization to: " + std::to_string(audioSync));
   PostToJs("Setting the Audio jitter buffer to: " + std::to_string(audioJitterMs) + " ms");
   PostToJs("Setting the Play host audio to: " + std::to_string(playHostAudio));
   PostToJs("Setting the Decrypt host audio to: " + std::to_string(decryptHostAudio));
   PostToJs("Setting the Video codec to: " + videoCodec);
-  m_H264Level = h264Level.empty() ? "Auto" : h264Level;
-  PostToJs("Setting the H.264 level override to: " + m_H264Level);
   PostToJs("Setting the Video HDR mode to: " + std::to_string(hdrMode));
   PostToJs("Setting the Full color range to: " + std::to_string(fullRange));
   PostToJs("Setting the Game mode to: " + std::to_string(gameMode));
@@ -533,6 +535,12 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
     // Default case for unsupported audio backend selection
     ClLogMessage("Unsupported audio backend '%s' detected! Reverting to the default backend...\n", audioBackend.c_str());
     PostToJs("Selecting the fallback audio backend to: AUDIO_BACKEND_EMSS");
+  }
+
+  // With audio explicitly disabled, LiStartConnectionEx may omit AudDecInit entirely.
+  // Treat that configuration as the completed audio side of the layout barrier.
+  if (m_AudioBackend == AudioBackend::Disabled) {
+    m_StatsLayoutAudioReady.store(true, std::memory_order_release);
   }
 
   // Initialize the audio configuration with default value
@@ -608,13 +616,38 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   // Manage gamepad input states based on selected settings
   HandleGamepadInputState(rumbleFeedback, mouseEmulation, mouseEmulationStick == "left", selectHoldStreamMenu, flipABfaceButtons, flipXYfaceButtons);
 
-  // Apply the desired latency mode ​based on the toggle switch state
-  EmssLatencyMode selectedLatencyMode = gameMode ? EmssLatencyMode::kUltraLow : EmssLatencyMode::kLow;
-  PostToJs(gameMode ? "Selecting the latency mode to: LATENCY_MODE_ULTRA_LOW" : "Selecting the latency mode to: LATENCY_MODE_LOW");
-  // Create the media source with the selected latency and rendering modes
+  // Query EMSS capabilities before selecting the latency mode.
+  const auto emssVersionInfo = samsung::wasm::EmssVersionInfo::Create();
+  const bool hasEmss = emssVersionInfo.has_emss || emssVersionInfo.has_legacy_emss;
+  if (!hasEmss) {
+    ClLogMessage("EMSS is not supported by this TV; refusing to create an ElementaryMediaStreamSource\n");
+    PostToJs("EMSS is unavailable on this TV. Select the native WMP/ESPlusPlayer streaming engine.");
+    return MessageResult::Reject(emscripten::val(std::string(
+      "EMSS is not supported by this TV. Select the native WMP/ESPlusPlayer streaming engine."
+    )));
+  }
+
+  // UltraLow is selected only when Game Mode is requested and the TV exposes it.
+  const bool useUltraLowLatency = gameMode && emssVersionInfo.has_ultra_low_latency;
+  const EmssLatencyMode selectedLatencyMode = useUltraLowLatency
+    ? EmssLatencyMode::kUltraLow
+    : EmssLatencyMode::kLow;
+  PostToJs(useUltraLowLatency
+    ? "Selecting the latency mode to: LATENCY_MODE_ULTRA_LOW"
+    : "Selecting the latency mode to: LATENCY_MODE_LOW");
+
+  const bool gameModeActive =
+    selectedLatencyMode == EmssLatencyMode::kUltraLow ||
+    selectedLatencyMode == EmssLatencyMode::kLow;
+  PostToJs(std::string("GameModeStatus: ") + (gameModeActive ? "1" : "0"));
+
+  // VideoTexture has been removed; all sessions use the MediaElement renderer.
+  const EmssRenderingMode selectedRenderingMode = EmssRenderingMode::kMediaElement;
+  PostToJs("Selecting the rendering mode to: RENDERING_MODE_MEDIA_ELEMENT");
+
   m_Source = std::make_unique<samsung::wasm::ElementaryMediaStreamSource>(
     selectedLatencyMode,
-    EmssRenderingMode::kMediaElement
+    selectedRenderingMode
   );
   // Set the source listener to the media source
   m_Source->SetListener(&m_SourceListener);
@@ -654,14 +687,8 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   LiSetPerformanceStatsEnabled(false);
   PostToJs(std::string("StatsStateMsg: ") + (performanceStats ? "1" : "0"));
 
-  // Initialize the rendering surface before starting the connection
-  if (InitializeRenderingSurface(m_StreamConfig.width, m_StreamConfig.height)) {
-    // Start the worker thread to establish the connection
-    pthread_create(&m_ConnectionThread, NULL, MoonlightInstance::ConnectionThreadFunc, this);
-  } else {
-    // Failed to initialize renderer
-    OnConnectionStopped(0);
-  }
+  // MediaElement requires no WebGL surface initialization. Start the connection now.
+  pthread_create(&m_ConnectionThread, NULL, MoonlightInstance::ConnectionThreadFunc, this);
 
   return MessageResult::Resolve();
 }
@@ -860,16 +887,25 @@ MessageResult startStream(std::string host, int httpPort, std::string width, std
   bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
   std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
   std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-  std::string h264Level, bool selectHoldStreamMenu, std::string mouseEmulationStick) {
+  bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId) {
   PostToJs("Starting the streaming session...");
   return g_Instance->StartStream(host, httpPort, width, height, fps, bitrate, rikey, rikeyid, appversion, gfeversion, rtspurl, serverCodecModeSupport,
   framePacing, optimizeGames, rumbleFeedback, mouseEmulation, flipABfaceButtons, flipXYfaceButtons, audioBackend, audioConfig, opticalOutputEnabled, audioSync,
-  audioJitterMs, playHostAudio, decryptHostAudio, videoCodec, hdrMode, fullRange, gameMode, disableWarnings, performanceStats, h264Level, selectHoldStreamMenu, mouseEmulationStick);
+  audioJitterMs, playHostAudio, decryptHostAudio, videoCodec, hdrMode, fullRange, gameMode, disableWarnings, performanceStats, selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, statsSessionId);
 }
 
-void setDolbyAudioOptions(std::string dolbyChannelLayout, std::string dolbyDecodingMode) {
+emscripten::val getAudioCapabilities() {
+  const auto version = samsung::wasm::EmssVersionInfo::Create();
+  const bool hasEmss = version.has_emss || version.has_legacy_emss;
+  emscripten::val result = emscripten::val::object();
+  result.set("hasEmss", hasEmss);
+  result.set("hasDecodingMode", hasEmss && version.has_decoding_mode);
+  return result;
+}
+
+void setDolbyChannelLayout(std::string dolbyChannelLayout) {
   if (!g_Instance) return;
-  g_Instance->SetDolbyAudioOptions(dolbyChannelLayout, dolbyDecodingMode);
+  g_Instance->SetDolbyChannelLayout(dolbyChannelLayout);
 }
 
 MessageResult stopStream() {
@@ -883,10 +919,6 @@ MessageResult cancelRequest() {
 
 void toggleStats() {
   g_Instance->TogglePerformanceStats();
-}
-
-bool hasDecodingModeSupport() {
-  return samsung::wasm::EmssVersionInfo::Create().has_decoding_mode;
 }
 
 void stun(int callbackId) {
@@ -908,7 +940,7 @@ void wakeOnLan(int callbackId, std::string macAddress) {
 void PostToJs(std::string msg) {
   MAIN_THREAD_EM_ASM({
     const msg = UTF8ToString($0);
-    handleMessage(msg);
+    window['handleMessage'](msg);
   }, msg.c_str());
 }
 
@@ -926,7 +958,7 @@ void PostToJsAsync(std::string msg) {
   MAIN_THREAD_ASYNC_EM_ASM({
     const message = UTF8ToString($0);
     _free($0);
-    handleMessage(message);
+    window['handleMessage'](message);
   }, queuedMessage);
 }
 
@@ -934,7 +966,7 @@ void PostPromiseMessage(int callbackId, const std::string& type, const std::stri
   MAIN_THREAD_EM_ASM({
     const type = UTF8ToString($1);
     const response = UTF8ToString($2);
-    handlePromiseMessage($0, type, response);
+    window['handlePromiseMessage']($0, type, response);
   }, callbackId, type.c_str(), response.c_str());
 }
 
@@ -942,17 +974,17 @@ void PostPromiseMessage(int callbackId, const std::string& type, const std::vect
   MAIN_THREAD_EM_ASM({
     const type = UTF8ToString($1);
     const response = HEAPU8.slice($2, $2 + $3);
-    handlePromiseMessage($0, type, response);
+    window['handlePromiseMessage']($0, type, response);
   }, callbackId, type.c_str(), response.data(), response.size());
 }
 
 EMSCRIPTEN_BINDINGS(handle_message) {
   emscripten::value_object<MessageResult>("MessageResult").field("type", &MessageResult::type).field("ret", &MessageResult::ret);
   emscripten::function("startStream", &startStream);
-  emscripten::function("setDolbyAudioOptions", &setDolbyAudioOptions);
+  emscripten::function("getAudioCapabilities", &getAudioCapabilities);
+  emscripten::function("setDolbyChannelLayout", &setDolbyChannelLayout);
   emscripten::function("resetEncryptionStatus", &LiResetEncryptionStatus);
   emscripten::function("getEncryptionStatus", &LiGetEncryptionStatus);
-  emscripten::function("hasDecodingModeSupport", &hasDecodingModeSupport);
   emscripten::function("stopStream", &stopStream);
   emscripten::function("cancelRequest", &cancelRequest);
   emscripten::function("toggleStats", &toggleStats);

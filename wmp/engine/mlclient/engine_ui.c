@@ -22,7 +22,7 @@
 #include "mltrace.h"
 #include "pairing.h"
 
-extern X509 *g_Cert;          /* cert_init.c */
+extern X509 *g_Cert;          /* client_credentials.c */
 extern EVP_PKEY *g_PrivateKey;
 extern char *g_UniqueId;
 extern char *g_CertHex;

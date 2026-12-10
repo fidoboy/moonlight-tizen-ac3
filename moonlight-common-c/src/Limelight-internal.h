@@ -126,6 +126,10 @@ void* extendBuffer(void* ptr, size_t newSize);
 
 void fixupMissingCallbacks(PDECODER_RENDERER_CALLBACKS* drCallbacks, PAUDIO_RENDERER_CALLBACKS* arCallbacks,
     PCONNECTION_LISTENER_CALLBACKS* clCallbacks);
+
+// Report a media-side failure. Connection.c allows the control stream up to
+// two seconds to provide an authoritative termination result.
+void LiReportMediaError(int errorCode);
 void setRecorderCallbacks(PDECODER_RENDERER_CALLBACKS drCallbacks, PAUDIO_RENDERER_CALLBACKS arCallbacks);
 
 char* getSdpPayloadForStreamConfig(int rtspClientVersion, int* length);
@@ -143,6 +147,8 @@ void flushInputOnControlStream(void);
 bool isControlDataInTransit(void);
 
 int performRtspHandshake(PSERVER_INFORMATION serverInfo);
+
+#include "VideoPtsOrigin.h"
 
 void initializeVideoDepacketizer(int pktSize);
 void destroyVideoDepacketizer(void);

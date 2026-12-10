@@ -245,8 +245,8 @@ static void DecodeAndScheduleFrame(OpusMSDecoder* decoder, const unsigned char* 
   // Hand the decoded samples to the audio scheduler running on the main thread. This is
   // asynchronous, so the audio thread is never blocked waiting on the browser event loop.
   MAIN_THREAD_ASYNC_EM_ASM({
-    if (typeof _audReceiveFrame === 'function') {
-      _audReceiveFrame($0, $1, $2, $3, $4, $5);
+    if (typeof window['_audReceiveFrame'] === 'function') {
+      window['_audReceiveFrame']($0, $1, $2, $3, $4, $5);
     }
   }, (int)(size_t)slot, decodeLen, (int)s_channelCount, s_sampleRate,
      (int)kAudioSlotStride, sequence);
@@ -263,6 +263,8 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
   // Skip creating the Opus decoder when the audio output is disabled, as every audio packet is discarded
   if (s_AudioBackend == AudioBackend::Disabled) {
     ClLogMessage("Audio output is disabled, so the audio stream will be discarded\n");
+    g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
+    g_Instance->TryPublishPerformanceStatsLayout();
     return 0;
   }
 
@@ -271,7 +273,6 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
   g_Instance->m_AudioBytesReceived.store(0, std::memory_order_relaxed);
   g_Instance->m_AudioBytesOutput.store(0, std::memory_order_relaxed);
 
-  const bool isDolbyStream = LiIsAc3AudioNegotiated() || LiIsEac3AudioNegotiated();
   if (g_Instance->m_OpusToDolbyTranscode.load() &&
       s_AudioBackend == AudioBackend::Emss) {
     const int outputChannels = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(g_Instance->m_AudioConfig);
@@ -306,23 +307,41 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
       kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3", outputChannels,
       opusConfig->samplesPerFrame, inputPacketDurationMs,
       outputFrameSamples, outputFrameDurationMs);
+    g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
+    g_Instance->TryPublishPerformanceStatsLayout();
     return 0;
   }
 
-  const bool softwareDolbySelected = isDolbyStream &&
-    g_Instance->m_DolbyDecodingMode == "Software" &&
-    s_AudioBackend == AudioBackend::Emss;
-  g_Instance->m_DolbySoftwareDecode.store(softwareDolbySelected);
+  // Native Dolby packets do not use the Opus decoder configuration.
+  // Initialize their timing here and let FFmpeg decode only when Samsung reported
+  // the negotiated Dolby codec as unsupported.
+  if (s_AudioBackend == AudioBackend::Emss &&
+      (LiIsAc3AudioNegotiated() || LiIsEac3AudioNegotiated())) {
+    s_DolbyDecoderInitialized = false;
+    s_DolbyDecoderInitializationFailed = false;
+    s_DolbyPcm.clear();
+    s_DolbyDecodeErrors = 0;
+    s_channelCount = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(g_Instance->m_AudioConfig);
+    if (!LiIsEac3AudioNegotiated() && s_channelCount == 8) {
+      s_channelCount = 6;
+    }
+    s_sampleRate = 48000;
+    s_frameDuration = kDolbyFrameDuration;
+    s_estimatedAudioEnd = 0s;
+    s_hasFirstFrame = false;
+    s_AudioSyncEnabled = g_Instance->m_AudioSyncEnabled;
+    ClLogMessage("Initialized native Dolby audio input (%s, %d output channels); FFmpeg decode=%s\n",
+      LiIsEac3AudioNegotiated() ? "E-AC-3" : "AC-3",
+      static_cast<int>(s_channelCount),
+      g_Instance->m_DolbySoftwareDecode.load() ? "enabled" : "disabled");
+    g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
+    g_Instance->TryPublishPerformanceStatsLayout();
+    return 0;
+  }
+
+  // Preserve the per-session Dolby decision made before the EMSS track was registered.
   s_DolbyDecoderInitialized = false;
   s_DolbyDecoderInitializationFailed = false;
-
-  if (softwareDolbySelected) {
-    if (!InitializeDolbySoftwareDecoder(g_Instance->m_AudioConfig,
-          g_Instance->m_DolbyChannelLayout, g_Instance->m_AudioSyncEnabled)) {
-      return -1;
-    }
-    return 0;
-  }
 
   // Initialize samples per frame (240 or 480), channels count (2, 6, 8) and sample rate (48000)
   s_samplesPerFrame = opusConfig->samplesPerFrame;
@@ -381,12 +400,14 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 
     // Publish the jitter buffer target to the audio scheduler in platform/audio.js
     MAIN_THREAD_ASYNC_EM_ASM({
-      window._mlAudioTargetMs = $0;
+      window['_mlAudioTargetMs'] = $0;
     }, audioJitterMs);
   } else {
     ClLogMessage("Selected the EMSS audio backend\n");
   }
 
+  g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
+  g_Instance->TryPublishPerformanceStatsLayout();
   return 0;
 }
 
@@ -410,8 +431,8 @@ void MoonlightInstance::AudDecCleanup(void) {
   // before the streaming session ended
   if (s_AudioBackend == AudioBackend::WebAudio) {
     MAIN_THREAD_ASYNC_EM_ASM({
-      if (typeof stopAudioScheduler === 'function') {
-        stopAudioScheduler();
+      if (typeof window['stopAudioScheduler'] === 'function') {
+        window['stopAudioScheduler']();
       }
     });
   }

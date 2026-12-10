@@ -286,6 +286,11 @@ typedef struct _DECODE_UNIT {
 // supports reference frame invalidation for AV1 streams. This flag is only valid on video renderers.
 #define CAPABILITY_REFERENCE_FRAME_INVALIDATION_AV1 0x40
 
+// The renderer performs an initial stream bootstrap before the decoder thread
+// may consume queued frames. This capability is intended for asynchronous
+// renderers that publish the bootstrap frame with LiPublishVideoBootstrapFrame().
+#define CAPABILITY_VIDEO_BOOTSTRAP 0x80
+
 // If set in the video renderer capabilities field, this macro specifies that the renderer
 // supports slicing to increase decoding performance. The parameter specifies the desired
 // number of slices per frame. This capability is only valid on video renderers.
@@ -368,6 +373,26 @@ typedef void(*AudioRendererCleanup)(void);
 // This callback provides Opus audio data to be decoded and played. sampleLength is in bytes.
 typedef void(*AudioRendererDecodeAndPlaySample)(char* sampleData, int sampleLength);
 
+// Describes the provenance and timing of one audio sample delivered to the renderer.
+typedef enum _AUDIO_SAMPLE_ORIGIN {
+    AUDIO_SAMPLE_ORIGIN_RECEIVED = 0,
+    AUDIO_SAMPLE_ORIGIN_FEC_RECOVERED,
+    AUDIO_SAMPLE_ORIGIN_PLC,
+} AUDIO_SAMPLE_ORIGIN;
+
+typedef struct _AUDIO_SAMPLE_METADATA {
+    uint16_t sequenceNumber;
+    uint32_t rtpTimestamp;
+    uint64_t receiveTimeUs;
+    uint64_t recoveryTimeUs;
+    AUDIO_SAMPLE_ORIGIN origin;
+} AUDIO_SAMPLE_METADATA, *PAUDIO_SAMPLE_METADATA;
+
+// Optional observational callback. The legacy callback above remains responsible
+// for delivering the sample; metadata is valid only for the duration of this call.
+typedef void(*AudioRendererDecodeAndPlaySampleWithMetadata)(
+    char* sampleData, int sampleLength, const AUDIO_SAMPLE_METADATA* metadata);
+
 typedef struct _AUDIO_RENDERER_CALLBACKS {
     AudioRendererInit init;
     AudioRendererStart start;
@@ -375,6 +400,8 @@ typedef struct _AUDIO_RENDERER_CALLBACKS {
     AudioRendererCleanup cleanup;
     AudioRendererDecodeAndPlaySample decodeAndPlaySample;
     int capabilities;
+    // Appended to preserve the offsets of all existing callback fields.
+    AudioRendererDecodeAndPlaySampleWithMetadata decodeAndPlaySampleWithMetadata;
 } AUDIO_RENDERER_CALLBACKS, *PAUDIO_RENDERER_CALLBACKS;
 
 // Use this function to zero the audio callbacks when allocated on the stack or heap
@@ -1022,12 +1049,21 @@ unsigned int LiTestClientConnectivity(const char* testServer, unsigned short ref
 // must call LiCompleteVideoFrame() to notify that processing is completed. The same DR_* status values
 // from drSubmitDecodeUnit() must be passed to LiCompleteVideoFrame() as the drStatus argument.
 //
-// In order to safely use these functions, you must set CAPABILITY_PULL_RENDERER on the video decoder.
+// A renderer that owns the complete decode loop must set CAPABILITY_PULL_RENDERER.
+// A renderer with CAPABILITY_VIDEO_BOOTSTRAP may use LiWaitForNextVideoFrame() once
+// from its bootstrap worker while the common decoder thread is held at the bootstrap gate.
 typedef void* VIDEO_FRAME_HANDLE;
 bool LiWaitForNextVideoFrame(VIDEO_FRAME_HANDLE* frameHandle, PDECODE_UNIT* decodeUnit);
 bool LiPollNextVideoFrame(VIDEO_FRAME_HANDLE* frameHandle, PDECODE_UNIT* decodeUnit);
 void LiWakeWaitForVideoFrame(void);
 void LiCompleteVideoFrame(VIDEO_FRAME_HANDLE handle, int drStatus);
+// Release a queued frame without applying renderer-result side effects.
+void LiDiscardVideoFrame(VIDEO_FRAME_HANDLE handle);
+// On success, ownership of the frame handle transfers to the common decoder gate.
+// On failure, ownership remains with the caller.
+bool LiPublishVideoBootstrapFrame(VIDEO_FRAME_HANDLE handle, PDECODE_UNIT decodeUnit);
+// Cancel the bootstrap gate and discard its frame if the gate still owns it.
+void LiCancelVideoBootstrap(void);
 
 // Report a fatal native video-renderer failure from an asynchronous renderer callback.
 // The normal connection termination callback is dispatched by Common C on its own thread.

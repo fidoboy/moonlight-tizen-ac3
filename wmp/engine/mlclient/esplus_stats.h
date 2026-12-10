@@ -11,20 +11,26 @@
 
 typedef struct {
   volatile uint32_t submitted;      /* video packets accepted (SUCCESS) */
-  volatile uint32_t dropped_late;   /* skipped by the in-flight cap */
-  volatile uint32_t dropped_full;   /* lost after FULL retries */
+  /* Native asynchronous video transport; queue depth excludes the in-flight submit. */
+  volatile uint32_t transport_queue_depth, transport_queue_max;
+  volatile uint32_t transport_buffers_inflight, transport_backpressure_count;
+  volatile uint32_t transport_pool_wait_count, transport_errors;
+  volatile uint32_t dropped_late;   /* retained legacy counter; Stage 1 does not shed frames */
+  volatile uint32_t dropped_full;   /* retained legacy counter; Stage 1 does not drop on queue pressure */
   volatile uint32_t underruns, overruns; /* video queue-empty/full notifications, not dropped frames */
   volatile uint32_t errors, last_error;
   volatile uint32_t recoveries;     /* retained for the frozen ml_engine_stats ABI; catch-up seeks are not counted */
   volatile int      recovery_state; /* retained ABI field; 2 records native resource conflict */
   volatile int32_t  depth_ms;       /* video: last pts - playing_time; INT32_MIN when unavailable */
-  volatile int32_t  audio_depth_ms;  /* INT32_MIN when playback clock unavailable */
+  volatile int32_t  audio_depth_ms;  /* raw audio PTS - playback clock */
+  volatile int32_t  audio_depth_aligned_ms; /* audio depth minus current video NUDGE correction; diagnostic only */
   volatile uint32_t playing_ms;     /* UINT32_MAX when playback clock unavailable */
   volatile uint32_t fps_submitted;  /* accepted video packets/sec, independent of player clock */
   volatile uint32_t video_format, video_width, video_height, video_fps, h264_level_idc;
   volatile uint32_t video_hdr_active;
   volatile uint32_t audio_codec, audio_channels, audio_sample_rate;
   volatile uint32_t audio_input_channels, audio_transcode_latency_us;
+  volatile uint32_t audio_input_codec; /* Original compressed codec: 1=OPUS, 2=AC-3, 3=E-AC-3. */
   volatile uint64_t video_bytes_received, audio_bytes_received;
   volatile uint64_t video_frames_received, video_frames_decoded, video_frames_rendered;
   volatile uint64_t video_total_frames, video_network_dropped_frames;
@@ -40,6 +46,9 @@ typedef struct {
   volatile uint64_t capture_timing_window_total_us;
   volatile uint64_t capture_timing_window_min_us, capture_timing_window_max_us;
   volatile uint32_t capture_timing_window_count;
+  /* Time spent waiting in WMP's asynchronous video transport queue. */
+  volatile uint64_t frame_queue_delay_window_total_us;
+  volatile uint32_t frame_queue_delay_window_count;
 } esplus_stats_t;
 
 enum { ESPLUS_LAT_OFF, ESPLUS_LAT_NUDGE, ESPLUS_LAT_ARRIVAL };
@@ -59,10 +68,9 @@ void esplus_sample_tick(uint64_t now_ms);
 int esplus_lat_mode(void);
 /* Latency nudge (mode nudge): ms the video sink subtracts from each PTS. Lock-free. */
 int32_t esplus_correction_ms(void);
-/* Counts sampler ticks; video uses it to skip at most one late frame per tick. */
+/* Sampler sequence retained for legacy diagnostics; Stage 1 does not shed late frames. */
 uint32_t esplus_sample_seq(void);
-/* One-shot request after a flushing catch-up seek. */
-int esplus_take_need_idr(void);
+/* Persistent catch-up seek IDR gate accessors are defined by esplus_idr_gate.h. */
 /* CLOCK_MONOTONIC in ms (sampler, arrival-mode PTS). */
 uint64_t esplus_mono_ms(void);
 

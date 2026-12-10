@@ -9,7 +9,7 @@ else()
     set(MOONLIGHT_DEBUG_VALUE 0)
 endif()
 
-add_compile_options(-w -s WASM=1 -fno-ident -Os -flto -DSAMSUNG_WRT -DOS_WASM -DNDEBUG)
+add_compile_options(-w -pthread -s WASM=1 -fno-ident -O3 -flto -DSAMSUNG_WRT -DOS_WASM -DNDEBUG)
 
 add_library(moonlight-rs STATIC
     moonlight-common-c/nanors/rs.c
@@ -302,20 +302,28 @@ set_target_properties(moonlight-wasm
         COMPILE_FLAGS
             "-s USE_CRYPTO=1 -s USE_SSL=1 -s USE_CURL=1")
 target_compile_features(moonlight-wasm PUBLIC cxx_std_17)
+# The WASM C++ sources do not use C++ exceptions.
+# Keep RTTI enabled because Emscripten Embind requires it for unbound type names.
+target_compile_options(moonlight-wasm PRIVATE
+    "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>"
+)
 set_target_properties(moonlight-wasm
     PROPERTIES
         LINK_FLAGS
             "--bind \
              -pthread \
-             -Os \
+             -O3 \
              -flto \
              -s TOTAL_MEMORY=134217728 \
              -s TOTAL_STACK=16777216 \
              -s NO_EXIT_RUNTIME=1 \
              -s USE_PTHREADS=1 \
-             -s PTHREAD_POOL_SIZE=20 \
+             -s PTHREAD_POOL_SIZE=8 \
              -s WASM=1 \
              -s ENVIRONMENT_MAY_BE_TIZEN \
+             -s USE_SDL=2 \
+             -s USE_WEBGL2=1 \
+             -s FULL_ES3=1 \
              -s USE_CRYPTO=1 \
              -s USE_SSL=1 \
              -s USE_CURL=1")

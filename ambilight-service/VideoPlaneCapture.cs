@@ -95,6 +95,18 @@ namespace TizenAmbilight
         public const int YBytes = PlaneW * PlaneH;      // 518400
         public const int CBytes = YBytes / 2;           // 259200, NV12 interleaved
 
+        /// <summary>Reject an unfilled video-plane buffer. Real NV12 chroma is centred near 128;
+        /// an all-zero chroma plane is an uninitialised capture, not a valid green-tinted frame.
+        /// The odd stride samples both interleaved U and V components with about 2K reads.</summary>
+        public static bool IsEmptyPlane(byte[] chroma)
+        {
+            if (chroma == null || chroma.Length == 0) return true;
+            int step = Math.Max(1, chroma.Length / 2048) | 1;
+            for (int i = 0; i < chroma.Length; i += step)
+                if (chroma[i] > 16) return false;
+            return true;
+        }
+
         const int StructBytes = 256;
 
         const int OffYSize = 0x00;
@@ -163,6 +175,8 @@ namespace TizenAmbilight
         public static double ChosenChromaSpread = -1;
         public static string ColorFormatVerdict = "not probed";
         static bool _cfProbed;
+        // Some firmware revisions omit returned dimensions on intermittent successful captures.
+        static int _lastRetW, _lastRetH;
         public static readonly List<object> ColorFormatProbe = new List<object>();
         public static IntPtr FunctionPointer { get { return _fn; } }
         public static bool Ready { get { return _call != null; } }
@@ -340,6 +354,23 @@ namespace TizenAmbilight
                 // layout is built from these, so a size change is picked up automatically.
                 int aw = Marshal.ReadInt32(_param, OffRetWidth);
                 int ah = Marshal.ReadInt32(_param, OffRetHeight);
+                // Some Tizen firmware (documented on Tizen 5.5) leaves both returned dimensions
+                // at 0x0 on intermittent successful captures even though the buffers contain a
+                // frame at the previously reported size. Reuse only a previously validated pair;
+                // otherwise retain the request-size fallback for the first such capture.
+                if (aw > 0 && ah > 0)
+                {
+                    if (aw >= 64 && aw <= PlaneW && ah >= 64 && ah <= PlaneH)
+                    {
+                        _lastRetW = aw;
+                        _lastRetH = ah;
+                    }
+                }
+                else if (_lastRetW > 0 && _lastRetH > 0)
+                {
+                    aw = _lastRetW;
+                    ah = _lastRetH;
+                }
                 r.W = (aw > 0 ? aw : ReqW);
                 r.H = (ah > 0 ? ah : ReqH);
                 // ABI SANITY CLAMP. If a firmware upgrade changes the param layout these fields could
@@ -755,6 +786,7 @@ namespace TizenAmbilight
             // capture call can still be using these buffers or the library handle.
             _call = null;
             _fn = IntPtr.Zero;
+            _lastRetW = _lastRetH = 0;
 
             foreach (IntPtr p in new IntPtr[] { _param, _bufY, _bufC })
                 if (p != IntPtr.Zero) { try { Marshal.FreeHGlobal(p); } catch { } }

@@ -7,6 +7,27 @@ namespace MoonlightWmpHost
     // All delegates must remain rooted for the lifetime of the loaded engine.
     internal sealed class EngineApi
     {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+        internal struct SessionConfig
+        {
+            public int StructSize;
+            [MarshalAs(UnmanagedType.LPStr)] public string Host;
+            public int Width, Height, Fps, BitrateKbps;
+            [MarshalAs(UnmanagedType.LPStr)] public string RikeyHex;
+            public int RikeyId;
+            [MarshalAs(UnmanagedType.LPStr)] public string AppVersion;
+            [MarshalAs(UnmanagedType.LPStr)] public string GfeVersion;
+            [MarshalAs(UnmanagedType.LPStr)] public string RtspUrl;
+            public int ServerCodecModeSupport;
+            [MarshalAs(UnmanagedType.LPStr)] public string VideoCodec;
+            public int Hdr;
+            [MarshalAs(UnmanagedType.LPStr)] public string AudioConfig;
+            public int FullRange, AudioEnabled, GameMode, DebugMode, AudioSyncEnabled;
+            public int FramePacingEnabled, DolbyPassthroughEnabled;
+            public int PerformanceStatsEnabled, ConnectionWarningsEnabled;
+            public int AudioPlaybackMode;
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         internal struct Stats
         {
@@ -28,6 +49,21 @@ namespace MoonlightWmpHost
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        internal struct NudgeDiagnostic
+        {
+            public int StructSize;
+            public int State;
+            public int Severity;
+            public int Candidate;
+            public int ErrorMs;
+            public int CorrectionMs;
+            public uint WindowSecs;
+            public uint DroppedRecords;
+            public uint Epoch;
+            public uint CatchupCompleted;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         internal struct StreamInfo
         {
             public int StructSize;
@@ -46,9 +82,9 @@ namespace MoonlightWmpHost
             public uint AudioOutputBitrateKbps;
             public uint NetworkRttMs;
             public uint NetworkVarianceMs;
-            public uint VideoFpsReceived;
-            public uint VideoFpsDecoded;
-            public uint VideoFpsRendered;
+            public float VideoFpsReceived;
+            public float VideoFpsDecoded;
+            public float VideoFpsRendered;
             public uint NetworkDroppedPercentX100;
             public uint AverageReassemblyUs;
             public uint AverageDecodeUs;
@@ -60,9 +96,12 @@ namespace MoonlightWmpHost
             public uint AudioFecRecovered;
             public uint AudioFecFailed;
             public uint AudioFecOutOfOrder;
-            public uint VideoFpsTotal;
+            public float VideoFpsTotal;
             public int EncryptionStatus;
             public uint VideoHdrActive;
+            public uint AudioInputCodec;
+            public uint AverageFrameQueueDelayUs;
+            public uint FrameQueueDelaySampleCount;
         }
 
         // Layout mirrors wmp/service/src/wmp_esplus_abi.h. Function pointers are
@@ -92,6 +131,10 @@ namespace MoonlightWmpHost
             public IntPtr Stop;
             public IntPtr SubmitPacket;
             public IntPtr SubmitEosPacket;
+            // Keep these optional ABI-discovery entries in the same position as
+            // wmp_esplus_api_t. Native probe/close write the complete structure.
+            public IntPtr GetSizeOfEsPacket;
+            public IntPtr GetSizeOfEsTzPacket;
             public IntPtr SetDisplayEcoreSubsurface;
             public IntPtr SetEcoreDisplay;
             public IntPtr SetDisplayMode;
@@ -118,9 +161,6 @@ namespace MoonlightWmpHost
         internal delegate void SetConnectionStatusCallbackFn(ConnectionStatusCallbackFn callback);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate void SetConnectionWarningsEnabledFn(int enabled);
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void LogCallbackFn(IntPtr line);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -136,7 +176,13 @@ namespace MoonlightWmpHost
         internal delegate int VideoReadyFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate int InputCapabilitiesFn();
+        internal delegate int TransitionHiddenFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int VideoSyncStatusFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int VideoStartCompletedFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void StopFn();
@@ -162,10 +208,10 @@ namespace MoonlightWmpHost
             int leftTrigger, int rightTrigger, int lsX, int lsY, int rsX, int rsY);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate void SetDolbyPassthroughFn(int enabled);
+        internal delegate int ActiveAudioCodecFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate int ActiveAudioCodecFn();
+        internal delegate int AudioProcessingRouteFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int AudioQualityFn();
@@ -175,6 +221,9 @@ namespace MoonlightWmpHost
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int GetStatsFn(ref Stats stats);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int GetNudgeDiagnosticFn(ref NudgeDiagnostic diagnostic);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int GetStreamInfoFn(ref StreamInfo info);
@@ -191,12 +240,8 @@ namespace MoonlightWmpHost
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int LastErrorFn([Out] byte[] buffer, int capacity);
 
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
-        internal delegate int StartSessionV2Fn(
-            string host, int width, int height, int fps, int bitrateKbps,
-            string rikeyHex, int rikeyId, string appVersion, string gfeVersion,
-            string rtspUrl, int codecMode, string videoCodec, int hdr,
-            string audioConfig, int fullRange, int audioEnabled, int gameMode);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int StartSessionConfigFn(ref SessionConfig config);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int MakeCertFn(out IntPtr certPem, out IntPtr keyPem);
@@ -245,7 +290,9 @@ namespace MoonlightWmpHost
 
         internal readonly RunningFn Running;
         internal readonly VideoReadyFn VideoReady;
-        internal readonly InputCapabilitiesFn InputCapabilities;
+        internal readonly TransitionHiddenFn TransitionHidden;
+        internal readonly VideoSyncStatusFn VideoSyncStatus;
+        internal readonly VideoStartCompletedFn VideoStartCompleted;
         internal readonly StopFn Stop;
         internal readonly SendKeyFn SendKey;
         internal readonly SendMouseMoveFn SendMouseMove;
@@ -253,20 +300,20 @@ namespace MoonlightWmpHost
         internal readonly SendMouseScrollFn SendMouseScroll;
         internal readonly GamepadArrivalFn GamepadArrival;
         internal readonly GamepadStateFn GamepadState;
-        internal readonly SetDolbyPassthroughFn SetDolbyPassthrough;
         internal readonly ActiveAudioCodecFn GetActiveAudioCodec;
+        internal readonly AudioProcessingRouteFn GetAudioProcessingRoute;
         internal readonly AudioQualityFn GetRequestedAudioQuality;
         internal readonly AudioQualityFn GetHostReportedAudioQuality;
         internal readonly TakeOpusSoftwareDecodeAverageUsFn TakeOpusSoftwareDecodeAverageUs;
         internal readonly GetStatsFn GetStats;
+        internal readonly GetNudgeDiagnosticFn GetNudgeDiagnostic;
         internal readonly GetCloudGameModeStatusFn GetCloudGameModeStatus;
         internal readonly GetStreamInfoFn GetStreamInfo;
         internal readonly GetCaptureTimingInfoFn GetCaptureTimingInfo;
         internal readonly GetEncryptionStatusFn GetEncryptionStatus;
         internal readonly SetPerformanceStatsEnabledFn SetPerformanceStatsEnabled;
-        internal readonly SetConnectionWarningsEnabledFn SetConnectionWarningsEnabled;
         internal readonly LastErrorFn LastError;
-        internal readonly StartSessionV2Fn StartSessionV2;
+        internal readonly StartSessionConfigFn StartSessionConfig;
         internal readonly MakeCertFn MakeCert;
         internal readonly HttpInitFn HttpInit;
         internal readonly OpenUrlFn OpenUrl;
@@ -305,7 +352,9 @@ namespace MoonlightWmpHost
             GetCloudGameModeStatus = Bind<GetCloudGameModeStatusFn>(
                 resolve, "ml_engine_get_cloud_game_mode_status");
             VideoReady = Bind<VideoReadyFn>(resolve, "ml_engine_video_ready");
-            InputCapabilities = Bind<InputCapabilitiesFn>(resolve, "ml_engine_input_capabilities");
+            TransitionHidden = Bind<TransitionHiddenFn>(resolve, "ml_engine_transition_hidden");
+            VideoSyncStatus = Bind<VideoSyncStatusFn>(resolve, "ml_engine_video_sync_status");
+            VideoStartCompleted = Bind<VideoStartCompletedFn>(resolve, "ml_engine_video_start_completed");
             Stop = Bind<StopFn>(resolve, "ml_engine_stop");
             SendKey = Bind<SendKeyFn>(resolve, "ml_engine_send_key");
             SendMouseMove = Bind<SendMouseMoveFn>(resolve, "ml_engine_send_mouse_move");
@@ -313,10 +362,10 @@ namespace MoonlightWmpHost
             SendMouseScroll = Bind<SendMouseScrollFn>(resolve, "ml_engine_send_mouse_scroll");
             GamepadArrival = Bind<GamepadArrivalFn>(resolve, "ml_engine_gamepad_arrival");
             GamepadState = Bind<GamepadStateFn>(resolve, "ml_engine_gamepad_state");
-            SetDolbyPassthrough = Bind<SetDolbyPassthroughFn>(
-                resolve, "ml_engine_set_dolby_passthrough_enabled");
             GetActiveAudioCodec = Bind<ActiveAudioCodecFn>(
                 resolve, "ml_engine_get_active_audio_codec");
+            GetAudioProcessingRoute = Bind<AudioProcessingRouteFn>(
+                resolve, "ml_engine_get_audio_processing_route");
             GetRequestedAudioQuality = Bind<AudioQualityFn>(
                 resolve, "ml_engine_get_requested_audio_quality");
             GetHostReportedAudioQuality = Bind<AudioQualityFn>(
@@ -324,6 +373,8 @@ namespace MoonlightWmpHost
             TakeOpusSoftwareDecodeAverageUs = Bind<TakeOpusSoftwareDecodeAverageUsFn>(
                 resolve, "ml_engine_take_opus_software_decode_average_us");
             GetStats = Bind<GetStatsFn>(resolve, "ml_engine_get_stats");
+            GetNudgeDiagnostic = Bind<GetNudgeDiagnosticFn>(
+                resolve, "ml_engine_get_nudge_diagnostic");
             GetStreamInfo = Bind<GetStreamInfoFn>(resolve, "ml_engine_get_stream_info");
             GetCaptureTimingInfo = Bind<GetCaptureTimingInfoFn>(
                 resolve, "ml_engine_get_capture_timing_info");
@@ -331,11 +382,9 @@ namespace MoonlightWmpHost
                 resolve, "ml_engine_get_encryption_status");
             SetPerformanceStatsEnabled = Bind<SetPerformanceStatsEnabledFn>(
                 resolve, "ml_engine_set_performance_stats_enabled");
-            SetConnectionWarningsEnabled = Bind<SetConnectionWarningsEnabledFn>(
-                resolve, "ml_engine_set_connection_warnings_enabled");
             LastError = Bind<LastErrorFn>(resolve, "ml_engine_last_error");
-            StartSessionV2 = Bind<StartSessionV2Fn>(
-                resolve, "ml_engine_start_session_v2");
+            StartSessionConfig = Bind<StartSessionConfigFn>(
+                resolve, "ml_engine_start_session_config");
             MakeCert = Bind<MakeCertFn>(resolve, "ml_engine_make_cert");
             HttpInit = Bind<HttpInitFn>(resolve, "ml_engine_http_init");
             OpenUrl = Bind<OpenUrlFn>(resolve, "ml_engine_open_url");
@@ -380,6 +429,12 @@ namespace MoonlightWmpHost
             family = _esplusFamily;
             report = _esplusReport;
             return PtrString(_esplusProbeResultName(_esplusProbeResult));
+        }
+
+        internal int StartConfiguredSession(ref SessionConfig config)
+        {
+            config.StructSize = Marshal.SizeOf(typeof(SessionConfig));
+            return StartSessionConfig(ref config);
         }
 
         internal int ReadLastError(out string diagnostic)
