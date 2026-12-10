@@ -188,16 +188,16 @@ const char* LiGetStageName(int stage) {
 // Interrupt a pending connection attempt. This interruption happens asynchronously
 // so it is not safe to start another connection before LiStartConnection() returns.
 void LiInterruptConnection(void) {
-    // Signal anyone waiting on the global interrupted flag.
-    ConnectionInterrupted = true;
-
     // LiInterruptConnection() can be called before the first connection starts.
     if (!atomic_load_explicit(&terminationMutexInitialized, memory_order_acquire)) {
+        ConnectionInterrupted = true;
         return;
     }
 
-    // Cancel a pending termination notification if it has not been committed.
+    // Serialize the interruption flag with callback commitment. Whichever
+    // operation acquires the mutex first determines whether cancellation wins.
     lockTerminationState();
+    ConnectionInterrupted = true;
     if (terminationState != TERMINATION_STATE_DISPATCHED) {
         terminationState = TERMINATION_STATE_CANCELLED;
     }
