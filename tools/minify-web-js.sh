@@ -43,7 +43,7 @@ if [[ "$resolved_version" != "$TERSER_VERSION" ]]; then
 fi
 
 manifest_dir="$(mktemp -d)"
-trap 'rm -rf "$manifest_dir"; find "$WEB_ROOT" -type f -name "*.terser-tmp.js" -delete' EXIT
+trap 'rm -rf "$manifest_dir"; find "$WEB_ROOT" -type f -name "*.terser-tmp" -delete' EXIT
 find "$WEB_ROOT" -type f -name '*.js' -printf '%P\n' | LC_ALL=C sort > "$manifest_dir/js-before.txt"
 if [[ ! -s "$manifest_dir/js-before.txt" ]]; then
   echo "No JavaScript files found in web payload." >&2
@@ -76,7 +76,7 @@ while IFS= read -r -d '' js_file; do
       ;;
   esac
 
-  tmp_file="${js_file}.terser-tmp.js"
+  tmp_file="${js_file}.terser-tmp"
   rm -f "$tmp_file"
 
   "${NPM_CMD[@]}" exec --yes --package="terser@${TERSER_VERSION}" -- terser "$js_file" \
@@ -88,7 +88,7 @@ while IFS= read -r -d '' js_file; do
     --output "$tmp_file"
 
   test -s "$tmp_file"
-  node --check "$tmp_file"
+  node --check < "$tmp_file"
   original_bytes=$((original_bytes + $(wc -c < "$js_file")))
   minified_bytes=$((minified_bytes + $(wc -c < "$tmp_file")))
   mv "$tmp_file" "$js_file"
@@ -127,7 +127,7 @@ if ! cmp -s "$manifest_dir/protected-before.txt" "$manifest_dir/protected-after.
   exit 1
 fi
 
-if find "$WEB_ROOT" -type f -name '*.terser-tmp.js' -print -quit | grep -q .; then
+if find "$WEB_ROOT" -type f -name '*.terser-tmp' -print -quit | grep -q .; then
   echo "Temporary Terser output was left in the web payload." >&2
   exit 1
 fi
