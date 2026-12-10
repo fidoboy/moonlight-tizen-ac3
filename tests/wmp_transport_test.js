@@ -162,7 +162,7 @@ const transportAbortHelperStart = videoEsplus.indexOf('static int video_transpor
 const transportAbortHelperEnd = videoEsplus.indexOf('\n}', transportAbortHelperStart);
 const transportAbortHelper = videoEsplus.slice(transportAbortHelperStart, transportAbortHelperEnd);
 const transportSubmitCall = transportConsumer.indexOf(
-  'result = esplus_submit_video(&entry.packet, &submit_diagnostic);'
+  'result = esplus_submit_video_with_correction(\n                &entry.packet, pacing_correction_us, &submit_diagnostic);'
 );
 const transportRetryAbortChecks = [];
 let transportRetryAbortOffset = transportConsumer.indexOf(
@@ -190,6 +190,8 @@ assert.ok(
   transportAbortHelper.includes('s_video_transport_fatal') &&
   transportConsumer.includes('int transition_aborted = 0;') &&
   transportSubmitCall >= 0 &&
+  transportConsumer.includes('esplus_video_pts_correction_snapshot(&pacing_correction_us);') &&
+  transportConsumer.includes('esplus_frame_pace(effective_packet.pts_ns, pacing_generation);') &&
   transportRetryAbortChecks.length >= 2 &&
   transportRetryAbortChecks[0] < transportSubmitCall &&
   transportBackpressureBranch > transportSubmitCall &&

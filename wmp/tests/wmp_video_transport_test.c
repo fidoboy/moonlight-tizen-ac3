@@ -15,6 +15,7 @@ void video_mock_release(void);
 int video_mock_wait_bp(const struct timespec *deadline);
 int video_mock_calls(void);
 int video_mock_errors(void);
+uint64_t video_mock_last_pts_ns(void);
 
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); goto fail; } } while (0)
@@ -901,11 +902,135 @@ fail:
     return -1;
 }
 
+static int read_pacer_last_pts(uint64_t *pts_ns, int *valid)
+{
+    return esplus_frame_pacing_test_snapshot(NULL, NULL, NULL, NULL,
+        pts_ns, valid, NULL, NULL);
+}
+
+static int run_nudge_pacing_coherence(void)
+{
+    const uint64_t raw_pts[] = { 10000000000ull, 10020000000ull, 12000000000ull };
+    const int64_t correction[] = { 50000, 55000, 60000 };
+    uint64_t pacer_pts = 0, expected;
+    int pacer_valid = 0, origin_set = 0;
+    unsigned i;
+
+    esplus_nudge_test_set_state(1, correction[0]);
+    esplus_set_frame_pacing_enabled(1);
+    esplus_frame_pacing_invalidate();
+    CHECK(video_transport_start() == 0);
+
+    for (i = 0; i < 2; ++i) {
+        esplus_nudge_test_set_state(1, correction[i]);
+        CHECK(enqueue_idr_pts(raw_pts[i]) == 0);
+        if (i == 0) {
+            struct timespec deadline = deadline_after_ms(TEST_TIMEOUT_MS);
+            CHECK(video_mock_wait_bp(&deadline) == 0);
+            video_mock_release();
+        }
+        CHECK(wait_state(0, 0, 1) == 0);
+        expected = esplus_video_pts_apply_correction(raw_pts[i], correction[i]);
+        CHECK(video_mock_last_pts_ns() == expected);
+        CHECK(read_pacer_last_pts(&pacer_pts, &pacer_valid) == 0);
+        CHECK(pacer_valid && pacer_pts == expected);
+    }
+
+    /* A rebuild invalidates the old pacing epoch. The next frame must anchor
+     * on its newly captured effective PTS, not the previous correction epoch. */
+    video_transport_pause();
+    CHECK(esplus_frame_pacing_test_snapshot(NULL, &origin_set, NULL, NULL,
+          NULL, NULL, NULL, NULL) == 0);
+    CHECK(origin_set == 0);
+    video_transport_resume();
+    esplus_nudge_test_set_state(1, correction[2]);
+    CHECK(enqueue_idr_pts(raw_pts[2]) == 0);
+    CHECK(wait_state(0, 0, 1) == 0);
+    expected = esplus_video_pts_apply_correction(raw_pts[2], correction[2]);
+    CHECK(video_mock_last_pts_ns() == expected);
+    CHECK(esplus_frame_pacing_test_snapshot(NULL, &origin_set, &pacer_pts, NULL,
+          NULL, NULL, NULL, NULL) == 0);
+    CHECK(origin_set && pacer_pts == expected);
+    CHECK(read_pacer_last_pts(&pacer_pts, &pacer_valid) == 0);
+    CHECK(pacer_valid && pacer_pts == expected);
+    CHECK(video_mock_errors() == 0);
+
+    video_transport_stop();
+    esplus_set_frame_pacing_enabled(0);
+    esplus_nudge_test_set_state(0, 0);
+    return 0;
+fail:
+    video_mock_release();
+    video_transport_stop();
+    esplus_set_frame_pacing_enabled(0);
+    esplus_nudge_test_set_state(0, 0);
+    return -1;
+}
+
+static int run_nudge_without_pacing(void)
+{
+    const uint64_t raw_pts = 15000000000ull;
+    uint64_t calls = 0;
+    esplus_nudge_test_set_state(1, 40000);
+    esplus_set_frame_pacing_enabled(0);
+    CHECK(video_transport_start() == 0);
+    CHECK(enqueue_idr_pts(raw_pts) == 0);
+    {
+        struct timespec deadline = deadline_after_ms(TEST_TIMEOUT_MS);
+        CHECK(video_mock_wait_bp(&deadline) == 0);
+    }
+    video_mock_release();
+    CHECK(wait_state(0, 0, 1) == 0);
+    CHECK(video_mock_last_pts_ns() == raw_pts - 40000000ull);
+    CHECK(esplus_frame_pacing_test_snapshot(NULL, NULL, NULL, NULL,
+          NULL, NULL, NULL, &calls) == 0);
+    CHECK(calls == 0);
+    video_transport_stop();
+    esplus_nudge_test_set_state(0, 0);
+    return 0;
+fail:
+    video_mock_release();
+    video_transport_stop();
+    esplus_nudge_test_set_state(0, 0);
+    return -1;
+}
+
+static int run_pacing_without_nudge(void)
+{
+    const uint64_t raw_pts = 16000000000ull;
+    uint64_t pacer_pts = 0;
+    int valid = 0;
+    esplus_nudge_test_set_state(0, 50000); /* Inactive session must suppress stale correction. */
+    esplus_set_frame_pacing_enabled(1);
+    esplus_frame_pacing_invalidate();
+    CHECK(video_transport_start() == 0);
+    CHECK(enqueue_idr_pts(raw_pts) == 0);
+    {
+        struct timespec deadline = deadline_after_ms(TEST_TIMEOUT_MS);
+        CHECK(video_mock_wait_bp(&deadline) == 0);
+    }
+    video_mock_release();
+    CHECK(wait_state(0, 0, 1) == 0);
+    CHECK(video_mock_last_pts_ns() == raw_pts);
+    CHECK(read_pacer_last_pts(&pacer_pts, &valid) == 0);
+    CHECK(valid && pacer_pts == raw_pts);
+    video_transport_stop();
+    esplus_set_frame_pacing_enabled(0);
+    esplus_nudge_test_set_state(0, 0);
+    return 0;
+fail:
+    video_mock_release();
+    video_transport_stop();
+    esplus_set_frame_pacing_enabled(0);
+    esplus_nudge_test_set_state(0, 0);
+    return -1;
+}
+
 int main(int argc, char **argv)
 {
     int rc;
     if (argc != 2) {
-        fprintf(stderr, "usage: %s seek-accepted|seek-rejected|stop|stale-idr|preroll-gate|preroll-timeout|audio-registration-timeout|prepare-timeout|prepare-callbacks-complete|prepare-missing-video-ready|prepare-missing-done|watchdog-stale-player|watchdog-stale-transport|watchdog-close-submit|watchdog-prepare-inflight|pacing-init-fallback|pacing-runtime-fallback|pacing-cancel|seek-baseline|rebuild-stop-baseline|pacing-retry-once\n", argv[0]);
+        fprintf(stderr, "usage: %s seek-accepted|seek-rejected|stop|stale-idr|preroll-gate|preroll-timeout|audio-registration-timeout|prepare-timeout|prepare-callbacks-complete|prepare-missing-video-ready|prepare-missing-done|watchdog-stale-player|watchdog-stale-transport|watchdog-close-submit|watchdog-prepare-inflight|pacing-init-fallback|pacing-runtime-fallback|pacing-cancel|seek-baseline|rebuild-stop-baseline|pacing-retry-once|nudge-pacing-coherent|nudge-without-pacing|pacing-without-nudge\n", argv[0]);
         return 2;
     }
     if (video_mock_init() != 0) return 2;
@@ -931,6 +1056,9 @@ int main(int argc, char **argv)
     else if (strcmp(argv[1], "seek-baseline") == 0) rc = run_seek_baseline();
     else if (strcmp(argv[1], "rebuild-stop-baseline") == 0) rc = run_rebuild_stop_baseline();
     else if (strcmp(argv[1], "pacing-retry-once") == 0) rc = run_pacing_retry_once();
+    else if (strcmp(argv[1], "nudge-pacing-coherent") == 0) rc = run_nudge_pacing_coherence();
+    else if (strcmp(argv[1], "nudge-without-pacing") == 0) rc = run_nudge_without_pacing();
+    else if (strcmp(argv[1], "pacing-without-nudge") == 0) rc = run_pacing_without_nudge();
     else if (strcmp(argv[1], "cancelled-idr-cleanup") == 0) rc = run_cancelled_reserved_idr_cleanup();
     else if (strcmp(argv[1], "burst-pool-recovery") == 0) rc = run_burst_pool_recovery();
     else rc = -1;

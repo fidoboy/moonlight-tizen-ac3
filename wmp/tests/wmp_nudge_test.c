@@ -422,6 +422,30 @@ static void test_catchup_audio_barrier_failure_aborts_seek(void)
     assert(!seek_snapshot.seek_in_flight);
 }
 
+static void test_video_pts_correction_snapshot_and_saturation(void)
+{
+    int64_t correction_us = 123;
+
+    reset_test_state();
+    s_corr_us = 50000;
+    s_session_active = 0;
+    esplus_video_pts_correction_snapshot(&correction_us);
+    assert(correction_us == 0);
+
+    s_session_active = 1;
+    esplus_video_pts_correction_snapshot(&correction_us);
+    assert(correction_us == 50000);
+    assert(esplus_video_pts_apply_correction(100000000ull, correction_us) == 50000000ull);
+    assert(esplus_video_pts_apply_correction(10000000ull, 50000) == 0);
+    assert(esplus_video_pts_apply_correction(100000000ull, -50000) == 150000000ull);
+    assert(esplus_video_pts_apply_correction(1ull, INT64_MIN) == UINT64_MAX);
+    assert(esplus_video_pts_apply_correction(UINT64_MAX - 10ull, -1) == UINT64_MAX);
+
+    esplus_cfg.latency_mode = ESPLUS_LAT_OFF;
+    esplus_video_pts_correction_snapshot(&correction_us);
+    assert(correction_us == 0);
+}
+
 static void test_startup_policies_stay_gated_until_ui_activation(void)
 {
     reset_test_state();
@@ -777,6 +801,7 @@ int main(void)
     test_catchup_synchronous_callback_and_rejection();
     test_catchup_audio_barrier_failure_aborts_seek();
     test_catchup_resets_only_in_sampler_after_seek_done();
+    test_video_pts_correction_snapshot_and_saturation();
     test_startup_policies_stay_gated_until_ui_activation();
     test_startup_seek_is_separate_and_waits_for_callback_idr_and_clock();
     test_startup_retry_waits_for_callback_and_uses_same_threshold();

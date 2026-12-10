@@ -58,6 +58,9 @@ build_and_run() {
   "$TMP/wmp-video-transport-test" pacing-retry-once
   "$TMP/wmp-video-transport-test" cancelled-idr-cleanup
   "$TMP/wmp-video-transport-test" burst-pool-recovery
+  "$TMP/wmp-video-transport-test" nudge-pacing-coherent
+  "$TMP/wmp-video-transport-test" nudge-without-pacing
+  "$TMP/wmp-video-transport-test" pacing-without-nudge
 }
 
 build_and_run normal

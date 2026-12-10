@@ -404,6 +404,8 @@ static void *video_transport_consumer(void *unused)
         int fatal = 0;
         uint64_t pacing_generation = 0;
         int pacing_active = 0;
+        int64_t pacing_correction_us = 0;
+        wmp_esplus_packet_t effective_packet;
         esplus_video_submit_diagnostic_t submit_diagnostic = {0};
         video_au_trace_record_t trace = {0};
 
@@ -519,12 +521,18 @@ static void *video_transport_consumer(void *unused)
             }
         }
         s_video_transport_submit_inflight = 1;
+        /* Capture NUDGE once: the pacer and native player must see the same PTS
+         * even if the sampler updates its correction while this AU is waiting. */
+        esplus_video_pts_correction_snapshot(&pacing_correction_us);
+        effective_packet = entry.packet;
+        effective_packet.pts_ns = esplus_video_pts_apply_correction(
+            entry.packet.pts_ns, pacing_correction_us);
         trace.preroll_state = (uint32_t)s_video_preroll_state;
         pthread_mutex_unlock(&s_video_transport_mutex);
         trace.frame_number = entry.frame_number;
         trace.generation = entry.generation;
         trace.pts_ns_raw = entry.packet.pts_ns;
-        trace.pts_ns_effective = entry.packet.pts_ns;
+        trace.pts_ns_effective = effective_packet.pts_ns;
         trace.enqueue_mono_ms = entry.enqueue_mono_ns / 1000000ull;
         trace.status = WMP_ESPLUS_SUBMIT_NOT_PREPARED;
         trace.raw_status = INT_MIN;
@@ -536,7 +544,7 @@ static void *video_transport_consumer(void *unused)
             uint64_t pace_start_ns = video_pacing_now_ns();
             uint64_t pace_elapsed_ns;
             esplus_frame_pace_result_t pace_result =
-                esplus_frame_pace(entry.packet.pts_ns, pacing_generation);
+                esplus_frame_pace(effective_packet.pts_ns, pacing_generation);
             uint64_t pace_end_ns = video_pacing_now_ns();
             pace_elapsed_ns = pace_end_ns >= pace_start_ns
                 ? pace_end_ns - pace_start_ns : 0;
@@ -589,7 +597,8 @@ static void *video_transport_consumer(void *unused)
                     trace.submit_first_mono_ms = attempt_ms;
                 ++trace.attempts;
             }
-            result = esplus_submit_video(&entry.packet, &submit_diagnostic);
+            result = esplus_submit_video_with_correction(
+                &entry.packet, pacing_correction_us, &submit_diagnostic);
             trace.pts_ns_effective = submit_diagnostic.pts_ns_effective;
             trace.status = (int32_t)submit_diagnostic.submit_result.status;
             trace.raw_status = submit_diagnostic.submit_result.raw_status;

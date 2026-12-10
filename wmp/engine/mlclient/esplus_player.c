@@ -548,6 +548,39 @@ int64_t esplus_correction_us(void)
 {
     return __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
 }
+
+void esplus_video_pts_correction_snapshot(int64_t *correction_us)
+{
+    if (!correction_us) return;
+    *correction_us = 0;
+    if (__atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
+        esplus_lat_mode() == ESPLUS_LAT_NUDGE)
+        *correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
+}
+
+uint64_t esplus_video_pts_apply_correction(uint64_t pts_ns, int64_t correction_us)
+{
+    uint64_t magnitude_us, correction_ns;
+    if (correction_us == 0) return pts_ns;
+    magnitude_us = correction_us < 0
+        ? (uint64_t)(-(correction_us + 1)) + 1u
+        : (uint64_t)correction_us;
+    correction_ns = magnitude_us > UINT64_MAX / 1000ull
+        ? UINT64_MAX : magnitude_us * 1000ull;
+    if (correction_us > 0)
+        return pts_ns > correction_ns ? pts_ns - correction_ns : 0;
+    return UINT64_MAX - pts_ns < correction_ns
+        ? UINT64_MAX : pts_ns + correction_ns;
+}
+
+#ifdef WMP_ESPLUS_PACING_HARNESS
+void esplus_nudge_test_set_state(int session_active, int64_t correction_us)
+{
+    esplus_cfg.latency_mode = session_active ? ESPLUS_LAT_NUDGE : ESPLUS_LAT_OFF;
+    __atomic_store_n(&s_session_active, session_active != 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_corr_us, correction_us, __ATOMIC_RELAXED);
+}
+#endif
 int esplus_catchup_completed(void)
 {
     return __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_COMPLETED;
@@ -3493,7 +3526,9 @@ static wmp_esplus_submit_result_t esplus_submit_finish(
 static wmp_esplus_submit_result_t esplus_submit_internal(
     const wmp_esplus_packet_t *packet,
     esplus_video_submit_diagnostic_t *video_diagnostic,
-    esplus_audio_submit_diagnostic_t *audio_diagnostic)
+    esplus_audio_submit_diagnostic_t *audio_diagnostic,
+    int correction_is_snapshotted,
+    int64_t correction_snapshot_us)
 {
     wmp_esplus_submit_result_t result;
     wmp_esplus_packet_t adjusted_packet;
@@ -3676,20 +3711,17 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         return esplus_submit_finish(video_diagnostic, audio_diagnostic, result,
             submit_packet ? submit_packet->pts_ns : (packet ? packet->pts_ns : 0));
     }
-    if (packet && packet->type == WMP_ESPLUS_STREAM_VIDEO &&
-        __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
-        esplus_lat_mode() == ESPLUS_LAT_NUDGE) {
-        int64_t correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
+    if (packet && packet->type == WMP_ESPLUS_STREAM_VIDEO) {
+        int64_t correction_us = correction_is_snapshotted
+            ? correction_snapshot_us : 0;
+        if (!correction_is_snapshotted &&
+            __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
+            esplus_lat_mode() == ESPLUS_LAT_NUDGE)
+            correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
         if (correction_us != 0) {
-            uint64_t correction_ns = (uint64_t)(correction_us < 0
-                ? -correction_us : correction_us) * 1000ull;
             adjusted_packet = *packet;
-            if (correction_us > 0)
-                adjusted_packet.pts_ns = packet->pts_ns > correction_ns
-                    ? packet->pts_ns - correction_ns : 0;
-            else
-                adjusted_packet.pts_ns = UINT64_MAX - packet->pts_ns < correction_ns
-                    ? UINT64_MAX : packet->pts_ns + correction_ns;
+            adjusted_packet.pts_ns = esplus_video_pts_apply_correction(
+                packet->pts_ns, correction_us);
             submit_packet = &adjusted_packet;
             {
                 uint64_t log_now = esplus_mono_ms();
@@ -3752,7 +3784,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
 }
 wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
 {
-    return esplus_submit_internal(packet, NULL, NULL);
+    return esplus_submit_internal(packet, NULL, NULL, 0, 0);
 }
 
 wmp_esplus_submit_result_t esplus_submit_video(
@@ -3767,7 +3799,23 @@ wmp_esplus_submit_result_t esplus_submit_video(
         result.raw_status = INT_MIN;
         return esplus_submit_finish(diagnostic, NULL, result, 0);
     }
-    return esplus_submit_internal(packet, diagnostic, NULL);
+    return esplus_submit_internal(packet, diagnostic, NULL, 0, 0);
+}
+
+wmp_esplus_submit_result_t esplus_submit_video_with_correction(
+    const wmp_esplus_packet_t *packet,
+    int64_t correction_us,
+    esplus_video_submit_diagnostic_t *diagnostic)
+{
+    wmp_esplus_submit_result_t result;
+    if (!packet || packet->type != WMP_ESPLUS_STREAM_VIDEO) {
+        if (diagnostic)
+            diagnostic->mono_submit_completed_ms = 0;
+        result.status = WMP_ESPLUS_SUBMIT_INVALID_PACKET;
+        result.raw_status = INT_MIN;
+        return esplus_submit_finish(diagnostic, NULL, result, 0);
+    }
+    return esplus_submit_internal(packet, diagnostic, NULL, 1, correction_us);
 }
 
 wmp_esplus_submit_result_t esplus_submit_audio(
@@ -3783,7 +3831,7 @@ wmp_esplus_submit_result_t esplus_submit_audio(
         return esplus_submit_finish(NULL, diagnostic, result, 0);
     }
 
-    return esplus_submit_internal(packet, NULL, diagnostic);
+    return esplus_submit_internal(packet, NULL, diagnostic, 0, 0);
 }
 
 #endif /* WMP_ESPLUS_TRANSPORT_TEST */

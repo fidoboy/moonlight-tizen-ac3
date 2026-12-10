@@ -65,6 +65,7 @@ void esplus_frame_pacing_cancel_waiters(void);
 void esplus_frame_pacing_invalidate(void);
 #ifdef WMP_ESPLUS_PACING_HARNESS
 void esplus_video_ready_test_set(int ready);
+void esplus_nudge_test_set_state(int session_active, int64_t correction_us);
 void esplus_frame_pacing_test_force_init_failure(int enabled);
 void esplus_frame_pacing_test_force_pace_error(int enabled);
 int esplus_frame_pacing_test_snapshot(uint64_t *generation, int *origin_set,
@@ -81,6 +82,9 @@ void esplus_frame_pacing_test_wait_stats(uint64_t *wait_calls,
 void esplus_frame_pacing_test_broadcast(void);
 #endif
 int64_t esplus_correction_us(void);
+/* Snapshot one NUDGE correction per video access unit so pacing and submit share a PTS. */
+void esplus_video_pts_correction_snapshot(int64_t *correction_us);
+uint64_t esplus_video_pts_apply_correction(uint64_t pts_ns, int64_t correction_us);
 /* Single-consumer diagnostic snapshot; called by WMP performance-stats worker. */
 int esplus_get_nudge_diagnostic(NudgeObsTransportSnapshot *out);
 /* True only after the one-shot catch-up seek reaches CATCHUP_COMPLETED. */
@@ -124,6 +128,10 @@ uint64_t esplus_audio_buffer_status_dropped(void);
 wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet);
 wmp_esplus_submit_result_t esplus_submit_video(
     const wmp_esplus_packet_t *packet,
+    esplus_video_submit_diagnostic_t *diagnostic);
+wmp_esplus_submit_result_t esplus_submit_video_with_correction(
+    const wmp_esplus_packet_t *packet,
+    int64_t correction_us,
     esplus_video_submit_diagnostic_t *diagnostic);
 wmp_esplus_submit_result_t esplus_submit_audio(
     const wmp_esplus_packet_t *packet,
