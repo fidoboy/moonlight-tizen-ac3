@@ -2721,6 +2721,9 @@ function handleMessage(msg) {
     var shouldQuitHostAppDuringTransition = !!shouldQuitHostApp &&
       (!hasStreamError || isPreSuccessStartupFailure) &&
       activeStreamAppName !== t('Apps') && api && typeof api.quitApp === 'function';
+    // Keep the /cancel request promise so the single post-transition server-info
+    // refresh can run only after the remote shutdown request has completed.
+    var hostAppShutdownPromise = null;
     // Keep the original termination reason as the first closing status. Later
     // operations advance the same status line instead of replacing this message early.
     $('#loadingSpinnerTitle').text(t('Closing %1$s...', activeStreamAppName));
@@ -2791,8 +2794,9 @@ function handleMessage(msg) {
       // at least 200 ms after the closing transition disappeared, so feedback can now
       // appear without the normal 1-second delay.
       snackbarLogPersistent('Loading Apps...');
-      // Refreshing server info is useful, but failure must not prevent recovery.
-      Promise.resolve().then(function() {
+      // Wait for the optional /cancel request before refreshing host information.
+      // quitApp() was called with skipServerInfoRefresh, so this is the only refresh.
+      Promise.resolve(hostAppShutdownPromise).then(function() {
         return withOperationTimeout(api.refreshServerInfo(), 15000, 'Host information refresh after streaming');
       }).catch(function(failedRefreshInfo) {
         console.error('%c[messages.js, handleMessage]', 'color: gray;', 'Error: Failed to refresh server info:', failedRefreshInfo);
@@ -2982,17 +2986,21 @@ function handleMessage(msg) {
             appName: activeStreamAppName
           });
 
-          // The stream is already terminating. Dispatch /cancel, but do not
-          // hold the closing transition open for its HTTP response or the
-          // refreshServerInfo() chained by api.quitApp(). Direct Smart Hub
-          // launches use a separate lifecycle path with its own WMP ordering.
+          // Dispatch /cancel without holding the closing transition open. Skip
+          // quitApp()'s automatic server-info refresh; recovery performs that refresh
+          // once, after this request has settled and the transition has completed.
           try {
-            Promise.resolve(api.quitApp()).catch(function(error) {
+            hostAppShutdownPromise = withOperationTimeout(
+              api.quitApp(null, true),
+              15000,
+              'Host app shutdown request during stream termination'
+            ).catch(function(error) {
               console.warn('%c[messages.js, handleMessage]', 'color: gray;',
                 'Host app shutdown request failed during stream termination:', error);
               logStreamTerminationRecovery('host app shutdown request failed asynchronously', {
                 message: error && error.message ? error.message : String(error)
               });
+              return null;
             });
           } catch (error) {
             console.warn('%c[messages.js, handleMessage]', 'color: gray;',
