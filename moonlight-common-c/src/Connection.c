@@ -4,13 +4,34 @@
 
 static int stage = STAGE_NONE;
 static ConnListenerConnectionTerminated originalTerminationCallback;
-static atomic_bool alreadyTerminated;
 static PLT_THREAD terminationCallbackThread;
-static atomic_int terminationCallbackErrorCode;
-static atomic_bool gracefulTerminationReceived;
 
-// Match ControlStream's one-second disconnect retransmission window.
-#define TERMINATION_ERROR_GRACE_PERIOD_MS 1000
+#define TERMINATION_MEDIA_ERROR_GRACE_PERIOD_MS 2000
+
+typedef enum {
+    TERMINATION_STATE_ACTIVE,
+    TERMINATION_STATE_MEDIA_ERROR_PENDING,
+    TERMINATION_STATE_FINAL_PENDING,
+    TERMINATION_STATE_CANCELLED,
+    TERMINATION_STATE_DISPATCHED
+} TERMINATION_STATE;
+
+// The lock protects the state, selected error code, and worker-started flag.
+// It is held only for short state transitions; external callbacks run unlocked.
+static atomic_flag terminationLock = ATOMIC_FLAG_INIT;
+static TERMINATION_STATE terminationState = TERMINATION_STATE_ACTIVE;
+static int terminationErrorCode;
+static bool terminationWorkerStarted;
+static uint64_t terminationDeadlineMs;
+
+static void lockTerminationState(void) {
+    while (atomic_flag_test_and_set_explicit(&terminationLock, memory_order_acquire)) {
+    }
+}
+
+static void unlockTerminationState(void) {
+    atomic_flag_clear_explicit(&terminationLock, memory_order_release);
+}
 
 // Common globals
 char* RemoteAddrString;
@@ -169,16 +190,20 @@ const char* LiGetStageName(int stage) {
 // Interrupt a pending connection attempt. This interruption happens asynchronously
 // so it is not safe to start another connection before LiStartConnection() returns.
 void LiInterruptConnection(void) {
-    // Signal anyone waiting on the global interrupted flag
+    // Signal anyone waiting on the global interrupted flag.
     ConnectionInterrupted = true;
+
+    // Cancel a pending termination notification if it has not been committed.
+    lockTerminationState();
+    if (terminationState != TERMINATION_STATE_DISPATCHED) {
+        terminationState = TERMINATION_STATE_CANCELLED;
+    }
+    unlockTerminationState();
 }
 
 // Stop the connection by undoing the step at the current stage and those before it
 void LiStopConnection(void) {
-    // Disable termination callbacks now
-    alreadyTerminated = true;
-
-    // Set the interrupted flag
+    // Cancel a pending termination callback and set the interrupted flag.
     LiInterruptConnection();
 
     if (stage == STAGE_INPUT_STREAM_START) {
@@ -256,64 +281,124 @@ void LiStopConnection(void) {
 
 static void terminationCallbackThreadFunc(void* context)
 {
-    int errorCode = atomic_load_explicit(&terminationCallbackErrorCode, memory_order_acquire);
+    for (;;) {
+        int errorCode = 0;
+        int waitMs = 0;
+        bool dispatchCallback = false;
 
-    // Media sockets may close before the reliable IDX_TERMINATION packet is
-    // processed. Keep errors pending for the control stream's retransmission
-    // window so an explicit graceful termination can take precedence.
-    if (errorCode != 0) {
-        PltSleepMs(TERMINATION_ERROR_GRACE_PERIOD_MS);
-        if (atomic_load_explicit(&gracefulTerminationReceived, memory_order_acquire)) {
-            errorCode = 0;
+        lockTerminationState();
+
+        // Cancellation wins until the callback is committed below.
+        if (ConnectionInterrupted && terminationState != TERMINATION_STATE_DISPATCHED) {
+            terminationState = TERMINATION_STATE_CANCELLED;
         }
-    }
 
-    originalTerminationCallback(errorCode);
+        if (terminationState == TERMINATION_STATE_MEDIA_ERROR_PENDING) {
+            uint64_t nowMs = PltGetMillis();
+            if (nowMs >= terminationDeadlineMs) {
+                terminationState = TERMINATION_STATE_FINAL_PENDING;
+            }
+            else {
+                uint64_t remainingMs = terminationDeadlineMs - nowMs;
+                // Poll briefly so an authoritative control result can supersede
+                // the pending media error without waiting the full two seconds.
+                waitMs = remainingMs > 10 ? 10 : (int)remainingMs;
+            }
+        }
+
+        if (terminationState == TERMINATION_STATE_FINAL_PENDING) {
+            errorCode = terminationErrorCode;
+            // Linearization point: after this transition, LiStopConnection()
+            // cannot revoke the callback.
+            terminationState = TERMINATION_STATE_DISPATCHED;
+            dispatchCallback = true;
+        }
+        else if (terminationState == TERMINATION_STATE_CANCELLED ||
+                 terminationState == TERMINATION_STATE_DISPATCHED) {
+            unlockTerminationState();
+            return;
+        }
+
+        unlockTerminationState();
+
+        if (dispatchCallback) {
+            originalTerminationCallback(errorCode);
+            return;
+        }
+
+        PltSleepMs(waitMs > 0 ? waitMs : 1);
+    }
 }
 
-// This shim callback runs the client's connectionTerminated() callback on a
-// separate thread. This is neccessary because other internal threads directly
-// invoke this callback. That can result in a deadlock if the client
-// calls LiStopConnection() in the callback when the cleanup code
-// attempts to join the thread that the termination callback (and LiStopConnection)
-// is running on.
-static void ClInternalConnectionTerminated(int errorCode)
+// Keep the external callback off internal receive/decode threads. The callback
+// may call LiStopConnection(), so it must never run while the state lock is held.
+static void reportConnectionTermination(int errorCode, bool mediaError)
 {
     int err;
-    int expectedErrorCode = INT_MIN;
+    bool startWorker = false;
 
-    // If the connection is being stopped, no callback is needed
     if (ConnectionInterrupted) {
         return;
     }
 
-    // Explicit graceful termination is authoritative, even if a media socket
-    // error has already scheduled the termination callback.
-    if (errorCode == 0) {
-        atomic_store_explicit(&gracefulTerminationReceived, true, memory_order_release);
-        atomic_store_explicit(&terminationCallbackErrorCode, 0, memory_order_release);
-    }
-    else if (!atomic_compare_exchange_strong_explicit(&terminationCallbackErrorCode,
-                 &expectedErrorCode, errorCode, memory_order_acq_rel, memory_order_acquire)) {
+    lockTerminationState();
+
+    if (ConnectionInterrupted || terminationState == TERMINATION_STATE_CANCELLED ||
+            terminationState == TERMINATION_STATE_DISPATCHED) {
+        unlockTerminationState();
         return;
     }
 
-    // Only one thread may schedule the external callback. A later graceful
-    // notification can still replace the pending error with success.
-    if (atomic_exchange_explicit(&alreadyTerminated, true, memory_order_acq_rel)) {
+    if (terminationState == TERMINATION_STATE_ACTIVE) {
+        terminationErrorCode = errorCode;
+        if (mediaError) {
+            terminationState = TERMINATION_STATE_MEDIA_ERROR_PENDING;
+            terminationDeadlineMs = PltGetMillis() + TERMINATION_MEDIA_ERROR_GRACE_PERIOD_MS;
+        }
+        else {
+            // Control-stream termination, including IDX_TERMINATION, is
+            // authoritative and does not incur the media-error grace period.
+            terminationState = TERMINATION_STATE_FINAL_PENDING;
+        }
+
+        if (!terminationWorkerStarted) {
+            terminationWorkerStarted = true;
+            startWorker = true;
+        }
+    }
+    else if (terminationState == TERMINATION_STATE_MEDIA_ERROR_PENDING && !mediaError) {
+        // A control-stream result supersedes a pending media error.
+        terminationErrorCode = errorCode;
+        terminationState = TERMINATION_STATE_FINAL_PENDING;
+    }
+
+    unlockTerminationState();
+
+    if (!startWorker) {
         return;
     }
 
-    // Invoke the termination callback on a separate thread
     err = PltCreateThread("AsyncTerm", terminationCallbackThreadFunc, NULL, &terminationCallbackThread);
     if (err != 0) {
-        // Nothing we can safely do here, so we'll just assert on debug builds
-        Limelog("Failed to create termination thread: %d\n", err);
+        Limelog("Failed to create termination thread: %d\\n", err);
         LC_ASSERT(err == 0);
+        return;
     }
 
-    // Detach the thread since we never wait on it
+    // Detach the thread since we never wait on it.
     PltDetachThread(&terminationCallbackThread);
+}
+
+static void ClInternalConnectionTerminated(int errorCode)
+{
+    reportConnectionTermination(errorCode, false);
+}
+
+// Media receive, decode, and renderer failures get a short grace period for
+// the reliable control-stream termination message to arrive.
+void LiReportMediaError(int errorCode)
+{
+    reportConnectionTermination(errorCode, true);
 }
 
 static bool parseRtspPortNumberFromUrl(const char* rtspSessionUrl, uint16_t* port)
@@ -423,10 +508,13 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
         Limelog("RTSP port: %u\n", RtspPortNumber);
     }
 
-    alreadyTerminated = false;
-    atomic_store_explicit(&terminationCallbackErrorCode, INT_MIN, memory_order_release);
-    atomic_store_explicit(&gracefulTerminationReceived, false, memory_order_release);
+    lockTerminationState();
+    terminationState = TERMINATION_STATE_ACTIVE;
+    terminationErrorCode = 0;
+    terminationWorkerStarted = false;
+    terminationDeadlineMs = 0;
     ConnectionInterrupted = false;
+    unlockTerminationState();
     
     // Validate the audio configuration
     if (MAGIC_BYTE_FROM_AUDIO_CONFIG(StreamConfig.audioConfiguration) != 0xCA ||
