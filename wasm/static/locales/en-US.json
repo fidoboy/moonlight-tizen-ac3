@@ -736,7 +736,7 @@
   "Degraded": "Degraded",
   "Saturated": "Saturated",
   "Waiting for diagnostic data": "Waiting for diagnostic data",
-  "Error:": "Error:",
+  "Drift:": "Drift:",
   "Correction:": "Correction:",
   "UI rendering resolution": "UI rendering resolution",
   "- Choose the interface rendering resolution. Higher values may improve sharpness but can increase rendering cost. Changes take effect after closing and reopening Moonlight.": "- Choose the interface rendering resolution. Higher values may improve sharpness but can increase rendering cost. Changes take effect after closing and reopening Moonlight.",
