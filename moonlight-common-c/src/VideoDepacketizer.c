@@ -427,7 +427,7 @@ void LiCompleteVideoFrame(VIDEO_FRAME_HANDLE handle, int drStatus) {
 
     if (drStatus == DR_FATAL) {
         Limelog("Video renderer reported a fatal error; terminating the streaming session\n");
-        ListenerCallbacks.connectionTerminated(ML_ERROR_VIDEO_RENDERER);
+        LiReportMediaError(ML_ERROR_VIDEO_RENDERER);
     }
     else if (drStatus == DR_NEED_IDR) {
         Limelog("Requesting IDR frame on behalf of DR\n");
@@ -462,7 +462,7 @@ void LiDiscardVideoFrame(VIDEO_FRAME_HANDLE handle) {
 void LiReportVideoRendererError(void) {
     Limelog("Native video renderer reported a fatal error; terminating the streaming session\n");
     if (ListenerCallbacks.connectionTerminated != NULL)
-        ListenerCallbacks.connectionTerminated(ML_ERROR_VIDEO_RENDERER);
+        LiReportMediaError(ML_ERROR_VIDEO_RENDERER);
 }
 
 static bool isSeqReferenceFrameStart(PBUFFER_DESC buffer) {
