@@ -176,6 +176,9 @@ namespace MoonlightWmpHost
         internal delegate int VideoReadyFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int TransitionHiddenFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int VideoSyncStatusFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -287,6 +290,7 @@ namespace MoonlightWmpHost
 
         internal readonly RunningFn Running;
         internal readonly VideoReadyFn VideoReady;
+        internal readonly TransitionHiddenFn TransitionHidden;
         internal readonly VideoSyncStatusFn VideoSyncStatus;
         internal readonly VideoStartCompletedFn VideoStartCompleted;
         internal readonly StopFn Stop;
@@ -348,6 +352,7 @@ namespace MoonlightWmpHost
             GetCloudGameModeStatus = Bind<GetCloudGameModeStatusFn>(
                 resolve, "ml_engine_get_cloud_game_mode_status");
             VideoReady = Bind<VideoReadyFn>(resolve, "ml_engine_video_ready");
+            TransitionHidden = Bind<TransitionHiddenFn>(resolve, "ml_engine_transition_hidden");
             VideoSyncStatus = Bind<VideoSyncStatusFn>(resolve, "ml_engine_video_sync_status");
             VideoStartCompleted = Bind<VideoStartCompletedFn>(resolve, "ml_engine_video_start_completed");
             Stop = Bind<StopFn>(resolve, "ml_engine_stop");

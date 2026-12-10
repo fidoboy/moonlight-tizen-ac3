@@ -1118,11 +1118,12 @@
 
     // Network-backed native operations need bounded reply waits. Existing
     // commands retain their previous timeout behavior.
-    var commandTimeoutMs = command === 'open_url' ? 30000 :
+    var commandTimeoutMs = command === 'transition_hidden' ? 5000 :
+      (command === 'open_url' ? 30000 :
       (command === 'pair' ? 60000 :
       (command === 'release_session' ? 60000 :
       (command === 'make_cert' || command === 'http_init' ||
-       command === 'cancel_request' ? 10000 : undefined)));
+       command === 'cancel_request' ? 10000 : undefined))));
 
     return connect(false).then(function() {
       if (command === 'start_session') {
@@ -1140,7 +1141,7 @@
       var engineCommands = command === 'start_session' ||
         command === 'make_cert' || command === 'http_init' ||
         command === 'open_url' || command === 'pair' ||
-        command === 'cancel_request';
+        command === 'cancel_request' || command === 'transition_hidden';
       return engineCommands ? waitForServiceReady(0) : true;
     }).then(function() {
       if (command === 'start_session' && supervisorTerminationObserved) {

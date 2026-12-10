@@ -407,6 +407,10 @@ int ml_engine_video_ready(void) {
   return ready;
 }
 
+int ml_engine_transition_hidden(void) {
+  return esplus_session_activate();
+}
+
 int ml_engine_get_encryption_status(void) {
   return LiGetEncryptionStatus();
 }

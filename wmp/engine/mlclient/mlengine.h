@@ -151,9 +151,13 @@ typedef struct ml_engine_capture_timing_info {
 } ml_engine_capture_timing_info;
 int ml_engine_get_capture_timing_info(ml_engine_capture_timing_info *out);
 
-/* 1 once ESPlus startup synchronization completes or its 8 s fallback releases video. */
+/* 1 once the preliminary startup seek (if needed), target-generation IDR and
+ * advancing native clock have established an acceptable startup position. */
 int ml_engine_video_ready(void);
-/* 0=syncing, 1=synced, 2=fallback with native seek pending, 3=fallback released. */
+/* Called only after the WebApp confirms that the startup transition is hidden. */
+int ml_engine_transition_hidden(void);
+/* 0=syncing, 1=ready, 2=preliminary native seek pending, 3=ready with residual
+ * depth >= 1 second, 4=failed or not initialized. */
 int ml_engine_video_sync_status(void);
 /* 1 once the effective ESPlus start() call has completed. */
 int ml_engine_video_start_completed(void);

@@ -585,7 +585,8 @@ static void audio_submit_or_queue(const wmp_esplus_packet_t *packet,
     int sync_report = 0;
     int sync_admit = 1;
     pthread_mutex_lock(&s_audio_pending_lock);
-    if (s_audio_sync_diag.policy_enabled || s_audio_sync_diag.diagnostics_enabled)
+    if (esplus_session_active() &&
+        (s_audio_sync_diag.policy_enabled || s_audio_sync_diag.diagnostics_enabled))
         sync_admit = audio_sync_update_locked(packet->duration_ns,
             opus_monotonic_ns(), &sync_snapshot, &sync_report);
 
@@ -690,9 +691,45 @@ static void audio_sync_diagnostic_reset(void)
         s_audio_sync_diag.policy_enabled, s_audio_sync_diag.diagnostics_enabled);
 }
 
+void AudEsplus_ActivateSessionAudioSync(void)
+{
+    int policy_enabled;
+    int diagnostics_enabled;
+    uint64_t pending_duration_ns = 0;
+    uint64_t now_ns = 0;
+    audio_pending_packet_t *entry;
+
+    pthread_mutex_lock(&s_audio_pending_lock);
+    policy_enabled = s_audio_sync_diag.policy_enabled;
+    diagnostics_enabled = s_audio_sync_diag.diagnostics_enabled;
+    for (entry = s_audio_pending_head; entry; entry = entry->next) {
+        uint64_t duration_ns = entry->packet.duration_ns;
+        pending_duration_ns = UINT64_MAX - pending_duration_ns < duration_ns
+            ? UINT64_MAX : pending_duration_ns + duration_ns;
+    }
+    memset(&s_audio_sync_diag, 0, sizeof(s_audio_sync_diag));
+    s_audio_sync_diag.policy_enabled = policy_enabled;
+    s_audio_sync_diag.diagnostics_enabled = diagnostics_enabled;
+    if (pending_duration_ns != 0) {
+        now_ns = opus_monotonic_ns();
+        s_audio_sync_diag.first_input_ns = now_ns;
+        s_audio_sync_diag.last_report_ns = now_ns;
+        s_audio_sync_diag.estimated_end_ns = pending_duration_ns;
+        s_audio_sync_diag.max_ahead_ns = pending_duration_ns;
+    }
+    /* audio_submit_or_queue() checks this state under the same mutex. Publish
+     * it before releasing the lock so no packet can bypass the freshly reset
+     * admission model in the hand-off window. */
+    esplus_session_mark_active();
+    pthread_mutex_unlock(&s_audio_pending_lock);
+    MLT_DIAG("audio_sync session activation: baseline reset after startup seek pending_fifo_ms=%llu",
+        (unsigned long long)(pending_duration_ns / 1000000ull));
+}
+
 static void audio_sync_diagnostic_begin(void)
 {
     uint64_t now_ns;
+    if (!esplus_session_active()) return;
     if (!s_audio_sync_diag.policy_enabled &&
         !s_audio_sync_diag.diagnostics_enabled) return;
     now_ns = opus_monotonic_ns();

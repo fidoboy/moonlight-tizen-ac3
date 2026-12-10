@@ -722,7 +722,6 @@
   "An error occurred while creating the audio track for streaming.": "Si è verificato un errore durante la creazione della traccia audio per lo streaming.",
   "An error occurred while creating the video track for streaming.": "Si è verificato un errore durante la creazione della traccia video per lo streaming.",
   "Synchronizing the stream startup...": "Sincronizzazione dell'avvio dello streaming...",
-  "Stream synchronization is still pending. Playback continues with limited timing correction.": "La sincronizzazione dello streaming è ancora in corso. La riproduzione continua con una correzione temporale limitata.",
   "Host-client latency unavailable": "Latenza host-client non disponibile",
   "The TV does not support the H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.": "Il televisore non supporta la configurazione H.264 (livello %1$s, %2$s×%3$s a %4$s FPS). Riduci la risoluzione o la frequenza dei fotogrammi, oppure seleziona HEVC/AV1 se supportato dall’host.",
   "Video drift:": "Deriva video:",
@@ -743,5 +742,7 @@
   "Maximum quality": "Qualità massima",
   "UI rendering resolution": "Risoluzione di rendering dell’interfaccia",
   "WebGL 2.0 rendering quality": "Qualità di rendering WebGL 2.0",
-  "WebGL 2.0 rendering quality description": "Controlla la risoluzione di rendering interna degli effetti WebGL 2.0: sfondi ambientali, schermata iniziale e transizioni dello streaming. Le impostazioni più elevate richiedono più risorse GPU. Non modifica l'interfaccia né la risoluzione dello streaming dei giochi."
+  "WebGL 2.0 rendering quality description": "Controlla la risoluzione di rendering interna degli effetti WebGL 2.0: sfondi ambientali, schermata iniziale e transizioni dello streaming. Le impostazioni più elevate richiedono più risorse GPU. Non modifica l'interfaccia né la risoluzione dello streaming dei giochi.",
+  "Moonlight could not activate the streaming session after the startup transition.": "Moonlight non è riuscito ad attivare la sessione di streaming dopo la transizione iniziale.",
+  "Syncing": "Sincronizzazione"
 }

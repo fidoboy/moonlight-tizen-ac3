@@ -9,6 +9,7 @@
 
 static uint64_t test_clock_ns;
 static uint64_t test_playing_ms;
+static uint64_t test_transport_generation;
 static int test_playing_clock_available = 1;
 static int test_seek_accepted = 1;
 static unsigned test_seek_calls;
@@ -19,6 +20,7 @@ static int test_seek_callback_synchronous;
 static unsigned test_audio_begin_calls;
 static unsigned test_audio_end_calls;
 static int test_audio_end_accepted;
+static unsigned test_audio_sync_activation_calls;
 
 int __wrap_clock_gettime(clockid_t clock_id, struct timespec *value)
 {
@@ -31,6 +33,11 @@ int __wrap_clock_gettime(clockid_t clock_id, struct timespec *value)
     value->tv_sec = (time_t)(test_clock_ns / 1000000000ull);
     value->tv_nsec = (long)(test_clock_ns % 1000000000ull);
     return 0;
+}
+
+uint64_t VidEsplus_GetTransportGeneration(void)
+{
+    return test_transport_generation;
 }
 
 int wmp_esplus_adapter_get_playing_time(wmp_esplus_adapter_t *adapter,
@@ -66,8 +73,18 @@ void AudEsplus_EndCatchupSeek(int accepted)
     test_audio_end_accepted = accepted;
 }
 
+void AudEsplus_ActivateSessionAudioSync(void)
+{
+    ++test_audio_sync_activation_calls;
+    esplus_session_mark_active();
+}
+
 void VidEsplus_BeginSeek(void) { ++test_begin_seek_calls; }
-void VidEsplus_EndSeek(int accepted) { (void)accepted; ++test_end_seek_calls; }
+void VidEsplus_EndSeek(int accepted)
+{
+    ++test_end_seek_calls;
+    if (accepted) ++test_transport_generation;
+}
 void LiRequestIdrFrame(void) {}
 
 static void reset_test_state(void)
@@ -100,11 +117,23 @@ static void reset_test_state(void)
     s_catchup_state = CATCHUP_IDLE;
     s_catchup_completion_handled = 0;
     s_startup_sync_state = STARTUP_SYNC_CLOSED;
-    s_startup_start_mono_ms = 0;
+    s_session_active = 1; /* Ordinary NUDGE/catch-up tests exercise the active-session path. */
     s_startup_expected_gen = 0;
     s_startup_idr_ready = 0;
     s_startup_clock_sample_valid = 0;
     s_startup_clock_sample_ms = 0;
+    s_startup_seek_started = 0;
+    s_startup_seek_required = 0;
+    s_startup_seek_done = 0;
+    s_startup_seek_call_in_flight = 0;
+    s_startup_seek_callback_fired = 0;
+    s_startup_audio_barrier_active = 0;
+    s_video_start_completed_ms = 0;
+    s_startup_sync_deadline_ms = 0;
+    s_startup_seek_deadline_ms = 0;
+    s_startup_seek_attempts = 0;
+    s_startup_retry_requested = 0;
+    s_native_seek_owner = NATIVE_SEEK_OWNER_NONE;
     s_native_seek_in_flight = 0;
     s_native_seek_seq = 0;
     s_seek_seq = 0;
@@ -125,6 +154,7 @@ static void reset_test_state(void)
     s_tick_seq = 0;
     test_clock_ns = 1000000000ull;
     test_playing_ms = 0;
+    test_transport_generation = 1;
     test_playing_clock_available = 1;
     test_seek_accepted = 1;
     test_seek_callback_synchronous = 0;
@@ -132,6 +162,7 @@ static void reset_test_state(void)
     test_audio_begin_calls = 0;
     test_audio_end_calls = 0;
     test_audio_end_accepted = -1;
+    test_audio_sync_activation_calls = 0;
     test_seek_calls = 0;
     test_begin_seek_calls = 0;
     test_end_seek_calls = 0;
@@ -391,90 +422,300 @@ static void test_catchup_audio_barrier_failure_aborts_seek(void)
     assert(!seek_snapshot.seek_in_flight);
 }
 
-static void test_startup_sync_requires_target_idr_clock_advance_and_seek_done(void)
+static void test_startup_policies_stay_gated_until_ui_activation(void)
 {
     reset_test_state();
+    s_pl = (void *)1;
+    s_started = 1;
+    s_session_active = 0;
+    s_startup_sync_state = STARTUP_SYNCED;
+    s_startup_seek_started = 1;
+    s_last_video_pts_ms = 1000;
+    s_last_video_t = 1000;
+    esplus_stats.submitted = 1;
+    esplus_cfg.catchup_ms = 150;
+    s_base_n = NUDGE_BASE_TICKS;
+    s_base_min = 180;
+    s_lead0 = 180;
+    s_corr_us = 40000;
+    s_frame_pacing_enabled = 1;
+    test_playing_ms = 100;
+    test_clock_ns = 1000000000ull;
+
+    assert(!esplus_frame_pacing_enabled());
+    esplus_sample_tick(1100);
+
+    assert(s_corr_us == 40000 && s_base_n == NUDGE_BASE_TICKS);
+    assert(s_catchup_state == CATCHUP_IDLE && s_catchup_hits == 0);
+    assert(s_tick_prev_ms == 0); /* Startup samples must not seed the live NUDGE clock. */
+    assert(test_seek_calls == 0);
+}
+
+static void test_startup_seek_is_separate_and_waits_for_callback_idr_and_clock(void)
+{
+    reset_test_state();
+    s_session_active = 0;
     s_pl = (void *)1;
     s_started = 1;
     s_player_generation = 18;
-    s_startup_start_mono_ms = 1000;
     s_startup_sync_state = STARTUP_SYNC_IN_PROGRESS;
-    s_startup_expected_gen = 42;
-    s_native_seek_seq = 92;
-    s_native_seek_in_flight = 1;
-    s_active_seek_seq = 92;
-    s_catchup_state = CATCHUP_PENDING;
+    s_audio_enabled = 1;
+    s_last_video_pts_ms = 5000;
+    s_last_video_t = 1000;
     esplus_stats.submitted = 1;
-    test_clock_ns = 1000000000ull;
-    test_playing_ms = 100;
+    test_playing_ms = 1000;
+    test_transport_generation = 42;
+    s_video_start_completed_ms = 750; /* Satisfy the 250 ms diagnostic settle gate. */
 
-    EsplusDiag_RecordFirstGenIdr(41, 500, 1000);
-    assert(!esplus_video_ready());
+    esplus_sample_tick(1000);
+    assert(test_seek_calls == 1);
+    assert(test_audio_begin_calls == 1 && test_audio_end_calls == 1);
+    assert(test_audio_end_accepted == 1);
+    assert(test_begin_seek_calls == 1 && test_end_seek_calls == 1);
+    assert(s_startup_seek_started == 1 && s_startup_seek_required == 1);
+    assert(s_startup_seek_done == 0 && s_native_seek_in_flight == 1);
+    assert(s_startup_expected_gen == 43);
+    assert(s_catchup_state == CATCHUP_IDLE);
+    assert(s_seek_seq == 0 && s_active_seek_seq == 0);
+
+    EsplusDiag_RecordFirstGenIdr(42, 4900, 1000);
     assert(s_startup_idr_ready == 0);
-    EsplusDiag_RecordFirstGenIdr(42, 500, 1000);
+    EsplusDiag_RecordFirstGenIdr(43, 5000, 1001);
     assert(s_startup_idr_ready == 1);
-    assert(!esplus_video_ready());
+    assert(!esplus_video_ready()); /* The native seek callback is still outstanding. */
 
     on_seek_done((void *)(uintptr_t)18);
-    assert(!esplus_video_ready());
-    test_playing_ms = 101;
+    assert(s_startup_seek_done == 1 && s_native_seek_in_flight == 0);
+    assert(s_catchup_state == CATCHUP_IDLE);
+    test_playing_ms = 4550;
+    assert(!esplus_video_ready()); /* First sample establishes the native clock baseline. */
+    test_playing_ms = 5450; /* Exactly +450 ms is inside the inclusive SYNCED band. */
     assert(esplus_video_ready());
     assert(s_startup_sync_state == STARTUP_SYNCED);
     assert(esplus_video_sync_status() == 1);
+    assert(test_audio_end_calls == 1 && test_audio_end_accepted == 1);
+    assert(s_catchup_state == CATCHUP_IDLE && s_seek_seq == 0);
+    assert(esplus_session_active()); /* Readiness activates policies before UI visibility. */
+    assert(esplus_session_activate() == 0);
+    assert(test_audio_sync_activation_calls == 1);
+    assert(esplus_session_activate() == 0); /* Duplicate UI acknowledgements are idempotent. */
+    assert(test_audio_sync_activation_calls == 1);
 }
 
-static void test_startup_fallback_releases_at_eight_seconds_with_pending_seek(void)
+static void test_startup_retry_waits_for_callback_and_uses_same_threshold(void)
 {
     reset_test_state();
+    s_session_active = 0;
+    s_pl = (void *)1;
+    s_started = 1;
+    s_player_generation = 22;
+    s_startup_sync_state = STARTUP_SYNC_IN_PROGRESS;
+    s_audio_enabled = 1;
+    s_last_video_pts_ms = 5000;
+    s_video_start_completed_ms = 750;
+    esplus_stats.submitted = 1;
+    test_playing_ms = 1000;
+    test_transport_generation = 42;
+
+    esplus_sample_tick(1000);
+    assert(test_seek_calls == 1);
+    assert(s_startup_sync_deadline_ms == 12750);
+    assert(s_startup_seek_deadline_ms == 4000);
+    assert(s_native_seek_in_flight == 1);
+    assert(s_native_seek_owner == NATIVE_SEEK_OWNER_STARTUP);
+
+    /* A pending native seek cannot be retried, even when the host polls readiness. */
+    EsplusDiag_RecordFirstGenIdr(43, 5000, 1001);
+    assert(!esplus_video_ready());
+    esplus_sample_tick(1100);
+    assert(test_seek_calls == 1);
+
+    on_seek_done((void *)(uintptr_t)22);
+    assert(s_startup_seek_done == 1);
+    test_playing_ms = 5000;
+    assert(!esplus_video_ready()); /* Establish the playback-clock baseline. */
+    test_playing_ms = 5451; /* Residual -451 ms is outside the inclusive +/-450 ms band. */
+    assert(!esplus_video_ready()); /* Requests, but does not execute, the retry. */
+    assert(s_startup_retry_requested == 1);
+
+    esplus_sample_tick(1250);
+    assert(test_seek_calls == 2);
+    assert(s_native_seek_in_flight == 1);
+    assert(s_native_seek_owner == NATIVE_SEEK_OWNER_STARTUP);
+    assert(s_startup_seek_attempts == 2);
+    assert(s_startup_expected_gen == 44);
+}
+
+static void test_startup_seek_synchronous_callback_is_correlated(void)
+{
+    reset_test_state();
+    s_session_active = 0;
+    s_pl = (void *)1;
+    s_started = 1;
+    s_player_generation = 20;
+    s_startup_sync_state = STARTUP_SYNC_IN_PROGRESS;
+    s_last_video_pts_ms = 5000;
+    s_audio_enabled = 1;
+    test_playing_ms = 1000;
+    test_seek_callback_synchronous = 1;
+    s_video_start_completed_ms = 750;
+
+    esplus_sample_tick(1000);
+    assert(test_seek_calls == 1);
+    assert(s_startup_seek_callback_fired == 1);
+    assert(s_startup_seek_done == 1);
+    assert(s_native_seek_in_flight == 0);
+    assert(s_catchup_state == CATCHUP_IDLE);
+    assert(s_seek_seq == 0 && s_active_seek_seq == 0);
+    assert(test_audio_begin_calls == 1 && test_audio_end_calls == 1);
+    assert(test_audio_end_accepted == 1);
+}
+
+static void test_startup_seek_rejection_degrades_without_consuming_catchup(void)
+{
+    reset_test_state();
+    s_session_active = 0;
     s_pl = (void *)1;
     s_started = 1;
     s_player_generation = 19;
-    s_startup_start_mono_ms = 1000;
     s_startup_sync_state = STARTUP_SYNC_IN_PROGRESS;
-    s_native_seek_seq = 93;
-    s_native_seek_in_flight = 1;
-    s_active_seek_seq = 93;
-    s_catchup_state = CATCHUP_PENDING;
-    test_clock_ns = 9000000000ull;
+    s_last_video_pts_ms = 5000;
+    s_audio_enabled = 1;
+    test_playing_ms = 1000;
+    test_seek_accepted = 0;
+    s_video_start_completed_ms = 750;
 
-    assert(esplus_video_ready());
-    assert(s_startup_sync_state == STARTUP_FALLBACK_RELEASED);
-    assert(esplus_video_sync_status() == 2);
-    on_seek_done((void *)(uintptr_t)19);
-    assert(esplus_video_ready());
-    assert(s_startup_sync_state == STARTUP_FALLBACK_RELEASED);
-    assert(esplus_video_sync_status() == 3);
+    esplus_sample_tick(1000);
+    assert(test_seek_calls == 1);
+    assert(s_startup_sync_state == STARTUP_SYNC_DEGRADED);
+    assert(s_native_seek_in_flight == 0);
+    assert(s_native_seek_owner == NATIVE_SEEK_OWNER_NONE);
+    assert(test_audio_begin_calls == 1);
+    assert(test_audio_end_calls == 1 && test_audio_end_accepted == 0);
+    assert(s_catchup_state == CATCHUP_IDLE && s_seek_seq == 0);
 }
 
-static void test_late_seek_done_after_fallback_releases_native_barrier_only(void)
+static void test_startup_sync_reports_degraded_residual_without_fallback(void)
 {
     reset_test_state();
+    s_session_active = 0;
     s_pl = (void *)1;
     s_started = 1;
-    s_player_generation = 17;
-    s_last_video_pts_ms = 1000;
-    s_catchup_started_ms = 1000;
-    s_catchup_state = CATCHUP_PENDING;
-    s_active_seek_seq = 91;
-    s_native_seek_seq = 91;
+    s_startup_sync_state = STARTUP_SYNC_IN_PROGRESS;
+    s_startup_seek_started = 1;
+    s_startup_seek_required = 0;
+    s_startup_seek_done = 1;
+    s_startup_expected_gen = 44;
+    s_startup_idr_ready = 1;
+    esplus_stats.submitted = 1;
+    s_last_video_pts_ms = 6000;
+    test_playing_ms = 1000;
+    test_clock_ns = 9000000000ull;
+
+    assert(!esplus_video_ready()); /* First sample only. */
+    test_playing_ms = 1001;
+    assert(esplus_video_ready());
+    assert(s_startup_sync_state == STARTUP_SYNC_DEGRADED);
+    assert(esplus_video_sync_status() == 3);
+    assert(esplus_session_active());
+}
+
+static void test_startup_seek_timeout_degrades_and_late_callback_only_releases_gate(void)
+{
+    reset_test_state();
+    s_session_active = 0;
+    s_pl = (void *)1;
+    s_started = 1;
+    s_player_generation = 21;
+    s_startup_sync_state = STARTUP_SYNC_IN_PROGRESS;
+    s_startup_seek_started = 1;
+    s_startup_seek_required = 1;
+    s_startup_seek_done = 0;
+    s_startup_expected_gen = 45;
+    s_startup_idr_ready = 1;
+    s_native_seek_owner = NATIVE_SEEK_OWNER_STARTUP;
     s_native_seek_in_flight = 1;
-    s_startup_sync_state = STARTUP_FALLBACK_RELEASED;
-    test_playing_ms = 100;
+    s_native_seek_seq = 1;
+    s_startup_sync_deadline_ms = 20000;
+    s_startup_seek_deadline_ms = 4000;
+    esplus_stats.submitted = 1;
+    s_last_video_pts_ms = 6000;
+    test_playing_ms = 1000;
+    test_clock_ns = 5000000000ull;
 
-    esplus_sample_tick(13000);
-    assert(s_catchup_state == CATCHUP_FAILED);
-    assert(s_active_seek_seq == 0);
-    assert(s_native_seek_in_flight == 1 && s_native_seek_seq == 91);
+    assert(esplus_video_ready());
+    assert(s_startup_sync_state == STARTUP_SYNC_DEGRADED);
+    assert(s_native_seek_in_flight == 1);
+    assert(s_native_seek_owner == NATIVE_SEEK_OWNER_STARTUP);
+    assert(esplus_session_active());
 
-    on_seek_done((void *)(uintptr_t)17);
-    assert(s_native_seek_in_flight == 0 && s_native_seek_seq == 0);
-    assert(s_catchup_state == CATCHUP_COMPLETED);
-    assert(s_catchup_completion_handled == 0);
-    assert(s_startup_sync_state == STARTUP_FALLBACK_RELEASED);
+    /* Ordinary policies are active, but neither NUDGE nor catch-up may cross
+     * the still-pending STARTUP native seek. */
+    esplus_cfg.catchup_ms = 150;
+    s_last_video_t = 5000;
+    esplus_sample_tick(5000);
+    assert(s_native_seek_in_flight == 1);
+    assert(s_catchup_state == CATCHUP_IDLE);
+    assert(test_seek_calls == 0);
+    assert(s_corr_us == 0);
 
-    esplus_sample_tick(13150);
-    assert(s_catchup_completion_handled == 1);
-    assert(s_startup_sync_state == STARTUP_FALLBACK_RELEASED);
+    on_seek_done((void *)(uintptr_t)21);
+    assert(s_native_seek_in_flight == 0);
+    assert(s_native_seek_owner == NATIVE_SEEK_OWNER_NONE);
+    assert(s_catchup_state == CATCHUP_IDLE);
+    assert(s_startup_sync_state == STARTUP_SYNC_DEGRADED);
+}
+
+static void test_startup_global_budget_degrades_and_preserves_pending_seek(void)
+{
+    reset_test_state();
+    s_session_active = 0;
+    s_pl = (void *)1;
+    s_started = 1;
+    s_player_generation = 23;
+    s_startup_sync_state = STARTUP_SYNC_IN_PROGRESS;
+    s_startup_seek_started = 1;
+    s_startup_seek_required = 1;
+    s_startup_seek_done = 0;
+    s_startup_expected_gen = 46;
+    s_startup_idr_ready = 1;
+    s_native_seek_owner = NATIVE_SEEK_OWNER_STARTUP;
+    s_native_seek_in_flight = 1;
+    s_native_seek_seq = 1;
+    s_startup_sync_deadline_ms = 4000;
+    s_startup_seek_deadline_ms = 6000;
+    esplus_stats.submitted = 1;
+    s_last_video_pts_ms = 6000;
+    test_playing_ms = 1000;
+    test_clock_ns = 5000000000ull;
+
+    assert(esplus_video_ready());
+    assert(s_startup_sync_state == STARTUP_SYNC_DEGRADED);
+    assert(s_native_seek_in_flight == 1);
+    assert(s_native_seek_owner == NATIVE_SEEK_OWNER_STARTUP);
+    assert(esplus_session_active());
+
+    on_seek_done((void *)(uintptr_t)23);
+    assert(s_native_seek_in_flight == 0);
+    assert(s_native_seek_owner == NATIVE_SEEK_OWNER_NONE);
+    assert(s_catchup_state == CATCHUP_IDLE);
+    assert(s_startup_sync_state == STARTUP_SYNC_DEGRADED);
+}
+
+static void test_startup_does_not_release_on_elapsed_time_alone(void)
+{
+    reset_test_state();
+    s_session_active = 0;
+    s_pl = (void *)1;
+    s_started = 1;
+    s_startup_sync_state = STARTUP_SYNC_IN_PROGRESS;
+    s_startup_sync_deadline_ms = 4000;
+    test_clock_ns = 30000000000ull;
+
+    /* An expired sync budget cannot make an empty video stream ready. */
+    assert(!esplus_video_ready());
+    assert(s_startup_sync_state == STARTUP_SYNC_IN_PROGRESS);
+    assert(esplus_video_sync_status() == 0);
 }
 
 static void test_catchup_resets_only_in_sampler_after_seek_done(void)
@@ -536,9 +777,15 @@ int main(void)
     test_catchup_synchronous_callback_and_rejection();
     test_catchup_audio_barrier_failure_aborts_seek();
     test_catchup_resets_only_in_sampler_after_seek_done();
-    test_startup_sync_requires_target_idr_clock_advance_and_seek_done();
-    test_startup_fallback_releases_at_eight_seconds_with_pending_seek();
-    test_late_seek_done_after_fallback_releases_native_barrier_only();
+    test_startup_policies_stay_gated_until_ui_activation();
+    test_startup_seek_is_separate_and_waits_for_callback_idr_and_clock();
+    test_startup_retry_waits_for_callback_and_uses_same_threshold();
+    test_startup_seek_synchronous_callback_is_correlated();
+    test_startup_seek_rejection_degrades_without_consuming_catchup();
+    test_startup_sync_reports_degraded_residual_without_fallback();
+    test_startup_seek_timeout_degrades_and_late_callback_only_releases_gate();
+    test_startup_global_budget_degrades_and_preserves_pending_seek();
+    test_startup_does_not_release_on_elapsed_time_alone();
     puts("NUDGE tests passed");
     return 0;
 }

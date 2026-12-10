@@ -11,9 +11,11 @@ esplus_stats_t esplus_stats;
 volatile int esplus_performance_stats_enabled;
 
 /* audio_opus.c is compiled directly into this isolated WMP test translation
- * unit. Keep the preroll telemetry dependency local to the harness instead
- * of linking the full ESPlus player implementation into this test. */
+ * unit. Keep the preroll telemetry and session-state dependencies local to
+ * the harness instead of linking the full ESPlus player implementation. */
 unsigned esplus_player_generation(void) { return 0; }
+int esplus_session_active(void) { return 0; }
+void esplus_session_mark_active(void) {}
 
 void esplus_audio_preroll_record(uint32_t bytes, uint32_t codec)
 {
