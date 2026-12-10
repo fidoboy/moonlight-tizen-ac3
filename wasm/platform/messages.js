@@ -1375,12 +1375,12 @@ function renderPerformanceStatsNudgeDiagnostic() {
   var diagnostic = window._wmpNudgeDiagnostic;
   var stateKeys = [
     'Unavailable', 'Settling', 'Optimal', 'Adjusting',
-    'Persistent', 'Unstable', 'Degraded', 'Saturated'
+    'Unaligned', 'Unstable', 'Degraded', 'Saturated'
   ];
   var severityPresentation = [
     {name:'none',icon:'help_outline'},
     {name:'ok',icon:'check_circle'},
-    {name:'warn',icon:'warning'},
+    {name:'warn',icon:'error'},
     {name:'error',icon:'error'}
   ];
   if (!diagnostic ||
