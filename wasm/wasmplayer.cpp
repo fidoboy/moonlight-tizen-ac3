@@ -2549,7 +2549,7 @@ void* MoonlightInstance::PerformanceStatsThreadFunc(void* context) {
     char graphMessage[256];
     const int graphMessageLength = snprintf(
       graphMessage, sizeof(graphMessage),
-      "GraphMsg: %u,%u,%u,%u,%u,%u,%llu,%llu,%llu,%llu",
+      "GraphMsg: %u,%u,%u,%u,%u,%u,%u,%llu,%llu,%llu",
       stats.lastRtt,
       stats.lastRttVariance,
       snapshot.activeWindow.networkDroppedFrames,
