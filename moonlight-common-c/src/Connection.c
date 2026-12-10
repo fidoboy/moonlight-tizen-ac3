@@ -18,19 +18,19 @@ typedef enum {
 
 // The lock protects the state, selected error code, and worker-started flag.
 // It is held only for short state transitions; external callbacks run unlocked.
-static atomic_flag terminationLock = ATOMIC_FLAG_INIT;
+static PLT_MUTEX terminationMutex;
+static atomic_bool terminationMutexInitialized;
 static TERMINATION_STATE terminationState = TERMINATION_STATE_ACTIVE;
 static int terminationErrorCode;
 static bool terminationWorkerStarted;
 static uint64_t terminationDeadlineMs;
 
 static void lockTerminationState(void) {
-    while (atomic_flag_test_and_set_explicit(&terminationLock, memory_order_acquire)) {
-    }
+    PltLockMutex(&terminationMutex);
 }
 
 static void unlockTerminationState(void) {
-    atomic_flag_clear_explicit(&terminationLock, memory_order_release);
+    PltUnlockMutex(&terminationMutex);
 }
 
 // Common globals
@@ -192,6 +192,11 @@ const char* LiGetStageName(int stage) {
 void LiInterruptConnection(void) {
     // Signal anyone waiting on the global interrupted flag.
     ConnectionInterrupted = true;
+
+    // LiInterruptConnection() can be called before the first connection starts.
+    if (!atomic_load_explicit(&terminationMutexInitialized, memory_order_acquire)) {
+        return;
+    }
 
     // Cancel a pending termination notification if it has not been committed.
     lockTerminationState();
@@ -432,6 +437,16 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
     PDECODER_RENDERER_CALLBACKS drCallbacks, PAUDIO_RENDERER_CALLBACKS arCallbacks, void* renderContext, int drFlags,
     void* audioContext, int arFlags, int audioOutputEnabled) {
     int err;
+
+    // Keep the coordination mutex for the process lifetime. The detached
+    // termination worker may still be unwinding after LiStopConnection().
+    if (!atomic_load_explicit(&terminationMutexInitialized, memory_order_acquire)) {
+        err = PltCreateMutex(&terminationMutex);
+        if (err != 0) {
+            return err;
+        }
+        atomic_store_explicit(&terminationMutexInitialized, true, memory_order_release);
+    }
 
     AudioTransportEnabled = true;
     AudioOutputEnabled = audioOutputEnabled != 0;
