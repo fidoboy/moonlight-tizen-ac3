@@ -796,10 +796,18 @@ static bool ParseAv1SequenceHeader(const uint8_t* p,size_t n,std::string& codec)
   bool desc=false;uint32_t prim=2,transfer=2,matrix=2;
   if(!b.flag(desc)||(desc&&(!b.read(8,prim)||!b.read(8,transfer)||!b.read(8,matrix))))return false;
   uint32_t sx=0,sy=0,position=0;
-  if(mono){if(!b.skip(1))return false;sx=sy=1;if(!b.skip(1))return false;}
-  else if(prim==1&&transfer==13&&matrix==0){if(!b.skip(1))return false;}
-  else {
+  bool fullRange=false;
+  if(mono){
+    if(!b.flag(fullRange))return false;
+    sx=sy=1;
     if(!b.skip(1))return false;
+  }
+  else if(prim==1&&transfer==13&&matrix==0){
+    fullRange=true;
+    if(!b.skip(1))return false;
+  }
+  else {
+    if(!b.flag(fullRange))return false;
     if(profile==0)sx=sy=1;
     else if(profile==1)sx=sy=0;
     else if(depth==12){if(!b.read(1,sx)||(sx&&!b.read(1,sy)))return false;}
@@ -808,8 +816,10 @@ static bool ParseAv1SequenceHeader(const uint8_t* p,size_t n,std::string& codec)
     if(!b.skip(1))return false;
   }
   char out[96];
-  std::snprintf(out,sizeof(out),"av01.%u.%02u%c.%02u.%u.%u%u%u.%02u",
-    profile,level,tier?'H':'M',depth,mono?1u:0u,sx,sy,position);
+  std::snprintf(out,sizeof(out),
+    "av01.%u.%02u%c.%02u.%u.%u%u%u.%02u.%02u.%02u.%u",
+    profile,level,tier?'H':'M',depth,mono?1u:0u,
+    sx,sy,position,prim,transfer,matrix,fullRange?1u:0u);
   codec=out; return true;
 }
 
