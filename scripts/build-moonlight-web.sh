@@ -74,7 +74,7 @@ restore_sources() {
 trap restore_sources EXIT
 sed -i "s/__BUILD_TYPE__/$BUILD_TYPE/g" "$index_js"
 sed -i "s/var DEBUG_MODE = false;/var DEBUG_MODE = $DEBUG_MODE;/" "$index_js"
-sed -i "s/var SERVICE_DEBUG_MODE = false;/var SERVICE_DEBUG_MODE = $DEBUG_MODE;/" "$service_js"
+sed -i "s/var DEBUG_MODE = false;/var DEBUG_MODE = $DEBUG_MODE;/" "$service_js"
 sed -i "s/var LOG_SHOW_PRIVATE_DATA = false;/var LOG_SHOW_PRIVATE_DATA = (DEBUG_MODE \\&\\& $LOG_SHOW_PRIVATE_DATA);/" "$index_js"
 sed -i "s/__OFFICIAL_RELEASE__/$OFFICIAL_RELEASE/g" "$index_js"
 if [[ -n "$REPO_OWNER" ]]; then sed -i "s/__REPO_OWNER__/$REPO_OWNER/g" "$index_js"; fi

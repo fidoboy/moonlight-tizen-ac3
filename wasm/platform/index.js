@@ -6708,11 +6708,10 @@ var streamTransitionRenderer = 'none';
 var streamTransitionAnimationFrame = null;
 var streamTransitionLastFrameTime = 0;
 
-// Debug-only frame-pacing telemetry for diagnosing transition stutter during
-// connection negotiation and media-track registration. Counters are scalar;
-// the animation loop does not allocate per-frame objects or arrays.
-var streamTransitionFrameMetrics = null;
-var streamTransitionLongTaskObserver = null;
+// Debug-only frame-pacing telemetry. The factory and all call sites are removed in release.
+var streamTransitionFrameMetrics = DEBUG_MODE ? (function() {
+  var streamTransitionFrameMetrics = null;
+  var streamTransitionLongTaskObserver = null;
 
 function recordStreamTransitionLongTask(entry) {
   var metrics = streamTransitionFrameMetrics;
@@ -6902,6 +6901,14 @@ function stopStreamTransitionFrameMetrics() {
   }
 }
 
+  return {
+    start: startStreamTransitionFrameMetrics,
+    stop: stopStreamTransitionFrameMetrics,
+    recordFrame: recordStreamTransitionFrame,
+    getMetrics: function() { return streamTransitionFrameMetrics; }
+  };
+})() : null;
+
 var streamTransitionVisible = false;
 var streamTransitionBackgroundEnabled = true;
 const AMBIENT_BACKGROUND_PRESETS = {
@@ -7082,7 +7089,7 @@ function animateStreamTransitionBackground(timestamp) {
     streamTransitionAnimationFrame = null;
     return;
   }
-  recordStreamTransitionFrame();
+  if (streamTransitionFrameMetrics) streamTransitionFrameMetrics.recordFrame();
   var frameTime = typeof timestamp === 'number' ? timestamp :
     (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
   var frameScale = streamTransitionLastFrameTime > 0
@@ -7091,7 +7098,7 @@ function animateStreamTransitionBackground(timestamp) {
     : 1;
   streamTransitionLastFrameTime = frameTime;
 
-  var metrics = streamTransitionFrameMetrics;
+  var metrics = streamTransitionFrameMetrics ? streamTransitionFrameMetrics.getMetrics() : null;
   var workStart = metrics ? performance.now() : 0;
   var updateStart = workStart;
   if (streamTransitionRenderer === 'three') {
@@ -7516,7 +7523,7 @@ function showStreamTransitionBackground(onVisible, showStatusImmediately) {
   canvas.height = transitionSize.height;
   streamTransitionVisible = true;
   streamTransitionLastFrameTime = 0;
-  startStreamTransitionFrameMetrics();
+  if (streamTransitionFrameMetrics) streamTransitionFrameMetrics.start();
   var rendererReady = initializeStreamTransitionRenderer(canvas);
 
   // The opt-out keeps the transition layer but leaves its CSS background solid black.
@@ -7563,7 +7570,7 @@ function hideStreamTransitionBackground(afterHidden) {
 
     // Release the transition renderer while its layer still covers the UI.
     // The main-screen gradient can then be recreated without overlapping WebGL contexts.
-    stopStreamTransitionFrameMetrics();
+    if (streamTransitionFrameMetrics) streamTransitionFrameMetrics.stop();
     if (streamTransitionAnimationFrame !== null) {
       window.cancelAnimationFrame(streamTransitionAnimationFrame);
       streamTransitionAnimationFrame = null;

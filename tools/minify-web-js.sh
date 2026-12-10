@@ -80,7 +80,8 @@ while IFS= read -r -d '' js_file; do
   rm -f "$tmp_file"
 
   "${NPM_CMD[@]}" exec --yes --package="terser@${TERSER_VERSION}" -- terser "$js_file" \
-    --compress \
+    --compress passes=2 \
+    --define DEBUG_MODE=false \
     --mangle \
     --keep-fnames \
     --keep-classnames \

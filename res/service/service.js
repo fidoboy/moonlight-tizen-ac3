@@ -40,74 +40,79 @@ var routeMap = Object.create(null);
 var previewPublicationInProgress = false;
 var pendingPreviewPublication = null;
 
-var SERVICE_DEBUG_MODE = false;
-var serviceLogPath = '/home/owner/apps_rw/MoonLightS/data/preview-service.log';
-var serviceLogFallbackPath = 'documents/preview-service.log';
-var activeServiceLogPath = null;
-var serviceLogError = '';
+var DEBUG_MODE = false;
+var serviceFileLogger = DEBUG_MODE ? (function() {
+  var serviceLogPath = '/home/owner/apps_rw/MoonLightS/data/preview-service.log';
+  var serviceLogFallbackPath = 'documents/preview-service.log';
+  var activeServiceLogPath = null;
+  var serviceLogError = '';
 
-function writeServiceLog(path, mode, line) {
-  var file = tizen.filesystem.openFile(path, mode, true);
-  try {
-    if (line) file.writeString(line + '\n');
-  } finally {
-    file.close();
-  }
-}
-
-function initializeServiceLog() {
-  if (!SERVICE_DEBUG_MODE) return;
-  try {
-    writeServiceLog(serviceLogPath, 'w', '');
-    activeServiceLogPath = serviceLogPath;
-  } catch (primaryError) {
-    serviceLogError = 'Primary log path unavailable (' + serviceLogPath + '): ' + primaryError.message;
+  function writeServiceLog(path, mode, line) {
+    var file = tizen.filesystem.openFile(path, mode, true);
     try {
-      writeServiceLog(serviceLogFallbackPath, 'w', '');
-      activeServiceLogPath = serviceLogFallbackPath;
-      writeServiceLog(activeServiceLogPath, 'a', serviceLogError);
-    } catch (fallbackError) {
-      serviceLogError += '; fallback log path unavailable (' + serviceLogFallbackPath + '): ' + fallbackError.message;
+      if (line) file.writeString(line + '\\n');
+    } finally {
+      file.close();
     }
   }
-}
 
-function log(message) {
-  var line = new Date().toISOString() + ' [SmartHub Service] ' + message;
-  console.log(line);
-  if (!SERVICE_DEBUG_MODE) return;
-
-  if (!activeServiceLogPath) {
+  function initialize() {
     try {
-      writeServiceLog(serviceLogPath, 'a', line);
+      writeServiceLog(serviceLogPath, 'w', '');
       activeServiceLogPath = serviceLogPath;
-      return;
     } catch (primaryError) {
       serviceLogError = 'Primary log path unavailable (' + serviceLogPath + '): ' + primaryError.message;
       try {
-        writeServiceLog(serviceLogFallbackPath, 'a', serviceLogError + '\n' + line);
+        writeServiceLog(serviceLogFallbackPath, 'w', '');
         activeServiceLogPath = serviceLogFallbackPath;
-        return;
+        writeServiceLog(activeServiceLogPath, 'a', serviceLogError);
       } catch (fallbackError) {
         serviceLogError += '; fallback log path unavailable (' + serviceLogFallbackPath + '): ' + fallbackError.message;
-        return;
       }
     }
   }
 
-  try {
-    writeServiceLog(activeServiceLogPath, 'a', line);
-  } catch (writeError) {
-    var failedPath = activeServiceLogPath;
-    activeServiceLogPath = null;
-    serviceLogError = 'Could not append to ' + failedPath + ': ' + writeError.message;
+  function append(line) {
+    if (!activeServiceLogPath) {
+      try {
+        writeServiceLog(serviceLogPath, 'a', line);
+        activeServiceLogPath = serviceLogPath;
+        return;
+      } catch (primaryError) {
+        serviceLogError = 'Primary log path unavailable (' + serviceLogPath + '): ' + primaryError.message;
+        try {
+          writeServiceLog(serviceLogFallbackPath, 'a', serviceLogError + '\\n' + line);
+          activeServiceLogPath = serviceLogFallbackPath;
+          return;
+        } catch (fallbackError) {
+          serviceLogError += '; fallback log path unavailable (' + serviceLogFallbackPath + '): ' + fallbackError.message;
+          return;
+        }
+      }
+    }
+
     try {
-      writeServiceLog(serviceLogFallbackPath, 'a', serviceLogError + '\n' + line);
-      activeServiceLogPath = serviceLogFallbackPath;
-    } catch (fallbackError) {
-      serviceLogError += '; fallback log path unavailable (' + serviceLogFallbackPath + '): ' + fallbackError.message;
+      writeServiceLog(activeServiceLogPath, 'a', line);
+    } catch (writeError) {
+      var failedPath = activeServiceLogPath;
+      activeServiceLogPath = null;
+      serviceLogError = 'Could not append to ' + failedPath + ': ' + writeError.message;
+      try {
+        writeServiceLog(serviceLogFallbackPath, 'a', serviceLogError + '\\n' + line);
+        activeServiceLogPath = serviceLogFallbackPath;
+      } catch (fallbackError) {
+        serviceLogError += '; fallback log path unavailable (' + serviceLogFallbackPath + '): ' + fallbackError.message;
+      }
     }
   }
+
+  return {initialize: initialize, append: append};
+})() : null;
+
+function log(message) {
+  var line = new Date().toISOString() + ' [SmartHub Service] ' + message;
+  console.log(line);
+  if (serviceFileLogger) serviceFileLogger.append(line);
 }
 
 function finish(req, status, shouldExit, requestId) {
@@ -359,7 +364,7 @@ function handleDataInRequest() {
 }
 
 module.exports.onStart = function() {
-  initializeServiceLog();
+  if (serviceFileLogger) serviceFileLogger.initialize();
   log('Service started.');
 };
 

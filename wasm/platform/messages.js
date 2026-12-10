@@ -416,10 +416,6 @@ function formatESPlusPlayerStartupDiagnostic(message) {
   return 'ESPlusPlayer::Stream startup';
 }
 
-function logStreamTerminationRecovery(stage, details) {
-  if (typeof DEBUG_MODE === 'undefined' || !DEBUG_MODE) return;
-  console.debug('[stream/recovery]', stage, details || '');
-}
 
 function stopStreamAfterMediaPipelineError() {
   if (pendingMediaPipelineStopRequested || !isInGame ||
@@ -2592,7 +2588,7 @@ function handleMessage(msg) {
       return;
     }
 
-    logStreamTerminationRecovery('termination received', {errorCode: errorCode, engine: window._activeStreamingEngine || null});
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'termination received', {errorCode: errorCode, engine: window._activeStreamingEngine || null});
 
     // Standard Moonlight launches retain the Apps UI lock until recovery has completed.
     // This also prevents the manual Quit App action from racing the recovery request.
@@ -2696,7 +2692,7 @@ function handleMessage(msg) {
     // This replaces startup-phase text without changing when or how the transition appears.
     window._normalStreamVideoReady = false;
     var beginClosingOperations = function() {
-      logStreamTerminationRecovery('closing transition visible');
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'closing transition visible');
       window.setTimeout(runClosingSequence, 0);
     };
     // Mirror Moonlight for Windows: quit the host app after graceful/manual disconnect
@@ -2859,7 +2855,7 @@ function handleMessage(msg) {
     // shortly before the transition starts fading out, avoiding a flash of the page
     // background behind the animated starfield.
     var beginRecoveryAfterTransition = function() {
-      logStreamTerminationRecovery('closing transition hidden; Apps UI shown');
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'closing transition hidden; Apps UI shown');
       if (hasStreamError) {
         // The transition is now fully hidden and the Apps interface is visible.
         // Keep the error modal open until the user acknowledges it; refresh the
@@ -2878,7 +2874,7 @@ function handleMessage(msg) {
         window._streamTerminationRecoveryInProgress = false;
         var errorQuitButton = document.getElementById('quitRunningAppBtn');
         if (errorQuitButton) errorQuitButton.disabled = false;
-        logStreamTerminationRecovery('opening shared stream error dialog', {errorCode: errorCode, hasApiMessage: !!streamErrorApiMessage});
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'opening shared stream error dialog', {errorCode: errorCode, hasApiMessage: !!streamErrorApiMessage});
         warningDialog(t('Error'), streamErrorDialogMessage, function() {
           refreshHostAndReturnToApps();
         }, true, 'OK', {
@@ -2894,7 +2890,7 @@ function handleMessage(msg) {
     };
 
     var hideTransitionAndBeginRecovery = function() {
-      logStreamTerminationRecovery('Apps UI fade completed; hiding closing transition');
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'Apps UI fade completed; hiding closing transition');
       // showAppsMode has completed its UI fade and all app-list recovery work.
       // Restart ambient animation now, immediately before the transition fades out.
       if (typeof updateAmbientBackgroundActivation === 'function') {
@@ -2914,7 +2910,7 @@ function handleMessage(msg) {
       // closing operations have completed and Apps recovery begins, no engine
       // is active; clear both the session state and legacy diagnostics fields.
       resetStreamingEngineState(null);
-      logStreamTerminationRecovery('restoring Apps UI');
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'restoring Apps UI');
       // showAppsMode completes the normal UI fade before invoking its callback.
       // Starting the transition fade there leaves only a brief overlap between layers.
       showAppsMode(true, hideTransitionAndBeginRecovery, true);
@@ -2924,14 +2920,14 @@ function handleMessage(msg) {
     // failures are logged and converted to a resolved step so later cleanup always runs.
     var runClosingStep = function(operationName, statusMessage, operation, timeoutMs, onFailure) {
       $('#loadingSpinnerMessage').text(statusMessage);
-      logStreamTerminationRecovery('closing operation started', {operation: operationName});
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'closing operation started', {operation: operationName});
       var pendingOperation = Promise.resolve().then(operation);
       return withOperationTimeout(pendingOperation, timeoutMs, operationName).then(function(result) {
-        logStreamTerminationRecovery('closing operation completed', {operation: operationName});
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'closing operation completed', {operation: operationName});
         return result;
       }, function(error) {
         console.warn('%c[messages.js, handleMessage]', 'color: gray;', operationName + ' did not complete; continuing shutdown:', error);
-        logStreamTerminationRecovery('closing operation failed or timed out; continuing', {
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'closing operation failed or timed out; continuing', {
           operation: operationName,
           message: error && error.message ? error.message : String(error)
         });
@@ -2982,7 +2978,7 @@ function handleMessage(msg) {
         sequence = sequence.then(function() {
           $('#loadingSpinnerMessage').text(
             t('Requesting to close application %1$s...', activeStreamAppName));
-          logStreamTerminationRecovery('sending host app shutdown request during closing transition', {
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'sending host app shutdown request during closing transition', {
             appName: activeStreamAppName
           });
 
@@ -2997,7 +2993,7 @@ function handleMessage(msg) {
             ).catch(function(error) {
               console.warn('%c[messages.js, handleMessage]', 'color: gray;',
                 'Host app shutdown request failed during stream termination:', error);
-              logStreamTerminationRecovery('host app shutdown request failed asynchronously', {
+              if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'host app shutdown request failed asynchronously', {
                 message: error && error.message ? error.message : String(error)
               });
               return null;
@@ -3005,7 +3001,7 @@ function handleMessage(msg) {
           } catch (error) {
             console.warn('%c[messages.js, handleMessage]', 'color: gray;',
               'Could not send host app shutdown request during stream termination:', error);
-            logStreamTerminationRecovery('host app shutdown request could not be started', {
+            if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'host app shutdown request could not be started', {
               message: error && error.message ? error.message : String(error)
             });
           }
@@ -3014,7 +3010,7 @@ function handleMessage(msg) {
 
       sequence.then(function() {
         $('#loadingSpinnerMessage').text(t('Loading Apps...'));
-        logStreamTerminationRecovery('closing operations sequence completed');
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'closing operations sequence completed');
         var remainingTransitionMs = streamTerminationMinimumVisibleMs -
           (Date.now() - streamTerminationTransitionShownAt);
         if (remainingTransitionMs > 0) {
