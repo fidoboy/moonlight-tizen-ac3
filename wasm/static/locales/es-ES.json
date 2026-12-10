@@ -736,7 +736,7 @@
   "Degraded": "Degradado",
   "Saturated": "Saturado",
   "Waiting for diagnostic data": "Esperando datos de diagnóstico",
-  "Error:": "Error:",
+  "Drift:": "Deriva:",
   "Correction:": "Corrección:",
   "UI rendering resolution": "Resolución de renderizado de la interfaz",
   "- Choose the interface rendering resolution. Higher values may improve sharpness but can increase rendering cost. Changes take effect after closing and reopening Moonlight.": "- Elija la resolución de renderizado de la interfaz. Los valores más altos pueden mejorar la nitidez, pero también aumentar el coste de renderizado. Los cambios se aplican al cerrar y volver a abrir Moonlight.",
