@@ -56,6 +56,7 @@ function getSelectedStreamingEngine(args) {
 }
 
 function startESPlusPlayerSession(args, sessionId) {
+  window._wmpActiveSessionId = Number(sessionId) || 0;
   window._esplusStartupAudioHandoverRequested = false;
   if (!window.ESPlusPlayerTransport || typeof window.ESPlusPlayerTransport.startStream !== 'function') {
     pendingStreamApiMessage = 'ESPlusPlayer native transport is unavailable.';
@@ -331,6 +332,7 @@ function replaceKnownStatsLabels(text) {
 // Startup synchronization and connection-quality warnings share one existing overlay.
 var startupSyncWarningMessage = null;
 var connectionWarningMessage = null;
+window._startupSyncDegradedWarningPendingMessage = null;
 function renderConnectionWarnings() {
   var message = connectionWarningMessage || startupSyncWarningMessage;
   if (message) {
@@ -343,6 +345,15 @@ function renderConnectionWarnings() {
       $('#connection-warnings').text('');
     });
   }
+}
+
+function renderPendingStartupSyncWarning() {
+  if (window._streamTransitionHiddenForSession !== true) return;
+  var pending = window._startupSyncDegradedWarningPendingMessage;
+  if (!pending) return;
+  startupSyncWarningMessage = pending;
+  window._startupSyncDegradedWarningPendingMessage = null;
+  renderConnectionWarnings();
 }
 
 // Ignore queued statistics messages after a stream has terminated.
@@ -2141,6 +2152,7 @@ var sendMessage = function(method, params) {
     if (method === 'startRequest') {
       // A new session has not crossed the startup success boundary yet.
       window._streamTransitionHiddenForSession = false;
+      window._startupSyncDegradedWarningPendingMessage = null;
       startupSyncWarningMessage = null;
       connectionWarningMessage = null;
       renderConnectionWarnings();
@@ -2314,6 +2326,7 @@ function handleMessage(msg) {
     var streamTransitionWasHiddenAtTermination = window._streamTransitionHiddenForSession === true;
     var manualStreamStopAtTermination = window._manualStreamStopRequested === true;
     window._streamTransitionHiddenForSession = false;
+    window._startupSyncDegradedWarningPendingMessage = null;
     window._remoteStreamAppLaunchRequested = false;
     var initialClosingAppName = window._activeStreamAppName || t('Apps');
     $('#loadingSpinnerTitle').text(t('Closing %1$s...', initialClosingAppName));
@@ -2332,6 +2345,7 @@ function handleMessage(msg) {
       Module._resetGamepadMouseEmulation();
     }
     window._esplusActiveAudioCodec = null;
+    window._wmpActiveSessionId = 0;
     if (typeof clearStreamStartupWatchdog === 'function') clearStreamStartupWatchdog();
     // Stop encryption-status polling for every termination path, including negotiation failures.
     stopStreamEncryptionStatusPolling();
@@ -3239,16 +3253,20 @@ function handleMessage(msg) {
     }
 
   } else if (msg.indexOf('StartupSyncMsg: ') === 0) {
-    // This is a startup progress status, not a corner warning. Keep it in the
-    // transition panel below the animated progress bar with the other stages.
-    $('#loadingSpinnerMessage').text(t(msg.replace('StartupSyncMsg: ', '')));
-  } else if (msg.indexOf('StartupSyncPendingMsg:') === 0) {
-    // Only the fallback condition is exceptional enough for the corner warning.
-    $('#loadingSpinnerMessage').empty();
-    startupSyncWarningMessage = t('Stream synchronization is still pending. Playback continues with limited timing correction.');
+    // A new startup phase supersedes any previous session's convergence indicator.
+    $('#loadingSpinnerMessage').removeClass('startup-syncing')
+      .text(t(msg.replace('StartupSyncMsg: ', '')));
+  } else if (msg.indexOf('StartupSyncDegradedMsg:') === 0 ||
+             msg.indexOf('StartupSyncPendingMsg:') === 0) {
+    // The initial correction is still active; keep a compact translated status visible.
+    window._startupSyncDegradedWarningPendingMessage = null;
+    startupSyncWarningMessage = null;
+    $('#loadingSpinnerMessage').text(t('Syncing')).addClass('startup-syncing');
     renderConnectionWarnings();
-  } else if (msg.indexOf('StartupSyncDoneMsg:') === 0) {
-    $('#loadingSpinnerMessage').empty();
+  } else if (msg.indexOf('StartupSyncRecoveredMsg:') === 0 ||
+             msg.indexOf('StartupSyncDoneMsg:') === 0) {
+    $('#loadingSpinnerMessage').empty().removeClass('startup-syncing');
+    window._startupSyncDegradedWarningPendingMessage = null;
     startupSyncWarningMessage = null;
     renderConnectionWarnings();
   } else if (msg.indexOf('NoWarningMsg: ') === 0) {

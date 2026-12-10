@@ -722,7 +722,6 @@
   "An error occurred while creating the audio track for streaming.": "Ocorreu um erro ao criar a faixa de áudio para a transmissão.",
   "An error occurred while creating the video track for streaming.": "Ocorreu um erro ao criar a faixa de vídeo para a transmissão.",
   "Synchronizing the stream startup...": "Sincronizando a inicialização da transmissão...",
-  "Stream synchronization is still pending. Playback continues with limited timing correction.": "A sincronização da transmissão ainda está pendente. A reprodução continua com correção temporal limitada.",
   "Host-client latency unavailable": "Latência entre host e cliente indisponível",
   "The TV does not support the H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.": "A TV não oferece suporte à configuração H.264 (nível %1$s, %2$s×%3$s a %4$s FPS). Reduza a resolução ou a taxa de quadros, ou selecione HEVC/AV1 se o host oferecer suporte.",
   "Video drift:": "Desvio de vídeo:",
@@ -743,5 +742,7 @@
   "Maximum quality": "Qualidade máxima",
   "UI rendering resolution": "Resolução de renderização da interface",
   "WebGL 2.0 rendering quality": "Qualidade de renderização do WebGL 2.0",
-  "WebGL 2.0 rendering quality description": "Controla a resolução interna de renderização dos efeitos WebGL 2.0: planos de fundo ambientes, tela inicial e transições da transmissão. Configurações mais altas exigem mais recursos da GPU. Isso não altera a interface nem a resolução da transmissão dos jogos."
+  "WebGL 2.0 rendering quality description": "Controla a resolução interna de renderização dos efeitos WebGL 2.0: planos de fundo ambientes, tela inicial e transições da transmissão. Configurações mais altas exigem mais recursos da GPU. Isso não altera a interface nem a resolução da transmissão dos jogos.",
+  "Moonlight could not activate the streaming session after the startup transition.": "O Moonlight não conseguiu ativar a sessão de streaming após a transição inicial.",
+  "Syncing": "Sincronizando"
 }

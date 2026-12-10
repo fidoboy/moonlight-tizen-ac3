@@ -943,6 +943,7 @@ static bool test_audio_sync_rejection_preserves_pending_fifo(void)
     s_audio_enabled = true;
     __atomic_store_n(&s_audio_ready, true, __ATOMIC_RELEASE);
     __atomic_store_n(&s_video_ready, true, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_session_active, 1, __ATOMIC_RELEASE);
     __atomic_store_n(&s_player_closing, false, __ATOMIC_RELEASE);
     __atomic_store_n(&s_player_error, 0, __ATOMIC_RELEASE);
     s_prepare_terminal = false;
@@ -997,10 +998,62 @@ static bool test_audio_sync_rejection_preserves_pending_fifo(void)
     s_audio_enabled = false;
     __atomic_store_n(&s_audio_ready, false, __ATOMIC_RELEASE);
     __atomic_store_n(&s_video_ready, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_player_closing, false, __ATOMIC_RELEASE);
     __atomic_store_n(&s_player_error, 0, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&s_lock);
     return unchanged;
+}
+
+static bool test_audio_sync_policy_is_gated_before_activation(void)
+{
+    uint8_t payload[4] = { 1, 2, 3, 4 };
+    wmp_esplus_packet_t packet;
+    audio_pending_packet_t *saved_head, *saved_tail;
+    unsigned saved_count;
+    size_t saved_bytes;
+    uint64_t now_ns = opus_monotonic_ns();
+
+    memset(&packet, 0, sizeof(packet));
+    packet.type = WMP_ESPLUS_STREAM_AUDIO;
+    packet.data = payload;
+    packet.size = sizeof(payload);
+    packet.duration_ns = 20000000ull;
+    packet.pts_ns = now_ns;
+
+    audio_diag_reset_session();
+    audio_sync_test_configure(1, 1, now_ns);
+    s_audio_sync_diag.estimated_end_ns = 120000000ull;
+    __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
+
+    pthread_mutex_lock(&s_audio_pending_lock);
+    saved_head = s_audio_pending_head;
+    saved_tail = s_audio_pending_tail;
+    saved_count = s_audio_pending_count;
+    saved_bytes = s_audio_pending_bytes;
+    s_audio_pending_head = s_audio_pending_tail = NULL;
+    s_audio_pending_count = 0;
+    s_audio_pending_bytes = 0;
+    pthread_mutex_unlock(&s_audio_pending_lock);
+
+    audio_submit_or_queue(&packet, 1);
+
+    pthread_mutex_lock(&s_audio_pending_lock);
+    bool bypassed = s_audio_sync_diag.packets == 0 &&
+                    s_audio_sync_diag.policy_dropped == 0 &&
+                    s_audio_fifo_diag.audio_sync_policy_rejected == 0;
+    pthread_mutex_unlock(&s_audio_pending_lock);
+
+    /* Remove the packet queued by the NOT_PREPARED adapter stub before restoring
+     * the FIFO owned by the surrounding test suite. */
+    audio_pending_clear("startup_gate_test");
+    pthread_mutex_lock(&s_audio_pending_lock);
+    s_audio_pending_head = saved_head;
+    s_audio_pending_tail = saved_tail;
+    s_audio_pending_count = saved_count;
+    s_audio_pending_bytes = saved_bytes;
+    pthread_mutex_unlock(&s_audio_pending_lock);
+    return bypassed;
 }
 
 static bool test_audio_sync_model_ignores_transport_status(void)
@@ -1027,6 +1080,18 @@ static bool test_audio_sync_model_ignores_transport_status(void)
            s_audio_fifo_diag.submit_backpressure == 1 &&
            s_audio_sync_diag.policy_accepted == 2 &&
            s_audio_sync_diag.policy_dropped == 0;
+}
+
+static bool test_audio_sync_activation_publishes_session_active(void)
+{
+    __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
+    audio_sync_test_configure(1, 1, 0);
+    AudEsplus_ActivateSessionAudioSync();
+    bool activated = esplus_session_active() &&
+                     s_audio_sync_diag.policy_enabled &&
+                     s_audio_sync_diag.diagnostics_enabled;
+    __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
+    return activated;
 }
 
 static bool test_audio_sync_session_reset(void)
@@ -1057,8 +1122,10 @@ static bool run_concurrency_suite(void)
     if (!test_audio_sync_pause_recovers_admission()) { fprintf(stderr, "Audio Sync pause recovery failed\\n"); ok = false; }
     if (!test_audio_sync_continuous_realtime_flow()) { fprintf(stderr, "Audio Sync realtime flow failed\\n"); ok = false; }
     if (!test_audio_sync_rejection_preserves_pending_fifo()) { fprintf(stderr, "Audio Sync FIFO preservation failed\\n"); ok = false; }
+    if (!test_audio_sync_policy_is_gated_before_activation()) { fprintf(stderr, "Audio Sync startup gate failed\\n"); ok = false; }
     if (!test_audio_sync_model_ignores_transport_status()) { fprintf(stderr, "Audio Sync transient submit-state test failed\\n"); ok = false; }
     if (!test_audio_sync_session_reset()) { fprintf(stderr, "Audio Sync session reset failed\\n"); ok = false; }
+    if (!test_audio_sync_activation_publishes_session_active()) { fprintf(stderr, "Audio Sync activation publication failed\\n"); ok = false; }
     if (!test_metadata_callback_pairs_balance()) { fprintf(stderr, "Metadata callback pairs did not balance\n"); ok = false; }
     if (!test_begin_waits_for_producer()) { fprintf(stderr, "Begin did not drain producer\n"); ok = false; }
     if (!test_begin_waits_for_all_producers()) { fprintf(stderr, "Begin did not drain all producers\n"); ok = false; }

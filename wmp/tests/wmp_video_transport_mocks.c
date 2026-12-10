@@ -164,6 +164,9 @@ int wmp_esplus_adapter_seek(wmp_esplus_adapter_t *adapter, uint64_t playing_time
  * This video-only harness does not link audio_opus.c, so keep that boundary inert. */
 int AudEsplus_BeginCatchupSeek(void) { return 1; }
 void AudEsplus_EndCatchupSeek(int accepted) { (void)accepted; }
+/* The production activation boundary lives in audio_opus.c; this video-only
+ * harness has no audio backend and keeps that dependency inert. */
+void AudEsplus_ActivateSessionAudioSync(void) {}
 
 void LiRequestIdrFrame(void) {}
 void mldiag_player(const char *what, int rc) { (void)what; (void)rc; }

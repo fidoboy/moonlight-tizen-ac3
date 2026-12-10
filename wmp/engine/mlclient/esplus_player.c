@@ -274,23 +274,42 @@ typedef enum {
 } catchup_state_e;
 
 #define CATCHUP_SEEK_TIMEOUT_MS 12000
-#define STARTUP_SYNC_FALLBACK_MS 8000
+#define STARTUP_SYNC_THRESHOLD_MS 450u
+#define STARTUP_SYNC_BUDGET_MS 12000u
+#define STARTUP_SEEK_TIMEOUT_MS 3000u
+/* Temporary diagnostic gate: let the ESPlus pipeline settle before the startup seek. */
+#define STARTUP_SEEK_DIAGNOSTIC_DELAY_MS 250u
 
 typedef enum {
     STARTUP_SYNC_CLOSED = 0,
     STARTUP_SYNC_IN_PROGRESS,
     STARTUP_SYNCED,
-    STARTUP_FALLBACK_RELEASED
+    STARTUP_SYNC_DEGRADED,
+    STARTUP_SYNC_FAILED
 } startup_sync_state_e;
 
 static volatile int s_startup_sync_state;
-static uint64_t s_startup_start_mono_ms;
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
+/* Set once the degraded startup epoch reaches NUDGE_DIAG_OPTIMAL. */
+static volatile int s_startup_sync_observer_recovered;
+#endif
+static volatile int s_session_active;
 static uint64_t s_startup_expected_gen;
 static volatile int s_startup_idr_ready;
 static volatile int s_startup_clock_sample_valid;
 static uint64_t s_startup_clock_sample_ms;
+static volatile int s_startup_seek_started;
+static volatile int s_startup_seek_required;
+static volatile int s_startup_seek_done;
+static volatile int s_startup_seek_call_in_flight;
+static volatile int s_startup_seek_callback_fired;
+static volatile int s_startup_audio_barrier_active;
+static uint64_t s_startup_sync_deadline_ms, s_startup_seek_deadline_ms;
+static uint64_t s_startup_seek_attempts;
+static volatile int s_startup_retry_requested, s_native_seek_owner;
 static volatile int s_native_seek_in_flight;
 static uint64_t s_native_seek_seq;
+enum { NATIVE_SEEK_OWNER_NONE = 0, NATIVE_SEEK_OWNER_STARTUP = 1 };
 
 static volatile int s_catchup_state;
 static volatile int s_catchup_completion_handled;
@@ -362,7 +381,13 @@ void esplus_set_performance_stats_enabled(int enabled)
     pthread_mutex_lock(&s_lock);
     nudge_observer_ensure_init_locked();
 #ifdef WMP_NUDGE_OBSERVER_ENABLE
-    nudge_obs_transport_set_enabled(&s_nudge_obs_transport, enabled != 0);
+    /* The observer is needed by either the requested overlay or an unresolved
+     * degraded startup. In all other states it must remain off. */
+    int degraded_pending =
+        __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) == STARTUP_SYNC_DEGRADED &&
+        !__atomic_load_n(&s_startup_sync_observer_recovered, __ATOMIC_ACQUIRE);
+    nudge_obs_transport_set_enabled(&s_nudge_obs_transport,
+                                    enabled != 0 || degraded_pending);
 #endif
     if (enabled) {
         s_fps_t0 = 0;
@@ -547,6 +572,12 @@ int esplus_get_nudge_diagnostic(NudgeObsTransportSnapshot *out)
     }
     nudge_obs_transport_consume(
         &s_nudge_obs_transport, esplus_mono_ms(), out);
+    if (out->diagnostic.state == NUDGE_DIAG_OPTIMAL &&
+        __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) == STARTUP_SYNC_DEGRADED) {
+        __atomic_store_n(&s_startup_sync_observer_recovered, 1, __ATOMIC_RELEASE);
+        if (!__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
+            nudge_obs_transport_set_enabled(&s_nudge_obs_transport, false);
+    }
     return 0;
 #endif
 }
@@ -557,9 +588,8 @@ int esplus_video_sync_status(void)
     int state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
     if (state == STARTUP_SYNC_IN_PROGRESS) return 0;
     if (state == STARTUP_SYNCED) return 1;
-    if (state == STARTUP_FALLBACK_RELEASED)
-        return __atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) ? 2 : 3;
-    return 4;
+    if (state == STARTUP_SYNC_DEGRADED) return 3;
+    return __atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) ? 2 : 4;
 }
 
 int esplus_video_ready(void)
@@ -570,22 +600,40 @@ int esplus_video_ready(void)
         return test_override;
 #endif
     uint64_t playing_ms = 0;
-    uint64_t now_ms = esplus_mono_ms();
     int ready = 0;
+    int release_startup_audio = 0;
 
     pthread_mutex_lock(&s_lock);
     if (s_pl && __atomic_load_n(&s_started, __ATOMIC_ACQUIRE)) {
         int state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
-        if (state == STARTUP_SYNC_IN_PROGRESS && s_startup_start_mono_ms &&
-            now_ms >= s_startup_start_mono_ms &&
-            now_ms - s_startup_start_mono_ms >= STARTUP_SYNC_FALLBACK_MS) {
-            __atomic_store_n(&s_startup_sync_state, STARTUP_FALLBACK_RELEASED, __ATOMIC_RELEASE);
-            MLT("startup sync: fallback released after %u ms native_seek_pending=%d",
-                STARTUP_SYNC_FALLBACK_MS,
-                __atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE));
-            state = STARTUP_FALLBACK_RELEASED;
+        uint64_t now_ms = esplus_mono_ms();
+        int startup_video_evidence =
+            __atomic_load_n(&esplus_stats.submitted, __ATOMIC_ACQUIRE) > 0 &&
+            __atomic_load_n(&s_startup_idr_ready, __ATOMIC_ACQUIRE);
+        int startup_seek_timeout =
+            __atomic_load_n(&s_native_seek_owner, __ATOMIC_ACQUIRE) == NATIVE_SEEK_OWNER_STARTUP &&
+            __atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) &&
+            s_startup_seek_deadline_ms && now_ms >= s_startup_seek_deadline_ms;
+        int startup_budget_timeout =
+            s_startup_sync_deadline_ms && now_ms >= s_startup_sync_deadline_ms;
+        if (state == STARTUP_SYNC_IN_PROGRESS && startup_video_evidence &&
+            (startup_seek_timeout || startup_budget_timeout)) {
+            __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_DEGRADED, __ATOMIC_RELEASE);
+            state = STARTUP_SYNC_DEGRADED;
+            if (startup_seek_timeout)
+                MLT("startup sync: seek callback timeout after %u ms; DEGRADED; NUDGE/catchup remain gated until callback pending=%d owner=%d",
+                    STARTUP_SEEK_TIMEOUT_MS,
+                    __atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE),
+                    __atomic_load_n(&s_native_seek_owner, __ATOMIC_ACQUIRE));
+            if (startup_budget_timeout)
+                MLT("startup sync: global budget expired after %u ms; DEGRADED; NUDGE/catchup remain gated until callback pending=%d owner=%d",
+                    STARTUP_SYNC_BUDGET_MS,
+                    __atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE),
+                    __atomic_load_n(&s_native_seek_owner, __ATOMIC_ACQUIRE));
         }
         if (state == STARTUP_SYNC_IN_PROGRESS &&
+            __atomic_load_n(&s_startup_seek_started, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&s_startup_seek_done, __ATOMIC_ACQUIRE) &&
             __atomic_load_n(&esplus_stats.submitted, __ATOMIC_ACQUIRE) > 0 &&
             __atomic_load_n(&s_startup_idr_ready, __ATOMIC_ACQUIRE) &&
             !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) &&
@@ -594,18 +642,96 @@ int esplus_video_ready(void)
                 s_startup_clock_sample_ms = playing_ms;
                 __atomic_store_n(&s_startup_clock_sample_valid, 1, __ATOMIC_RELEASE);
             } else if (playing_ms > s_startup_clock_sample_ms) {
-                __atomic_store_n(&s_startup_sync_state, STARTUP_SYNCED, __ATOMIC_RELEASE);
-                MLT("startup sync: IDR generation=%llu accepted and native clock advanced %llu->%llu ms",
-                    (unsigned long long)s_startup_expected_gen,
-                    (unsigned long long)s_startup_clock_sample_ms,
-                    (unsigned long long)playing_ms);
-                state = STARTUP_SYNCED;
+                int64_t residual = (int64_t)s_last_video_pts_ms - (int64_t)playing_ms;
+                uint64_t residual_abs = residual < 0 ? (uint64_t)(-residual) : (uint64_t)residual;
+                if (residual_abs <= STARTUP_SYNC_THRESHOLD_MS) {
+                    __atomic_store_n(&s_startup_sync_state, STARTUP_SYNCED, __ATOMIC_RELEASE);
+                    if (__atomic_exchange_n(&s_startup_audio_barrier_active, 0, __ATOMIC_ACQ_REL))
+                        release_startup_audio = 1;
+                    MLT("startup sync: residual_depth_ms=%lld within inclusive threshold_ms=%u; SYNCED",
+                        (long long)residual, STARTUP_SYNC_THRESHOLD_MS);
+                    state = STARTUP_SYNCED;
+                } else if (s_startup_sync_deadline_ms && now_ms < s_startup_sync_deadline_ms &&
+                           !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE)) {
+                    __atomic_store_n(&s_startup_retry_requested, 1, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
+                    MLT("startup sync: residual_depth_ms=%lld exceeds threshold_ms=%u; retry requested",
+                        (long long)residual, STARTUP_SYNC_THRESHOLD_MS);
+                } else {
+                    __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_DEGRADED, __ATOMIC_RELEASE);
+                    if (__atomic_exchange_n(&s_startup_audio_barrier_active, 0, __ATOMIC_ACQ_REL))
+                        release_startup_audio = 1;
+                    MLT("startup sync: residual_depth_ms=%lld exceeds threshold_ms=%u; no retry budget remains, DEGRADED",
+                        (long long)residual, STARTUP_SYNC_THRESHOLD_MS);
+                    state = STARTUP_SYNC_DEGRADED;
+                }
             }
         }
-        ready = state == STARTUP_SYNCED || state == STARTUP_FALLBACK_RELEASED;
+        ready = state == STARTUP_SYNCED || state == STARTUP_SYNC_DEGRADED;
     }
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
+    if (__atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) == STARTUP_SYNC_DEGRADED &&
+        !__atomic_load_n(&s_startup_sync_observer_recovered, __ATOMIC_ACQUIRE)) {
+        nudge_observer_ensure_init_locked();
+        nudge_obs_transport_set_enabled(&s_nudge_obs_transport, true);
+    }
+#endif
     pthread_mutex_unlock(&s_lock);
+    if (release_startup_audio)
+        AudEsplus_EndCatchupSeek(1);
+    if (ready && __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 0) {
+        int activation_result = esplus_session_activate();
+        if (activation_result != 0)
+            MLT("startup sync: automatic ordinary-policy activation returned %d",
+                activation_result);
+    }
     return ready;
+}
+
+int esplus_session_active(void)
+{
+    return __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1;
+}
+
+/* Called while audio_opus.c holds s_audio_pending_lock, making the policy
+ * baseline reset and the first active-session audio admission one boundary. */
+void esplus_session_mark_active(void)
+{
+    __atomic_store_n(&s_session_active, 1, __ATOMIC_RELEASE);
+}
+
+int esplus_session_activate(void)
+{
+    int expected = 0;
+    int state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
+
+    if (state != STARTUP_SYNCED && state != STARTUP_SYNC_DEGRADED) {
+        MLT("session activation rejected: startup sync state=%d", state);
+        return -1;
+    }
+    if (!__atomic_compare_exchange_n(&s_session_active, &expected, 2, 0,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return expected == 1 ? 0 : -1;
+
+    pthread_mutex_lock(&s_lock);
+    if (__atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) != CATCHUP_IDLE) {
+        __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
+        pthread_mutex_unlock(&s_lock);
+        MLT("session activation rejected: ordinary catchup state was not idle");
+        return -1;
+    }
+    nudge_reset();
+    s_tick_prev_ms = 0;
+    s_catchup_hits = 0;
+    pthread_mutex_unlock(&s_lock);
+
+    esplus_frame_pacing_invalidate();
+    AudEsplus_ActivateSessionAudioSync();
+    /* Keep this idempotent for harnesses and alternate audio stubs. The
+     * production audio backend publishes active while holding its FIFO lock. */
+    __atomic_store_n(&s_session_active, 1, __ATOMIC_RELEASE);
+    MLT("startup sync: ordinary session policies enabled");
+    return 0;
 }
 
 static uint64_t esplus_mono_ns(void)
@@ -942,7 +1068,12 @@ void esplus_set_frame_pacing_enabled(int enabled)
 
 int esplus_frame_pacing_enabled(void)
 {
-    return __atomic_load_n(&s_frame_pacing_enabled, __ATOMIC_ACQUIRE);
+    int enabled = __atomic_load_n(&s_frame_pacing_enabled, __ATOMIC_ACQUIRE);
+#ifdef WMP_ESPLUS_PACING_HARNESS
+    return enabled;
+#else
+    return enabled && __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1;
+#endif
 }
 
 /*
@@ -1557,12 +1688,34 @@ void EsplusDiag_RecordFirstGenIdr(
     }
     pthread_mutex_unlock(&s_diag_lock);
     if (gen == __atomic_load_n(&s_startup_expected_gen, __ATOMIC_ACQUIRE) &&
-        __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) == STARTUP_SYNC_IN_PROGRESS) {
+        __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) == STARTUP_SYNC_IN_PROGRESS &&
+        __atomic_load_n(&s_startup_seek_started, __ATOMIC_ACQUIRE)) {
         __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_startup_idr_ready, 1, __ATOMIC_RELEASE);
         MLT_DIAG("startup sync: first target-generation IDR accepted gen=%llu pts=%lld",
                  (unsigned long long)gen, (long long)pts_ms);
     }
+}
+
+static int startup_arm_seek_generation(uint64_t prev_gen)
+{
+    uint64_t expected_gen = prev_gen + 1;
+    uint64_t actual_gen;
+
+    __atomic_store_n(&s_startup_expected_gen, expected_gen, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
+
+    /* Open the new transport generation only after its IDR gate is armed. */
+    VidEsplus_EndSeek(1);
+    actual_gen = VidEsplus_GetTransportGeneration
+        ? VidEsplus_GetTransportGeneration() : expected_gen;
+    if (actual_gen != expected_gen) {
+        MLT("startup sync: transport generation mismatch expected=%llu actual=%llu",
+            (unsigned long long)expected_gen, (unsigned long long)actual_gen);
+        return 0;
+    }
+    return 1;
 }
 
 static void diag_arm_seek_generation(uint64_t seek_seq, uint64_t prev_gen)
@@ -1581,13 +1734,6 @@ static void diag_arm_seek_generation(uint64_t seek_seq, uint64_t prev_gen)
     s_diag_post500_armed = 0;
     s_diag_post500_done = 0;
     pthread_mutex_unlock(&s_diag_lock);
-    if (__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) &&
-        __atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == seek_seq) {
-        __atomic_store_n(&s_startup_expected_gen, expected_gen, __ATOMIC_RELEASE);
-        __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);
-        __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
-    }
-
     /* Arm before reopening the transport so its first IDR cannot race past us. */
     VidEsplus_EndSeek(1);
     actual_gen = VidEsplus_GetTransportGeneration
@@ -1632,6 +1778,12 @@ void esplus_sample_tick(uint64_t now_ms)
 #endif
     int request_idr = 0;
     int diag_playback_clock = 0;
+    int do_startup_seek = 0;
+    int startup_seek_audio_enabled = 0;
+    uint64_t startup_seek_seq = 0;
+    uint64_t startup_seek_pts_ms = 0;
+    int32_t startup_seek_depth_ms = 0;
+    int startup_seek_initial_idr = 0;
     int do_catchup_seek = 0;
     int catchup_audio_enabled = 0;
     uint64_t catchup_seek_pts_ms = 0;
@@ -1673,13 +1825,86 @@ void esplus_sample_tick(uint64_t now_ms)
          * drop handling and catch-up seek even when overlay statistics are off. */
         if ((__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE) ||
              esplus_lat_mode() == ESPLUS_LAT_NUDGE || esplus_cfg.drop_after_ms > 0 ||
-             esplus_cfg.catchup_ms > 0) &&
+             esplus_cfg.catchup_ms > 0 ||
+             __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) == STARTUP_SYNC_IN_PROGRESS) &&
             wmp_esplus_adapter_get_playing_time(&s_adapter, &play)) {
             esplus_stats.playing_ms = play > UINT32_MAX ? UINT32_MAX : (uint32_t)play;
             if (play > 0 &&
                 !__atomic_exchange_n(&s_diag_playback_clock_seen, 1, __ATOMIC_ACQ_REL))
                 diag_playback_clock = 1;
             esplus_stats.depth_ms = (int32_t)(s_last_video_pts_ms - play);
+            uint64_t video_start_completed_ms =
+                __atomic_load_n(&s_video_start_completed_ms, __ATOMIC_ACQUIRE);
+            if (__atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) == STARTUP_SYNC_IN_PROGRESS &&
+                !__atomic_load_n(&s_startup_seek_started, __ATOMIC_ACQUIRE) &&
+                play > 0 && s_last_video_pts_ms > 0 &&
+                video_start_completed_ms > 0 && now_ms >= video_start_completed_ms &&
+                now_ms - video_start_completed_ms >= STARTUP_SEEK_DIAGNOSTIC_DELAY_MS) {
+                int64_t initial_depth = (int64_t)s_last_video_pts_ms - (int64_t)play;
+                uint64_t initial_abs = initial_depth < 0
+                    ? (uint64_t)(-initial_depth) : (uint64_t)initial_depth;
+                __atomic_store_n(&s_startup_seek_started, 1, __ATOMIC_RELEASE);
+                if (!s_startup_sync_deadline_ms)
+                    s_startup_sync_deadline_ms = video_start_completed_ms + STARTUP_SYNC_BUDGET_MS;
+                if (initial_abs > STARTUP_SYNC_THRESHOLD_MS) {
+                    startup_seek_seq = ++s_startup_seek_attempts;
+                    if (!startup_seek_seq) startup_seek_seq = ++s_startup_seek_attempts;
+                    startup_seek_pts_ms = s_last_video_pts_ms;
+                    startup_seek_depth_ms = initial_depth > INT32_MAX ? INT32_MAX :
+                        initial_depth < INT32_MIN ? INT32_MIN : (int32_t)initial_depth;
+                    startup_seek_audio_enabled = s_audio_enabled;
+                    __atomic_store_n(&s_startup_seek_required, 1, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_startup_seek_done, 0, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_startup_seek_call_in_flight, 1, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_startup_seek_callback_fired, 0, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_STARTUP, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_native_seek_seq, startup_seek_seq, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_native_seek_in_flight, 1, __ATOMIC_RELEASE);
+                    s_startup_seek_deadline_ms = now_ms + STARTUP_SEEK_TIMEOUT_MS;
+                    do_startup_seek = 1;
+                } else {
+                    uint64_t generation = VidEsplus_GetTransportGeneration
+                        ? VidEsplus_GetTransportGeneration() : 0;
+                    __atomic_store_n(&s_startup_seek_required, 0, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_startup_seek_done, 1, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_startup_expected_gen, generation, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
+                    startup_seek_initial_idr = 1;
+                    MLT("startup sync: no preliminary seek required initial_depth_ms=%lld threshold_ms=%u generation=%llu",
+                        (long long)initial_depth, STARTUP_SYNC_THRESHOLD_MS,
+                        (unsigned long long)generation);
+                }
+                MLT("startup sync: budget deadline_ms=%llu budget_ms=%u start_done_ms=%llu",
+                    (unsigned long long)s_startup_sync_deadline_ms, STARTUP_SYNC_BUDGET_MS,
+                    (unsigned long long)video_start_completed_ms);
+            }
+
+            if (!do_startup_seek &&
+                __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) == STARTUP_SYNC_IN_PROGRESS &&
+                __atomic_exchange_n(&s_startup_retry_requested, 0, __ATOMIC_ACQ_REL) &&
+                !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) &&
+                __atomic_load_n(&s_startup_seek_done, __ATOMIC_ACQUIRE) &&
+                s_startup_sync_deadline_ms && now_ms < s_startup_sync_deadline_ms) {
+                startup_seek_seq = ++s_startup_seek_attempts;
+                if (!startup_seek_seq) startup_seek_seq = ++s_startup_seek_attempts;
+                startup_seek_pts_ms = s_last_video_pts_ms;
+                startup_seek_depth_ms = esplus_stats.depth_ms;
+                startup_seek_audio_enabled = s_audio_enabled;
+                __atomic_store_n(&s_startup_seek_required, 1, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_startup_seek_done, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_startup_seek_call_in_flight, 1, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_startup_seek_callback_fired, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_STARTUP, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_seq, startup_seek_seq, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_in_flight, 1, __ATOMIC_RELEASE);
+                s_startup_seek_deadline_ms = now_ms + STARTUP_SEEK_TIMEOUT_MS;
+                do_startup_seek = 1;
+                MLT("startup sync: retry seek scheduled seq=%llu attempt=%llu depth_ms=%d deadline_ms=%llu",
+                    (unsigned long long)startup_seek_seq,
+                    (unsigned long long)s_startup_seek_attempts, startup_seek_depth_ms,
+                    (unsigned long long)s_startup_seek_deadline_ms);
+            }
             if (s_last_audio_pts_valid)
                 esplus_stats.audio_depth_ms = (int32_t)(s_last_audio_pts_ms - play);
             if (s_last_audio_pts_valid) {
@@ -1695,12 +1920,16 @@ void esplus_sample_tick(uint64_t now_ms)
                 int32_t lead = esplus_stats.depth_ms + (fresh ? (int32_t)age : 0);
 #ifdef WMP_NUDGE_OBSERVER_ENABLE
                 obs_lead_ms = lead;
-                obs_sample_valid = play > 0 && fresh;
+                obs_sample_valid =
+                    __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
+                    play > 0 && fresh;
 #endif
-                if (play > 0 && fresh &&
+                if (__atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
+                    play > 0 && fresh &&
                     !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE))
                     nudge(lead, now_ms);
-                if (esplus_lat_mode() == ESPLUS_LAT_NUDGE) {
+                if (__atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
+                    esplus_lat_mode() == ESPLUS_LAT_NUDGE) {
                     int64_t cap_us = ((int64_t)s_lead0 - esplus_cfg.target_depth_ms) * 1000;
                     int64_t correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
                     int saturated = play > 0 && fresh && cap_us > 0 && correction_us >= cap_us;
@@ -1748,7 +1977,8 @@ void esplus_sample_tick(uint64_t now_ms)
              * start it; PENDING waits for seek_done, and COMPLETED/FAILED
              * are terminal for this player instance.
              */
-            if (esplus_cfg.catchup_ms > 0 && play > 0 &&
+            if (__atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
+                esplus_cfg.catchup_ms > 0 && play > 0 &&
                 !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE)) {
                 int catchup_state = __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE);
 
@@ -1797,7 +2027,8 @@ void esplus_sample_tick(uint64_t now_ms)
                     }
                 }
             }
-            s_tick_prev_ms = now_ms;
+            if (__atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1)
+                s_tick_prev_ms = now_ms;
         }
 
         if (__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE)) {
@@ -1839,7 +2070,8 @@ void esplus_sample_tick(uint64_t now_ms)
         obs_record.correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
         obs_record.seek_seq = seek_snapshot.accepted_seek_seq;
         obs_record.player_gen = s_player_generation;
-        if (esplus_lat_mode() == ESPLUS_LAT_NUDGE)
+        if (__atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
+            esplus_lat_mode() == ESPLUS_LAT_NUDGE)
             obs_record.flags |= NUDGE_OBS_F_NUDGE_ACTIVE;
         if (obs_sample_valid)
             obs_record.flags |= NUDGE_OBS_F_VALID;
@@ -1862,6 +2094,109 @@ void esplus_sample_tick(uint64_t now_ms)
         (void)nudge_obs_transport_publish(
             &s_nudge_obs_transport, &obs_record, obs_epoch);
 #endif
+
+    if (startup_seek_initial_idr)
+        LiRequestIdrFrame();
+
+    if (do_startup_seek) {
+        int seek_raw = INT_MIN;
+        int accepted = 0;
+        uint64_t prev_gen = 0;
+        int barrier_ok = !startup_seek_audio_enabled || AudEsplus_BeginCatchupSeek();
+
+        if (!barrier_ok) {
+            pthread_mutex_lock(&s_lock);
+            __atomic_store_n(&s_startup_seek_call_in_flight, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_NONE, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_startup_seek_done, 1, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_DEGRADED, __ATOMIC_RELEASE);
+            pthread_mutex_unlock(&s_lock);
+            MLT("startup sync: audio barrier unavailable; continuing degraded without seek");
+        } else {
+            if (startup_seek_audio_enabled) {
+                __atomic_store_n(&s_startup_audio_barrier_active, 1, __ATOMIC_RELEASE);
+                pthread_mutex_lock(&s_lock);
+                s_last_audio_pts_valid = 0;
+                pthread_mutex_unlock(&s_lock);
+            }
+            VidEsplus_BeginSeek();
+            prev_gen = VidEsplus_GetTransportGeneration
+                ? VidEsplus_GetTransportGeneration() : 0;
+            MLT_DIAG("startup sync: seek_start seq=%llu prev_gen=%llu target_pts_ms=%llu depth_ms=%d start_elapsed_ms=%llu diagnostic_delay_ms=%u",
+                (unsigned long long)startup_seek_seq,
+                (unsigned long long)prev_gen,
+                (unsigned long long)startup_seek_pts_ms, startup_seek_depth_ms,
+                (unsigned long long)(now_ms >= __atomic_load_n(&s_video_start_completed_ms, __ATOMIC_ACQUIRE)
+                    ? now_ms - __atomic_load_n(&s_video_start_completed_ms, __ATOMIC_ACQUIRE) : 0),
+                STARTUP_SEEK_DIAGNOSTIC_DELAY_MS);
+            (void)startup_seek_depth_ms; /* MLT_DIAG is compiled out in non-trace builds. */
+            accepted = wmp_esplus_adapter_seek(&s_adapter, startup_seek_pts_ms, &seek_raw);
+            if (!accepted) {
+                VidEsplus_EndSeek(0);
+                if (startup_seek_audio_enabled) {
+                    __atomic_store_n(&s_startup_audio_barrier_active, 0, __ATOMIC_RELEASE);
+                    AudEsplus_EndCatchupSeek(0);
+                }
+                pthread_mutex_lock(&s_lock);
+                __atomic_store_n(&s_startup_seek_call_in_flight, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_NONE, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_startup_seek_done, 1, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_DEGRADED, __ATOMIC_RELEASE);
+                pthread_mutex_unlock(&s_lock);
+                MLT("startup sync: native seek rejected raw=%d; continuing degraded", seek_raw);
+            } else {
+                __atomic_store_n(&s_need_idr, 1, __ATOMIC_RELEASE);
+                int generation_ok = startup_arm_seek_generation(prev_gen);
+                uint64_t actual_gen = VidEsplus_GetTransportGeneration
+                    ? VidEsplus_GetTransportGeneration() : prev_gen + 1;
+                int release_audio_after_generation_failure = 0;
+                int release_audio_after_generation_ready = 0;
+                (void)actual_gen; /* The value is also consumed by the optional trace below. */
+                pthread_mutex_lock(&s_lock);
+                __atomic_store_n(&s_startup_seek_call_in_flight, 0, __ATOMIC_RELEASE);
+                if (!generation_ok) {
+                    /* The native operation was accepted: retain its gate until callback. */
+                    __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_DEGRADED, __ATOMIC_RELEASE);
+                    if (__atomic_load_n(&s_startup_seek_callback_fired, __ATOMIC_ACQUIRE)) {
+                        __atomic_store_n(&s_startup_seek_done, 1, __ATOMIC_RELEASE);
+                        __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+                        __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+                        __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_NONE, __ATOMIC_RELEASE);
+                        s_startup_seek_deadline_ms = 0;
+                    }
+                    release_audio_after_generation_failure =
+                        __atomic_exchange_n(&s_startup_audio_barrier_active, 0, __ATOMIC_ACQ_REL);
+                } else {
+                    if (__atomic_load_n(&s_startup_seek_callback_fired, __ATOMIC_ACQUIRE)) {
+                        __atomic_store_n(&s_startup_seek_done, 1, __ATOMIC_RELEASE);
+                        __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+                        __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+                        __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_NONE, __ATOMIC_RELEASE);
+                        s_startup_seek_deadline_ms = 0;
+                    }
+                    if (startup_seek_audio_enabled)
+                        release_audio_after_generation_ready =
+                            __atomic_exchange_n(&s_startup_audio_barrier_active, 0, __ATOMIC_ACQ_REL);
+                    MLT("startup sync: native seek accepted seq=%llu target_generation=%llu callback_already_fired=%d",
+                        (unsigned long long)startup_seek_seq,
+                        (unsigned long long)actual_gen,
+                        __atomic_load_n(&s_startup_seek_callback_fired, __ATOMIC_ACQUIRE));
+                }
+                pthread_mutex_unlock(&s_lock);
+                if (release_audio_after_generation_failure)
+                    AudEsplus_EndCatchupSeek(0);
+                if (release_audio_after_generation_ready) {
+                    AudEsplus_EndCatchupSeek(1);
+                    MLT("startup sync: audio barrier released after seek acceptance and generation arm");
+                }
+                if (generation_ok) LiRequestIdrFrame();
+            }
+        }
+    }
 
     /* Consume diagnostic milestones without nesting s_diag_lock and s_lock. */
     {
@@ -2378,6 +2713,13 @@ static void on_seek_done(void *context)
 {
     uint64_t seek_seq;
 
+    MLT_DIAG("seek_done entry context=%p adapter=%p player=%p player_generation=%u native_seek_in_flight=%d native_seek_seq=%llu startup_seek_call_in_flight=%d",
+        context, (void *)&s_adapter, s_pl,
+        __atomic_load_n(&s_player_generation, __ATOMIC_ACQUIRE),
+        __atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE),
+        (unsigned long long)__atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE),
+        __atomic_load_n(&s_startup_seek_call_in_flight, __ATOMIC_ACQUIRE));
+
     if (context && (unsigned)(uintptr_t)context !=
         __atomic_load_n(&s_player_generation, __ATOMIC_ACQUIRE)) {
         MLT_DIAG("ignoring seek_done callback from retired ESPlus instance");
@@ -2387,22 +2729,43 @@ static void on_seek_done(void *context)
     pthread_mutex_lock(&s_lock);
     seek_seq = __atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE);
     if (__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) && seek_seq != 0) {
-        nudge_seek_event_callback(&s_nudge_seek_event);
-        if (s_seek_call_in_flight) {
-            /* Native callback may be synchronous; acceptance is confirmed on return. */
-            s_seek_callback_fired = 1;
-            MLT_DIAG("catchup diag: seek_done provisional seq=%llu source=synchronous",
-                     (unsigned long long)seek_seq);
+        if (__atomic_load_n(&s_native_seek_owner, __ATOMIC_ACQUIRE) ==
+            NATIVE_SEEK_OWNER_STARTUP) {
+            if (__atomic_load_n(&s_startup_seek_call_in_flight, __ATOMIC_ACQUIRE)) {
+                __atomic_store_n(&s_startup_seek_callback_fired, 1, __ATOMIC_RELEASE);
+                MLT_DIAG("startup sync: seek_done callback arrived synchronously seq=%llu",
+                    (unsigned long long)seek_seq);
+            } else {
+                __atomic_store_n(&s_startup_seek_done, 1, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_NONE, __ATOMIC_RELEASE);
+                s_startup_seek_deadline_ms = 0;
+                if (__atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) ==
+                    STARTUP_SYNC_IN_PROGRESS)
+                    MLT("startup sync: native seek completed seq=%llu; awaiting target IDR and clock advance",
+                        (unsigned long long)seek_seq);
+                else
+                    MLT("startup sync: late native seek callback seq=%llu released STARTUP gate; no catchup completion generated",
+                        (unsigned long long)seek_seq);
+            }
         } else {
-            __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
-            __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
-            s_active_seek_seq = 0;
-            __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
-            __atomic_store_n(&s_catchup_completion_handled, 0, __ATOMIC_RELEASE);
-            MLT_DIAG("catchup diag: seek_done definitive seq=%llu source=asynchronous",
-                     (unsigned long long)seek_seq);
-            MLT("catchup: native seek completed seq=%llu; temporal correction may resume",
-                (unsigned long long)seek_seq);
+            nudge_seek_event_callback(&s_nudge_seek_event);
+            if (s_seek_call_in_flight) {
+                s_seek_callback_fired = 1;
+                MLT_DIAG("catchup diag: seek_done provisional seq=%llu source=synchronous",
+                         (unsigned long long)seek_seq);
+            } else {
+                __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+                s_active_seek_seq = 0;
+                __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_catchup_completion_handled, 0, __ATOMIC_RELEASE);
+                MLT_DIAG("catchup diag: seek_done definitive seq=%llu source=asynchronous",
+                         (unsigned long long)seek_seq);
+                MLT("catchup: native seek completed seq=%llu; temporal correction may resume",
+                    (unsigned long long)seek_seq);
+            }
         }
     } else {
         MLT_DIAG("ignoring seek_done callback generation=%u native_pending=%d native_seq=%llu",
@@ -2512,14 +2875,19 @@ int esplus_create_open(void)
     __atomic_store_n(&s_player_closing, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
-    s_startup_start_mono_ms = 0;
     __atomic_store_n(&s_startup_expected_gen, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
     s_startup_clock_sample_ms = 0;
     __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_CLOSED, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_NONE, __ATOMIC_RELEASE);
+    s_startup_sync_deadline_ms = 0;
+    s_startup_seek_deadline_ms = 0;
+    s_startup_seek_attempts = 0;
+    __atomic_store_n(&s_startup_retry_requested, 0, __ATOMIC_RELEASE);
     s_prepare_called = 0;
     s_idr_t0 = s_idr_last = 0;
     s_idr_n = s_video_tries = 0;
@@ -2583,6 +2951,12 @@ int esplus_create_open(void)
         return 0;
     }
 
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
+    nudge_observer_ensure_init_locked();
+    nudge_obs_transport_set_enabled(
+        &s_nudge_obs_transport,
+        __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE) != 0);
+#endif
     pthread_mutex_unlock(&s_lock);
     return 1;
 }
@@ -3038,14 +3412,18 @@ int esplus_prepare(void)
             esplus_prepare_watchdog_arm_locked(ESPLUS_WATCHDOG_STAGE_AUDIO_REGISTRATION, ESPLUS_AUDIO_REGISTRATION_TIMEOUT_MS);
         __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
-        s_startup_start_mono_ms = 0;
-        __atomic_store_n(&s_startup_expected_gen, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_startup_expected_gen, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
         s_startup_clock_sample_ms = 0;
         __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_CLOSED, __ATOMIC_RELEASE);
         __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_NONE, __ATOMIC_RELEASE);
+        s_startup_sync_deadline_ms = 0;
+        s_startup_seek_deadline_ms = 0;
+        s_startup_seek_attempts = 0;
+        __atomic_store_n(&s_startup_retry_requested, 0, __ATOMIC_RELEASE);
         s_idr_t0 = esplus_mono_ms();
         s_idr_last = 0;
         s_idr_n = 0;
@@ -3235,11 +3613,28 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
             MLT_DIAG("ESPlus start RETURN status=%d raw=%d", (int)started.status, started.raw_status);
             if (started.status == WMP_ESPLUS_CALL_SUCCESS) {
                 __atomic_store_n(&s_video_start_completed_ms, esplus_mono_ms(), __ATOMIC_RELEASE);
-                s_startup_start_mono_ms = __atomic_load_n(&s_video_start_completed_ms, __ATOMIC_ACQUIRE);
                 __atomic_store_n(&s_startup_expected_gen, 0, __ATOMIC_RELEASE);
                 __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);
                 __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
                 s_startup_clock_sample_ms = 0;
+                __atomic_store_n(&s_startup_seek_started, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_startup_seek_required, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_startup_seek_done, 0, __ATOMIC_RELEASE);
+                s_startup_sync_deadline_ms = 0;
+                s_startup_seek_deadline_ms = 0;
+                s_startup_seek_attempts = 0;
+                __atomic_store_n(&s_startup_retry_requested, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_NONE, __ATOMIC_RELEASE);
+                s_startup_sync_deadline_ms =
+                    __atomic_load_n(&s_video_start_completed_ms, __ATOMIC_ACQUIRE) +
+                    STARTUP_SYNC_BUDGET_MS;
+                __atomic_store_n(&s_startup_seek_call_in_flight, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_startup_seek_callback_fired, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_startup_audio_barrier_active, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
+                __atomic_store_n(&s_startup_sync_observer_recovered, 0, __ATOMIC_RELEASE);
+#endif
                 __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_IN_PROGRESS, __ATOMIC_RELEASE);
                 __atomic_store_n(&s_started, 1, __ATOMIC_RELEASE);
                 pthread_cond_broadcast(&s_state_cv);
@@ -3282,6 +3677,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
             submit_packet ? submit_packet->pts_ns : (packet ? packet->pts_ns : 0));
     }
     if (packet && packet->type == WMP_ESPLUS_STREAM_VIDEO &&
+        __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
         esplus_lat_mode() == ESPLUS_LAT_NUDGE) {
         int64_t correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
         if (correction_us != 0) {
@@ -3566,6 +3962,10 @@ static void esplus_close_internal(void)
     /* Stop the playback-clock sampler before its player/API pointers are closed. */
     MLT("ESPlus close phase=sampler_stop_begin");
     sampler_stop();
+#ifdef WMP_NUDGE_OBSERVER_ENABLE
+    /* End this observer epoch only after the sampler can no longer publish. */
+    nudge_obs_transport_set_enabled(&s_nudge_obs_transport, false);
+#endif
     if (s_nudge_sat_consecutive_samples && s_nudge_sat_last_ms) {
         uint64_t now_ms = esplus_mono_ms();
         if (now_ms >= s_nudge_sat_last_ms)
@@ -3615,12 +4015,12 @@ static void esplus_close_internal(void)
     __atomic_store_n(&s_opus_fallback_ready, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
-    s_startup_start_mono_ms = 0;
     __atomic_store_n(&s_startup_expected_gen, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
     s_startup_clock_sample_ms = 0;
     __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_CLOSED, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
     s_start_tried = 0;

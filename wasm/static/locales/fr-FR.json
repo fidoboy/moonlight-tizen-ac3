@@ -722,7 +722,6 @@
   "An error occurred while creating the audio track for streaming.": "Une erreur s’est produite lors de la création de la piste audio du flux.",
   "An error occurred while creating the video track for streaming.": "Une erreur s’est produite lors de la création de la piste vidéo du flux.",
   "Synchronizing the stream startup...": "Synchronisation du démarrage du flux...",
-  "Stream synchronization is still pending. Playback continues with limited timing correction.": "La synchronisation du flux est toujours en attente. La lecture continue avec une correction temporelle limitée.",
   "Host-client latency unavailable": "Latence hôte-client indisponible",
   "The TV does not support the H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.": "Le téléviseur ne prend pas en charge cette configuration H.264 (niveau %1$s, %2$s×%3$s à %4$s FPS). Réduisez la résolution ou la fréquence d’images, ou sélectionnez HEVC/AV1 si votre hôte le prend en charge.",
   "Video drift:": "Dérive vidéo :",
@@ -743,5 +742,7 @@
   "Maximum quality": "Qualité maximale",
   "UI rendering resolution": "Résolution de rendu de l’interface",
   "WebGL 2.0 rendering quality": "Qualité de rendu WebGL 2.0",
-  "WebGL 2.0 rendering quality description": "Définit la résolution de rendu interne des effets WebGL 2.0 : arrière-plans animés, écran de démarrage et transitions du streaming. Les réglages plus élevés sollicitent davantage le GPU. Cela ne modifie ni l’interface ni la résolution du streaming de jeux."
+  "WebGL 2.0 rendering quality description": "Définit la résolution de rendu interne des effets WebGL 2.0 : arrière-plans animés, écran de démarrage et transitions du streaming. Les réglages plus élevés sollicitent davantage le GPU. Cela ne modifie ni l’interface ni la résolution du streaming de jeux.",
+  "Moonlight could not activate the streaming session after the startup transition.": "Moonlight n’a pas pu activer la session de streaming après la transition de démarrage.",
+  "Syncing": "Synchronisation"
 }

@@ -80,6 +80,7 @@ namespace MoonlightWmpHost
         private static string _stageRemotePort;
         private static string _activeSessionAppId;
         private static string _activeSessionRemotePort;
+        private static uint _activeSessionId;
 
         // Native callbacks only enqueue bounded records. This file is written by
         // the managed diagnostic dispatcher, never from a packet/native callback.
@@ -1058,6 +1059,9 @@ namespace MoonlightWmpHost
                     case "stop_session":
                         StopSession(appId, remotePort, id);
                         return;
+                    case "transition_hidden":
+                        TransitionHidden(bundle, appId, remotePort, id);
+                        return;
                     case "release_session":
                         ReleaseSession(appId, remotePort, id);
                         return;
@@ -1637,6 +1641,7 @@ namespace MoonlightWmpHost
                 }
 
                 _workerActive = true;
+                _activeSessionId = request.SessionId;
                 _stopRequested = false;
                 _statsEnabled = false;
                 _statsSnapshotPending = false;
@@ -1668,12 +1673,59 @@ namespace MoonlightWmpHost
                 lock (Gate)
                 {
                     _workerActive = false; _worker = null;
+                    _activeSessionId = 0;
                     _stageAppId = null; _stageRemotePort = null;
                     StageMessages.Clear();
                 }
                 Event(appId, remotePort, "streamTerminated: -1",
                     "WMP worker start failed: " + ex.Message);
                 App.RequestExitAfterSession();
+            }
+        }
+
+        private static void TransitionHidden(Bundle bundle, string appId,
+                                              string remotePort, string id)
+        {
+            uint sessionId;
+            EngineApi engine;
+            if (!TryUInt(Arg(bundle, "sessionId"), out sessionId) || sessionId == 0)
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"invalid_session_id\"}");
+                return;
+            }
+
+            lock (Gate)
+            {
+                if (!_workerActive || _stopRequested ||
+                    _activeSessionId != sessionId || _engine == null)
+                {
+                    Respond(appId, remotePort, id, "error", "{\"error\":\"stale_session\"}");
+                    return;
+                }
+                engine = _engine;
+            }
+
+            int result;
+            try { result = engine.TransitionHidden(); }
+            catch (Exception ex)
+            {
+                Log.Error("WMP startup transition acknowledgement failed: " + ex);
+                Respond(appId, remotePort, id, "error", "{\"error\":\"activation_failed\"}");
+                return;
+            }
+
+            if (result == 0)
+            {
+                Log.Info("WMP_LIFECYCLE startup_transition_hidden session_id=" +
+                    sessionId.ToString(CultureInfo.InvariantCulture));
+                Respond(appId, remotePort, id, "ok", "{\"activated\":true}");
+            }
+            else
+            {
+                Log.Error("WMP_LIFECYCLE startup_transition_activation_rejected session_id=" +
+                    sessionId.ToString(CultureInfo.InvariantCulture) + " result=" +
+                    result.ToString(CultureInfo.InvariantCulture));
+                Respond(appId, remotePort, id, "error", "{\"error\":\"startup_not_ready\"}");
             }
         }
 
@@ -1769,6 +1821,8 @@ namespace MoonlightWmpHost
             DateTime nextStatsMessage = DateTime.UtcNow;
             uint lastReportedPlayerErrors = 0;
             string lastSessionInfoMessage = null;
+            bool startupSyncDegradedObserved = false;
+            bool startupSyncRecoveryReported = false;
             int lastSessionRequestedAudioQuality = Int32.MinValue;
             int lastSessionHostReportedAudioQuality = Int32.MinValue;
             WaitHandle[] waitHandles = new WaitHandle[] { stop, StatsStateChanged };
@@ -1778,8 +1832,41 @@ namespace MoonlightWmpHost
                 lock (Gate) collectStats = _statsEnabled;
                 if (!collectStats)
                 {
-                    if (WaitHandle.WaitAny(waitHandles) == 0)
+                    int idleWaitResult = WaitHandle.WaitAny(waitHandles, 250);
+                    if (idleWaitResult == 0)
                         break;
+                    if (idleWaitResult == 1)
+                    {
+                        nextStatsMessage = DateTime.UtcNow;
+                        continue;
+                    }
+                    try
+                    {
+                        lock (StatsCollectionGate)
+                        {
+                            if (_engine == null || _engine.Running() == 0) break;
+                            int syncStatus = _engine.VideoSyncStatus();
+                            if (syncStatus == 3) startupSyncDegradedObserved = true;
+                            // With the overlay hidden, consume NUDGE diagnostics only
+                            // while a degraded startup is awaiting recovery.
+                            if (startupSyncDegradedObserved && !startupSyncRecoveryReported)
+                            {
+                                var diagnostic = new EngineApi.NudgeDiagnostic();
+                                diagnostic.StructSize = Marshal.SizeOf(typeof(EngineApi.NudgeDiagnostic));
+                                diagnostic.CatchupCompleted = 0;
+                                if (_engine.GetNudgeDiagnostic(ref diagnostic) == 0 &&
+                                    diagnostic.State == 2)
+                                {
+                                    Event(appId, remotePort, "StartupSyncRecoveredMsg:", null);
+                                    startupSyncRecoveryReported = true;
+                                }
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Error("WMP startup synchronization observer failed: " + ex.Message);
+                    }
                     nextStatsMessage = DateTime.UtcNow;
                     continue;
                 }
@@ -1816,8 +1903,16 @@ namespace MoonlightWmpHost
                     nudgeDiagnostic.StructSize =
                         Marshal.SizeOf(typeof(EngineApi.NudgeDiagnostic));
                     nudgeDiagnostic.CatchupCompleted = 0;
+                    int syncStatusForRecovery = _engine.VideoSyncStatus();
+                    if (syncStatusForRecovery == 3) startupSyncDegradedObserved = true;
                     if (_engine.GetNudgeDiagnostic(ref nudgeDiagnostic) == 0)
                     {
+                        if (startupSyncDegradedObserved && !startupSyncRecoveryReported &&
+                            nudgeDiagnostic.State == 2)
+                        {
+                            Event(appId, remotePort, "StartupSyncRecoveredMsg:", null);
+                            startupSyncRecoveryReported = true;
+                        }
                         string nudgeMessage = "WmpNudgeDiagnostic: v1|" +
                             nudgeDiagnostic.State.ToString(CultureInfo.InvariantCulture) + "|" +
                             nudgeDiagnostic.Severity.ToString(CultureInfo.InvariantCulture) + "|" +
@@ -2181,7 +2276,7 @@ namespace MoonlightWmpHost
                             break;
                         }
                         videoReady = true;
-                        Log.Info("WMP ESPlus video readiness released by startup synchronization or fallback");
+                        Log.Info("WMP ESPlus video readiness confirmed by startup IDR/clock synchronization");
 
                         // Publish the profile only after the native decoder has accepted video.
                         // VideoHdrActive is latched from the actual decode-unit HDR state; the
@@ -2202,6 +2297,19 @@ namespace MoonlightWmpHost
                         // Reveal video immediately; the deferred AVOC worker reports
                         // its setter-confirmed state asynchronously below.
                         Event(appId, remotePort, "displayVideo", null);
+
+                        // Publish the terminal startup-sync state before starting the
+                        // independent observer worker, so a fast NUDGE recovery cannot
+                        // overtake the DEGRADED notification on the UI message port.
+                        int startupSyncStatusAtVideoReady = _engine.VideoSyncStatus();
+                        if (startupSyncStatusAtVideoReady != lastStartupSyncStatus)
+                        {
+                            if (startupSyncStatusAtVideoReady == 3)
+                                Event(appId, remotePort, "StartupSyncDegradedMsg:", null);
+                            else if (startupSyncStatusAtVideoReady == 1)
+                                Event(appId, remotePort, "StartupSyncDoneMsg:", null);
+                            lastStartupSyncStatus = startupSyncStatusAtVideoReady;
+                        }
 
                         statsStop.Reset();
                         statsThread = new Thread(delegate()
@@ -2292,9 +2400,9 @@ namespace MoonlightWmpHost
                         int startupSyncStatus = _engine.VideoSyncStatus();
                         if (startupSyncStatus != lastStartupSyncStatus)
                         {
-                            if (startupSyncStatus == 2)
-                                Event(appId, remotePort, "StartupSyncPendingMsg:", null);
-                            else if (startupSyncStatus == 1 || startupSyncStatus == 3)
+                            if (startupSyncStatus == 3)
+                                Event(appId, remotePort, "StartupSyncDegradedMsg:", null);
+                            else if (startupSyncStatus == 1)
                                 Event(appId, remotePort, "StartupSyncDoneMsg:", null);
                             lastStartupSyncStatus = startupSyncStatus;
                         }
@@ -2391,6 +2499,7 @@ namespace MoonlightWmpHost
                 {
                     _workerActive = false;
                     _worker = null;
+                    _activeSessionId = 0;
                     _stopRequested = false;
                     _statsEnabled = false;
                     _statsSnapshotPending = false;

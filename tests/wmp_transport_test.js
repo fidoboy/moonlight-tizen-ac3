@@ -15,6 +15,7 @@ const engineApiCs = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/Eng
 const engineAvoc = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_avoc.c'), 'utf8');
 const engineApi = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_api.c'), 'utf8');
 const engineApiHeader = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/mlengine.h'), 'utf8');
+const buildEngineScript = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/build-engine-so.sh'), 'utf8');
 const esplusPlayer = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/esplus_player.c'), 'utf8');
 const videoEsplus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/video_esplus.c'), 'utf8');
 const messagesJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
@@ -247,6 +248,74 @@ assert.ok(videoReadyFunction.includes('esplus_video_ready()') &&
   videoReadyFunction.includes('g_video_ready_latched') &&
   !videoReadyFunction.includes('ml_avoc_set_cloud_game_mode_with_retry'),
   'VideoReady polling must schedule deferred activation without performing AVOC I/O or repeatedly querying ESPlus');
+
+const startupReadyFunction = esplusPlayer.slice(
+  esplusPlayer.indexOf('int esplus_video_ready(void)'),
+  esplusPlayer.indexOf('int esplus_session_active(void)')
+);
+const startupTick = esplusPlayer.slice(
+  esplusPlayer.indexOf('void esplus_sample_tick(uint64_t now_ms)'),
+  esplusPlayer.indexOf('static void on_seek_done(void *context)')
+);
+const startupSeekBlock = startupTick.slice(
+  startupTick.indexOf('if (do_startup_seek)'),
+  startupTick.indexOf('/* Consume diagnostic milestones')
+);
+const framePacingEnabled = esplusPlayer.slice(
+  esplusPlayer.indexOf('int esplus_frame_pacing_enabled(void)'),
+  esplusPlayer.indexOf('void esplus_frame_pacing_invalidate(void)')
+);
+const nudgePtsStart = esplusPlayer.indexOf(
+  'if (packet && packet->type == WMP_ESPLUS_STREAM_VIDEO &&\n        __atomic_load_n(&s_session_active'
+);
+const nudgePtsBlock = esplusPlayer.slice(nudgePtsStart, nudgePtsStart + 320);
+assert.ok(startupReadyFunction.includes('s_startup_seek_done') &&
+  startupReadyFunction.includes('s_startup_idr_ready') &&
+  startupReadyFunction.includes('s_native_seek_in_flight') &&
+  startupReadyFunction.includes('playing_ms > s_startup_clock_sample_ms') &&
+  startupReadyFunction.includes('AudEsplus_EndCatchupSeek(1)'),
+  'startup readiness must wait for seek completion, target-generation IDR and native clock advancement before reopening audio');
+assert.ok(startupSeekBlock.includes('AudEsplus_BeginCatchupSeek()') &&
+  startupSeekBlock.includes('startup_arm_seek_generation(prev_gen)') &&
+  !startupSeekBlock.includes('CATCHUP_') &&
+  !startupSeekBlock.includes('diag_arm_seek_generation'),
+  'the preliminary seek must use the native seek primitive without consuming or changing ordinary catch-up state');
+assert.ok(startupTick.includes('s_session_active') &&
+  startupTick.includes('nudge(lead, now_ms)') &&
+  startupTick.includes('esplus_cfg.catchup_ms > 0') &&
+  nudgePtsBlock.includes('s_session_active'),
+  'NUDGE calculation, catch-up evaluation and NUDGE PTS correction must all be gated until session activation');
+const audioSyncActivation = audioOpus.slice(
+  audioOpus.indexOf('void AudEsplus_ActivateSessionAudioSync(void)'),
+  audioOpus.indexOf('static void audio_sync_diagnostic_begin(void)')
+);
+assert.ok(framePacingEnabled.includes('s_session_active') &&
+  audioOpus.includes('if (esplus_session_active() &&') &&
+  audioSyncActivation.includes('s_audio_pending_head') &&
+  audioSyncActivation.includes('entry->packet.duration_ns') &&
+  audioSyncActivation.includes('s_audio_sync_diag.estimated_end_ns'),
+  'frame pacing and audio-sync policy must remain inactive during startup and rebase from any local audio FIFO backlog at activation');
+assert.ok(!esplusPlayer.includes('STARTUP_FALLBACK_RELEASED') &&
+  !esplusPlayer.includes('STARTUP_SYNC_FALLBACK_MS'),
+  'startup must never release the transition through the old elapsed-time fallback');
+assert.ok(engineApi.includes('int ml_engine_transition_hidden(void)') &&
+  engineApiHeader.includes('int ml_engine_transition_hidden(void);') &&
+  buildEngineScript.includes('ml_engine_transition_hidden') &&
+  engineApiCs.includes('TransitionHidden = Bind<TransitionHiddenFn>(resolve, "ml_engine_transition_hidden")'),
+  'the native transition-hidden activation API must be declared, exported and bound by the managed host');
+assert.ok(hostProtocol.includes('case "transition_hidden":') &&
+  hostProtocol.includes('_activeSessionId != sessionId') &&
+  hostProtocol.includes('engine.TransitionHidden()') &&
+  hostProtocol.includes('StartupSyncDegradedMsg:'),
+  'the host must validate the acknowledgement against the active session and publish degraded startup status');
+assert.ok(messagesJs.includes('window._wmpActiveSessionId = Number(sessionId) || 0') &&
+  messagesJs.includes('StartupSyncDegradedMsg:') &&
+  settingsJs.indexOf('hideStreamTransitionBackground(function()') <
+    settingsJs.indexOf("request('transition_hidden'") &&
+  settingsJs.includes("Number(window._wmpActiveSessionId) !== wmpSessionId") &&
+  wmpTransport.includes("command === 'transition_hidden' ? 5000") &&
+  wmpTransport.includes("command === 'cancel_request' || command === 'transition_hidden'"),
+  'the WebApp must acknowledge the real transition-hide callback with the matching session ID and a bounded request timeout');
 const engineStopFunction = engineApi.slice(
   engineApi.indexOf('void ml_engine_stop(void)'),
   engineApi.indexOf('/* Copy for the session lifetime')
@@ -1226,6 +1295,52 @@ vm.runInNewContext(source, {
   assert.ok(transitionHide.includes('window.ThemeBackgroundWebGL.init()') &&
     transitionHide.indexOf('window.ThemeBackgroundWebGL.init()') < transitionHide.indexOf('hideUiLayer(\'stream-transition-layer\''),
     'the theme gradient must be recreated before the transition reveals the interface');
+
+
+  // The local Web Audio shutdown is a hard precondition for every native WMP
+  // start, including direct Smart Hub launches that bypass the normal UI flow.
+  const navigationSource = fs.readFileSync(path.join(__dirname, '../wasm/platform/navigation.js'), 'utf8');
+  const closeContextStart = navigationSource.indexOf('function closeNavigationAudioContext(context)');
+  const closeEngineStart = navigationSource.indexOf('function closeNavigationAudioEngine()');
+  const closeEngineEnd = navigationSource.indexOf('\nfunction ', closeEngineStart + 10);
+  const closeContextFunction = navigationSource.slice(closeContextStart, closeEngineStart);
+  const closeEngineFunction = navigationSource.slice(closeEngineStart, closeEngineEnd);
+  assert.ok(closeContextStart >= 0 && closeEngineStart > closeContextStart &&
+    closeContextFunction.includes('if (existing) return existing.promise;') &&
+    closeContextFunction.includes('navigationAudioCloseOperations.push(operation)') &&
+    closeContextFunction.includes('operation.promise.then(function()') &&
+    closeContextFunction.includes('A failed close remains a hard startup barrier'),
+    'every AudioContext close must be tracked, deduplicated and retained as a barrier when it fails');
+  assert.ok(closeEngineFunction.includes('navigationAudioCloseOperations.map') &&
+    closeEngineFunction.includes('closeNavigationAudioContext(context)') &&
+    closeEngineFunction.includes('Promise.all(closePromises)'),
+    'stream startup must await all pending and newly requested local AudioContext shutdowns');
+
+  const selectedEngineStart = messagesSource.indexOf('function getSelectedStreamingEngine(args) {');
+  const selectedEngineEnd = messagesSource.indexOf('function startESPlusPlayerSession(args, sessionId)', selectedEngineStart);
+  const selectedEngineFunction = messagesSource.slice(selectedEngineStart, selectedEngineEnd);
+  const nativeStartStart = messagesSource.indexOf('function startESPlusPlayerSession(args, sessionId) {');
+  const nativeStartEnd = messagesSource.indexOf('const SyncFunctions', nativeStartStart);
+  const nativeStartFunction = messagesSource.slice(nativeStartStart, nativeStartEnd);
+  const audioBarrierIndex = nativeStartFunction.indexOf('window.closeNavigationAudioEngine()');
+  const nativeStartIndex = nativeStartFunction.indexOf('window.ESPlusPlayerTransport.startStream(parameters)');
+  assert.ok(selectedEngineFunction.includes('window._directSmartHubStreamSettings') &&
+    selectedEngineFunction.includes('window._streamStartupSettingsSnapshot'),
+    'direct Smart Hub and normal startup must resolve the selected engine from their respective settings snapshots');
+  assert.ok(audioBarrierIndex >= 0 && nativeStartIndex > audioBarrierIndex &&
+    nativeStartFunction.includes('Promise.resolve(closeLocalAudio).then') &&
+    nativeStartFunction.includes('Promise.reject(new Error('),
+    'ESPlusPlayer must not initialize until the local audio shutdown promise resolves, and must fail closed if the barrier is unavailable');
+  assert.ok(startRequestHandler.includes("if (activeStreamingEngine === 'ESPLUSPLAYER')") &&
+    startRequestHandler.includes('startESPlusPlayerSession(args, activeStatsSessionId);'),
+    'the direct-launch engine selection must pass through the same audio shutdown barrier before WMP starts');
+
+  assert.ok(messagesSource.includes("window._wmpActiveSessionId = 0;") &&
+    hostProtocol.includes('StartupSyncRecoveredMsg:') &&
+    hostProtocol.includes('StartupSyncDegradedMsg:') &&
+    hostProtocol.includes('case "transition_hidden":') &&
+    hostProtocol.includes('_activeSessionId != sessionId'),
+    'session termination, degraded/recovered synchronization notifications and transition acknowledgements must remain session-correlated');
 
   console.log('ESPlusPlayer trusted MessagePort bridge tests passed.');
 })().catch(error => {

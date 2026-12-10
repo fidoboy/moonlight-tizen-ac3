@@ -24,6 +24,9 @@ int AudEsplus_BeginAudioRebuild(void);
 void AudEsplus_EndAudioRebuild(unsigned generation);
 int AudEsplus_BeginCatchupSeek(void);
 void AudEsplus_EndCatchupSeek(int accepted);
+void AudEsplus_ActivateSessionAudioSync(void);
+/* Publishes SESSION_ACTIVE while the audio FIFO lock is held. */
+void esplus_session_mark_active(void);
 
 #ifdef WMP_ESPLUS_PACING_HARNESS
 #define ESPLUS_TEST_WATCHDOG_PREROLL 1
@@ -130,6 +133,8 @@ uint64_t esplus_video_start_completed_mono_ms(void);
 int esplus_video_payload_copy_verified(void);
 int esplus_video_ready(void);
 int esplus_video_sync_status(void);
+int esplus_session_active(void);
+int esplus_session_activate(void);
 /* Serialize accepted catch-up seeks with the asynchronous video transport. */
 void VidEsplus_BeginSeek(void);
 void VidEsplus_EndSeek(int accepted);
