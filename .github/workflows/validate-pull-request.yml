@@ -35,6 +35,10 @@ jobs:
           node tests/navigation_restore_focus_test.js
           node tests/wmp_transport_test.js
 
+      - name: Verify release/debug JavaScript instrumentation minification
+        shell: bash
+        run: bash tools/test-debug-minification.sh
+
       - name: Check WMP video PTS precision
         shell: bash
         run: |
