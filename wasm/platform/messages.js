@@ -1405,7 +1405,7 @@ function renderPerformanceStatsNudgeDiagnostic() {
 
   var error = (diagnostic.errorMs > 0 ? '+' : '') + diagnostic.errorMs + ' ms';
   var correction = (diagnostic.correctionMs > 0 ? '+' : '') + diagnostic.correctionMs + ' ms';
-  var details = ' · ' + t('Error:') + ' ' + error +
+  var details = ' · ' + t('Drift:') + ' ' + error +
     ' · ' + t('Correction:') + ' ' + correction;
   setPerformanceStatsTextNode(elements.nudgeRow.detailsText, details);
   setPerformanceStatsTextNode(elements.nudgeRow.catchupIconText,
