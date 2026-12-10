@@ -707,7 +707,7 @@ const source = fs.readFileSync(
 );
 assert.ok(source.includes("getLogs: function() { return request('get_new_logs'); }"),
   'public getLogs must never request a historical replay');
-vm.runInNewContext(source, {
+const transportContext = {
   window,
   tizen: window.tizen,
   Promise,
@@ -716,7 +716,15 @@ vm.runInNewContext(source, {
   Array,
   String,
   Error
+};
+// In a browser, a top-level var binding is also a window property. Mirror that
+// relationship so DEBUG_MODE lookups in the VM observe the same runtime switch.
+Object.defineProperty(transportContext, 'DEBUG_MODE', {
+  configurable: true,
+  get: function() { return window.DEBUG_MODE; },
+  set: function(value) { window.DEBUG_MODE = value; }
 });
+vm.runInNewContext(source, transportContext);
 
 (async function() {
   runningServiceContexts = [{id: 'stale-wmp-context', appId: expectedServiceAppId}];

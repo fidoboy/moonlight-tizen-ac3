@@ -2108,7 +2108,7 @@
           if (key !== 'mouseEmulationStick') requestParameters[key] = parameters[key];
         });
       }
-      requestParameters.debugMode = DEBUG_MODE === true;
+      requestParameters.debugMode = global.DEBUG_MODE === true;
       requestParameters.sessionId = Number(parameters && parameters.sessionId) || (fallbackStatsSessionId = fallbackStatsSessionId >= 2147483646 ? 1 : fallbackStatsSessionId + 1);
       requestParameters.deferExitUntilReleased = !!global._directSmartHubLaunch;
       startupDiagnosticTerminalEventSeen = false;
