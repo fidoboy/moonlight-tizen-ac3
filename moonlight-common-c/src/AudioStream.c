@@ -371,7 +371,7 @@ static void AudioReceiveThreadProc(void* context) {
             packet = (PQUEUED_AUDIO_PACKET)malloc(sizeof(*packet));
             if (packet == NULL) {
                 Limelog("Audio Receive: malloc() failed\n");
-                ListenerCallbacks.connectionTerminated(-1);
+                LiReportMediaError(-1);
                 break;
             }
         }
@@ -380,7 +380,7 @@ static void AudioReceiveThreadProc(void* context) {
         receiveTimeUs = packet->header.size > 0 ? PltGetMicroseconds() : 0;
         if (packet->header.size < 0) {
             Limelog("Audio Receive: recvUdpSocket() failed: %d\n", (int)LastSocketError());
-            ListenerCallbacks.connectionTerminated(LastSocketFail());
+            LiReportMediaError(LastSocketFail());
             break;
         }
         else if (packet->header.size == 0) {
