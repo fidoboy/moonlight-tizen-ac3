@@ -25,6 +25,10 @@ All notable changes to the independently maintained fidoboy Moonlight Tizen fork
 - **Statistics overlay effective codec reporting:** Fixed an issue where the audio/video codec or channel count shown in the statistics overlay could differ from the encoder's effective configuration. The overlay now reports exactly what is passed to the TV firmware, regardless of user settings, host-negotiated capabilities, or values derived before the stream actually starts.
 - **Better native stream engine:** Added some enhancements and preroll buffers to make audio/video registration more reliable and robust. Also the nudge and catchup mechanisms have been enabled.
 
+### Known issues
+- Activating frame pacing into the Moonlight video settings may degrade latency when using the native engine for streaming.
+- Sometimes streaming with native engine could cause no audio through the speakers. It solves by restarting the streaming again until it works fine.
+
 ## v1.3.4
 
 ### Added
