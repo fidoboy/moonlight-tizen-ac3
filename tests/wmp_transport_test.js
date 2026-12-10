@@ -267,10 +267,17 @@ const framePacingEnabled = esplusPlayer.slice(
   esplusPlayer.indexOf('int esplus_frame_pacing_enabled(void)'),
   esplusPlayer.indexOf('void esplus_frame_pacing_invalidate(void)')
 );
-const nudgePtsStart = esplusPlayer.indexOf(
-  'if (packet && packet->type == WMP_ESPLUS_STREAM_VIDEO &&\n        __atomic_load_n(&s_session_active'
+const nudgePtsSnapshotStart = esplusPlayer.indexOf(
+  'void esplus_video_pts_correction_snapshot(int64_t *correction_us)'
 );
-const nudgePtsBlock = esplusPlayer.slice(nudgePtsStart, nudgePtsStart + 320);
+const nudgePtsSnapshotEnd = esplusPlayer.indexOf(
+  '\nuint64_t esplus_video_pts_apply_correction',
+  nudgePtsSnapshotStart
+);
+const nudgePtsSnapshot = esplusPlayer.slice(
+  nudgePtsSnapshotStart,
+  nudgePtsSnapshotEnd
+);
 assert.ok(startupReadyFunction.includes('s_startup_seek_done') &&
   startupReadyFunction.includes('s_startup_idr_ready') &&
   startupReadyFunction.includes('s_native_seek_in_flight') &&
@@ -285,8 +292,13 @@ assert.ok(startupSeekBlock.includes('AudEsplus_BeginCatchupSeek()') &&
 assert.ok(startupTick.includes('s_session_active') &&
   startupTick.includes('nudge(lead, now_ms)') &&
   startupTick.includes('esplus_cfg.catchup_ms > 0') &&
-  nudgePtsBlock.includes('s_session_active'),
-  'NUDGE calculation, catch-up evaluation and NUDGE PTS correction must all be gated until session activation');
+  nudgePtsSnapshotStart >= 0 &&
+  nudgePtsSnapshotEnd > nudgePtsSnapshotStart &&
+  nudgePtsSnapshot.includes('*correction_us = 0;') &&
+  nudgePtsSnapshot.includes('__atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1') &&
+  nudgePtsSnapshot.includes('esplus_lat_mode() == ESPLUS_LAT_NUDGE') &&
+  nudgePtsSnapshot.includes('*correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);'),
+  'NUDGE calculation and catch-up must wait for session activation, and the PTS correction snapshot must return zero unless the active session uses NUDGE');
 const audioSyncActivation = audioOpus.slice(
   audioOpus.indexOf('void AudEsplus_ActivateSessionAudioSync(void)'),
   audioOpus.indexOf('static void audio_sync_diagnostic_begin(void)')
