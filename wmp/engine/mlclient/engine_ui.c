@@ -87,7 +87,7 @@ int ml_engine_http_init(const char *cert_pem, const char *key_pem, const char *u
 }
 
 static int ml_engine_open_url_internal(const char *url, const char *ppk,
-                                       HTTP_REQUEST_CONTEXT *context, long timeout_ms,
+                                       HTTP_REQUEST_CONTEXT *context, int timeout_ms,
                                        unsigned char **out, int *out_len) {
   if (!url || !out || !out_len) return GS_INVALID;
   *out = NULL; *out_len = 0;
@@ -147,7 +147,7 @@ void ml_engine_http_request_context_free(void *context) {
 }
 
 int ml_engine_open_url_with_context(const char *url, const char *ppk, void *context,
-                                    long timeout_ms, unsigned char **out, int *out_len) {
+                                    int timeout_ms, unsigned char **out, int *out_len) {
   if (context == NULL || timeout_ms <= 0) return GS_INVALID;
   return ml_engine_open_url_internal(url, ppk, (HTTP_REQUEST_CONTEXT*)context,
                                      timeout_ms, out, out_len);
