@@ -1855,6 +1855,7 @@ namespace MoonlightWmpHost
                     RunHardwareMetricsLoop(appId, remotePort);
                 });
                 _hardwareMetricsThread.IsBackground = true;
+                _hardwareMetricsThread.Priority = ThreadPriority.BelowNormal;
                 _hardwareMetricsThread.Name = "WMP-HardwareMetrics";
                 _hardwareMetricsThread.Start();
             }
