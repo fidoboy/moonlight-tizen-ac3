@@ -783,8 +783,16 @@ static bool ParseAv1SequenceHeader(const uint8_t* p,size_t n,std::string& codec)
     if(!b.flag(ii)||!b.flag(mc)||!b.flag(wm)||!b.flag(df)||!b.flag(order))return false;
     if(order&&!b.skip(2))return false;
     bool choose=false;uint32_t force=0;
-    if(!b.flag(choose)||(!choose&&!b.read(1,force)))return false;
-    if(force){bool chooseInt=false;if(!b.flag(chooseInt)||(!chooseInt&&!b.skip(1)))return false;}
+    if(!b.flag(choose))return false;
+    if(choose){
+      // AV1 assigns SELECT_SCREEN_CONTENT_TOOLS (2) when the decoder chooses.
+      force=2;
+    }
+    else if(!b.read(1,force))return false;
+    if(force>0){
+      bool chooseInt=false;
+      if(!b.flag(chooseInt)||(!chooseInt&&!b.skip(1)))return false;
+    }
     if(order&&!b.skip(3))return false;
   }
   if(!b.skip(3))return false;
