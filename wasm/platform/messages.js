@@ -64,6 +64,9 @@ function startESPlusPlayerSession(args, sessionId) {
     return;
   }
 
+  var hostUsageStatsEnabled = args[36] === true || args[36] === 1 || args[36] === 'true';
+  var hardwareMetricsSupported = hostUsageStatsEnabled &&
+    !!(window.api && window.api.hardwareMetricsVersion > 0);
   var parameters = {
     host: args[0],
     w: args[2],
@@ -93,13 +96,11 @@ function startESPlusPlayerSession(args, sessionId) {
     gameMode: !!args[28],
     disableWarnings: args[29] === true || args[29] === 1 || args[29] === 'true',
     performanceStats: Number(args[30]) !== 0,
-    hardwareMetricsUrl: window.api && window.api.hardwareMetricsVersion > 0
+    hardwareMetricsUrl: hardwareMetricsSupported
       ? String(window.api._baseUrlHttps || '') + '/api/hardware-metrics' : '',
-    hardwareMetricsPpk: window.api && window.api.hardwareMetricsVersion > 0
-      ? (window.api.ppkstr || '') : '',
-    hostUsageStatsEnabled: args[36] === true || args[36] === 1 || args[36] === 'true',
-    hardwareMetricsSupported: (args[36] === true || args[36] === 1 || args[36] === 'true') &&
-      !!(window.api && window.api.hardwareMetricsVersion > 0),
+    hardwareMetricsPpk: hardwareMetricsSupported ? (window.api.ppkstr || '') : '',
+    hostUsageStatsEnabled: hostUsageStatsEnabled,
+    hardwareMetricsSupported: hardwareMetricsSupported,
     sessionId: sessionId
   };
 
@@ -1606,7 +1607,8 @@ function parsePerformanceStatsGraphSample(message) {
   // Audio FEC fields are optional and remain unavailable when not supplied.
   var captureTimingSupported = performanceStatsHostUsageStatsEnabled &&
     performanceStatsCaptureTimingSupported === true;
-  var captureTimingCount = values.length >= 10 ? Math.max(0, values[6]) : 0;
+  var captureTimingCount = captureTimingSupported && values.length >= 10
+    ? Math.max(0, values[6]) : 0;
   if (captureTimingSupported && captureTimingCount > 0) {
     // Plot one representative measured value: the minimum in this sample window.
     performanceStatsCaptureTimingLatest = Math.max(0, values[7]) / 1000;
