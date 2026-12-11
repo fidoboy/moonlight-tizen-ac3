@@ -2694,7 +2694,7 @@ void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
     if (data != nullptr) http_free_data(data);
 
     if (!response.empty() && !loggedFirstHardwareMetricsResponse) {
-      ClLogMessage("Hardware metrics first response JSON: %s\\n", response.c_str());
+      ClLogMessage("Hardware metrics first response JSON: %s\n", response.c_str());
       loggedFirstHardwareMetricsResponse = true;
     }
 
