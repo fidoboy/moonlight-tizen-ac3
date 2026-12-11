@@ -43,6 +43,7 @@ static std::vector<std::vector<uint8_t>> s_EncodedDolbyPackets;
 static int s_OpusDolbyTranscodeErrors = 0;
 static std::vector<int16_t> s_DolbyPcm;
 static bool s_DolbyDecoderInitialized = false;
+static bool s_OpusPcmDecoderInitialized = false;
 static bool s_DolbyDecoderInitializationFailed = false;
 static int s_DolbyDecodeErrors = 0;
 
@@ -367,12 +368,34 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
   // Calculate the frame duration based on the samples per frame (240) and sample rate (48000)
   s_frameDuration = FrameDuration(opusConfig->samplesPerFrame, opusConfig->sampleRate);
 
-  // Create the Opus decoder with the provided configuration parameters
-  g_Instance->m_OpusDecoder = opus_multistream_decoder_create(
-    opusConfig->sampleRate, opusConfig->channelCount,
-    opusConfig->streams, opusConfig->coupledStreams,
-    opusConfig->mapping, &rc
-  );
+  // Process in Moonlight with Opus input now uses FFmpeg directly, so the
+  // same decoder can host the surround filter without an intermediate libopus stage.
+  s_OpusPcmDecoderInitialized = false;
+  if (s_AudioBackend == AudioBackend::Emss &&
+      g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_SOFTWARE") {
+    const bool useBackSurround = g_Instance->m_DolbyChannelLayout != "Normal";
+    if (!s_DolbyDecoder.InitializeOpus(
+          opusConfig->sampleRate, static_cast<int>(s_channelCount),
+          opusConfig->streams, opusConfig->coupledStreams,
+          opusConfig->mapping, useBackSurround)) {
+      ClLogMessage("Failed to initialize FFmpeg Opus software decoder (%d channels)\n",
+        static_cast<int>(s_channelCount));
+      return -1;
+    }
+    s_DolbyDecoder.SetUpmixEnabled(
+      g_Instance->m_SurroundUpmixEnabled.load(std::memory_order_acquire));
+    s_OpusPcmDecoderInitialized = true;
+    s_DolbyPcm.clear();
+    s_DolbyDecodeErrors = 0;
+    ClLogMessage("Initialized FFmpeg Opus software decoder (%d channels, 48 kHz PCM)\n",
+      static_cast<int>(s_channelCount));
+  } else {
+    g_Instance->m_OpusDecoder = opus_multistream_decoder_create(
+      opusConfig->sampleRate, opusConfig->channelCount,
+      opusConfig->streams, opusConfig->coupledStreams,
+      opusConfig->mapping, &rc
+    );
+  }
 
   // Initialize the estimated audio end time
   s_estimatedAudioEnd = 0s;
@@ -433,6 +456,7 @@ void MoonlightInstance::AudDecCleanup(void) {
   s_DolbyDecoder.Cleanup();
   s_DolbyPcm.clear();
   s_DolbyDecoderInitialized = false;
+  s_OpusPcmDecoderInitialized = false;
   s_DolbyDecoderInitializationFailed = false;
   if (g_Instance != nullptr) {
     g_Instance->m_DolbySoftwareDecode.store(false);
@@ -639,6 +663,48 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + encodedFrameDuration;
       s_OpusDolbyTranscodeErrors = 0;
     }
+    return;
+  }
+
+  if (s_OpusPcmDecoderInitialized) {
+    if (!g_Instance->m_AudioStarted || sampleData == nullptr || sampleLength <= 0) return;
+    if (!s_hasFirstFrame) {
+      s_firstAppend = std::chrono::steady_clock::now();
+      s_hasFirstFrame = true;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const TimeStamp ntp = now - s_firstAppend;
+    if (s_AudioSyncEnabled && ntp + kAudioBufferMargin < s_estimatedAudioEnd) return;
+
+    int decodedSamples = 0;
+    const TimeStamp packetPts = s_pktPts;
+    if (!s_DolbyDecoder.Decode(
+          reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
+          s_DolbyPcm, decodedSamples)) {
+      AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
+      if (++s_DolbyDecodeErrors % 100 == 1)
+        ClLogMessage("FFmpeg rejected Opus packet (%d consecutive decode errors)\n",
+          s_DolbyDecodeErrors);
+      return;
+    }
+    AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, true);
+    if (decodedSamples <= 0 || s_DolbyPcm.empty()) return;
+
+    const TimeStamp decodedDuration = FrameDuration(decodedSamples, s_sampleRate);
+    samsung::wasm::ElementaryMediaPacket pcmPacket {
+      packetPts, packetPts, decodedDuration, true,
+      s_DolbyPcm.size() * sizeof(int16_t),
+      reinterpret_cast<unsigned char*>(s_DolbyPcm.data()),
+      0, 0, 0, 1, g_Instance->m_AudioSessionId.load()
+    };
+    if (!g_Instance->m_AudioTrack.AppendPacket(pcmPacket)) {
+      AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
+      ClLogMessage("Append FFmpeg-decoded Opus PCM packet failed\n");
+      return;
+    }
+    s_DolbyDecodeErrors = 0;
+    s_pktPts = packetPts + decodedDuration;
+    s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + decodedDuration;
     return;
   }
 
