@@ -748,5 +748,8 @@
   "WebGL 2.0 rendering quality": "Calidad de renderizado de WebGL 2.0",
   "WebGL 2.0 rendering quality description": "Controla la resolución interna de renderizado de los efectos WebGL 2.0: fondos ambientales, pantalla de inicio y transiciones de streaming. Los ajustes más altos requieren más recursos de la GPU. No modifica la interfaz ni la resolución del streaming de juegos.",
   "Moonlight could not activate the streaming session after the startup transition.": "Moonlight no pudo activar la sesión de streaming después de la transición inicial.",
-  "Syncing": "Sincronizando"
+  "Syncing": "Sincronizando",
+  "CPU Usage": "Uso de CPU",
+  "GPU Usage": "Uso de GPU",
+  "VRAM Usage": "Uso de VRAM"
 }
