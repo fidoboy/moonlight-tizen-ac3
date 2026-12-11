@@ -2066,7 +2066,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 #performance-stats .performance-stats-hardware-gauge-value {
     position: absolute;
-    top: calc(50% - 23px);
+    top: 25px;
     left: 0;
     width: 100%;
     color: #858b96;
