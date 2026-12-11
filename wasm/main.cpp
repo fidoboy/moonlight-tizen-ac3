@@ -87,6 +87,8 @@ MoonlightInstance::~MoonlightInstance() {
   DisableAndDrainPerformanceStatsCallbacks();
   LiSetPerformanceStatsEnabled(false);
   StopPerformanceStatsThread();
+  SetHardwareMetricsPollingEnabled(false);
+  StopHardwareMetricsThread();
   m_Dispatcher.stop();
 }
 
