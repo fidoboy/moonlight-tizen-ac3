@@ -2247,9 +2247,6 @@ function refreshHosts() {
 
 // Handle layout elements when displaying the Hosts view
 function showHostsMode(deferAmbientBackgroundActivation) {
-  // The normal theme background is restored only after the stream transition has closed.
-  var backgroundLayer = document.getElementById('background-layer');
-  if (backgroundLayer) backgroundLayer.classList.remove('stream-background-black');
   stopDisabledSwitchAppearanceObserver();
   $('#background-layer').show();
   if (typeof setNavigationSoundEnabled === 'function') setNavigationSoundEnabled(navigationSoundPreferenceEnabled);
@@ -6934,6 +6931,7 @@ var ambientWebGL2SupportChecked = true;
 var ambientWebGL2Supported = window._ambientWebGL2Supported === true;
 var ambientWebGL2SupportUiInitialized = false;
 var streamTransitionHiding = false;
+var streamTransitionRestoreBodyBackgroundOnHide = false;
 var streamTransitionAfterHiddenCallbacks = [];
 var streamTransitionFirstFrameCallback = null;
 var streamTransitionRevealTimeout = null;
@@ -7436,7 +7434,8 @@ function startStreamEncryptionStatusPolling() {
   pollStreamEncryptionStatus();
 }
 
-function showStreamTransitionBackground(onVisible, showStatusImmediately) {
+function showStreamTransitionBackground(onVisible, showStatusImmediately, restoreBodyBackgroundOnHide) {
+  streamTransitionRestoreBodyBackgroundOnHide = restoreBodyBackgroundOnHide === true;
   // A new transition supersedes any delayed hide requested by the previous stream's
   // video-ready callback. In particular, termination must retain the closing layer.
   cancelStreamVideoReadyTransitionHide();
@@ -7593,6 +7592,12 @@ function hideStreamTransitionBackground(afterHidden) {
       window.ThemeBackgroundWebGL.init();
     }
 
+    // Restore the document's theme background exactly when the closing transition starts fading out.
+    if (streamTransitionRestoreBodyBackgroundOnHide) {
+      $('body').css({ background: '', backgroundColor: '' });
+      streamTransitionRestoreBodyBackgroundOnHide = false;
+    }
+
     hideUiLayer('stream-transition-layer', function() {
       var hiddenTransitionLayer = document.getElementById('stream-transition-layer');
       if (hiddenTransitionLayer) hiddenTransitionLayer.classList.remove('stream-transition-compositing');
@@ -7687,9 +7692,6 @@ function logStreamModeClosing() {
 
 function showStreamMode(streamWidth, streamHeight, startupGeneration) {
   console.log('%c[index.js, showStreamMode]', 'color: green;', 'Entering "Show Stream" mode.');
-  // Keep the interface background black from transition startup through stream teardown.
-  var backgroundLayer = document.getElementById('background-layer');
-  if (backgroundLayer) backgroundLayer.classList.add('stream-background-black');
   // Ambient background teardown is handled by showStreamTransitionBackground()
   // after the transition layer has fully covered the main UI.
   return new Promise(function(resolve, reject) {
