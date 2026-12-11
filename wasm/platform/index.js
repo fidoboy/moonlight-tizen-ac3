@@ -5811,7 +5811,11 @@ function showAppsMode(keepInteractionLocked, afterShown, deferPostTransitionActi
   updateGamepadTestButtonVisibility();
   $('#main-content').removeClass('fullscreen');
   $('#listener').removeClass('fullscreen');
-  $('body').css({ background: '', backgroundColor: '' });
+  // Do not restore the body while the closing transition still covers the UI;
+  // hideStreamTransitionBackground() owns that hand-off at the start of its fadeout.
+  if (!streamTransitionVisible && !streamTransitionHiding) {
+    $('body').css({ background: '', backgroundColor: '' });
+  }
 
   showUiLayer('main-ui-layer', afterShown);
   updateConfigSummaryBar();
