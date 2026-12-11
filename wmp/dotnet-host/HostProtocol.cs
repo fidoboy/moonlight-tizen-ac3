@@ -2392,6 +2392,8 @@ namespace MoonlightWmpHost
                                 ",\"slowOpusActive\":false" +
                                 ",\"captureTimingSupported\":" +
                                 (captureTimingSupported ? "true" : "false") +
+                                ",\"hardwareMetricsSupported\":" +
+                                (request.HardwareMetricsSupported ? "true" : "false") +
                                 ",\"rows\":[\"" + string.Join("\",\"", layoutRows.ToArray()) + "\"]," +
                                 "\"indicators\":[\"slowOpus\",\"engine\",\"emss\",\"wmp\",\"h264\",\"hevc\",\"av1\",\"hdr\",\"opus\",\"dd\",\"ddplus\",\"pcm\",\"harddec\",\"softdec\",\"stereo\",\"51\",\"71\",\"wifi\",\"eth\",\"game\"]," +
                                 "\"graphs\":[\"network\",\"hostLatency\"" +
