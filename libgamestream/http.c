@@ -95,6 +95,13 @@ void http_request_context_cancel(HTTP_REQUEST_CONTEXT* context) {
   pthread_mutex_unlock(&context->mutex);
 }
 
+void http_request_context_reset(HTTP_REQUEST_CONTEXT* context) {
+  if (context == NULL) return;
+  pthread_mutex_lock(&context->mutex);
+  context->cancelled = 0;
+  pthread_mutex_unlock(&context->mutex);
+}
+
 void http_request_context_free(HTTP_REQUEST_CONTEXT* context) {
   if (context == NULL) return;
   if (context->curl != NULL) {
