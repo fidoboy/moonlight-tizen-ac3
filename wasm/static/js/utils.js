@@ -541,6 +541,12 @@ NvHTTP.prototype = {
     // This wasn't present on old GFE versions
     this.serverCodecModeSupport = parseInt($root.find('ServerCodecModeSupport').text().trim(), 10);
 
+    // Optional paired-client hardware metrics extension (Vibeshine-compatible hosts).
+    // Missing or malformed values mean the host does not advertise the capability.
+    var hardwareMetricsVersion = parseInt($root.find('HardwareMetricsVersion').text().trim(), 10);
+    this.hardwareMetricsVersion = Number.isFinite(hardwareMetricsVersion) && hardwareMetricsVersion > 0
+      ? hardwareMetricsVersion : 0;
+
     try {
       // These aren't critical for functionality, and don't necessarily exist in older GFE versions
       this.gfeVersion = $root.find('GfeVersion').text().trim();
