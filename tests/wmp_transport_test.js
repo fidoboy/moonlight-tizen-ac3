@@ -1303,7 +1303,8 @@ vm.runInNewContext(source, transportContext);
     transitionEntryForBackground.indexOf("$('body').css({ background: 'transparent', backgroundColor: 'transparent' })") <
       transitionEntryForBackground.indexOf("showUiLayer('stream-transition-layer'"),
     'a normal stream must make the body transparent as its startup transition begins to appear');
-  assert.ok(!messagesSource.includes("$('body').css('backgroundColor', 'transparent')") &&
+  assert.ok(indexSource.includes('showStreamTransitionBackground(finishFailure, false, true)') &&
+    !messagesSource.includes("$('body').css('backgroundColor', 'transparent')") &&
     !indexSource.includes("$('body, .mdl-layout__container") &&
     messagesSource.includes('showStreamTransitionBackground(showDirectClosingTransition, false, true)') &&
     messagesSource.includes('showStreamTransitionBackground(beginClosingOperations, true, true)'),
