@@ -215,6 +215,10 @@ class MoonlightInstance {
   bool StartPerformanceStatsThread();
   void StopPerformanceStatsThread();
   static void* PerformanceStatsThreadFunc(void* context);
+  bool StartHardwareMetricsThread();
+  void StopHardwareMetricsThread();
+  void SetHardwareMetricsPollingEnabled(bool enabled);
+  static void* HardwareMetricsThreadFunc(void* context);
   bool IsAudioBackendEnabled() const { return m_AudioBackend != AudioBackend::Disabled; }
 
   static int AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONFIGURATION opusConfig, void* context, int arFlags);
@@ -316,6 +320,16 @@ class MoonlightInstance {
   bool m_GameModeEnabled;
   bool m_DisableWarningsEnabled;
   std::atomic<bool> m_PerformanceStatsEnabled {false};
+  std::string m_HardwareMetricsUrl;
+  std::string m_HardwareMetricsPpk;
+  bool m_HardwareMetricsSupported{false};
+  pthread_t m_HardwareMetricsThread{0};
+  bool m_HardwareMetricsThreadStarted{false};
+  std::mutex m_HardwareMetricsMutex;
+  std::condition_variable m_HardwareMetricsChanged;
+  bool m_HardwareMetricsStop{false};
+  bool m_HardwareMetricsPollingEnabled{false};
+  void* m_HardwareMetricsRequestContext{nullptr};
   // High bit enables callback-side collection; low bits count callbacks that
   // have entered the statistics section and must drain before hide completes.
   std::atomic<uint32_t> m_PerformanceStatsCallbackState{0};
