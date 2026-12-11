@@ -501,6 +501,15 @@ namespace MoonlightWmpHost
             value.HardwareMetricsPpk = Arg(bundle, "hardwareMetricsPpk");
             value.HardwareMetricsSupported =
                 Arg(bundle, "hardwareMetricsSupported") == "true";
+            if (value.HardwareMetricsSupported &&
+                (String.IsNullOrEmpty(value.HardwareMetricsUrl) ||
+                 !value.HardwareMetricsUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                 String.IsNullOrEmpty(value.HardwareMetricsPpk)))
+            {
+                value.HardwareMetricsSupported = false;
+                value.HardwareMetricsUrl = null;
+                value.HardwareMetricsPpk = null;
+            }
             value.VideoCodec = Arg(bundle, "videoCodec");
             value.AudioConfig = Arg(bundle, "audioConfig");
 
@@ -1838,13 +1847,22 @@ namespace MoonlightWmpHost
             }
             HardwareMetricsEnabled.Reset();
             HardwareMetricsStop.Reset();
-            _hardwareMetricsThread = new Thread(delegate()
+            try
             {
-                RunHardwareMetricsLoop(appId, remotePort);
-            });
-            _hardwareMetricsThread.IsBackground = true;
-            _hardwareMetricsThread.Name = "WMP-HardwareMetrics";
-            _hardwareMetricsThread.Start();
+                _hardwareMetricsThread = new Thread(delegate()
+                {
+                    RunHardwareMetricsLoop(appId, remotePort);
+                });
+                _hardwareMetricsThread.IsBackground = true;
+                _hardwareMetricsThread.Name = "WMP-HardwareMetrics";
+                _hardwareMetricsThread.Start();
+            }
+            catch (Exception ex)
+            {
+                _hardwareMetricsThread = null;
+                request.HardwareMetricsSupported = false;
+                Log.Error("WMP hardware metrics worker could not start: " + ex.Message);
+            }
         }
 
         private static void SetHardwareMetricsPollingEnabled(bool enabled)
