@@ -1333,16 +1333,16 @@ vm.runInNewContext(source, transportContext);
     backgroundWebglSource.includes('canvas.height=0;') &&
     backgroundWebglSource.includes("getExtension('WEBGL_lose_context')"),
     'the theme WebGL gradient must expose a full destroy/recreate lifecycle and release its drawing buffer/context');
-  const transitionEntryStart = indexSource.indexOf('function showStreamTransitionBackground(');
-  const transitionHideStart = indexSource.indexOf('function hideStreamTransitionBackground(');
-  const transitionHideEnd = indexSource.indexOf('// Restore focus only for a confirmed EMSS', transitionHideStart);
-  const transitionEntry = indexSource.slice(transitionEntryStart, transitionHideStart);
-  const transitionHide = indexSource.slice(transitionHideStart, transitionHideEnd);
-  assert.ok(transitionEntry.includes('window.ThemeBackgroundWebGL.destroy()') &&
-    transitionEntry.indexOf('showUiLayer(\'stream-transition-layer\'') < transitionEntry.indexOf('window.ThemeBackgroundWebGL.destroy()'),
+  const transitionEntryStartForWebgl = indexSource.indexOf('function showStreamTransitionBackground(');
+  const transitionHideStartForWebgl = indexSource.indexOf('function hideStreamTransitionBackground(');
+  const transitionHideEndForWebgl = indexSource.indexOf('// Restore focus only for a confirmed EMSS', transitionHideStartForWebgl);
+  const transitionEntryForWebgl = indexSource.slice(transitionEntryStartForWebgl, transitionHideStartForWebgl);
+  const transitionHideForWebgl = indexSource.slice(transitionHideStartForWebgl, transitionHideEndForWebgl);
+  assert.ok(transitionEntryForWebgl.includes('window.ThemeBackgroundWebGL.destroy()') &&
+    transitionEntryForWebgl.indexOf('showUiLayer(\'stream-transition-layer\'') < transitionEntryForWebgl.indexOf('window.ThemeBackgroundWebGL.destroy()'),
     'the theme gradient must be destroyed only after the startup transition entrance');
-  assert.ok(transitionHide.includes('window.ThemeBackgroundWebGL.init()') &&
-    transitionHide.indexOf('window.ThemeBackgroundWebGL.init()') < transitionHide.indexOf('hideUiLayer(\'stream-transition-layer\''),
+  assert.ok(transitionHideForWebgl.includes('window.ThemeBackgroundWebGL.init()') &&
+    transitionHideForWebgl.indexOf('window.ThemeBackgroundWebGL.init()') < transitionHideForWebgl.indexOf('hideUiLayer(\'stream-transition-layer\''),
     'the theme gradient must be recreated before the transition reveals the interface');
 
 
