@@ -23,6 +23,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <curl/curl.h>
+#include <pthread.h>
 
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
@@ -62,6 +63,43 @@ static CURLcode sslctx_function(CURL * curl, void * sslctx, void * parm)
 
 volatile int g_CancelHttpRequest = 0;
 
+struct _HTTP_REQUEST_CONTEXT {
+  pthread_mutex_t mutex;
+  int cancelled;
+};
+
+HTTP_REQUEST_CONTEXT* http_request_context_create(void) {
+  HTTP_REQUEST_CONTEXT* context = calloc(1, sizeof(*context));
+  if (context == NULL) return NULL;
+  if (pthread_mutex_init(&context->mutex, NULL) != 0) {
+    free(context);
+    return NULL;
+  }
+  return context;
+}
+
+void http_request_context_cancel(HTTP_REQUEST_CONTEXT* context) {
+  if (context == NULL) return;
+  pthread_mutex_lock(&context->mutex);
+  context->cancelled = 1;
+  pthread_mutex_unlock(&context->mutex);
+}
+
+void http_request_context_free(HTTP_REQUEST_CONTEXT* context) {
+  if (context == NULL) return;
+  pthread_mutex_destroy(&context->mutex);
+  free(context);
+}
+
+static int http_request_context_is_cancelled(HTTP_REQUEST_CONTEXT* context) {
+  int cancelled;
+  if (context == NULL) return 0;
+  pthread_mutex_lock(&context->mutex);
+  cancelled = context->cancelled;
+  pthread_mutex_unlock(&context->mutex);
+  return cancelled;
+}
+
 void http_cancel_request() {
   g_CancelHttpRequest = 1;
 }
@@ -71,13 +109,15 @@ void http_reset_cancel() {
 }
 
 static int _progress_callback(void *clientp, double dltotal, double dlnow, double ultotal, double ulnow) {
-  if (g_CancelHttpRequest) {
-    return 1;
+  HTTP_REQUEST_CONTEXT* context = (HTTP_REQUEST_CONTEXT*)clientp;
+  if (context != NULL) {
+    return http_request_context_is_cancelled(context);
   }
-  return 0;
+  return g_CancelHttpRequest ? 1 : 0;
 }
 
-static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA data) {
+static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA data,
+                                 HTTP_REQUEST_CONTEXT* context, long timeout_ms) {
   int ret;
   CURL *curl;
   const char* real_url = url;
@@ -86,7 +126,9 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   struct curl_slist *resolve_list = NULL;
   char curl_error_buffer[CURL_ERROR_SIZE] = {0};
 
-  http_reset_cancel();
+  if (context == NULL) {
+    http_reset_cancel();
+  }
 
   curl = curl_easy_init();
   if (curl == NULL) return GS_FAILED;
@@ -97,6 +139,12 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
   curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
   curl_easy_setopt(curl, CURLOPT_PROGRESSFUNCTION, _progress_callback);
+  if (context != NULL) {
+    curl_easy_setopt(curl, CURLOPT_PROGRESSDATA, context);
+    if (timeout_ms > 0) {
+      curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeout_ms);
+    }
+  }
   curl_easy_setopt(curl, CURLOPT_SSL_CTX_FUNCTION, *sslctx_function);
   curl_easy_setopt(curl, CURLOPT_SSL_SESSIONID_CACHE, 0L);
   curl_easy_setopt(curl, CURLOPT_MAXCONNECTS, 0L);
@@ -195,7 +243,13 @@ cleanup:
 }
 
 int http_request(const char* url, const char* ppkstr, PHTTP_DATA data) {
-  return http_request_internal(url, ppkstr, data);
+  return http_request_internal(url, ppkstr, data, NULL, 0);
+}
+
+int http_request_with_context(const char* url, const char* ppkstr, PHTTP_DATA data,
+                              HTTP_REQUEST_CONTEXT* context, long timeout_ms) {
+  if (context == NULL) return GS_INVALID;
+  return http_request_internal(url, ppkstr, data, context, timeout_ms);
 }
 
 PHTTP_DATA http_create_data() {
