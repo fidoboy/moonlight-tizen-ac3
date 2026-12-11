@@ -1974,7 +1974,7 @@ namespace MoonlightWmpHost
                     if (HardwareMetricsEnabled.WaitOne(0) && !HardwareMetricsStop.WaitOne(0))
                     {
                         result = engine.OpenUrlWithContext(
-                            url, ppk, context, 2500L, out output, out outputLength);
+                            url, ppk, context, 2500, out output, out outputLength);
                         if (result == 0 && output != IntPtr.Zero && outputLength > 0 &&
                             outputLength <= 65536)
                         {
