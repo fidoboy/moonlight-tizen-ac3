@@ -292,7 +292,9 @@ bool DolbySoftwareDecoder::Decode(
     samplesPerChannel += convertedSamples;
   }
 
-  return samplesPerChannel > 0;
+  // A valid Opus packet may produce no output yet while the surround filter
+  // accumulates its first 512-sample processing hop. The caller handles empty PCM.
+  return true;
 }
 
 void DolbySoftwareDecoder::Cleanup() {
