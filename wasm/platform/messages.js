@@ -362,7 +362,7 @@ function renderConnectionWarnings() {
   if (message) {
     $('#connection-warnings').css('background', 'rgba(0, 0, 0, 0.5)');
     $('#connection-warnings').text(translateBackendMessage(message));
-    fadeInUiElement('connection-warnings', 'inline-block');
+    fadeInUiElement('connection-warnings', showingStartupSync ? 'inline-flex' : 'inline-block');
   } else {
     fadeOutUiElement('connection-warnings', function() {
       $('#connection-warnings').css('background', 'transparent');
