@@ -1093,6 +1093,7 @@ function drawPerformanceStatsHardwareGauge(gauge, value) {
   gauge.value.textContent = valid ? Math.round(percent) + '%' : '--';
   gauge.value.style.color = color;
 }
+
 function handlePerformanceStatsHardwareMetricsMessage(message) {
   if (!performanceStatsHardwareMetricsSupported) return;
   var payload = String(message).slice('HardwareMetricsMsg: '.length);
