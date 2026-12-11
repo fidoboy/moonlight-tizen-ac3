@@ -2369,7 +2369,6 @@ function handleMessage(msg) {
     // Diagnostic overlays were hidden and locked at the start of stream termination.
     // Remove the video stream now
     $('#listener').removeClass('fullscreen');
-    $('body').css('backgroundColor', '#282C38');
     var streamH264TrackRejectionMessage = h264TrackRejectionClosingMessage;
     var streamVideoTrackNotSupportedMessage = videoTrackNotSupportedClosingMessage;
     var streamAudioTrackNotSupportedMessage = audioTrackNotSupportedClosingMessage;
@@ -2588,7 +2587,7 @@ function handleMessage(msg) {
       };
 
       if (typeof showStreamTransitionBackground === 'function') {
-        showStreamTransitionBackground(showDirectClosingTransition);
+        showStreamTransitionBackground(showDirectClosingTransition, false, true);
       } else {
         var directTransitionLayer = document.getElementById('stream-transition-layer');
         if (directTransitionLayer) directTransitionLayer.style.display = 'block';
@@ -2734,7 +2733,7 @@ function handleMessage(msg) {
     $('#loadingSpinnerTitle').text(t('Closing %1$s...', activeStreamAppName));
     $('#loadingSpinnerMessage').text(transitionStatusMessage);
     if (typeof showStreamTransitionBackground === "function") {
-      showStreamTransitionBackground(beginClosingOperations, true);
+      showStreamTransitionBackground(beginClosingOperations, true, true);
     } else {
       var fallbackTransitionLayer = document.getElementById('stream-transition-layer');
       if (fallbackTransitionLayer) fallbackTransitionLayer.style.display = 'block';
@@ -2777,8 +2776,7 @@ function handleMessage(msg) {
       $('#settings-list').hide();
       $('#main-content').removeClass('fullscreen');
       $('#listener').removeClass('fullscreen');
-      $('body').css('backgroundColor', '#282C38');
-      Navigation.change(Views.Hosts);
+        Navigation.change(Views.Hosts);
       Navigation.start();
       Navigation.switch();
 
