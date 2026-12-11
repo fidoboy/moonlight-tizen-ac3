@@ -2661,6 +2661,12 @@ void MoonlightInstance::StopHardwareMetricsThread() {
 
 void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
   MoonlightInstance* instance = static_cast<MoonlightInstance*>(context);
+  HTTP_REQUEST_CONTEXT* requestContext = http_request_context_create();
+  if (requestContext == nullptr) {
+    ClLogMessage("Unable to create the hardware metrics HTTP context\\n");
+    return nullptr;
+  }
+
   std::unique_lock<std::mutex> lock(instance->m_HardwareMetricsMutex);
   uint32_t intervalMs = 1000;
   bool loggedFirstHardwareMetricsResponse = false;
@@ -2673,34 +2679,41 @@ void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
     if (instance->m_HardwareMetricsStop) break;
     if (!instance->m_HardwareMetricsPollingEnabled) continue;
 
-    HTTP_REQUEST_CONTEXT* requestContext = http_request_context_create();
-    if (requestContext == nullptr) {
-      instance->m_HardwareMetricsChanged.wait_for(lock, std::chrono::milliseconds(1000));
-      continue;
-    }
+    // The context (and its CURL easy handle/connection cache) belongs to this
+    // worker for its entire lifetime. Reset cancellation before each new poll.
+    http_request_context_reset(requestContext);
     instance->m_HardwareMetricsRequestContext = requestContext;
     const std::string url = instance->m_HardwareMetricsUrl;
     const std::string ppk = instance->m_HardwareMetricsPpk;
     lock.unlock();
 
+    const auto requestStarted = std::chrono::steady_clock::now();
     PHTTP_DATA data = http_create_data();
     int result = data != nullptr
       ? http_request_with_context(url.c_str(), ppk.c_str(), data, requestContext, 2500)
       : -1;
+    const auto requestFinished = std::chrono::steady_clock::now();
+    const auto requestDurationMs =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+        requestFinished - requestStarted).count();
+
     std::string response;
     if (result == 0 && data != nullptr && data->size > 0) {
       response.assign(data->memory, data->size);
     }
+    const size_t responseSize = data != nullptr ? data->size : 0;
     if (data != nullptr) http_free_data(data);
 
     if (!response.empty() && !loggedFirstHardwareMetricsResponse &&
-        response.find("\"version\"") != std::string::npos) {
-      ClLogMessage("Hardware metrics first successful response JSON: %s\n", response.c_str());
+        response.find("\\"version\\"") != std::string::npos) {
+      ClLogMessage(
+        "Hardware metrics first response: duration=%lld ms, bytes=%zu\\n",
+        static_cast<long long>(requestDurationMs), responseSize);
       loggedFirstHardwareMetricsResponse = true;
     }
 
     if (!response.empty() &&
-        response.find("\"interval_ms\"") != std::string::npos) {
+        response.find("\\"interval_ms\\"") != std::string::npos) {
       intervalMs = GetHardwareMetricsIntervalMs(response.c_str(), response.size());
     }
 
@@ -2711,10 +2724,9 @@ void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
       instance->m_HardwareMetricsRequestContext = nullptr;
     }
     lock.unlock();
-    http_request_context_free(requestContext);
 
     if (mayPublish && !response.empty() &&
-        response.find("\"version\"") != std::string::npos) {
+        response.find("\\"version\\"") != std::string::npos) {
       PostToJsAsync(std::string("HardwareMetricsMsg: ") +
         std::to_string(instance->m_StatsLayoutSessionId) + "|" + response);
     }
@@ -2730,6 +2742,8 @@ void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
   }
 
   instance->m_HardwareMetricsRequestContext = nullptr;
+  lock.unlock();
+  http_request_context_free(requestContext);
   return nullptr;
 }
 
