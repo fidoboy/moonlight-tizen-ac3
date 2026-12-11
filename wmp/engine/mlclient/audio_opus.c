@@ -35,7 +35,8 @@ static wmp_esplus_audio_mime_e s_dolby_mime;
 static OpusMSDecoder *s_software_decoder;
 static opus_int16 *s_software_pcm;
 static int s_opus_fallback_available;
-static int s_opus_software_active;
+static int s_opus_software_active; /* Legacy libopus fallback when ESPlus rejects compressed Opus. */
+static int s_opus_ffmpeg_active; /* Process in Moonlight: FFmpeg Opus -> PCM. */
 static int s_opus_fallback_failed;
 static int s_opus_eac3_transcoding;
 static int s_opus_eac3_failed;
@@ -888,7 +889,7 @@ int AudEsplus_GetSurroundUpmixStatus(void)
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     requested_channels = s_requested_channel_count;
     audio_accepting = s_audio_accepting && !s_audio_rebuilding && !s_audio_closing;
-    route_available = audio_accepting && (s_dolby_software_active ||
+    route_available = audio_accepting && (s_dolby_software_active || s_opus_ffmpeg_active ||
         (s_opus_eac3_transcoding && !__atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE)));
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
 
@@ -914,7 +915,7 @@ static void audio_surround_upmix_complete(uint64_t request_id, int success)
         __atomic_store_n(&s_surround_upmix_enabled, enabled, __ATOMIC_RELEASE);
     } else {
         int previous = __atomic_load_n(&s_surround_upmix_previous_enabled, __ATOMIC_ACQUIRE);
-        if (s_dolby_software_active) dolby_pcm_decoder_set_upmix_enabled(previous);
+        if (s_dolby_software_active || s_opus_ffmpeg_active) dolby_pcm_decoder_set_upmix_enabled(previous);
         if (s_opus_eac3_transcoding) opus_eac3_transcoder_set_upmix_enabled(previous);
     }
     ml_engine_notify_surround_upmix_applied(request_id, enabled, success);
@@ -930,7 +931,7 @@ int AudEsplus_SetSurroundUpmixEnabled(int enabled, uint64_t request_id)
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     route_available = s_audio_accepting && !s_audio_rebuilding && !s_audio_closing &&
         s_requested_channel_count > 2 &&
-        (s_dolby_software_active || (s_opus_eac3_transcoding && !__atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE)));
+        (s_dolby_software_active || s_opus_ffmpeg_active || (s_opus_eac3_transcoding && !__atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE)));
     if (!route_available ||
         !__atomic_compare_exchange_n(&s_surround_upmix_request_id, &expected,
             UINT64_MAX, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -942,7 +943,7 @@ int AudEsplus_SetSurroundUpmixEnabled(int enabled, uint64_t request_id)
     __atomic_store_n(&s_surround_upmix_previous_enabled, previous, __ATOMIC_RELEASE);
     __atomic_store_n(&s_surround_upmix_requested, enabled != 0, __ATOMIC_RELEASE);
 
-    if (s_dolby_software_active &&
+    if ((s_dolby_software_active || s_opus_ffmpeg_active) &&
         dolby_pcm_decoder_set_upmix_enabled(enabled != 0) != 0) {
         __atomic_store_n(&s_surround_upmix_request_id, 0, __ATOMIC_RELEASE);
         pthread_mutex_unlock(&s_audio_lifecycle_lock);
@@ -950,7 +951,7 @@ int AudEsplus_SetSurroundUpmixEnabled(int enabled, uint64_t request_id)
     }
     if (s_opus_eac3_transcoding &&
         opus_eac3_transcoder_set_upmix_enabled(enabled != 0) != 0) {
-        if (s_dolby_software_active) dolby_pcm_decoder_set_upmix_enabled(previous);
+        if (s_dolby_software_active || s_opus_ffmpeg_active) dolby_pcm_decoder_set_upmix_enabled(previous);
         __atomic_store_n(&s_surround_upmix_request_id, 0, __ATOMIC_RELEASE);
         pthread_mutex_unlock(&s_audio_lifecycle_lock);
         return 0;
@@ -1112,6 +1113,7 @@ void AudEsplus_SetAudioPlaybackMode(int mode)
     opus_eac3_transcoder_cleanup();
     s_opus_eac3_transcoding = 0;
     s_opus_software_active = 0;
+    s_opus_ffmpeg_active = 0;
     __atomic_store_n(&s_opus_eac3_failed, 0, __ATOMIC_RELEASE);
     s_opus_fallback_failed = 0;
 }
@@ -1280,13 +1282,13 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
             dolby_pcm_decoder_set_upmix_enabled(__atomic_load_n(&s_surround_upmix_enabled, __ATOMIC_ACQUIRE));
             s_dolby_software_active = 1;
         } else {
-            opus_software_decoder_init(config);
-            if (!s_opus_fallback_available) {
-                ALOG("libopus PCM decoder initialization failed\n");
+            if (dolby_pcm_decoder_init_opus(config, s_channel_count) != 0) {
+                ALOG("FFmpeg Opus-to-PCM decoder initialization failed\n");
                 esplus_audio_registration_complete(0);
                 return -1;
             }
-            s_opus_software_active = 1;
+            dolby_pcm_decoder_set_upmix_enabled(__atomic_load_n(&s_surround_upmix_enabled, __ATOMIC_ACQUIRE));
+            s_opus_ffmpeg_active = 1;
         }
     }
 
@@ -1316,7 +1318,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
 
     MLT_DIAG("audio renderer esplus_create_open RETURN player_ready=1");
     memset(&info, 0, sizeof(info));
-    if (s_dolby_software_active || s_opus_software_active) {
+    if (s_dolby_software_active || s_opus_ffmpeg_active || s_opus_software_active) {
         info.mime_type = WMP_ESPLUS_AUDIO_MIME_PCM_S16LE;
         info.channels = (uint32_t)s_channel_count;
         info.sample_rate = 48000;
@@ -1365,7 +1367,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
         opus_software_decoder_init(config);
 
     __atomic_store_n(&s_audio_codec_candidate,
-        (s_dolby_software_active || s_opus_software_active) ? 4 :
+        (s_dolby_software_active || s_opus_ffmpeg_active || s_opus_software_active) ? 4 :
             (s_dolby ? (s_dolby_mime == WMP_ESPLUS_AUDIO_MIME_EAC3 ? 3 : 2)
                      : (s_opus_eac3_transcoding ? 5 : 1)),
         __ATOMIC_RELEASE);
@@ -1395,8 +1397,10 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
 
     if (s_dolby_software_active)
         ALOG("registered Dolby-to-PCM output: %d channels at 48 kHz\n", s_channel_count);
+    else if (s_opus_ffmpeg_active)
+        ALOG("registered FFmpeg Opus-to-PCM output: %d channels at 48 kHz\n", s_channel_count);
     else if (s_opus_software_active)
-        ALOG("registered libopus-to-PCM output: %d channels at %d Hz\n", s_channel_count, s_sample_rate);
+        ALOG("registered libopus-to-PCM fallback output: %d channels at %d Hz\n", s_channel_count, s_sample_rate);
     else if (s_dolby)
         ALOG("registered %s passthrough: %d channels at %u Hz\n",
              s_dolby_mime == WMP_ESPLUS_AUDIO_MIME_EAC3 ? "E-AC-3" : "AC-3",
@@ -1497,7 +1501,7 @@ static void ar_decodePlay(char *data, int len)
     if (__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
         __atomic_fetch_add(&esplus_stats.audio_bytes_received, (uint64_t)len, __ATOMIC_RELAXED);
 
-    if (!s_dolby && !s_opus_eac3_transcoding && !s_opus_software_active && esplus_opus_fallback_ready()) {
+    if (!s_dolby && !s_opus_eac3_transcoding && !s_opus_software_active && !s_opus_ffmpeg_active && esplus_opus_fallback_ready()) {
         if (!s_opus_fallback_available || !s_software_decoder || !s_software_pcm) {
             if (!s_opus_fallback_failed) {
                 s_opus_fallback_failed = 1;
@@ -1521,13 +1525,13 @@ static void ar_decodePlay(char *data, int len)
              s_channel_count, s_sample_rate);
     }
 
-    if (s_dolby_software_active) {
+    if (s_dolby_software_active || s_opus_ffmpeg_active) {
         const int16_t *pcm = NULL;
         int samples = 0;
         if (dolby_pcm_decoder_process((const uint8_t *)data, len,
                 __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE), &pcm, &samples) != 0) {
             audio_surround_upmix_complete(upmix_request_id, 0);
-            ALOG("FFmpeg Dolby-to-PCM packet decode failed\n");
+            ALOG("%s packet decode failed\n", s_opus_ffmpeg_active ? "FFmpeg Opus-to-PCM" : "FFmpeg Dolby-to-PCM");
             LiReportVideoRendererError();
             goto producer_done;
         }
