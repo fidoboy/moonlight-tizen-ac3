@@ -1821,6 +1821,174 @@ namespace MoonlightWmpHost
             }
         }
 
+        private static void StartHardwareMetricsWorker(StartRequest request, string appId, string remotePort)
+        {
+            if (request == null || !request.HardwareMetricsSupported ||
+                String.IsNullOrEmpty(request.HardwareMetricsUrl) ||
+                String.IsNullOrEmpty(request.HardwareMetricsPpk) || _engine == null)
+                return;
+
+            lock (HardwareMetricsRequestGate)
+            {
+                _hardwareMetricsUrl = request.HardwareMetricsUrl;
+                _hardwareMetricsPpk = request.HardwareMetricsPpk;
+                _hardwareMetricsRequestContext = IntPtr.Zero;
+            }
+            HardwareMetricsEnabled.Reset();
+            HardwareMetricsStop.Reset();
+            _hardwareMetricsThread = new Thread(delegate()
+            {
+                RunHardwareMetricsLoop(appId, remotePort);
+            });
+            _hardwareMetricsThread.IsBackground = true;
+            _hardwareMetricsThread.Name = "WMP-HardwareMetrics";
+            _hardwareMetricsThread.Start();
+        }
+
+        private static void SetHardwareMetricsPollingEnabled(bool enabled)
+        {
+            if (enabled)
+            {
+                if (_hardwareMetricsThread != null && _hardwareMetricsThread.IsAlive)
+                    HardwareMetricsEnabled.Set();
+                return;
+            }
+
+            HardwareMetricsEnabled.Reset();
+            lock (HardwareMetricsRequestGate)
+            {
+                if (_hardwareMetricsRequestContext != IntPtr.Zero && _engine != null)
+                {
+                    try { _engine.CancelHttpRequestContext(_hardwareMetricsRequestContext); }
+                    catch (Exception ex) { Log.Error("WMP hardware metrics cancellation failed: " + ex.Message); }
+                }
+            }
+        }
+
+        private static void StopHardwareMetricsWorker()
+        {
+            HardwareMetricsEnabled.Reset();
+            HardwareMetricsStop.Set();
+            lock (HardwareMetricsRequestGate)
+            {
+                if (_hardwareMetricsRequestContext != IntPtr.Zero && _engine != null)
+                {
+                    try { _engine.CancelHttpRequestContext(_hardwareMetricsRequestContext); }
+                    catch (Exception ex) { Log.Error("WMP hardware metrics shutdown cancellation failed: " + ex.Message); }
+                }
+            }
+
+            Thread worker = _hardwareMetricsThread;
+            if (worker != null && worker != Thread.CurrentThread && worker.IsAlive)
+                worker.Join();
+            _hardwareMetricsThread = null;
+            lock (HardwareMetricsRequestGate)
+            {
+                _hardwareMetricsRequestContext = IntPtr.Zero;
+                _hardwareMetricsUrl = null;
+                _hardwareMetricsPpk = null;
+            }
+        }
+
+        private static int ReadHardwareMetricsInterval(string json)
+        {
+            if (String.IsNullOrEmpty(json)) return 1000;
+            int key = json.IndexOf("\"interval_ms\"", StringComparison.Ordinal);
+            if (key < 0) return 1000;
+            int colon = json.IndexOf(':', key);
+            if (colon < 0) return 1000;
+            int end = colon + 1;
+            while (end < json.Length && Char.IsWhiteSpace(json[end])) end++;
+            int start = end;
+            while (end < json.Length && Char.IsDigit(json[end])) end++;
+            int value;
+            if (end == start || !Int32.TryParse(json.Substring(start, end - start), out value))
+                return 1000;
+            return Math.Max(500, Math.Min(10000, value));
+        }
+
+        private static void RunHardwareMetricsLoop(string appId, string remotePort)
+        {
+            int intervalMs = 1000;
+            WaitHandle[] waitHandles = new WaitHandle[] { HardwareMetricsStop, HardwareMetricsEnabled };
+            while (true)
+            {
+                int state = WaitHandle.WaitAny(waitHandles);
+                if (state == 0 || HardwareMetricsStop.WaitOne(0)) break;
+                if (!HardwareMetricsEnabled.WaitOne(0)) continue;
+
+                EngineApi engine = _engine;
+                if (engine == null) break;
+                IntPtr context = engine.CreateHttpRequestContext();
+                if (context == IntPtr.Zero)
+                {
+                    if (HardwareMetricsStop.WaitOne(1000)) break;
+                    continue;
+                }
+
+                string url;
+                string ppk;
+                lock (HardwareMetricsRequestGate)
+                {
+                    url = _hardwareMetricsUrl;
+                    ppk = _hardwareMetricsPpk;
+                    _hardwareMetricsRequestContext = context;
+                }
+
+                IntPtr output = IntPtr.Zero;
+                int outputLength = 0;
+                int result = -1;
+                string response = null;
+                try
+                {
+                    if (HardwareMetricsEnabled.WaitOne(0) && !HardwareMetricsStop.WaitOne(0))
+                    {
+                        result = engine.OpenUrlWithContext(
+                            url, ppk, context, 2500L, out output, out outputLength);
+                        if (result == 0 && output != IntPtr.Zero && outputLength > 0 &&
+                            outputLength <= 65536)
+                        {
+                            byte[] bytes = new byte[outputLength];
+                            Marshal.Copy(output, bytes, 0, outputLength);
+                            response = Encoding.UTF8.GetString(bytes);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("WMP hardware metrics request failed: " + ex.Message);
+                }
+                finally
+                {
+                    if (output != IntPtr.Zero)
+                    {
+                        try { engine.Free(output); }
+                        catch (Exception ex) { Log.Error("WMP hardware metrics response release failed: " + ex.Message); }
+                    }
+                    lock (HardwareMetricsRequestGate)
+                    {
+                        if (_hardwareMetricsRequestContext == context)
+                            _hardwareMetricsRequestContext = IntPtr.Zero;
+                    }
+                    try { engine.FreeHttpRequestContext(context); }
+                    catch (Exception ex) { Log.Error("WMP hardware metrics context release failed: " + ex.Message); }
+                }
+
+                if (!String.IsNullOrEmpty(response) &&
+                    response.IndexOf("\"version\"", StringComparison.Ordinal) >= 0 &&
+                    response.IndexOf("\"gpus\"", StringComparison.Ordinal) >= 0)
+                {
+                    intervalMs = ReadHardwareMetricsInterval(response);
+                    SendStatsEventIfEnabled(appId, remotePort,
+                        "HardwareMetricsMsg: " + response, null);
+                }
+
+                if (HardwareMetricsStop.WaitOne(intervalMs)) break;
+                // The enabled event is reset immediately on hide. Returning to the
+                // top waits for a new overlay request instead of issuing background polls.
+            }
+        }
+
         private static bool StopWasRequested()
         {
             lock (Gate) return _stopRequested;
