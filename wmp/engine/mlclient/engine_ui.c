@@ -142,6 +142,10 @@ void ml_engine_http_request_context_cancel(void *context) {
   http_request_context_cancel((HTTP_REQUEST_CONTEXT*)context);
 }
 
+void ml_engine_http_request_context_reset(void *context) {
+  http_request_context_reset((HTTP_REQUEST_CONTEXT*)context);
+}
+
 void ml_engine_http_request_context_free(void *context) {
   http_request_context_free((HTTP_REQUEST_CONTEXT*)context);
 }
