@@ -1077,9 +1077,12 @@ function drawPerformanceStatsHardwareGauge(gauge, value) {
 function handlePerformanceStatsHardwareMetricsMessage(message) {
   if (!performanceStatsHardwareMetricsSupported) return;
   var payload = String(message).slice('HardwareMetricsMsg: '.length);
+  var separator = payload.indexOf('|');
+  if (separator < 0 ||
+      Number(payload.slice(0, separator)) !== performanceStatsSessionId) return;
   var data;
   try {
-    data = JSON.parse(payload);
+    data = JSON.parse(payload.slice(separator + 1));
   } catch (error) {
     return;
   }
