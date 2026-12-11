@@ -499,8 +499,9 @@ namespace MoonlightWmpHost
             value.RtspUrl = Arg(bundle, "rtspUrl");
             value.HardwareMetricsUrl = Arg(bundle, "hardwareMetricsUrl");
             value.HardwareMetricsPpk = Arg(bundle, "hardwareMetricsPpk");
-            value.HardwareMetricsSupported =
-                Arg(bundle, "hardwareMetricsSupported") == "true";
+            if (!TryBool(Arg(bundle, "hardwareMetricsSupported"),
+                          out value.HardwareMetricsSupported))
+                value.HardwareMetricsSupported = false;
             if (value.HardwareMetricsSupported &&
                 (String.IsNullOrEmpty(value.HardwareMetricsUrl) ||
                  !value.HardwareMetricsUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
