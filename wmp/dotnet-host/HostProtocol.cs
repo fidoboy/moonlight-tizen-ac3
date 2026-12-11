@@ -1318,11 +1318,11 @@ namespace MoonlightWmpHost
             EngineApi engine = _engine;
             if (engine == null)
             {
-                Respond(appId, remotePort, id, "error", "{\\"error\\":\\"native_engine_unavailable\\"}");
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
                 return;
             }
             int status = engine.GetSurroundUpmixStatus();
-            Respond(appId, remotePort, id, "ok", "{\\"status\\":" + status.ToString(CultureInfo.InvariantCulture) + "}");
+            Respond(appId, remotePort, id, "ok", "{\"status\":" + status.ToString(CultureInfo.InvariantCulture) + "}");
         }
 
         private static void SetSurroundUpmixEnabled(Bundle bundle, string appId, string remotePort, string id)
@@ -1330,7 +1330,7 @@ namespace MoonlightWmpHost
             EngineApi engine = _engine;
             if (engine == null)
             {
-                Respond(appId, remotePort, id, "error", "{\\"error\\":\\"native_engine_unavailable\\"}");
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
                 return;
             }
             bool enabled = String.Equals(Arg(bundle, "enabled"), "true", StringComparison.OrdinalIgnoreCase) ||
@@ -1339,10 +1339,10 @@ namespace MoonlightWmpHost
             int status = engine.GetSurroundUpmixStatus();
             if (success == 0)
             {
-                Respond(appId, remotePort, id, "error", "{\\"error\\":\\"upmix_unavailable\\"}");
+                Respond(appId, remotePort, id, "error", "{\"error\":\"upmix_unavailable\"}");
                 return;
             }
-            Respond(appId, remotePort, id, "ok", "{\\"status\\":" + status.ToString(CultureInfo.InvariantCulture) + "}");
+            Respond(appId, remotePort, id, "ok", "{\"status\":" + status.ToString(CultureInfo.InvariantCulture) + "}");
         }
 
         private static void ToggleStats(string appId, string remotePort, string id)
