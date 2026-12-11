@@ -34,6 +34,13 @@ namespace MoonlightWmpHost
         private static readonly object NativeHttpGate = new object();
         private static readonly object NativeHttpActivityGate = new object();
         private static readonly ManualResetEvent NativeHttpIdle = new ManualResetEvent(true);
+        private static readonly ManualResetEvent HardwareMetricsEnabled = new ManualResetEvent(false);
+        private static readonly ManualResetEvent HardwareMetricsStop = new ManualResetEvent(false);
+        private static readonly object HardwareMetricsRequestGate = new object();
+        private static Thread _hardwareMetricsThread;
+        private static IntPtr _hardwareMetricsRequestContext = IntPtr.Zero;
+        private static string _hardwareMetricsUrl;
+        private static string _hardwareMetricsPpk;
         private static int _nativeHttpPendingOperations;
         private static MessagePort _port;
         private static EngineApi _engine;
