@@ -142,9 +142,9 @@ private:
     if (result >= 0) result = avfilter_link(pan, 0, surround, 0);
     if (result >= 0) result = avfilter_link(surround, 0, sink, 0);
     if (result >= 0) {
-      const enum AVSampleFormat formats[] = { AV_SAMPLE_FMT_FLTP, AV_SAMPLE_FMT_NONE };
-      result = av_opt_set_int_list(sink, "sample_fmts", formats,
-        AV_SAMPLE_FMT_NONE, AV_OPT_SEARCH_CHILDREN);
+      const enum AVSampleFormat format = AV_SAMPLE_FMT_FLTP;
+      result = av_opt_set_array(sink, "sample_formats", AV_OPT_SEARCH_CHILDREN,
+        0, 1, AV_OPT_TYPE_SAMPLE_FMT, &format);
     }
     if (result >= 0) result = avfilter_graph_config(graph, nullptr);
 
