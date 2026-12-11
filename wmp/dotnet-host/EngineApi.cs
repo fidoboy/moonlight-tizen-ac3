@@ -252,6 +252,16 @@ namespace MoonlightWmpHost
         [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
         internal delegate int OpenUrlFn(string url, string ppk, out IntPtr output, out int outputLength);
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate IntPtr HttpRequestContextCreateFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void HttpRequestContextActionFn(IntPtr context);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        internal delegate int OpenUrlWithContextFn(string url, string ppk, IntPtr context,
+            IntPtr timeoutMs, out IntPtr output, out int outputLength);
+
         [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
         internal delegate int PairFn(int serverMajor, string address, int httpPort, string pin,
             out IntPtr serverCertPem);
@@ -317,6 +327,10 @@ namespace MoonlightWmpHost
         internal readonly MakeCertFn MakeCert;
         internal readonly HttpInitFn HttpInit;
         internal readonly OpenUrlFn OpenUrl;
+        internal readonly HttpRequestContextCreateFn CreateHttpRequestContext;
+        internal readonly HttpRequestContextActionFn CancelHttpRequestContext;
+        internal readonly HttpRequestContextActionFn FreeHttpRequestContext;
+        internal readonly OpenUrlWithContextFn OpenUrlWithContext;
         internal readonly PairFn Pair;
         internal readonly CancelRequestFn CancelRequest;
         internal readonly FreeFn Free;
@@ -388,6 +402,14 @@ namespace MoonlightWmpHost
             MakeCert = Bind<MakeCertFn>(resolve, "ml_engine_make_cert");
             HttpInit = Bind<HttpInitFn>(resolve, "ml_engine_http_init");
             OpenUrl = Bind<OpenUrlFn>(resolve, "ml_engine_open_url");
+            CreateHttpRequestContext = Bind<HttpRequestContextCreateFn>(
+                resolve, "ml_engine_http_request_context_create");
+            CancelHttpRequestContext = Bind<HttpRequestContextActionFn>(
+                resolve, "ml_engine_http_request_context_cancel");
+            FreeHttpRequestContext = Bind<HttpRequestContextActionFn>(
+                resolve, "ml_engine_http_request_context_free");
+            OpenUrlWithContext = Bind<OpenUrlWithContextFn>(
+                resolve, "ml_engine_open_url_with_context");
             Pair = Bind<PairFn>(resolve, "ml_engine_pair");
             CancelRequest = Bind<CancelRequestFn>(resolve, "ml_engine_cancel_request");
             Free = Bind<FreeFn>(resolve, "ml_engine_free");
