@@ -2708,17 +2708,17 @@ void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
     // Hardware metrics payloads are diagnostic data: never print them in
     // Release builds. The compile-time guard removes this logging entirely.
     if (!response.empty() && !loggedFirstHardwareMetricsResponse &&
-        response.find("\\"version\\"") != std::string::npos) {
-      ClLogMessage("Hardware metrics first response JSON: %s\\n", response.c_str());
+        response.find("\"version\"") != std::string::npos) {
+      ClLogMessage("Hardware metrics first response JSON: %s\n", response.c_str());
       ClLogMessage(
-        "Hardware metrics first response timing: duration=%lld ms, bytes=%zu\\n",
+        "Hardware metrics first response timing: duration=%lld ms, bytes=%zu\n",
         static_cast<long long>(requestDurationMs), responseSize);
       loggedFirstHardwareMetricsResponse = true;
     }
 #endif
 
     if (!response.empty() &&
-        response.find("\\"interval_ms\\"") != std::string::npos) {
+        response.find("\"interval_ms\"") != std::string::npos) {
       intervalMs = GetHardwareMetricsIntervalMs(response.c_str(), response.size());
     }
 
