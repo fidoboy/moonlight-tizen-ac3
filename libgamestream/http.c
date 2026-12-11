@@ -117,7 +117,7 @@ static int _progress_callback(void *clientp, double dltotal, double dlnow, doubl
 }
 
 static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA data,
-                                 HTTP_REQUEST_CONTEXT* context, long timeout_ms) {
+                                 HTTP_REQUEST_CONTEXT* context, int timeout_ms) {
   int ret;
   CURL *curl;
   const char* real_url = url;
