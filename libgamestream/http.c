@@ -142,7 +142,7 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   if (context != NULL) {
     curl_easy_setopt(curl, CURLOPT_PROGRESSDATA, context);
     if (timeout_ms > 0) {
-      curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeout_ms);
+      curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)timeout_ms);
     }
   }
   curl_easy_setopt(curl, CURLOPT_SSL_CTX_FUNCTION, *sslctx_function);
