@@ -121,7 +121,7 @@ static bool InitializeDolbySoftwareDecoder(int audioConfiguration,
     return false;
   }
 
-  s_DolbyDecoder.SetUpmixEnabled(g_Instance->m_SurroundUpmixEnabled.load(std::memory_order_acquire));
+  s_DolbyDecoder.SetUpmixEnabled(g_Instance->IsSurroundUpmixEnabled());
   s_DolbyDecoderInitialized = true;
   s_DolbyPcm.clear();
   s_DolbyDecodeErrors = 0;
