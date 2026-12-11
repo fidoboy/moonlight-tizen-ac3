@@ -1763,6 +1763,8 @@ void MoonlightInstance::TryPublishPerformanceStatsLayout() {
     (m_SlowOpusDecoderActive.load(std::memory_order_relaxed) ? "true" : "false") +
     ",\"captureTimingSupported\":" +
     (captureTimingSupported ? "true" : "false") +
+    ",\"hardwareMetricsSupported\":" +
+    (m_HardwareMetricsSupported ? "true" : "false") +
     ",\"rows\":" + rowsJson +
     ",\"indicators\":[\"slowOpus\",\"engine\",\"emss\",\"wmp\",\"h264\",\"hevc\",\"av1\",\"hdr\",\"opus\",\"dd\",\"ddplus\",\"pcm\",\"harddec\",\"softdec\",\"stereo\",\"51\",\"71\",\"wifi\",\"eth\",\"game\"]," +
     "\"graphs\":[\"network\",\"hostLatency\"" +
