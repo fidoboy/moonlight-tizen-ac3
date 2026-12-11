@@ -32,11 +32,12 @@ static bool Check(const char* name, const std::string& spsHex, const char* expec
   return true;
 }
 
-static void AppendBits(std::vector<uint8_t>& out, uint64_t value, unsigned int count) {
-  for (unsigned int i = 0; i < count; ++i) {
-    if (i % 8 == 0) out.push_back(0);
+static void AppendBits(std::vector<uint8_t>& out, size_t& bitCount,
+                       uint64_t value, unsigned int count) {
+  for (unsigned int i = 0; i < count; ++i, ++bitCount) {
+    if (bitCount % 8 == 0) out.push_back(0);
     if ((value >> (count - i - 1)) & 1)
-      out.back() |= static_cast<uint8_t>(1u << (7 - (i % 8)));
+      out.back() |= static_cast<uint8_t>(1u << (7 - (bitCount % 8)));
   }
 }
 
@@ -45,15 +46,16 @@ static bool CheckConstraintBytes(const char* name, uint64_t constraints, const c
   // general_profile_tier_level fields to construct the codec identifier.
   std::vector<uint8_t> nal{0x42, 0x01};
   std::vector<uint8_t> rbsp;
-  AppendBits(rbsp, 0, 4);          // sps_video_parameter_set_id
-  AppendBits(rbsp, 0, 3);          // sps_max_sub_layers_minus1
-  AppendBits(rbsp, 1, 1);          // sps_temporal_id_nesting_flag
-  AppendBits(rbsp, 0, 2);          // general_profile_space
-  AppendBits(rbsp, 0, 1);          // general_tier_flag
-  AppendBits(rbsp, 1, 5);          // general_profile_idc
-  AppendBits(rbsp, 0, 32);         // general_profile_compatibility_flags
-  AppendBits(rbsp, constraints, 48); // general_constraint_indicator_flags
-  AppendBits(rbsp, 120, 8);        // general_level_idc
+  size_t bitCount = 0;
+  AppendBits(rbsp, bitCount, 0, 4);          // sps_video_parameter_set_id
+  AppendBits(rbsp, bitCount, 0, 3);          // sps_max_sub_layers_minus1
+  AppendBits(rbsp, bitCount, 1, 1);          // sps_temporal_id_nesting_flag
+  AppendBits(rbsp, bitCount, 0, 2);          // general_profile_space
+  AppendBits(rbsp, bitCount, 0, 1);          // general_tier_flag
+  AppendBits(rbsp, bitCount, 1, 5);          // general_profile_idc
+  AppendBits(rbsp, bitCount, 0, 32);         // general_profile_compatibility_flags
+  AppendBits(rbsp, bitCount, constraints, 48); // general_constraint_indicator_flags
+  AppendBits(rbsp, bitCount, 120, 8);        // general_level_idc
   nal.insert(nal.end(), rbsp.begin(), rbsp.end());
 
   std::vector<uint8_t> annexB{0, 0, 0, 1};
