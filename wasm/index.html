@@ -25,6 +25,7 @@
             appId: actionData.appId,
             appName: actionData.appName || actionData.appTitle || actionData.title || actionData.name || null
           };
+          document.documentElement.classList.add('direct-smart-hub-launch');
           return;
         }
       }
@@ -68,24 +69,17 @@
   <link rel="stylesheet" href="static/css/material.min.css">
   <link rel="stylesheet" href="static/css/style.css">
   <style>
-    /* Used only for direct Smart Hub launches, which intentionally bypass the home UI. */
-    html.app-starting:not(.native-stream-launch),
-    html.app-starting:not(.native-stream-launch) body {
-      background-color: #000 !important;
+    /* The document canvas is always transparent; the normal body owns the theme background. */
+    html {
+      background-color: transparent !important;
+    }
+    /* A cold Smart Hub launch bypasses the home UI and keeps the body transparent throughout. */
+    html.direct-smart-hub-launch body {
+      background: transparent !important;
+      background-color: transparent !important;
     }
     html.app-starting .mdl-layout {
       visibility: hidden !important;
-    }
-    /* Native playback is rendered by Wayland behind the Web application.
-       Keep the direct-launch document and transition surface alpha-transparent. */
-    html.app-starting.native-stream-launch,
-    html.app-starting.native-stream-launch body {
-      background-color: transparent !important;
-    }
-    html.app-starting.native-stream-launch #stream-transition-layer,
-    html.app-starting.native-stream-launch #stream-transition-frame {
-      background: transparent !important;
-      background-color: transparent !important;
     }
   </style>
   <script type="text/javascript" src="platform.js"></script>
