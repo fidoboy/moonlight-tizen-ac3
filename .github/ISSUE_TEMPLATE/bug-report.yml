@@ -40,6 +40,18 @@ body:
       placeholder: "1.0.0"
     validations:
       required: true
+   - type: dropdown
+    id: installation-type
+    attributes:
+      label: Installation type
+      description: Select the Moonlight installation used.
+      options:
+        - Regular
+        - Forced Game Mode
+      multiple: false
+      default: 0
+    validations:
+      required: true
   - type: dropdown
     id: streaming-engine
     attributes:
