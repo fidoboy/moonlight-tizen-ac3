@@ -2745,6 +2745,7 @@ void MoonlightInstance::TogglePerformanceStats() {
     }
     m_PerformanceStatsCallbackState.store(0x80000000u, std::memory_order_release);
     LiSetPerformanceStatsEnabled(true);
+    SetHardwareMetricsPollingEnabled(true);
     PostToJs("StatsStateMsg: 1");
 
     if (!StartPerformanceStatsThread()) {
@@ -2781,6 +2782,7 @@ void MoonlightInstance::TogglePerformanceStats() {
     s_PerformanceStatsCollecting.store(false, std::memory_order_relaxed);
   }
   DisableAndDrainPerformanceStatsCallbacks();
+  SetHardwareMetricsPollingEnabled(false);
   LiSetPerformanceStatsEnabled(false);
   {
     std::lock_guard<std::mutex> workerLock(m_PerformanceStatsWorkerMutex);
