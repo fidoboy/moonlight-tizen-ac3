@@ -41,6 +41,7 @@ FFMPEG_INC="-I$FFMPEG_PREFIX/include"
 test -s "$FFMPEG_PREFIX/lib/libavcodec.a"
 test -s "$FFMPEG_PREFIX/lib/libavutil.a"
 test -s "$FFMPEG_PREFIX/lib/libswresample.a"
+test -s "$FFMPEG_PREFIX/lib/libavfilter.a"
 
 for src in client_credentials engine_api engine_avoc engine_ui engine_pad video_esplus audio_opus esplus_player mldiag ctlcrypto nudge_obs nudge_obs_queue nudge_obs_transport nudge_seek_event; do
   "$GCC" $FLAGS $INC -c "$HERE/$src.c" -o "$OUT/$src.o"
@@ -92,7 +93,7 @@ fi
   "$DEPSBUILD"/obj/*.o "$DEPSBUILD"/gs/*.o \
   -Wl,--allow-shlib-undefined -Wl,--unresolved-symbols=ignore-in-shared-libs \
   -Wl,--exclude-libs,ALL -L"$CRYPTO_PREFIX/lib" \
-  -L"$FFMPEG_PREFIX/lib" -lavcodec -lswresample -lavutil \
+  -L"$FFMPEG_PREFIX/lib" -lavfilter -lavcodec -lswresample -lavutil \
   -lcurl -lssl -lcrypto -ldl -lpthread -lm -lstdc++ $DBGLIB
 
 # The managed WMP ServiceApplication loads this shared engine image through
