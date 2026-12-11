@@ -1995,7 +1995,9 @@ namespace MoonlightWmpHost
                     catch (Exception ex) { Log.Error("WMP hardware metrics context release failed: " + ex.Message); }
                 }
 
-                if (!String.IsNullOrEmpty(response) &&
+                if (!HardwareMetricsStop.WaitOne(0) &&
+                    HardwareMetricsEnabled.WaitOne(0) &&
+                    !String.IsNullOrEmpty(response) &&
                     response.IndexOf("\"version\"", StringComparison.Ordinal) >= 0 &&
                     response.IndexOf("\"gpus\"", StringComparison.Ordinal) >= 0)
                 {
