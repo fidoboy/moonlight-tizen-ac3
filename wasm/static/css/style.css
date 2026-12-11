@@ -1749,7 +1749,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 .host-center-icon {
     position: absolute;
     /* Center within the card area above the 42px title strip, not the full card. */
-    top: calc(50% - 23px);
+    top: 27px;
     left: 50%;
     transform: translate(-50%, -50%);
     font-size: 32px;
@@ -2041,7 +2041,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     align-items: center;
     justify-content: space-around;
     width: 100%;
-    height: 160px;
+    height: 80px;
     margin-top: 16px;
     box-sizing: border-box;
 }
@@ -2059,9 +2059,9 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 #performance-stats .performance-stats-hardware-gauge-canvas {
     display: block;
-    width: min(100%, 120px);
-    height: 78px;
-    flex: 0 0 78px;
+    width: min(100%, 96px);
+    height: 54px;
+    flex: 0 0 54px;
 }
 #performance-stats .performance-stats-hardware-gauge-value {
     position: absolute;
@@ -2069,22 +2069,22 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     left: 0;
     width: 100%;
     color: #858b96;
-    font-size: 17px;
+    font-size: 14px;
     font-weight: 700;
     line-height: 1;
     text-align: center;
 }
 #performance-stats .performance-stats-hardware-gauge-label {
     max-width: 100%;
-    margin-top: 3px;
+    margin-top: 0;
     color: #aaaaaa;
-    font-size: 12px;
+    font-size: 10px;
     line-height: 1.15;
     text-align: center;
 }
 #performance-stats .performance-stats-hardware-gauge-gpu-name {
     max-width: 100%;
-    margin-top: 3px;
+    margin-top: 1px;
     overflow: hidden;
     color: rgba(255,255,255,0.65);
     font-size: 8px;
