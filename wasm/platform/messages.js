@@ -1071,6 +1071,22 @@ function drawPerformanceStatsHardwareGauge(gauge, value) {
   gauge.value.style.color = color;
 }
 
+function handlePerformanceStatsHardwareMetricsMessage(message) {
+  if (!performanceStatsHardwareMetricsSupported) return;
+  var payload = String(message).slice('HardwareMetricsMsg: '.length);
+  var data;
+  try {
+    data = JSON.parse(payload);
+  } catch (error) {
+    return;
+  }
+  if (!data || data.version !== 1 || !Array.isArray(data.gpus)) return;
+  performanceStatsHardwareMetricsLatest = data;
+  if (performanceStatsCollectionRequested) {
+    renderPerformanceStatsHardwareMetrics(data);
+  }
+}
+
 function renderPerformanceStatsHardwareMetrics(data) {
   var elements = performanceStatsOverlayElements;
   if (!performanceStatsHardwareMetricsSupported || !elements ||
@@ -1641,6 +1657,9 @@ function handlePerformanceStatsSnapshotComplete() {
     drawPerformanceStatsGraph(elements, width);
     drawHostProcessingLatencyGraph(elements, width);
     drawCaptureTimingLatencyGraph(elements, width);
+    if (performanceStatsHardwareMetricsLatest) {
+      renderPerformanceStatsHardwareMetrics(performanceStatsHardwareMetricsLatest);
+    }
 
     // Allow the initial text and graph updates to reach a paint before revealing.
     window.requestAnimationFrame(function() {
@@ -2196,6 +2215,8 @@ function beginPerformanceStatsStream() {
   performanceStatsSessionSequence = performanceStatsSessionSequence >= 2147483646 ? 1 : performanceStatsSessionSequence + 1;
   performanceStatsSessionId = performanceStatsSessionSequence;
   performanceStatsLayoutContract = null;
+  performanceStatsHardwareMetricsSupported = false;
+  performanceStatsHardwareMetricsLatest = null;
   performanceStatsSessionInfoText = null;
   performanceStatsLatestStatsText = null;
   performanceStatsPendingSessionInfo = null;
@@ -3601,6 +3622,10 @@ function handleMessage(msg) {
   } else if (msg.indexOf('HostLatencyMsg: ') === 0) {
     if (!performanceStatsStreamTerminated && performanceStatsCollectionRequested) {
       handlePerformanceStatsHostLatencyMessage(msg);
+    }
+  } else if (msg.indexOf('HardwareMetricsMsg: ') === 0) {
+    if (!performanceStatsStreamTerminated && performanceStatsCollectionRequested) {
+      handlePerformanceStatsHardwareMetricsMessage(msg);
     }
   } else if (msg.indexOf('GraphMsg: ') === 0) {
     if (!performanceStatsStreamTerminated && performanceStatsCollectionRequested) {
