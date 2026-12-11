@@ -1288,20 +1288,40 @@ vm.runInNewContext(source, transportContext);
     'the native WMP request must provide frame pacing by its contract property name');
 
 
+  const htmlSource = fs.readFileSync(path.join(__dirname, '../wasm/index.html'), 'utf8');
   assert.ok(!indexSource.includes('stream-background-black') &&
     !styleSource.includes('stream-background-black'),
-    'the ineffective stream-background-black class must be removed from JavaScript and CSS');
-  assert.ok(!messagesSource.includes("$('body').css('backgroundColor', '#282C38')") &&
+    'the ineffective stream-background-black class must remain removed from JavaScript and CSS');
+  assert.ok(/html\\s*\\{\\s*background-color:\\s*transparent !important;/.test(htmlSource) &&
+    htmlSource.includes('html.direct-smart-hub-launch body') &&
+    !htmlSource.includes('background-color: #000 !important;'),
+    'the document canvas must stay transparent and cold Smart Hub launches must start with a transparent body');
+  const transitionEntryStartForBackground = indexSource.indexOf('function showStreamTransitionBackground(');
+  const transitionHideStart = indexSource.indexOf('function hideStreamTransitionBackground(');
+  const transitionEntryForBackground = indexSource.slice(transitionEntryStartForBackground, transitionHideStart);
+  assert.ok(transitionEntryForBackground.includes('if (!showStatusImmediately && !window._directSmartHubLaunch)') &&
+    transitionEntryForBackground.indexOf("$('body').css({ background: 'transparent', backgroundColor: 'transparent' })") <
+      transitionEntryForBackground.indexOf("showUiLayer('stream-transition-layer'"),
+    'a normal stream must make the body transparent as its startup transition begins to appear');
+  assert.ok(!messagesSource.includes("$('body').css('backgroundColor', 'transparent')") &&
+    !indexSource.includes("$('body, .mdl-layout__container") &&
     messagesSource.includes('showStreamTransitionBackground(showDirectClosingTransition, false, true)') &&
     messagesSource.includes('showStreamTransitionBackground(beginClosingOperations, true, true)'),
-    'stream termination must not set the body theme background before its closing transition');
-  const transitionHideStart = indexSource.indexOf('function hideStreamTransitionBackground(');
-  const transitionHideEnd = indexSource.indexOf('// Restore focus only for a confirmed EMSS', transitionHideStart);
-  const transitionHideForBackground = indexSource.slice(transitionHideStart, transitionHideEnd);
+    'connection and video-ready callbacks must not independently change the body background');
+  const transitionHideStartForBackground = indexSource.indexOf('function hideStreamTransitionBackground(');
+  const transitionHideEndForBackground = indexSource.indexOf('// Restore focus only for a confirmed EMSS', transitionHideStartForBackground);
+  const transitionHideForBackground = indexSource.slice(transitionHideStartForBackground, transitionHideEndForBackground);
   assert.ok(transitionHideForBackground.includes('streamTransitionRestoreBodyBackgroundOnHide') &&
+    transitionHideForBackground.includes("$('body').css({ background: '', backgroundColor: '' })") &&
     transitionHideForBackground.indexOf("$('body').css({ background: '', backgroundColor: '' })") <
       transitionHideForBackground.indexOf("hideUiLayer('stream-transition-layer'"),
-    'the body theme background must be restored immediately before the closing transition fadeout');
+    'the normal body theme background must be restored immediately before the closing transition fadeout');
+  assert.ok(indexSource.includes('restoreBodyBackgroundOnHide === true && !window._directSmartHubLaunch'),
+    'cold Smart Hub termination must never restore the themed body background');
+  assert.ok(indexSource.includes("document.documentElement.classList.add('direct-smart-hub-launch')") &&
+    indexSource.includes("window.addEventListener('appcontrol', handleDeepLink)") &&
+    indexSource.includes('never set _directSmartHubLaunch: that flag belongs exclusively to cold start'),
+    'cold and already-running Smart Hub deeplinks must retain their separate launch lifecycles');
 
   assert.ok(backgroundWebglSource.includes('function init()') &&
     backgroundWebglSource.includes('function destroy()') &&
