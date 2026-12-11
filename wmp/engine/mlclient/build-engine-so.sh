@@ -103,7 +103,7 @@ miss=""
 for s in ml_engine_running ml_engine_wait ml_engine_stop \
          ml_engine_make_cert ml_engine_http_init ml_engine_open_url ml_engine_pair \
          ml_engine_http_request_context_create ml_engine_http_request_context_cancel \
-         ml_engine_http_request_context_free ml_engine_open_url_with_context \
+         ml_engine_http_request_context_reset ml_engine_http_request_context_free ml_engine_open_url_with_context \
          ml_engine_cancel_request ml_engine_start_session ml_engine_send_key ml_engine_free \
          ml_engine_set_log_cb ml_engine_get_stats ml_engine_start_session_v2 ml_engine_last_error \
          ml_engine_set_frame_pacing_enabled ml_engine_start_session_config \
