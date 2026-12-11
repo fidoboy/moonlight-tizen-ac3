@@ -7435,7 +7435,7 @@ function startStreamEncryptionStatusPolling() {
 }
 
 function showStreamTransitionBackground(onVisible, showStatusImmediately, restoreBodyBackgroundOnHide) {
-  streamTransitionRestoreBodyBackgroundOnHide = restoreBodyBackgroundOnHide === true;
+  streamTransitionRestoreBodyBackgroundOnHide = restoreBodyBackgroundOnHide === true && !window._directSmartHubLaunch;
   // A new transition supersedes any delayed hide requested by the previous stream's
   // video-ready callback. In particular, termination must retain the closing layer.
   cancelStreamVideoReadyTransitionHide();
@@ -7453,6 +7453,12 @@ function showStreamTransitionBackground(onVisible, showStatusImmediately, restor
   var revealTransitionContent = function() {
     streamTransitionRevealTimeout = null;
     if (!streamTransitionVisible || streamTransitionHiding) return;
+
+    // A normal stream keeps the themed body until its startup transition begins
+    // to appear. Cold Smart Hub launches are transparent from the first paint.
+    if (!showStatusImmediately && !window._directSmartHubLaunch) {
+      $('body').css({ background: 'transparent', backgroundColor: 'transparent' });
+    }
 
     // Promote the transition canvas and its animated status only for this
     // visible interval. The class is removed after the layer is display:none.
@@ -7643,7 +7649,7 @@ function handleNormalStreamVideoReady() {
   normalStreamStartupInProgress = false;
   if (window._activeStreamingEngine !== 'ESPLUSPLAYER') clearStreamStartupWatchdog();
   window._normalStreamVideoReady = true;
-  $('body, .mdl-layout__container, .mdl-layout, .mdl-layout__content, main, #main-content, #listener').css({
+  $('.mdl-layout__container, .mdl-layout, .mdl-layout__content, main, #main-content, #listener').css({
     background: 'transparent',
     backgroundColor: 'transparent'
   });
@@ -7668,8 +7674,6 @@ function handleDirectSmartHubVideoReady() {
   if (window._activeStreamingEngine !== 'ESPLUSPLAYER') clearStreamStartupWatchdog();
   window._directSmartHubVideoReady = true;
 
-  var body = document.body;
-  if (body) body.style.backgroundColor = 'transparent';
   var video = document.getElementById('wasm_module');
   if (video && !window.isNativeStreamingEngineActive()) {
     video.style.display = '';
@@ -12091,8 +12095,6 @@ function loadDirectSmartHubStreamSettings() {
     _directSmartHubNativeLaunch = directEngine === 'ESPLUSPLAYER' || directEngine === 'WMP';
     if (_directSmartHubNativeLaunch) {
       document.documentElement.classList.add('native-stream-launch');
-      document.documentElement.style.backgroundColor = 'transparent';
-      document.body.style.backgroundColor = 'transparent';
     }
     applyUiViewportPreference(normalizeUiViewport(stored.uiViewport));
     streamTransitionBackgroundEnabled = stored.streamTransitionBackground == null ||
