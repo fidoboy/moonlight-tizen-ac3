@@ -402,13 +402,13 @@ namespace MoonlightWmpHost
             MakeCert = Bind<MakeCertFn>(resolve, "ml_engine_make_cert");
             HttpInit = Bind<HttpInitFn>(resolve, "ml_engine_http_init");
             OpenUrl = Bind<OpenUrlFn>(resolve, "ml_engine_open_url");
-            CreateHttpRequestContext = Bind<HttpRequestContextCreateFn>(
+            CreateHttpRequestContext = BindOptional<HttpRequestContextCreateFn>(
                 resolve, "ml_engine_http_request_context_create");
-            CancelHttpRequestContext = Bind<HttpRequestContextActionFn>(
+            CancelHttpRequestContext = BindOptional<HttpRequestContextActionFn>(
                 resolve, "ml_engine_http_request_context_cancel");
-            FreeHttpRequestContext = Bind<HttpRequestContextActionFn>(
+            FreeHttpRequestContext = BindOptional<HttpRequestContextActionFn>(
                 resolve, "ml_engine_http_request_context_free");
-            OpenUrlWithContext = Bind<OpenUrlWithContextFn>(
+            OpenUrlWithContext = BindOptional<OpenUrlWithContextFn>(
                 resolve, "ml_engine_open_url_with_context");
             Pair = Bind<PairFn>(resolve, "ml_engine_pair");
             CancelRequest = Bind<CancelRequestFn>(resolve, "ml_engine_cancel_request");
@@ -474,6 +474,15 @@ namespace MoonlightWmpHost
             if (address == IntPtr.Zero)
                 throw new EntryPointNotFoundException(name);
             return (T)(object)Marshal.GetDelegateForFunctionPointer(address, typeof(T));
+        }
+
+        private static T BindOptional<T>(Func<string, IntPtr> resolve, string name)
+            where T : class
+        {
+            IntPtr address = resolve(name);
+            return address == IntPtr.Zero
+                ? null
+                : (T)(object)Marshal.GetDelegateForFunctionPointer(address, typeof(T));
         }
 
         private static string ReadUtf8(byte[] bytes)
