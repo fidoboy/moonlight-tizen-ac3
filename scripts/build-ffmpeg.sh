@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EMSDK_ROOT="${EMSDK:-/opt/emscripten-release-bundle/emsdk}"
-FFMPEG_VERSION="9.0.2-surround"
+FFMPEG_VERSION="9.0.2-surround-upmix"
 SOURCE_DIR="$ROOT/ffmpeg"
 WORK_DIR="${FFMPEG_WORK_DIR:-$ROOT/ffmpeg-build}"
 BUILD_SOURCE_DIR="$WORK_DIR/source"
@@ -17,7 +17,9 @@ if [[ -s "$PREFIX/.ffmpeg-version" &&
       -s "$PREFIX/lib/libavcodec.a" &&
       -s "$PREFIX/lib/libavutil.a" &&
       -s "$PREFIX/lib/libswresample.a" &&
-      -s "$PREFIX/include/libavcodec/avcodec.h" ]]; then
+      -s "$PREFIX/lib/libavfilter.a" &&
+      -s "$PREFIX/include/libavcodec/avcodec.h" &&
+      -s "$PREFIX/include/libavfilter/avfilter.h" ]]; then
   echo "FFmpeg $FFMPEG_VERSION is already installed at $PREFIX."
   exit 0
 fi
@@ -55,7 +57,7 @@ emconfigure ./configure \
   --enable-decoder=opus,ac3,eac3 \
   --enable-encoder=ac3,eac3 \
   --enable-avfilter \
-  --enable-filter=surround \
+  --enable-filter=abuffer,abuffersink,aresample,pan,surround \
   --disable-programs \
   --disable-doc \
   --disable-network \
