@@ -40,7 +40,7 @@ HTTP_REQUEST_CONTEXT* http_request_context_create(void);
 void http_request_context_cancel(HTTP_REQUEST_CONTEXT* context);
 void http_request_context_free(HTTP_REQUEST_CONTEXT* context);
 int http_request_with_context(const char* url, const char* ppkstr, PHTTP_DATA data,
-                              HTTP_REQUEST_CONTEXT* context, long timeout_ms);
+                              HTTP_REQUEST_CONTEXT* context, int timeout_ms);
 void http_free_data(PHTTP_DATA data);
 
 #ifdef __cplusplus
