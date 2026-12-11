@@ -1288,17 +1288,20 @@ vm.runInNewContext(source, transportContext);
     'the native WMP request must provide frame pacing by its contract property name');
 
 
-  const showStreamModeStart = indexSource.indexOf('function showStreamMode(');
-  const showHostsModeStart = indexSource.indexOf('function showHostsMode(');
-  assert.ok(showStreamModeStart >= 0 && showHostsModeStart >= 0 &&
-    indexSource.slice(showStreamModeStart, showStreamModeStart + 650)
-      .includes("backgroundLayer.classList.add('stream-background-black')") &&
-    indexSource.slice(showHostsModeStart, showHostsModeStart + 500)
-      .includes("backgroundLayer.classList.remove('stream-background-black')"),
-    'the interface background must turn black before stream transition and restore its theme only on return to Hosts');
-  assert.ok(styleSource.includes('#background-layer.stream-background-black') &&
-    /#background-layer\.stream-background-black\s*\{\s*background:\s*#000\s*!important;/s.test(styleSource),
-    'the stream background class must override theme and CSS fallback backgrounds with black');
+  assert.ok(!indexSource.includes('stream-background-black') &&
+    !styleSource.includes('stream-background-black'),
+    'the ineffective stream-background-black class must be removed from JavaScript and CSS');
+  assert.ok(!messagesSource.includes("$('body').css('backgroundColor', '#282C38')") &&
+    messagesSource.includes('showStreamTransitionBackground(showDirectClosingTransition, false, true)') &&
+    messagesSource.includes('showStreamTransitionBackground(beginClosingOperations, true, true)'),
+    'stream termination must not set the body theme background before its closing transition');
+  const transitionHideStart = indexSource.indexOf('function hideStreamTransitionBackground(');
+  const transitionHideEnd = indexSource.indexOf('// Restore focus only for a confirmed EMSS', transitionHideStart);
+  const transitionHideForBackground = indexSource.slice(transitionHideStart, transitionHideEnd);
+  assert.ok(transitionHideForBackground.includes('streamTransitionRestoreBodyBackgroundOnHide') &&
+    transitionHideForBackground.indexOf("$('body').css({ background: '', backgroundColor: '' })") <
+      transitionHideForBackground.indexOf("hideUiLayer('stream-transition-layer'"),
+    'the body theme background must be restored immediately before the closing transition fadeout');
 
   assert.ok(backgroundWebglSource.includes('function init()') &&
     backgroundWebglSource.includes('function destroy()') &&
