@@ -38,7 +38,7 @@ void* ml_engine_http_request_context_create(void);
 void  ml_engine_http_request_context_cancel(void *context);
 void  ml_engine_http_request_context_free(void *context);
 int   ml_engine_open_url_with_context(const char *url, const char *ppk, void *context,
-                                      long timeout_ms, unsigned char **out, int *out_len);
+                                      int timeout_ms, unsigned char **out, int *out_len);
 int  ml_engine_pair(int server_major, const char *address, int http_port, const char *pin,
                     char **server_cert_pem);
 void ml_engine_cancel_request(void);
