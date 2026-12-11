@@ -376,6 +376,27 @@ ET.register_namespace("", widget_ns)
 ET.register_namespace("tizen", tizen_ns)
 tree = ET.parse(config_path)
 root = tree.getroot()
+
+# Remove only exact duplicate Tizen privileges declared directly under
+# the outer widget root. Keep the first occurrence and preserve all
+# distinct privileges and unrelated XML elements.
+privilege_tag = f"{{{tizen_ns}}}privilege"
+original_privileges = []
+seen_privileges = set()
+duplicate_privileges = []
+for node in list(root):
+    if node.tag != privilege_tag:
+        continue
+    privilege_name = node.get("name")
+    if not privilege_name:
+        raise SystemExit("Outer config.xml contains a tizen:privilege without a name")
+    original_privileges.append(privilege_name)
+    if privilege_name in seen_privileges:
+        duplicate_privileges.append(privilege_name)
+        root.remove(node)
+    else:
+        seen_privileges.add(privilege_name)
+
 matches = [
     node for node in list(root)
     if node.tag.rsplit("}", 1)[-1] == "feature"
@@ -403,7 +424,22 @@ invalid = [
 ]
 if len(valid) != 1 or invalid:
     raise SystemExit("Outer config.xml web.service feature has the wrong namespace")
-print("Outer WGT config.xml web.service feature namespace verified.")
+
+# Reparse the serialized document and verify privilege deduplication without
+# losing or changing the set of declared privilege URIs.
+checked_privileges = [
+    node.get("name") for node in list(check)
+    if node.tag == privilege_tag
+]
+if any(not name for name in checked_privileges):
+    raise SystemExit("Outer config.xml contains a tizen:privilege without a name after normalization")
+if len(checked_privileges) != len(set(checked_privileges)):
+    raise SystemExit("Outer config.xml still contains duplicate Tizen privileges")
+if set(checked_privileges) != set(original_privileges):
+    raise SystemExit("Outer config.xml privilege URIs changed during normalization")
+if duplicate_privileges:
+    print("Removed duplicate outer WGT privileges: " + ", ".join(duplicate_privileges))
+print("Outer WGT config.xml web.service namespace and privilege URIs verified.")
 PY
 
   # The outer config.xml is the manifest of the installed hybrid Tizen app.
