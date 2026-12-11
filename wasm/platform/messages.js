@@ -1025,13 +1025,13 @@ function createPerformanceStatsHardwareGauge(id, label, showGpuName) {
   canvas.width = 96;
   canvas.height = 54;
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', t(label));
+  canvas.setAttribute('aria-label', label);
   var value = document.createElement('div');
   value.className = 'performance-stats-hardware-gauge-value';
   value.textContent = '--';
   var caption = document.createElement('div');
   caption.className = 'performance-stats-hardware-gauge-label';
-  caption.textContent = t(label);
+  caption.textContent = label;
   item.appendChild(canvas);
   item.appendChild(value);
   item.appendChild(caption);
@@ -1273,9 +1273,9 @@ function ensurePerformanceStatsOverlayElements() {
     hardwareMetricsBlock.id = 'performance-stats-hardware-metrics';
     hardwareMetricsBlock.className = 'performance-stats-hardware-metrics';
     hardwareMetricsGauges = {
-      cpu:createPerformanceStatsHardwareGauge('cpu', 'CPU Usage', false),
-      gpu:createPerformanceStatsHardwareGauge('gpu', 'GPU Usage', true),
-      vram:createPerformanceStatsHardwareGauge('vram', 'VRAM Usage', false)
+      cpu:createPerformanceStatsHardwareGauge('cpu', t('CPU Usage'), false),
+      gpu:createPerformanceStatsHardwareGauge('gpu', t('GPU Usage'), true),
+      vram:createPerformanceStatsHardwareGauge('vram', t('VRAM Usage'), false)
     };
     hardwareMetricsBlock.appendChild(hardwareMetricsGauges.cpu.item);
     hardwareMetricsBlock.appendChild(hardwareMetricsGauges.gpu.item);
