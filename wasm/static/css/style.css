@@ -2079,7 +2079,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     max-width: 100%;
     margin-top: 0;
     color: #aaaaaa;
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1.15;
     text-align: center;
 }
@@ -2088,7 +2088,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     margin-top: 1px;
     overflow: hidden;
     color: rgba(255,255,255,0.65);
-    font-size: 8px;
+    font-size: 10px;
     line-height: 1.1;
     text-align: center;
     text-overflow: ellipsis;
