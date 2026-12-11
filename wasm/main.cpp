@@ -705,7 +705,16 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   PostToJs(std::string("StatsStateMsg: ") + (performanceStats ? "1" : "0"));
 
   // MediaElement requires no WebGL surface initialization. Start the connection now.
-  pthread_create(&m_ConnectionThread, NULL, MoonlightInstance::ConnectionThreadFunc, this);
+  const int connectionThreadResult = pthread_create(
+    &m_ConnectionThread, NULL, MoonlightInstance::ConnectionThreadFunc, this);
+  if (connectionThreadResult != 0) {
+    SetHardwareMetricsPollingEnabled(false);
+    StopHardwareMetricsThread();
+    ClLogMessage("Unable to start the connection worker (pthread_create=%d)\\n",
+      connectionThreadResult);
+    return MessageResult::Reject(emscripten::val(std::string(
+      "Unable to start the streaming connection worker")));
+  }
 
   return MessageResult::Resolve();
 }
