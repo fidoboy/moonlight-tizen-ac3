@@ -1835,10 +1835,18 @@ namespace MoonlightWmpHost
 
         private static void StartHardwareMetricsWorker(StartRequest request, string appId, string remotePort)
         {
-            if (request == null || !request.HardwareMetricsSupported ||
-                String.IsNullOrEmpty(request.HardwareMetricsUrl) ||
-                String.IsNullOrEmpty(request.HardwareMetricsPpk) || _engine == null)
+            if (request == null || !request.HardwareMetricsSupported)
                 return;
+            if (String.IsNullOrEmpty(request.HardwareMetricsUrl) ||
+                String.IsNullOrEmpty(request.HardwareMetricsPpk) || _engine == null ||
+                _engine.CreateHttpRequestContext == null ||
+                _engine.CancelHttpRequestContext == null ||
+                _engine.FreeHttpRequestContext == null ||
+                _engine.OpenUrlWithContext == null)
+            {
+                request.HardwareMetricsSupported = false;
+                return;
+            }
 
             lock (HardwareMetricsRequestGate)
             {
