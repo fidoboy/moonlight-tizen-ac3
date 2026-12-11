@@ -211,6 +211,17 @@ private:
 /* The manually mapped host does not run C++ global constructors. */
 static DolbyPcmDecoder* s_decoder;
 static std::vector<int16_t>* s_pcm;
+extern "C" int dolby_pcm_decoder_init_opus(const void* opusConfiguration, int channels) {
+  dolby_pcm_decoder_cleanup();
+  s_decoder = new (std::nothrow) DolbyPcmDecoder();
+  s_pcm = new (std::nothrow) std::vector<int16_t>();
+  if (!s_decoder || !s_pcm ||
+      !s_decoder->InitializeOpus(
+        static_cast<const OPUS_MULTISTREAM_CONFIGURATION*>(opusConfiguration), channels)) {
+    dolby_pcm_decoder_cleanup(); return -1;
+  }
+  return 0;
+}
 extern "C" int dolby_pcm_decoder_init(int eac3, int channels) {
   dolby_pcm_decoder_cleanup();
   s_decoder = new (std::nothrow) DolbyPcmDecoder();
