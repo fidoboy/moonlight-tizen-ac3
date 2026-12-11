@@ -907,17 +907,24 @@ int main(int argc, char** argv) {
   RAND_seed(buffer, 128);
 }
 
-MessageResult startStream(std::string host, int httpPort, std::string width, std::string height, std::string fps, std::string bitrate,
-  std::string rikey, std::string rikeyid, std::string appversion, std::string gfeversion, std::string rtspurl, int serverCodecModeSupport,
-  bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
-  std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
-  std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-  bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId,
-  std::string hardwareMetricsUrl, std::string hardwareMetricsPpk, bool hardwareMetricsSupported) {
+MessageResult startStream(emscripten::val args) {
+  // Keep the full stream configuration in one Embind argument. The bundled
+  // Emscripten 1.39.4 has a limited function-binding arity.
   PostToJs("Starting the streaming session...");
-  return g_Instance->StartStream(host, httpPort, width, height, fps, bitrate, rikey, rikeyid, appversion, gfeversion, rtspurl, serverCodecModeSupport,
-  framePacing, optimizeGames, rumbleFeedback, mouseEmulation, flipABfaceButtons, flipXYfaceButtons, audioBackend, audioConfig, opticalOutputEnabled, audioSync,
-  audioJitterMs, playHostAudio, decryptHostAudio, videoCodec, hdrMode, fullRange, gameMode, disableWarnings, performanceStats, selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, statsSessionId, hardwareMetricsUrl, hardwareMetricsPpk, hardwareMetricsSupported);
+  return g_Instance->StartStream(
+    args[0].as<std::string>(), args[1].as<int>(), args[2].as<std::string>(),
+    args[3].as<std::string>(), args[4].as<std::string>(), args[5].as<std::string>(),
+    args[6].as<std::string>(), args[7].as<std::string>(), args[8].as<std::string>(),
+    args[9].as<std::string>(), args[10].as<std::string>(), args[11].as<int>(),
+    args[12].as<bool>(), args[13].as<bool>(), args[14].as<bool>(), args[15].as<bool>(),
+    args[16].as<bool>(), args[17].as<bool>(), args[18].as<std::string>(),
+    args[19].as<std::string>(), args[20].as<bool>(), args[21].as<bool>(),
+    args[22].as<int>(), args[23].as<bool>(), args[24].as<bool>(),
+    args[25].as<std::string>(), args[26].as<bool>(), args[27].as<bool>(),
+    args[28].as<bool>(), args[29].as<bool>(), args[30].as<bool>(),
+    args[31].as<bool>(), args[32].as<std::string>(), args[33].as<std::string>(),
+    args[34].as<uint32_t>(), args[35].as<std::string>(),
+    args[36].as<std::string>(), args[37].as<bool>());
 }
 
 emscripten::val getAudioCapabilities() {
