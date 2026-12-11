@@ -33,6 +33,12 @@ void ml_engine_stop(void);
 int  ml_engine_make_cert(char **cert_pem, char **key_pem);
 int  ml_engine_http_init(const char *cert_pem, const char *key_pem, const char *unique_id);
 int  ml_engine_open_url(const char *url, const char *ppk, unsigned char **out, int *out_len);
+/* Independent background HTTP requests; context lifetime must cover the request. */
+void* ml_engine_http_request_context_create(void);
+void  ml_engine_http_request_context_cancel(void *context);
+void  ml_engine_http_request_context_free(void *context);
+int   ml_engine_open_url_with_context(const char *url, const char *ppk, void *context,
+                                      long timeout_ms, unsigned char **out, int *out_len);
 int  ml_engine_pair(int server_major, const char *address, int http_port, const char *pin,
                     char **server_cert_pem);
 void ml_engine_cancel_request(void);
