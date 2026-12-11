@@ -30,8 +30,17 @@ typedef struct _HTTP_DATA {
   size_t size;
 } HTTP_DATA, *PHTTP_DATA;
 
+typedef struct _HTTP_REQUEST_CONTEXT HTTP_REQUEST_CONTEXT;
+
 PHTTP_DATA http_create_data();
 int http_request(const char* url, const char* ppkstr, PHTTP_DATA data);
+/* Independent cancellation and timeout for background requests. This does not
+ * read or modify the legacy process-wide cancellation flag. */
+HTTP_REQUEST_CONTEXT* http_request_context_create(void);
+void http_request_context_cancel(HTTP_REQUEST_CONTEXT* context);
+void http_request_context_free(HTTP_REQUEST_CONTEXT* context);
+int http_request_with_context(const char* url, const char* ppkstr, PHTTP_DATA data,
+                              HTTP_REQUEST_CONTEXT* context, long timeout_ms);
 void http_free_data(PHTTP_DATA data);
 
 #ifdef __cplusplus
