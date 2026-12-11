@@ -2663,6 +2663,7 @@ void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
   MoonlightInstance* instance = static_cast<MoonlightInstance*>(context);
   std::unique_lock<std::mutex> lock(instance->m_HardwareMetricsMutex);
   uint32_t intervalMs = 1000;
+  bool loggedFirstHardwareMetricsResponse = false;
 
   while (!instance->m_HardwareMetricsStop) {
     instance->m_HardwareMetricsChanged.wait(lock, [&]() {
@@ -2691,6 +2692,11 @@ void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
       response.assign(data->memory, data->size);
     }
     if (data != nullptr) http_free_data(data);
+
+    if (!response.empty() && !loggedFirstHardwareMetricsResponse) {
+      ClLogMessage("Hardware metrics first response JSON: %s\\n", response.c_str());
+      loggedFirstHardwareMetricsResponse = true;
+    }
 
     if (!response.empty() &&
         response.find("\"interval_ms\"") != std::string::npos) {
