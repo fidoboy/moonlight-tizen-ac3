@@ -69,6 +69,14 @@ int opus_eac3_transcoder_frame_samples(void) { return 1536; }
 uint32_t opus_eac3_transcoder_average_latency_us(void) { return 2300; }
 void opus_eac3_transcoder_cleanup(void) { ++g_transcoder_cleanup_calls; }
 
+int dolby_pcm_decoder_init_opus(const void *configuration, int channels)
+{
+    assert(configuration != NULL);
+    ++g_dolby_decoder_init_calls;
+    g_dolby_decoder_eac3 = 0;
+    g_dolby_decoder_channels = channels;
+    return 0;
+}
 int dolby_pcm_decoder_init(int eac3, int channels)
 {
     ++g_dolby_decoder_init_calls;
