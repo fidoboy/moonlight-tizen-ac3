@@ -203,9 +203,11 @@ const SyncFunctions = {
     const hardwareMetricsUrl = hardwareMetricsSupported
       ? String(window.api._baseUrlHttps || '') + '/api/hardware-metrics' : '';
     const hardwareMetricsPpk = hardwareMetricsSupported ? (window.api.ppkstr || '') : '';
-    return Module.startStream(...args.slice(0, 31), selectHoldStreamMenu, mouseEmulationStick,
-      audioPlaybackMode, activeStatsSessionId, hardwareMetricsUrl, hardwareMetricsPpk,
-      hardwareMetricsSupported);
+    const startStreamArgs = args.slice(0, 31).concat([
+      selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, activeStatsSessionId,
+      hardwareMetricsUrl, hardwareMetricsPpk, hardwareMetricsSupported
+    ]);
+    return Module.startStream(startStreamArgs);
   },
   // no parameters
   'stopRequest': (...args) => {
