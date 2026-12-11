@@ -325,7 +325,7 @@ from pathlib import Path
 config = Path(sys.argv[1])
 content = config.read_text(encoding="utf-8")
 marker = '<tizen:metadata key="http://samsung.com/tv/metadata/use.voiceguide"'
-metadata = '<tizen:metadata key="http://samsung.com/tv/metadata/use.game.mode" value="true"/>\\n    '
+metadata = '<tizen:metadata key="http://samsung.com/tv/metadata/use.game.mode" value="true"/>\n    '
 if 'key="http://samsung.com/tv/metadata/use.game.mode"' in content:
     raise SystemExit(f"ForceGM metadata already exists in {config}")
 if content.count(marker) != 1:
