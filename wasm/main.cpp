@@ -447,7 +447,8 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   m_HardwareMetricsUrl = hardwareMetricsSupported ? hardwareMetricsUrl : std::string();
   m_HardwareMetricsPpk = hardwareMetricsSupported ? hardwareMetricsPpk : std::string();
   m_HardwareMetricsSupported = hardwareMetricsSupported &&
-    !m_HardwareMetricsUrl.empty() && !m_HardwareMetricsPpk.empty();
+    m_HardwareMetricsUrl.rfind("https://", 0) == 0 &&
+    !m_HardwareMetricsPpk.empty();
   if (m_HardwareMetricsSupported && !StartHardwareMetricsThread()) {
     m_HardwareMetricsSupported = false;
     m_HardwareMetricsUrl.clear();
