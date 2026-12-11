@@ -345,7 +345,7 @@ jobs:
               echo "--- $log (last 300 lines) ---"
               tail -n 300 "$log"
             done
-      - name: Upload standard ${{ matrix.variant }} hybrid WGT for Apps2Samsung
+      - name: Upload standard ${{ matrix.variant }} hybrid WGT
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.standard_artifact }}
@@ -353,7 +353,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload ForceGM ${{ matrix.variant }} hybrid WGT for Apps2Samsung
+      - name: Upload ForceGM ${{ matrix.variant }} hybrid WGT
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.forcegm_artifact }}
