@@ -372,7 +372,9 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
   // same decoder can host the surround filter without an intermediate libopus stage.
   s_OpusPcmDecoderInitialized = false;
   if (s_AudioBackend == AudioBackend::Emss &&
-      g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_SOFTWARE") {
+      (g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_SOFTWARE" ||
+       (g_Instance->m_AudioPlaybackMode == "WMP_MOONLIGHT_PCM" &&
+        !g_Instance->m_OpticalOutputEnabled))) {
     const bool useBackSurround = g_Instance->m_DolbyChannelLayout != "Normal";
     if (!s_DolbyDecoder.InitializeOpus(
           opusConfig->sampleRate, static_cast<int>(s_channelCount),
