@@ -19,6 +19,8 @@ public:
 
   void SetUpmixEnabled(bool enabled);
   bool Initialize(bool eac3, int outputChannels, bool useBackSurround);
+  bool InitializeOpus(int sampleRate, int outputChannels, int streams,
+    int coupledStreams, const uint8_t* mapping, bool useBackSurround);
   bool Decode(const uint8_t* data, int size, std::vector<int16_t>& pcm, int& samplesPerChannel);
   void Cleanup();
 
@@ -38,4 +40,6 @@ private:
   int m_InputSampleFormat = -1;
   uint64_t m_InputChannelLayout = 0;
   uint64_t m_OutputChannelLayout = 0;
+  uint64_t m_OpusInputChannelLayout = 0;
+  bool m_IsOpus = false;
 };
