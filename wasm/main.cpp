@@ -414,6 +414,10 @@ void* MoonlightInstance::ConnectionThreadFunc(void* context) {
     // is waiting for this connection thread to return. Do not close EMSS twice
     // or publish an early terminal event from this thread.
     if (!me->m_ConnectionCancelled) {
+      // No connection-stop callback is guaranteed when LiStartConnectionEx fails
+      // before the session becomes active, so release the idle metrics worker here.
+      me->SetHardwareMetricsPollingEnabled(false);
+      me->StopHardwareMetricsThread();
       // A failed setup can leave an allocated or attached EMSS source.
       me->CloseMediaSource();
       PostToJs(std::string(MSG_STREAM_TERMINATED) + std::to_string(err));
