@@ -172,6 +172,9 @@ int ml_engine_video_start_completed(void);
 int ml_engine_get_active_audio_codec(void);
 /* Audio processing route: 0=unknown, 1=hardware/direct, 2=software processing. */
 int ml_engine_get_audio_processing_route(void);
+/* Surround upmix status bits: 1=visible, 2=available, 4=enabled. */
+int ml_engine_get_surround_upmix_status(void);
+int ml_engine_set_surround_upmix_enabled(int enabled);
 /* Requested quality: 0=normal, 1=HQ. Host-reported quality: 0=normal, 1=HQ, -1=unknown. */
 int ml_engine_get_requested_audio_quality(void);
 int ml_engine_get_host_reported_audio_quality(void);

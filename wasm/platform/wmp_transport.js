@@ -1141,7 +1141,9 @@
       var engineCommands = command === 'start_session' ||
         command === 'make_cert' || command === 'http_init' ||
         command === 'open_url' || command === 'pair' ||
-        command === 'cancel_request' || command === 'transition_hidden';
+        command === 'cancel_request' || command === 'transition_hidden' ||
+        command === 'get_surround_upmix_status' ||
+        command === 'set_surround_upmix_enabled';
       return engineCommands ? waitForServiceReady(0) : true;
     }).then(function() {
       if (command === 'start_session' && supervisorTerminationObserved) {
@@ -2082,6 +2084,10 @@
     getStatus: function() { return request('get_status'); },
     getLogs: function() { return request('get_new_logs'); },
     toggleStats: function() { return request('toggle_stats'); },
+    getSurroundUpmixStatus: function() { return request('get_surround_upmix_status'); },
+    setSurroundUpmixEnabled: function(enabled) {
+      return request('set_surround_upmix_enabled', {enabled: enabled ? 1 : 0});
+    },
     probeEsplus: function() { return request('probe_esplus'); },
     startStream: function(parameters) {
       // A new stream request must not inherit input permission from an older

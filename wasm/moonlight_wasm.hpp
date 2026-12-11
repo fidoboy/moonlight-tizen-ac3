@@ -396,6 +396,7 @@ class MoonlightInstance {
   std::atomic<bool> m_OpusHardwareActive{false};
   std::atomic<bool> m_DolbyHardwareActive{false};
   std::atomic<bool> m_DolbySoftwareDecode{false};
+  std::atomic<bool> m_SurroundUpmixEnabled{false};
   std::atomic<int> m_AudioTrackCodec{0};
   std::atomic<int> m_AudioTrackChannels{0};
   // 0=unknown, 1=hardware, 2=software; populated from the active EMSS track.
@@ -443,6 +444,7 @@ MessageResult stopStream();
 MessageResult cancelRequest();
 
 void toggleStats();
+void AudDecSetSurroundUpmixEnabled(bool enabled);
 void stun(int callbackId);
 void pair(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber, std::string uniqueId);
 void wakeOnLan(int callbackId, std::string macAddress);

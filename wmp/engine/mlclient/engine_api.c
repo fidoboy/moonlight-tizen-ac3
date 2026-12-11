@@ -31,6 +31,8 @@ extern void AudEsplus_SetDolbyPassthroughEnabled(int enabled);      /* audio_opu
 extern void AudEsplus_SetAudioPlaybackMode(int mode);                 /* audio_opus.c */
 extern int AudEsplus_GetActiveAudioCodec(void);
 extern int AudEsplus_GetAudioProcessingRoute(void);
+extern int AudEsplus_GetSurroundUpmixStatus(void);
+extern int AudEsplus_SetSurroundUpmixEnabled(int enabled);
 extern uint32_t AudEsplus_TakeOpusSoftwareDecodeAverageUs(void);
 
 static int g_dolby_passthrough_enabled;
@@ -373,6 +375,14 @@ int ml_engine_get_active_audio_codec(void) {
 /* 0=unknown, 1=hardware/direct, 2=software processing. */
 int ml_engine_get_audio_processing_route(void) {
   return AudEsplus_GetAudioProcessingRoute();
+}
+
+int ml_engine_get_surround_upmix_status(void) {
+  return AudEsplus_GetSurroundUpmixStatus();
+}
+
+int ml_engine_set_surround_upmix_enabled(int enabled) {
+  return AudEsplus_SetSurroundUpmixEnabled(enabled != 0);
 }
 
 int ml_engine_get_requested_audio_quality(void) {

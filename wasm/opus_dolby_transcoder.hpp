@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include "surround_upmix.hpp"
 #include <cstdint>
 #include <vector>
 
@@ -20,6 +21,7 @@ public:
 
   bool Initialize(const void* opusConfiguration, int outputChannels,
     bool useBackSurround, bool eac3);
+  void SetUpmixEnabled(bool enabled);
   bool Transcode(const uint8_t* data, int size,
     std::vector<std::vector<uint8_t>>& encodedPackets, bool measurePerformance);
   void Cleanup();
@@ -29,6 +31,8 @@ public:
 private:
   bool DrainEncoder(std::vector<std::vector<uint8_t>>& encodedPackets);
 
+  SurroundUpmixFilter m_UpmixFilter;
+  std::atomic<bool> m_UpmixEnabled{false};
   AVCodecContext* m_DecoderContext = nullptr;
   AVCodecContext* m_EncoderContext = nullptr;
   AVFrame* m_DecodedFrame = nullptr;

@@ -1,4 +1,5 @@
 #include "dolby_decoder.hpp"
+#include "surround_upmix.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -14,6 +15,10 @@ extern "C" {
 
 DolbySoftwareDecoder::~DolbySoftwareDecoder() {
   Cleanup();
+}
+
+void DolbySoftwareDecoder::SetUpmixEnabled(bool enabled) {
+  m_UpmixEnabled.store(enabled, std::memory_order_release);
 }
 
 bool DolbySoftwareDecoder::Initialize(bool eac3, int outputChannels, bool useBackSurround) {
@@ -60,6 +65,22 @@ bool DolbySoftwareDecoder::Initialize(bool eac3, int outputChannels, bool useBac
       break;
   }
 
+  return true;
+}
+
+bool DolbySoftwareDecoder::AppendUpmixedFrame(AVFrame* frame, int validSamples,
+  std::vector<int16_t>& pcm, int& samplesPerChannel) {
+  if (!ConfigureResampler(frame)) return false;
+  const int capacity = swr_get_out_samples(m_Resampler, validSamples);
+  if (capacity <= 0) return false;
+  const size_t oldSize = pcm.size();
+  pcm.resize(oldSize + static_cast<size_t>(capacity) * m_OutputChannels);
+  uint8_t* output[] = { reinterpret_cast<uint8_t*>(pcm.data() + oldSize) };
+  const int converted = swr_convert(m_Resampler, output, capacity,
+    const_cast<const uint8_t**>(frame->extended_data), validSamples);
+  if (converted < 0) return false;
+  pcm.resize(oldSize + static_cast<size_t>(converted) * m_OutputChannels);
+  samplesPerChannel += converted;
   return true;
 }
 
@@ -158,7 +179,26 @@ bool DolbySoftwareDecoder::Decode(
     if (receiveResult == AVERROR(EAGAIN) || receiveResult == AVERROR_EOF) {
       break;
     }
-    if (receiveResult < 0 || !ConfigureResampler(m_Frame)) {
+    if (receiveResult < 0) {
+      av_frame_unref(m_Frame);
+      return false;
+    }
+
+    if (m_UpmixEnabled.load(std::memory_order_acquire)) {
+      m_UpmixFilter.SetOutputLayout(m_OutputChannelLayout);
+      if (!m_UpmixFilter.Process(m_Frame, [&](AVFrame* upmixed, int validSamples) {
+            return AppendUpmixedFrame(upmixed, validSamples, pcm, samplesPerChannel);
+          })) {
+        av_frame_unref(m_Frame);
+        return false;
+      }
+      av_frame_unref(m_Frame);
+      continue;
+    }
+
+    if (!m_UpmixFilter.Flush([&](AVFrame* upmixed, int validSamples) {
+          return AppendUpmixedFrame(upmixed, validSamples, pcm, samplesPerChannel);
+        }) || !ConfigureResampler(m_Frame)) {
       av_frame_unref(m_Frame);
       return false;
     }
@@ -196,6 +236,7 @@ bool DolbySoftwareDecoder::Decode(
 }
 
 void DolbySoftwareDecoder::Cleanup() {
+  m_UpmixFilter.Cleanup();
   swr_free(&m_Resampler);
   av_frame_free(&m_Frame);
   avcodec_free_context(&m_CodecContext);

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include "surround_upmix.hpp"
 #include <vector>
 
 struct AVCodecContext;
@@ -15,13 +17,18 @@ public:
   DolbySoftwareDecoder(const DolbySoftwareDecoder&) = delete;
   DolbySoftwareDecoder& operator=(const DolbySoftwareDecoder&) = delete;
 
+  void SetUpmixEnabled(bool enabled);
   bool Initialize(bool eac3, int outputChannels, bool useBackSurround);
   bool Decode(const uint8_t* data, int size, std::vector<int16_t>& pcm, int& samplesPerChannel);
   void Cleanup();
 
 private:
   bool ConfigureResampler(const AVFrame* frame);
+  bool AppendUpmixedFrame(AVFrame* frame, int validSamples,
+    std::vector<int16_t>& pcm, int& samplesPerChannel);
 
+  SurroundUpmixFilter m_UpmixFilter;
+  std::atomic<bool> m_UpmixEnabled{false};
   AVCodecContext* m_CodecContext = nullptr;
   AVFrame* m_Frame = nullptr;
   SwrContext* m_Resampler = nullptr;

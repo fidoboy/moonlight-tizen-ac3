@@ -1000,6 +1000,7 @@ document.addEventListener('keydown', preventNativeMetaKeyDefault, true);
 document.addEventListener('keyup', preventNativeMetaKeyDefault, true);
 
 var isDialogOpen = false; // Flag indicating whether the dialog is open, initial value is false
+var streamMenuDialogOpening = false;
 var isPairingInProgress = false; // Flag indicating whether a pairing process is in progress, initial value is false
 var wasPairingCanceled = false; // Flag indicating whether the current pairing process was canceled by the user, initial value is false
 var isGamepadActive = false; // Flag indicating whether the gamepad input is active, initial value is false
@@ -8493,7 +8494,7 @@ function sendKeysMenuOption(id, keysLabel, keyCodes) {
 }
 
 // Define the options of the Stream Menu in display order, add, remove or reorder entries here to change the menu
-function getStreamMenuOptions() {
+function getStreamMenuOptions(surroundStatus) {
   return [
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendWin', 'WIN', [0x5B]) },
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendAltTab', 'ALT + TAB', [0xA4, 0x09]) },
@@ -8515,6 +8516,23 @@ function getStreamMenuOptions() {
         }
       }
     },
+    (surroundStatus & 1) ? {
+      group: 'upmix',
+      icon: 'spatial_tracking',
+      option: {
+        id: 'streamMenuToggleSurroundUpmix',
+        text: t((surroundStatus & 4) ? 'Disable surround upmix' : 'Enable surround upmix'),
+        disabled: !(surroundStatus & 2),
+        action: function() {
+          var enable = !(surroundStatus & 4);
+          setSurroundUpmixEnabled(enable).then(function() {
+            snackbarLog(enable ? 'Audio upmix enabled' : 'Audio upmix disabled');
+          }).catch(function(error) {
+            console.error('[index.js] Could not change surround upmix state:', error);
+          });
+        }
+      }
+    } : null,
     {
       group: 'disconnect',
       icon: 'power_settings_new',
@@ -8526,7 +8544,52 @@ function getStreamMenuOptions() {
         }
       }
     },
-  ];
+  ].filter(function(option) { return option !== null; });
+}
+
+function getSurroundUpmixStatus() {
+  if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+    if (!window.ESPlusPlayerTransport ||
+        typeof window.ESPlusPlayerTransport.getSurroundUpmixStatus !== 'function') {
+      return Promise.reject(new Error('Native surround upmix status is unavailable.'));
+    }
+    return window.ESPlusPlayerTransport.getSurroundUpmixStatus().then(function(response) {
+      var payload = response && response.payload;
+      if (typeof payload === 'string') {
+        try { payload = JSON.parse(payload); } catch (error) { payload = null; }
+      }
+      if (!response || response.status !== 'ok' || !payload || !Number.isFinite(Number(payload.status))) {
+        throw new Error('Native surround upmix status request failed.');
+      }
+      return Number(payload.status);
+    });
+  }
+  if (typeof Module.getSurroundUpmixStatus !== 'function') return Promise.resolve(0);
+  return Promise.resolve(Number(Module.getSurroundUpmixStatus()) || 0);
+}
+
+function setSurroundUpmixEnabled(enabled) {
+  if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+    if (!window.ESPlusPlayerTransport ||
+        typeof window.ESPlusPlayerTransport.setSurroundUpmixEnabled !== 'function') {
+      return Promise.reject(new Error('Native surround upmix control is unavailable.'));
+    }
+    return window.ESPlusPlayerTransport.setSurroundUpmixEnabled(enabled).then(function(response) {
+      var payload = response && response.payload;
+      if (typeof payload === 'string') {
+        try { payload = JSON.parse(payload); } catch (error) { payload = null; }
+      }
+      if (!response || response.status !== 'ok' || !payload || !Number.isFinite(Number(payload.status))) {
+        throw new Error('Native surround upmix request failed.');
+      }
+      return Number(payload.status);
+    });
+  }
+  if (typeof Module.setSurroundUpmixEnabled !== 'function' ||
+      Module.setSurroundUpmixEnabled(enabled ? 1 : 0) !== 1) {
+    return Promise.reject(new Error('Surround upmix is unavailable for this audio route.'));
+  }
+  return Promise.resolve(true);
 }
 
 function requestManualStreamStop() {
@@ -8563,7 +8626,7 @@ function preloadStreamMenuFonts() {
   // Smart Hub launches load these fonts during the visible transition, before
   // the stream starts. The normal UI loads them through its regular startup path.
   return Promise.all([
-    document.fonts.load('25px "Material Symbols Outlined"', 'sports_esports'),
+    document.fonts.load('25px "Material Symbols Outlined"', 'sports_esports spatial_tracking'),
     document.fonts.load('16px Roboto', 'Stream retransmisión')
   ]).catch(function(error) {
     console.warn('%c[index.js, preloadStreamMenuFonts]', 'color: gray;', 'Could not preload Stream Menu fonts:', error);
@@ -8571,11 +8634,19 @@ function preloadStreamMenuFonts() {
 }
 
 function streamMenuDialog() {
-  if (isDialogOpen) return;
-  createStreamMenuDialog();
+  if (isDialogOpen || streamMenuDialogOpening) return;
+  streamMenuDialogOpening = true;
+  getSurroundUpmixStatus().then(function(status) {
+    streamMenuDialogOpening = false;
+    if (isInGame && !isDialogOpen) createStreamMenuDialog(status);
+  }).catch(function(error) {
+    streamMenuDialogOpening = false;
+    console.error('[index.js] Could not query surround upmix capability:', error);
+    if (isInGame && !isDialogOpen) createStreamMenuDialog(0);
+  });
 }
 
-function createStreamMenuDialog() {
+function createStreamMenuDialog(surroundStatus) {
   var streamMenuDialogOverlay = $('<div>', {
     id: 'streamMenuDialogOverlay',
     class: 'dialog-overlay'
@@ -8595,7 +8666,7 @@ function createStreamMenuDialog() {
   }).appendTo(streamMenuDialog);
 
   var streamMenuGroups = {};
-  getStreamMenuOptions().forEach(function(groupedOption) {
+  getStreamMenuOptions(surroundStatus || 0).forEach(function(groupedOption) {
     var group = streamMenuGroups[groupedOption.group];
     if (!group) {
       group = $('<div>', {
@@ -8616,6 +8687,7 @@ function createStreamMenuDialog() {
       id: menuOption.id,
       class: 'mdl-button mdl-js-button mdl-button--raised mdl-button--colored mdl-js-ripple-effect stream-menu-option stream-menu-option--' + groupedOption.group
     });
+    if (menuOption.disabled) streamMenuDialogOption.prop('disabled', true);
     $('<span>', {
       class: 'stream-menu-option__icon',
       'aria-hidden': 'true',

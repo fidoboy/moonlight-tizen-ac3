@@ -956,6 +956,25 @@ void toggleStats() {
   g_Instance->TogglePerformanceStats();
 }
 
+int getSurroundUpmixStatus() {
+  if (g_Instance == nullptr) return 0;
+  const int channels = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(g_Instance->m_AudioConfig);
+  if (channels <= 2) return 0;
+  int status = 1;
+  if (g_Instance->m_DolbySoftwareDecode.load(std::memory_order_acquire) ||
+      g_Instance->m_OpusToDolbyTranscode.load(std::memory_order_acquire)) status |= 2;
+  if (g_Instance->m_SurroundUpmixEnabled.load(std::memory_order_acquire)) status |= 4;
+  return status;
+}
+
+int setSurroundUpmixEnabled(int enabled) {
+  if (g_Instance == nullptr || !(getSurroundUpmixStatus() & 2)) return 0;
+  const bool active = enabled != 0;
+  g_Instance->m_SurroundUpmixEnabled.store(active, std::memory_order_release);
+  AudDecSetSurroundUpmixEnabled(active);
+  return 1;
+}
+
 void stun(int callbackId) {
   g_Instance->STUN(callbackId);
 }
@@ -1023,6 +1042,8 @@ EMSCRIPTEN_BINDINGS(handle_message) {
   emscripten::function("stopStream", &stopStream);
   emscripten::function("cancelRequest", &cancelRequest);
   emscripten::function("toggleStats", &toggleStats);
+  emscripten::function("getSurroundUpmixStatus", &getSurroundUpmixStatus);
+  emscripten::function("setSurroundUpmixEnabled", &setSurroundUpmixEnabled);
   emscripten::function("stun", &stun);
   emscripten::function("pair", &pair);
   emscripten::function("wakeOnLan", &wakeOnLan);

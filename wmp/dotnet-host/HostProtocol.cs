@@ -1081,6 +1081,12 @@ namespace MoonlightWmpHost
                     case "toggle_stats":
                         ToggleStats(appId, remotePort, id);
                         return;
+                    case "get_surround_upmix_status":
+                        GetSurroundUpmixStatus(appId, remotePort, id);
+                        return;
+                    case "set_surround_upmix_enabled":
+                        SetSurroundUpmixEnabled(bundle, appId, remotePort, id);
+                        return;
                     case "make_cert":
                     case "http_init":
                     case "open_url":
@@ -1305,6 +1311,38 @@ namespace MoonlightWmpHost
                     EndNativeHttpOperation();
                 }
             });
+        }
+
+        private static void GetSurroundUpmixStatus(string appId, string remotePort, string id)
+        {
+            EngineApi engine = _engine;
+            if (engine == null)
+            {
+                Respond(appId, remotePort, id, "error", "{\\"error\\":\\"native_engine_unavailable\\"}");
+                return;
+            }
+            int status = engine.GetSurroundUpmixStatus();
+            Respond(appId, remotePort, id, "ok", "{\\"status\\":" + status.ToString(CultureInfo.InvariantCulture) + "}");
+        }
+
+        private static void SetSurroundUpmixEnabled(Bundle bundle, string appId, string remotePort, string id)
+        {
+            EngineApi engine = _engine;
+            if (engine == null)
+            {
+                Respond(appId, remotePort, id, "error", "{\\"error\\":\\"native_engine_unavailable\\"}");
+                return;
+            }
+            bool enabled = String.Equals(Arg(bundle, "enabled"), "true", StringComparison.OrdinalIgnoreCase) ||
+                Arg(bundle, "enabled") == "1";
+            int success = engine.SetSurroundUpmixEnabled(enabled ? 1 : 0);
+            int status = engine.GetSurroundUpmixStatus();
+            if (success == 0)
+            {
+                Respond(appId, remotePort, id, "error", "{\\"error\\":\\"upmix_unavailable\\"}");
+                return;
+            }
+            Respond(appId, remotePort, id, "ok", "{\\"status\\":" + status.ToString(CultureInfo.InvariantCulture) + "}");
         }
 
         private static void ToggleStats(string appId, string remotePort, string id)

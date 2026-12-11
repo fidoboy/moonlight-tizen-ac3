@@ -1133,6 +1133,19 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #streamMenuDialog .stream-menu-option--stats {
     background-color: rgba(98, 80, 143, 0.530) !important;
 }
+#streamMenuDialog .stream-menu-option--upmix {
+    background-color: rgba(34, 105, 158, 0.560) !important;
+}
+#streamMenuDialog .stream-menu-option--upmix.hovered,
+#streamMenuDialog .stream-menu-option--upmix:focus {
+    background-color: rgba(45, 132, 192, 0.690) !important;
+    box-shadow: 0 0 0 3px rgba(105, 185, 238, 0.790);
+}
+#streamMenuDialog .stream-menu-option--upmix:disabled {
+    opacity: 0.48;
+    box-shadow: none !important;
+    cursor: default;
+}
 #streamMenuDialog .stream-menu-option--disconnect {
     background-color: rgba(179, 38, 30, 0.564) !important;
 }

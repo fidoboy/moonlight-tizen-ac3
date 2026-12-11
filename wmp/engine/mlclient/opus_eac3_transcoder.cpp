@@ -1,4 +1,5 @@
 #include "opus_eac3_transcoder.hpp"
+#include "surround_upmix.hpp"
 #include <new>
 
 extern "C" {
@@ -15,8 +16,18 @@ extern "C" {
 #include <chrono>
 #include <cstring>
 
+static bool WriteUpmixFifoFrame(AVAudioFifo* fifo, AVFrame* frame, int samples) {
+  if (samples <= 0) return true;
+  return av_audio_fifo_realloc(fifo, av_audio_fifo_size(fifo) + samples) >= 0 &&
+    av_audio_fifo_write(fifo, reinterpret_cast<void**>(frame->extended_data), samples) == samples;
+}
+
 OpusDolbyTranscoder::~OpusDolbyTranscoder() {
   Cleanup();
+}
+
+void OpusDolbyTranscoder::SetUpmixEnabled(bool enabled) {
+  m_UpmixEnabled.store(enabled, std::memory_order_release);
 }
 
 bool OpusDolbyTranscoder::Initialize(
@@ -30,9 +41,10 @@ bool OpusDolbyTranscoder::Initialize(
   const auto* opusConfig =
     static_cast<const OPUS_MULTISTREAM_CONFIGURATION*>(opusConfiguration);
   if (opusConfig == nullptr ||
-      (opusConfig->channelCount != 2 && opusConfig->channelCount != 6) ||
+      (opusConfig->channelCount != 2 && opusConfig->channelCount != 6 && opusConfig->channelCount != 8) ||
       opusConfig->channelCount != outputChannels ||
-      (outputChannels != 2 && outputChannels != 6) ||
+      (outputChannels != 2 && outputChannels != 6 && outputChannels != 8) ||
+      (outputChannels == 8 && !eac3) ||
       opusConfig->streams <= 0 ||
       opusConfig->coupledStreams < 0 ||
       opusConfig->coupledStreams > opusConfig->streams ||
@@ -41,9 +53,9 @@ bool OpusDolbyTranscoder::Initialize(
   }
 
   m_Channels = outputChannels;
-  m_ChannelLayout = outputChannels == 2
-    ? AV_CH_LAYOUT_STEREO
-    : (useBackSurround ? AV_CH_LAYOUT_5POINT1_BACK : AV_CH_LAYOUT_5POINT1);
+  m_ChannelLayout = outputChannels == 2 ? AV_CH_LAYOUT_STEREO :
+    (outputChannels == 8 ? AV_CH_LAYOUT_7POINT1 :
+      (useBackSurround ? AV_CH_LAYOUT_5POINT1_BACK : AV_CH_LAYOUT_5POINT1));
 
   const AVCodec* decoder = avcodec_find_decoder(AV_CODEC_ID_OPUS);
   const AVCodec* encoder = avcodec_find_encoder(eac3 ? AV_CODEC_ID_EAC3 : AV_CODEC_ID_AC3);
@@ -208,11 +220,29 @@ bool OpusDolbyTranscoder::Transcode(
     // Mapping family 255 preserves Moonlight's Opus channel order. Its 5.1 mapping
     // is back-surround ordered; swresample remaps it when the selected Dolby layout
     // requests conventional side-surround channels.
-    const uint64_t inputLayout = m_Channels == 6
-      ? AV_CH_LAYOUT_5POINT1_BACK
-      : AV_CH_LAYOUT_STEREO;
+    const uint64_t inputLayout = m_Channels == 8 ? AV_CH_LAYOUT_7POINT1 :
+      (m_Channels == 6 ? AV_CH_LAYOUT_5POINT1_BACK : AV_CH_LAYOUT_STEREO);
     av_channel_layout_uninit(&m_DecodedFrame->ch_layout);
     if (av_channel_layout_from_mask(&m_DecodedFrame->ch_layout, inputLayout) < 0) {
+      av_frame_unref(m_DecodedFrame);
+      return false;
+    }
+
+    if (m_UpmixEnabled.load(std::memory_order_acquire)) {
+      m_UpmixFilter.SetOutputLayout(m_ChannelLayout);
+      if (!m_UpmixFilter.Process(m_DecodedFrame, [&](AVFrame* upmixed, int validSamples) {
+            return WriteUpmixFifoFrame(m_AudioFifo, upmixed, validSamples);
+          })) {
+        av_frame_unref(m_DecodedFrame);
+        return false;
+      }
+      av_frame_unref(m_DecodedFrame);
+      continue;
+    }
+
+    if (!m_UpmixFilter.Flush([&](AVFrame* upmixed, int validSamples) {
+          return WriteUpmixFifoFrame(m_AudioFifo, upmixed, validSamples);
+        })) {
       av_frame_unref(m_DecodedFrame);
       return false;
     }
@@ -251,13 +281,7 @@ bool OpusDolbyTranscoder::Transcode(
       fifoFrame = m_ResampledFrame;
     }
 
-    if (av_audio_fifo_realloc(
-          m_AudioFifo,
-          av_audio_fifo_size(m_AudioFifo) + fifoFrame->nb_samples) < 0 ||
-        av_audio_fifo_write(
-          m_AudioFifo,
-          reinterpret_cast<void**>(fifoFrame->extended_data),
-          fifoFrame->nb_samples) != fifoFrame->nb_samples) {
+    if (!WriteUpmixFifoFrame(m_AudioFifo, fifoFrame, fifoFrame->nb_samples)) {
       if (fifoFrame == m_ResampledFrame) {
         av_frame_unref(m_ResampledFrame);
       }
@@ -343,6 +367,7 @@ bool OpusDolbyTranscoder::DrainEncoder(
 }
 
 void OpusDolbyTranscoder::Cleanup() {
+  m_UpmixFilter.Cleanup();
   av_audio_fifo_free(m_AudioFifo);
   m_AudioFifo = nullptr;
   swr_free(&m_Resampler);
@@ -378,6 +403,13 @@ extern "C" int opus_eac3_transcoder_init(const void* opusConfiguration, int chan
         opus_eac3_transcoder_cleanup();
         return -1;
     }
+    return 0;
+}
+
+extern "C" int opus_eac3_transcoder_set_upmix_enabled(int enabled)
+{
+    if (s_nativeTranscoder == nullptr) return -1;
+    s_nativeTranscoder->SetUpmixEnabled(enabled != 0);
     return 0;
 }
 

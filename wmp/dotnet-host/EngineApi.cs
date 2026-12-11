@@ -214,6 +214,12 @@ namespace MoonlightWmpHost
         internal delegate int AudioProcessingRouteFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int SurroundUpmixStatusFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int SetSurroundUpmixEnabledFn(int enabled);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int AudioQualityFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -312,6 +318,8 @@ namespace MoonlightWmpHost
         internal readonly GamepadStateFn GamepadState;
         internal readonly ActiveAudioCodecFn GetActiveAudioCodec;
         internal readonly AudioProcessingRouteFn GetAudioProcessingRoute;
+        internal readonly SurroundUpmixStatusFn GetSurroundUpmixStatus;
+        internal readonly SetSurroundUpmixEnabledFn SetSurroundUpmixEnabled;
         internal readonly AudioQualityFn GetRequestedAudioQuality;
         internal readonly AudioQualityFn GetHostReportedAudioQuality;
         internal readonly TakeOpusSoftwareDecodeAverageUsFn TakeOpusSoftwareDecodeAverageUs;
@@ -381,6 +389,10 @@ namespace MoonlightWmpHost
                 resolve, "ml_engine_get_active_audio_codec");
             GetAudioProcessingRoute = Bind<AudioProcessingRouteFn>(
                 resolve, "ml_engine_get_audio_processing_route");
+            GetSurroundUpmixStatus = Bind<SurroundUpmixStatusFn>(
+                resolve, "ml_engine_get_surround_upmix_status");
+            SetSurroundUpmixEnabled = Bind<SetSurroundUpmixEnabledFn>(
+                resolve, "ml_engine_set_surround_upmix_enabled");
             GetRequestedAudioQuality = Bind<AudioQualityFn>(
                 resolve, "ml_engine_get_requested_audio_quality");
             GetHostReportedAudioQuality = Bind<AudioQualityFn>(
