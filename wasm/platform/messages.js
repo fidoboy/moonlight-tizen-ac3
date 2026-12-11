@@ -93,6 +93,11 @@ function startESPlusPlayerSession(args, sessionId) {
     gameMode: !!args[28],
     disableWarnings: args[29] === true || args[29] === 1 || args[29] === 'true',
     performanceStats: Number(args[30]) !== 0,
+    hardwareMetricsUrl: window.api && window.api.hardwareMetricsVersion > 0
+      ? String(window.api._baseUrlHttps || '') + '/api/hardware-metrics' : '',
+    hardwareMetricsPpk: window.api && window.api.hardwareMetricsVersion > 0
+      ? (window.api.ppkstr || '') : '',
+    hardwareMetricsSupported: !!(window.api && window.api.hardwareMetricsVersion > 0),
     sessionId: sessionId
   };
 
@@ -193,7 +198,13 @@ const SyncFunctions = {
     if (typeof Module.setDolbyChannelLayout === 'function') {
       Module.setDolbyChannelLayout(dolbyChannelLayout);
     }
-    return Module.startStream(...args.slice(0, 31), selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, activeStatsSessionId);
+    const hardwareMetricsSupported = !!(window.api && window.api.hardwareMetricsVersion > 0);
+    const hardwareMetricsUrl = hardwareMetricsSupported
+      ? String(window.api._baseUrlHttps || '') + '/api/hardware-metrics' : '';
+    const hardwareMetricsPpk = hardwareMetricsSupported ? (window.api.ppkstr || '') : '';
+    return Module.startStream(...args.slice(0, 31), selectHoldStreamMenu, mouseEmulationStick,
+      audioPlaybackMode, activeStatsSessionId, hardwareMetricsUrl, hardwareMetricsPpk,
+      hardwareMetricsSupported);
   },
   // no parameters
   'stopRequest': (...args) => {
