@@ -106,12 +106,13 @@ body:
   - type: dropdown
     id: audio-codec
     attributes:
-      label: Audio codec shown in the statistics overlay
+      label: Audio codec displayed during streaming sessions in the stats overlay
       options:
-        - OPUS
-        - AC-3
-        - E-AC-3
-        - No active stream
+        - OPUS codec
+        - AC-3 codec
+        - E-AC-3 codec 
+        - PCM codec
+        - No active stream / No audio used
         - Not sure
       multiple: false
       default: 0
