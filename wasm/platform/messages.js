@@ -1016,6 +1016,90 @@ function createPerformanceStatsTextRow(textElement, rowId) {
     prefixText:prefixText,hq:hq,middleText:middleText,hdr:hdr,modeGroup:modeGroup,
     modeIcon:modeIcon,modeIconText:modeIconText,modeText:modeText,suffixText:suffixText};
 }
+function createPerformanceStatsHardwareGauge(id, label, showGpuName) {
+  var item = document.createElement('div');
+  item.className = 'performance-stats-hardware-gauge';
+  item.dataset.metric = id;
+  var canvas = document.createElement('canvas');
+  canvas.className = 'performance-stats-hardware-gauge-canvas';
+  canvas.width = 120;
+  canvas.height = 78;
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', label);
+  var value = document.createElement('div');
+  value.className = 'performance-stats-hardware-gauge-value';
+  value.textContent = '--';
+  var caption = document.createElement('div');
+  caption.className = 'performance-stats-hardware-gauge-label';
+  caption.textContent = t(label);
+  item.appendChild(canvas);
+  item.appendChild(value);
+  item.appendChild(caption);
+  var gpuName = null;
+  if (showGpuName) {
+    gpuName = document.createElement('div');
+    gpuName.className = 'performance-stats-hardware-gauge-gpu-name';
+    gpuName.textContent = '';
+    item.appendChild(gpuName);
+  }
+  return {item:item,canvas:canvas,value:value,label:caption,gpuName:gpuName};
+}
+
+function drawPerformanceStatsHardwareGauge(gauge, value) {
+  if (!gauge) return;
+  var valid = Number.isFinite(value) && value >= 0;
+  var percent = valid ? Math.max(0, Math.min(100, value)) : 0;
+  var color = !valid ? '#858b96' : percent >= 90 ? '#ff4d4f' :
+    percent >= 70 ? '#f2cc45' : '#35c879';
+  var context = gauge.canvas.getContext('2d');
+  if (context) {
+    context.clearRect(0, 0, gauge.canvas.width, gauge.canvas.height);
+    context.lineWidth = 9;
+    context.lineCap = 'round';
+    context.strokeStyle = 'rgba(255,255,255,0.16)';
+    context.beginPath();
+    context.arc(60, 65, 43, Math.PI, Math.PI * 2, false);
+    context.stroke();
+    if (valid && percent > 0) {
+      context.strokeStyle = color;
+      context.beginPath();
+      context.arc(60, 65, 43, Math.PI, Math.PI + Math.PI * percent / 100, false);
+      context.stroke();
+    }
+  }
+  gauge.value.textContent = valid ? Math.round(percent) + '%' : '--';
+  gauge.value.style.color = color;
+}
+
+function renderPerformanceStatsHardwareMetrics(data) {
+  var elements = performanceStatsOverlayElements;
+  if (!performanceStatsHardwareMetricsSupported || !elements ||
+      !elements.hardwareMetrics || !data || data.version !== 1) return;
+  var cpuValue = data.cpu && Number.isFinite(Number(data.cpu.cpu_usage_percent))
+    ? Number(data.cpu.cpu_usage_percent) : null;
+  var gpus = Array.isArray(data.gpus) ? data.gpus : [];
+  var selectedGpu = null;
+  gpus.forEach(function(gpu) {
+    if (!gpu || !gpu.metrics) return;
+    var usage = Number(gpu.metrics.gpu_usage_percent);
+    if (!Number.isFinite(usage) || usage < 0) return;
+    if (!selectedGpu || usage > selectedGpu.usage) {
+      selectedGpu = {source:gpu,usage:usage};
+    }
+  });
+  var gpuMetrics = selectedGpu && selectedGpu.source.metrics ? selectedGpu.source.metrics : null;
+  var vramValue = gpuMetrics && Number.isFinite(Number(gpuMetrics.gpu_vram_usage_percent))
+    ? Number(gpuMetrics.gpu_vram_usage_percent) : null;
+  drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.cpu, cpuValue);
+  drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.gpu,
+    selectedGpu ? selectedGpu.usage : null);
+  drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.vram, vramValue);
+  if (elements.hardwareMetrics.gpu.gpuName) {
+    elements.hardwareMetrics.gpu.gpuName.textContent =
+      selectedGpu && selectedGpu.source.name ? String(selectedGpu.source.name) : '';
+  }
+}
+
 function ensurePerformanceStatsOverlayElements() {
   var container = document.getElementById('performance-stats');
   if (!container) return null;
@@ -1159,6 +1243,21 @@ function ensurePerformanceStatsOverlayElements() {
   captureCanvas.style.minWidth = '100%';
   captureCanvas.style.height = PERFORMANCE_STATS_CAPTURE_GRAPH_HEIGHT + 'px';
   captureCanvas.style.marginTop = '16px';
+  var hardwareMetricsBlock = null;
+  var hardwareMetricsGauges = null;
+  if (performanceStatsHardwareMetricsSupported) {
+    hardwareMetricsBlock = document.createElement('div');
+    hardwareMetricsBlock.id = 'performance-stats-hardware-metrics';
+    hardwareMetricsBlock.className = 'performance-stats-hardware-metrics';
+    hardwareMetricsGauges = {
+      cpu:createPerformanceStatsHardwareGauge('cpu', 'CPU Usage', false),
+      gpu:createPerformanceStatsHardwareGauge('gpu', 'GPU Usage', true),
+      vram:createPerformanceStatsHardwareGauge('vram', 'VRAM Usage', false)
+    };
+    hardwareMetricsBlock.appendChild(hardwareMetricsGauges.cpu.item);
+    hardwareMetricsBlock.appendChild(hardwareMetricsGauges.gpu.item);
+    hardwareMetricsBlock.appendChild(hardwareMetricsGauges.vram.item);
+  }
   var captureWaiting = document.createElement('div');
   captureWaiting.id = 'performance-stats-capture-waiting';
   captureWaiting.className = 'performance-stats-capture-waiting';
@@ -1203,6 +1302,7 @@ function ensurePerformanceStatsOverlayElements() {
   container.appendChild(textElement);
   container.appendChild(captureWaiting);
   container.appendChild(captureCanvas);
+  if (hardwareMetricsBlock) container.appendChild(hardwareMetricsBlock);
   container.appendChild(canvas);
   container.appendChild(hostCanvas);
   container.appendChild(encryptionStatusSlot);
@@ -1213,7 +1313,8 @@ function ensurePerformanceStatsOverlayElements() {
   performanceStatsOverlayElements = {
     container:container,text:textElement,textRows:textRows,textRowsById:textRowsById,
     captureTimingRow:captureTimingRow,captureTimingValueText:captureTimingValueText,nudgeRow:nudgeRow,canvas:canvas,hostCanvas:hostCanvas,
-    captureCanvas:captureCanvas,captureWaiting:captureWaiting,encryptionStatus:encryptionStatus,
+    captureCanvas:captureCanvas,captureWaiting:captureWaiting,
+    hardwareMetrics:hardwareMetricsGauges,encryptionStatus:encryptionStatus,
     encryptionStatusSlot:encryptionStatusSlot,
     engineLabelText:engineLabelText,engineValueText:engineValueText,
     slowOpusIndicator:slowOpusIndicator,pillsRow:pillsRow
