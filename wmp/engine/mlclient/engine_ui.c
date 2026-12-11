@@ -86,18 +86,15 @@ int ml_engine_http_init(const char *cert_pem, const char *key_pem, const char *u
   return 0;
 }
 
-int ml_engine_open_url(const char *url, const char *ppk, unsigned char **out, int *out_len) {
-  { /* the trace stops before rikey= (session key) */
-    const char *u0 = url ? url : "(null)", *rk = strstr(u0, "rikey=");
-    MLT("ml_engine_open_url url=%.*s%s ppk=%s", rk ? (int)(rk - u0) : (int)strlen(u0), u0, rk ? "rikey=(hidden)" : "",
-        ppk && *ppk ? "(set)" : "(none)");
-    (void)rk;   /* MLT is empty in release */
-  }
+static int ml_engine_open_url_internal(const char *url, const char *ppk,
+                                       HTTP_REQUEST_CONTEXT *context, long timeout_ms,
+                                       unsigned char **out, int *out_len) {
   if (!url || !out || !out_len) return GS_INVALID;
   *out = NULL; *out_len = 0;
   char *full = NULL;
   const char *u = url;
   if (strstr(url, "/launch?") || strstr(url, "/resume?")) {
+    if (context != NULL) return GS_INVALID;
     mldiag_note_launch(url);
     const char *q = LiGetLaunchUrlQueryParameters();
     size_t n = strlen(url) + strlen(q) + 1;
@@ -108,7 +105,9 @@ int ml_engine_open_url(const char *url, const char *ppk, unsigned char **out, in
   }
   PHTTP_DATA data = http_create_data();
   if (!data) { free(full); return GS_OUT_OF_MEMORY; }
-  int rc = http_request(u, ppk && *ppk ? ppk : NULL, data);
+  int rc = context != NULL
+    ? http_request_with_context(u, ppk && *ppk ? ppk : NULL, data, context, timeout_ms)
+    : http_request(u, ppk && *ppk ? ppk : NULL, data);
   if (rc == 0) {
     *out = malloc(data->size + 1);
     if (!*out) rc = GS_OUT_OF_MEMORY;
@@ -120,8 +119,38 @@ int ml_engine_open_url(const char *url, const char *ppk, unsigned char **out, in
   }
   http_free_data(data);
   free(full);
-  MLT("ml_engine_open_url -> %d len=%d", rc, *out_len);
   return rc;
+}
+
+int ml_engine_open_url(const char *url, const char *ppk, unsigned char **out, int *out_len) {
+  { /* the trace stops before rikey= (session key) */
+    const char *u0 = url ? url : "(null)", *rk = strstr(u0, "rikey=");
+    MLT("ml_engine_open_url url=%.*s%s ppk=%s", rk ? (int)(rk - u0) : (int)strlen(u0), u0, rk ? "rikey=(hidden)" : "",
+        ppk && *ppk ? "(set)" : "(none)");
+    (void)rk;
+  }
+  int rc = ml_engine_open_url_internal(url, ppk, NULL, 0, out, out_len);
+  MLT("ml_engine_open_url -> %d len=%d", rc, out_len ? *out_len : 0);
+  return rc;
+}
+
+void* ml_engine_http_request_context_create(void) {
+  return http_request_context_create();
+}
+
+void ml_engine_http_request_context_cancel(void *context) {
+  http_request_context_cancel((HTTP_REQUEST_CONTEXT*)context);
+}
+
+void ml_engine_http_request_context_free(void *context) {
+  http_request_context_free((HTTP_REQUEST_CONTEXT*)context);
+}
+
+int ml_engine_open_url_with_context(const char *url, const char *ppk, void *context,
+                                    long timeout_ms, unsigned char **out, int *out_len) {
+  if (context == NULL || timeout_ms <= 0) return GS_INVALID;
+  return ml_engine_open_url_internal(url, ppk, (HTTP_REQUEST_CONTEXT*)context,
+                                     timeout_ms, out, out_len);
 }
 
 int ml_engine_pair(int server_major, const char *address, int http_port, const char *pin,
