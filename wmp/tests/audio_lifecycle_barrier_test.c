@@ -232,6 +232,19 @@ void esplus_audio_preroll_record(uint32_t bytes, uint32_t codec)
 int esplus_opus_fallback_ready(void) { return 0; }
 void LiReportVideoRendererError(void) {}
 
+#include "../engine/mlclient/dolby_pcm_decoder.h"
+#include "../engine/mlclient/opus_eac3_transcoder.h"
+#include "../engine/mlclient/mlengine.h"
+
+int dolby_pcm_decoder_set_upmix_enabled(int enabled) { (void)enabled; return 0; }
+int opus_eac3_transcoder_set_upmix_enabled(int enabled) { (void)enabled; return 0; }
+void ml_engine_notify_surround_upmix_applied(uint64_t request_id, int enabled, int success)
+{
+    (void)request_id;
+    (void)enabled;
+    (void)success;
+}
+
 #include "../engine/mlclient/audio_opus.c"
 
 static AUDIO_RENDERER_CALLBACKS g_audio_test_callbacks;
