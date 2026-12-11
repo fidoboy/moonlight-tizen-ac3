@@ -1,5 +1,6 @@
 #include "dolby_pcm_decoder.h"
 #include "surround_upmix.hpp"
+#include "Limelight.h"
 #include <chrono>
 #include <new>
 #include <vector>
@@ -18,6 +19,46 @@ class DolbyPcmDecoder {
 public:
   ~DolbyPcmDecoder() { Cleanup(); }
   void SetUpmixEnabled(bool enabled) { m_UpmixEnabled.store(enabled, std::memory_order_release); }
+  bool InitializeOpus(const OPUS_MULTISTREAM_CONFIGURATION* config, int channels) {
+    Cleanup();
+    if (!config || channels != config->channelCount ||
+        (channels != 2 && channels != 6 && channels != 8) ||
+        config->streams <= 0 || config->coupledStreams < 0 ||
+        config->coupledStreams > config->streams ||
+        config->streams + config->coupledStreams > 255) return false;
+    const AVCodec* decoder = avcodec_find_decoder(AV_CODEC_ID_OPUS);
+    if (!decoder) return false;
+    m_Context = avcodec_alloc_context3(decoder);
+    m_Frame = av_frame_alloc();
+    if (!m_Context || !m_Frame) { Cleanup(); return false; }
+    const int extraSize = channels == 2 ? 19 : 21 + channels;
+    m_Context->extradata = static_cast<uint8_t*>(
+      av_mallocz(static_cast<size_t>(extraSize) + AV_INPUT_BUFFER_PADDING_SIZE));
+    if (!m_Context->extradata) { Cleanup(); return false; }
+    m_Context->extradata_size = extraSize;
+    uint8_t* head = m_Context->extradata;
+    std::memcpy(head, "OpusHead", 8);
+    head[8] = 1; head[9] = static_cast<uint8_t>(channels);
+    head[10] = head[11] = 0;
+    head[12] = 0x80; head[13] = 0xBB; head[14] = head[15] = 0;
+    head[16] = head[17] = 0;
+    head[18] = channels == 2 ? 0 : 255;
+    if (channels > 2) {
+      head[19] = static_cast<uint8_t>(config->streams);
+      head[20] = static_cast<uint8_t>(config->coupledStreams);
+      for (int i = 0; i < channels; ++i) head[21 + i] = config->mapping[i];
+    }
+    m_Context->thread_count = 1;
+    m_Context->sample_rate = 48000;
+    m_Channels = channels;
+    m_OutputLayout = channels == 2 ? AV_CH_LAYOUT_STEREO :
+      (channels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1);
+    m_OpusInputLayout = channels == 2 ? AV_CH_LAYOUT_STEREO :
+      (channels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1_BACK);
+    if (avcodec_open2(m_Context, decoder, nullptr) < 0) { Cleanup(); return false; }
+    m_IsOpus = true;
+    return true;
+  }
   bool Initialize(bool eac3, int channels) {
     Cleanup();
     if (channels != 2 && channels != 6 && channels != 8) return false;
@@ -49,6 +90,12 @@ public:
       const int received = avcodec_receive_frame(m_Context, m_Frame);
       if (received == AVERROR(EAGAIN) || received == AVERROR_EOF) break;
       if (received < 0 || m_Frame->nb_samples <= 0) { av_frame_unref(m_Frame); return false; }
+      if (m_IsOpus) {
+        av_channel_layout_uninit(&m_Frame->ch_layout);
+        if (av_channel_layout_from_mask(&m_Frame->ch_layout, m_OpusInputLayout) < 0) {
+          av_frame_unref(m_Frame); return false;
+        }
+      }
       if (m_UpmixEnabled.load(std::memory_order_acquire)) {
         m_UpmixFilter.SetOutputLayout(m_OutputLayout);
         if (!m_UpmixFilter.Process(m_Frame, [&](AVFrame* upmixed, int validSamples) {
@@ -107,6 +154,7 @@ public:
     av_frame_free(&m_Frame);
     avcodec_free_context(&m_Context);
     m_Channels = 0; m_InputFormat = AV_SAMPLE_FMT_NONE; m_InputRate = 0;
+    m_IsOpus = false; m_OpusInputLayout = 0;
     m_TimeNs.store(0, std::memory_order_relaxed); m_Count.store(0, std::memory_order_relaxed);
   }
 private:
@@ -155,6 +203,8 @@ private:
   AVSampleFormat m_InputFormat = AV_SAMPLE_FMT_NONE;
   int m_InputRate = 0, m_Channels = 0;
   uint64_t m_OutputLayout = 0;
+  uint64_t m_OpusInputLayout = 0;
+  bool m_IsOpus = false;
   std::atomic<uint64_t> m_TimeNs{0}, m_Count{0};
 };
 
