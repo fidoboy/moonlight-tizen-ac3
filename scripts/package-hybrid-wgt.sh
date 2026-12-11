@@ -19,6 +19,7 @@ run_tz() {
 
 TIZEN_CORE_CLI="/home/tizen/tizen-studio/tools/tizen-core/tz"
 DOTNET_BUILD_CONFIGURATION="${DOTNET_BUILD_CONFIGURATION:-Release}"
+BASE_WGT_NAME="${BASE_WGT_NAME:-MoonlightWeb-base.wgt}"
 case "$DOTNET_BUILD_CONFIGURATION" in
   Debug|Release) ;;
   *) echo "::error::Unsupported .NET build configuration: $DOTNET_BUILD_CONFIGURATION"; exit 1 ;;
@@ -315,6 +316,28 @@ print("WMP Tizen Core dependency TPK payload and manifest verified.")
 PY
 echo "WMP service TPK: $wmp_tpk"
 
+add_forcegm_metadata() {
+  local config="$1"
+  python3 - "$config" <<'PY'
+import sys
+from pathlib import Path
+
+config = Path(sys.argv[1])
+content = config.read_text(encoding="utf-8")
+marker = '<tizen:metadata key="http://samsung.com/tv/metadata/use.voiceguide"'
+metadata = '<tizen:metadata key="http://samsung.com/tv/metadata/use.game.mode" value="true"/>\n    '
+if 'key="http://samsung.com/tv/metadata/use.game.mode"' in content:
+    raise SystemExit(f"ForceGM metadata already exists in {config}")
+if content.count(marker) != 1:
+    raise SystemExit(
+        f"Expected exactly one voiceguide metadata insertion point in {config}; "
+        f"found {content.count(marker)}"
+    )
+config.write_text(content.replace(marker, metadata + marker, 1), encoding="utf-8")
+PY
+  grep -Fq 'key="http://samsung.com/tv/metadata/use.game.mode" value="true"' "$config"
+}
+
 package_hybrid() {
   local source="$1" name="$2" base_wgt="$3" output="$4"
   local draft="$RUNNER_TEMP/$name-unsigned.wgt"
@@ -330,6 +353,12 @@ package_hybrid() {
   rm -rf "$project"
   mkdir -p "$project"
   unzip -q "$draft" -d "$project"
+
+  # ForceGM is the sole variant-specific payload change. Apply its metadata
+  # after assembling the common hybrid package and before final WGT signing.
+  if [[ "$name" == *ForceGM* ]]; then
+    add_forcegm_metadata "$project/res/wgt/config.xml"
+  fi
 
   # Tizen Core's hybrid packer currently rewrites the Samsung-specific
   # web.service declaration into the W3C feature namespace. Restore the
@@ -648,8 +677,62 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
 PY
 }
 
-package_hybrid "$RUNNER_TEMP/web" MoonlightWeb "$RUNNER_TEMP/$BASE_WGT_NAME" "$RUNNER_TEMP/$BUILD_OUTPUT_NAME"
 mkdir -p "$RUNNER_TEMP/hybrid-output"
-cp "$RUNNER_TEMP/$BUILD_OUTPUT_NAME" "$RUNNER_TEMP/hybrid-output/$BUILD_OUTPUT_NAME"
-(cd "$RUNNER_TEMP/hybrid-output" && sha256sum "$BUILD_OUTPUT_NAME" > SHA256SUMS)
+
+if [[ -n "${BUILD_OUTPUT_NAME:-}" ]]; then
+  # Backward-compatible single-package mode used by release-stable.
+  package_hybrid "$RUNNER_TEMP/web" MoonlightWeb "$RUNNER_TEMP/$BASE_WGT_NAME" "$RUNNER_TEMP/$BUILD_OUTPUT_NAME"
+  cp "$RUNNER_TEMP/$BUILD_OUTPUT_NAME" "$RUNNER_TEMP/hybrid-output/$BUILD_OUTPUT_NAME"
+else
+  # Build/package all shared components once, then create the two final
+  # variants. They diverge only in res/wgt/config.xml before final signing.
+  standard_name="Moonlight.wgt"
+  forcegm_name="Moonlight-ForceGM.wgt"
+  if [[ "$DOTNET_BUILD_CONFIGURATION" == "Debug" ]]; then
+    standard_name="Moonlight-Debug.wgt"
+    forcegm_name="Moonlight-Debug-ForceGM.wgt"
+  fi
+
+  forcegm_source="$RUNNER_TEMP/web-forcegm"
+  cp -a "$RUNNER_TEMP/web" "$forcegm_source"
+  add_forcegm_metadata "$forcegm_source/config.xml"
+
+  package_hybrid "$RUNNER_TEMP/web" MoonlightWeb "$RUNNER_TEMP/$BASE_WGT_NAME" "$RUNNER_TEMP/$standard_name"
+  package_hybrid "$forcegm_source" MoonlightWebForceGM "$RUNNER_TEMP/$BASE_WGT_NAME" "$RUNNER_TEMP/$forcegm_name"
+
+  # Enforce the key invariant: apart from regenerated signatures, the
+  # only differing member in the final signed WGTs is the Web config.xml.
+  python3 - "$RUNNER_TEMP/$standard_name" "$RUNNER_TEMP/$forcegm_name" <<'PY'
+import sys
+import zipfile
+
+standard_path, forcegm_path = sys.argv[1:]
+signature_files = {"author-signature.xml", "signature1.xml", "signature2.xml"}
+with zipfile.ZipFile(standard_path) as standard, zipfile.ZipFile(forcegm_path) as forcegm:
+    standard_names = set(standard.namelist())
+    forcegm_names = set(forcegm.namelist())
+    if standard_names != forcegm_names:
+        raise SystemExit("Standard and ForceGM WGTs have different archive members")
+    changed = sorted(
+        name for name in standard_names
+        if name not in signature_files and standard.read(name) != forcegm.read(name)
+    )
+    if changed != ["res/wgt/config.xml"]:
+        raise SystemExit(
+            "Standard and ForceGM WGTs must differ only in res/wgt/config.xml "
+            f"(excluding regenerated signatures); changed members: {changed}"
+        )
+    standard_config = standard.read("res/wgt/config.xml").decode("utf-8")
+    forcegm_config = forcegm.read("res/wgt/config.xml").decode("utf-8")
+    key = 'key="http://samsung.com/tv/metadata/use.game.mode"'
+    if key in standard_config or forcegm_config.count(key) != 1:
+        raise SystemExit("ForceGM metadata presence is incorrect in the final WGTs")
+print("Standard and ForceGM WGTs verified: identical payloads except the ForceGM metadata and regenerated signatures.")
+PY
+
+  cp "$RUNNER_TEMP/$standard_name" "$RUNNER_TEMP/hybrid-output/$standard_name"
+  cp "$RUNNER_TEMP/$forcegm_name" "$RUNNER_TEMP/hybrid-output/$forcegm_name"
+fi
+
+(cd "$RUNNER_TEMP/hybrid-output" && sha256sum *.wgt > SHA256SUMS)
 
