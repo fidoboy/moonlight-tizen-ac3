@@ -89,12 +89,17 @@ body[data-color-theme="midnight-violet"] {
 ============================= */
 body {
     color: #fff;
-    background-color: var(--theme-background);
+    background-color: transparent;
     font-family: 'Roboto', sans-serif;
     scroll-behavior: smooth;
     -webkit-user-select: none;
     -moz-user-select: none;
     user-select: none;
+}
+
+/* Reveal the theme background only when the normal launch splash starts fading out. */
+html.normal-launch-background-ready body {
+    background-color: var(--theme-background);
 }
 /* Four isolated fullscreen UI layers. Only these roots define global stacking. */
 #wasm_module {
