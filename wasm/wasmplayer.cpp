@@ -2685,7 +2685,7 @@ void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
     PHTTP_DATA data = http_create_data();
     int result = data != nullptr
       ? http_request_with_context(url.c_str(), ppk.c_str(), data, requestContext, 2500)
-      : GS_OUT_OF_MEMORY;
+      : -1;
     std::string response;
     if (result == 0 && data != nullptr && data->size > 0) {
       response.assign(data->memory, data->size);
