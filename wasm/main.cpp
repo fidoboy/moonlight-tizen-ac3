@@ -442,6 +442,10 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
    std::string hardwareMetricsUrl, std::string hardwareMetricsPpk, bool hardwareMetricsSupported) {
   
   m_StatsLayoutSessionId = statsSessionId;
+  m_HardwareMetricsUrl = hardwareMetricsSupported ? hardwareMetricsUrl : std::string();
+  m_HardwareMetricsPpk = hardwareMetricsSupported ? hardwareMetricsPpk : std::string();
+  m_HardwareMetricsSupported = hardwareMetricsSupported &&
+    !m_HardwareMetricsUrl.empty() && !m_HardwareMetricsPpk.empty();
   m_StatsLayoutAudioReady.store(false, std::memory_order_relaxed);
   m_StatsLayoutVideoReady.store(false, std::memory_order_relaxed);
   m_StatsLayoutSent.store(false, std::memory_order_relaxed);
