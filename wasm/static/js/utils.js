@@ -170,6 +170,7 @@ function NvHTTP(address, clientUid, userEnteredAddress = '', macAddress) {
   this.appVersion = '';
   this.gfeVersion = '';
   this.serverMajorVersion = 0;
+  this.hardwareMetricsVersion = 0;
   this.serverState = '';
   this.isNvidiaServerSoftware = false;
   this.gputype = '';
