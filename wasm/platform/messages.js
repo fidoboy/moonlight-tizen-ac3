@@ -448,6 +448,8 @@ var performanceStatsRttSortValues = [];
 var performanceStatsHostLatencySortValues = [];
 var performanceStatsHostLatencyLatest = null;
 var performanceStatsCaptureTimingSupported = null;
+var performanceStatsHardwareMetricsSupported = false;
+var performanceStatsHardwareMetricsLatest = null;
 var performanceStatsCaptureTimingLatest = null;
 var performanceStatsPendingFirstReveal = false;
 var performanceStatsInitialSnapshotReady = false;
@@ -3400,6 +3402,7 @@ function handleMessage(msg) {
         typeof layoutContract.audioEnabled !== 'boolean' ||
         typeof layoutContract.slowOpusActive !== 'boolean' ||
         typeof layoutContract.captureTimingSupported !== 'boolean' ||
+        typeof layoutContract.hardwareMetricsSupported !== 'boolean' ||
         !layoutRowsValid ||
         !Array.isArray(layoutContract.indicators) ||
         layoutContract.indicators.join('|') !== 'slowOpus|engine|emss|wmp|h264|hevc|av1|hdr|opus|dd|ddplus|pcm|harddec|softdec|stereo|51|71|wifi|eth|game' ||
@@ -3412,6 +3415,7 @@ function handleMessage(msg) {
     window._slowOpusDecoderActive = layoutContract.slowOpusActive;
     performanceStatsSlowOpusStatusReady = true;
     performanceStatsCaptureTimingSupported = layoutContract.captureTimingSupported === true;
+    performanceStatsHardwareMetricsSupported = layoutContract.hardwareMetricsSupported === true;
     initializePerformanceStatsLayout();
     if (performanceStatsPendingSessionInfo &&
         performanceStatsPendingSessionInfo.sessionId === performanceStatsSessionId) {
