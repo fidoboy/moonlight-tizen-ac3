@@ -162,7 +162,7 @@ const SyncFunctions = {
   framePacing, optimizeGames, rumbleFeedback, mouseEmulation, flipABfaceButtons, flipXYfaceButtons, audioBackend,
   audioConfig, opticalOutputEnabled, audioSync, audioJitter, playHostAudio, decryptHostAudio, videoCodec, hdrMode,
   fullRange, gameMode, disableWarnings, performanceStats, dolbyChannelLayout,
-  selectHoldStreamMenu, mouseEmulationStick, persistedStreamingEngine, audioPlaybackMode */
+  selectHoldStreamMenu, mouseEmulationStick, persistedStreamingEngine, audioPlaybackMode, hostUsageStats */
   'startRequest': (...args) => {
     // Reset overlay state for every new session, including sessions started after
     // a previous stream set performanceStatsStreamTerminated.
@@ -1152,7 +1152,9 @@ function renderPerformanceStatsHardwareMetrics(data) {
       var temperature = rawTemperature != null && Number.isFinite(Number(rawTemperature))
         ? Number(rawTemperature) : null;
       if (gpuName) title += ' - ' + gpuName;
-      if (temperature !== null) title += ' (' + Math.round(temperature) + 'º)';
+      if (temperature !== null && temperature >= 0 && temperature <= 200) {
+        title += ' (' + Math.round(temperature) + 'º)';
+      }
     }
     elements.hardwareMetricsTitle.textContent = title;
   }
@@ -3636,7 +3638,8 @@ function handleMessage(msg) {
         };
         if (!performanceStatsLayoutContract ||
             performanceStatsLayoutContract.sessionId !== performanceStatsSessionId) return;
-        performanceStatsCaptureTimingSupported = performanceStatsPendingSessionInfo.captureTimingSupported;
+        performanceStatsCaptureTimingSupported = performanceStatsHostUsageStatsEnabled &&
+          performanceStatsPendingSessionInfo.captureTimingSupported;
         window._slowOpusDecoderActive = performanceStatsPendingSessionInfo.slowOpusActive;
         performanceStatsSlowOpusStatusReady = true;
         performanceStatsSessionInfoText = performanceStatsPendingSessionInfo.text;

@@ -11156,7 +11156,7 @@ function savePerformanceStats() {
     const chosenPerformanceStats = $('#performanceStatsSwitch').prop('checked');
     console.log('%c[index.js, savePerformanceStats]', 'color: green;', 'Saving performance stats state: ' + chosenPerformanceStats);
 
-    // The two child settings follow the switch immediately; do not wait for
+    // The child settings follow the switch immediately; do not wait for
     // a potentially stale preferences snapshot after persistence.
     updatePerformanceStatsPositionAvailability(chosenPerformanceStats);
 
