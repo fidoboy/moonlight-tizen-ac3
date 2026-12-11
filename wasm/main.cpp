@@ -1019,6 +1019,9 @@ void setSurroundUpmixEnabled(int enabled, int callbackId) {
   g_SurroundUpmixRequested.store(active, std::memory_order_release);
   AudDecSetSurroundUpmixEnabled(active);
   g_SurroundUpmixCallbackId.store(callbackId, std::memory_order_release);
+  // Cleanup may have raced the request while the sentinel was reserved.
+  if (!(getSurroundUpmixStatus() & 2))
+    AudDecCompleteSurroundUpmixRequestForPacket(callbackId, false);
 }
 
 void stun(int callbackId) {

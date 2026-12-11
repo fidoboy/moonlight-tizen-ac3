@@ -8582,7 +8582,11 @@ function setSurroundUpmixEnabled(enabled) {
       if (!response || response.status !== 'ok' || !payload || !Number.isFinite(Number(payload.status))) {
         throw new Error('Native surround upmix request failed.');
       }
-      return Number(payload.status);
+      var status = Number(payload.status);
+      if (!(status & 2) || !!(status & 4) !== !!enabled || (status & 8)) {
+        throw new Error('Native audio processing did not confirm the requested upmix state.');
+      }
+      return status;
     });
   }
   if (typeof Module.setSurroundUpmixEnabled !== 'function' ||
