@@ -1292,7 +1292,7 @@ vm.runInNewContext(source, transportContext);
   assert.ok(!indexSource.includes('stream-background-black') &&
     !styleSource.includes('stream-background-black'),
     'the ineffective stream-background-black class must remain removed from JavaScript and CSS');
-  assert.ok(/html\\s*\\{\\s*background-color:\\s*transparent !important;/.test(htmlSource) &&
+  assert.ok(/html\s*\{\s*background-color:\s*transparent !important;/.test(htmlSource) &&
     htmlSource.includes('html.direct-smart-hub-launch body') &&
     !htmlSource.includes('background-color: #000 !important;'),
     'the document canvas must stay transparent and cold Smart Hub launches must start with a transparent body');
@@ -1311,6 +1311,9 @@ vm.runInNewContext(source, transportContext);
   const transitionHideStartForBackground = indexSource.indexOf('function hideStreamTransitionBackground(');
   const transitionHideEndForBackground = indexSource.indexOf('// Restore focus only for a confirmed EMSS', transitionHideStartForBackground);
   const transitionHideForBackground = indexSource.slice(transitionHideStartForBackground, transitionHideEndForBackground);
+  assert.ok(indexSource.includes('if (!streamTransitionVisible && !streamTransitionHiding)') &&
+    indexSource.includes('hideStreamTransitionBackground() owns that hand-off at the start of its fadeout'),
+    'the Apps view must not restore the themed body before the closing transition fades out');
   assert.ok(transitionHideForBackground.includes('streamTransitionRestoreBodyBackgroundOnHide') &&
     transitionHideForBackground.includes("$('body').css({ background: '', backgroundColor: '' })") &&
     transitionHideForBackground.indexOf("$('body').css({ background: '', backgroundColor: '' })") <
