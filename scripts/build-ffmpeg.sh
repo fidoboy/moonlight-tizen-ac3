@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EMSDK_ROOT="${EMSDK:-/opt/emscripten-release-bundle/emsdk}"
-FFMPEG_VERSION="9.0.2"
+FFMPEG_VERSION="9.0.2-surround"
 SOURCE_DIR="$ROOT/ffmpeg"
 WORK_DIR="${FFMPEG_WORK_DIR:-$ROOT/ffmpeg-build}"
 BUILD_SOURCE_DIR="$WORK_DIR/source"
@@ -54,19 +54,19 @@ emconfigure ./configure \
   --disable-everything \
   --enable-decoder=opus,ac3,eac3 \
   --enable-encoder=ac3,eac3 \
+  --enable-avfilter \
+  --enable-filter=surround \
   --disable-programs \
   --disable-doc \
   --disable-network \
   --disable-autodetect \
   --disable-avdevice \
   --disable-avformat \
-  --disable-avfilter \
   --disable-swscale \
   --disable-muxers \
   --disable-demuxers \
   --disable-protocols \
   --disable-bsfs \
-  --disable-filters \
   --disable-devices \
   --disable-x86asm \
   --disable-asm \
@@ -85,6 +85,8 @@ emmake make install-libs install-headers
 test -s "$PREFIX/lib/libavcodec.a"
 test -s "$PREFIX/lib/libavutil.a"
 test -s "$PREFIX/lib/libswresample.a"
+test -s "$PREFIX/lib/libavfilter.a"
 test -s "$PREFIX/include/libavcodec/avcodec.h"
+test -s "$PREFIX/include/libavfilter/avfilter.h"
 printf '%s\n' "$FFMPEG_VERSION" > "$PREFIX/.ffmpeg-version"
-echo "Built minimal FFmpeg $FFMPEG_VERSION: Opus decoder and AC-3/E-AC-3 decoders and encoders."
+echo "Built minimal FFmpeg $FFMPEG_VERSION: Opus/AC-3/E-AC-3 codecs and the libavfilter surround upmixer."
