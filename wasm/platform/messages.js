@@ -1025,7 +1025,7 @@ function createPerformanceStatsHardwareGauge(id, label, showGpuName) {
   canvas.width = 96;
   canvas.height = 54;
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', label);
+  canvas.setAttribute('aria-label', t(label));
   var value = document.createElement('div');
   value.className = 'performance-stats-hardware-gauge-value';
   value.textContent = '--';
