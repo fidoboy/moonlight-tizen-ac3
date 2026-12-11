@@ -1,5 +1,4 @@
 #include "moonlight_wasm.hpp"
-#include "hevc_codec_string.hpp"
 
 #include <cmath>
 #include <algorithm>
@@ -702,20 +701,6 @@ static bool ExtractH264SpsCodecParameters(
 }
 
 
-static bool ExtractHevcSpsCodecString(PDECODE_UNIT unit, std::string& codec) {
-  if (!unit || unit->frameType != FRAME_TYPE_IDR) return false;
-  for (PLENTRY e = unit->bufferList; e; e = e->next) {
-    if (e->bufferType != BUFFER_TYPE_SPS || !e->data || e->length < 5) continue;
-    if (moonlight::hevc::ExtractHevcSpsCodecStringFromAnnexB(
-          reinterpret_cast<const uint8_t*>(e->data),
-          static_cast<size_t>(e->length), codec)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-
 class Av1Bits {
   const uint8_t* p; size_t n; size_t bit = 0;
 public:
@@ -857,7 +842,6 @@ static bool ExtractAv1SequenceHeaderCodecString(PDECODE_UNIT unit,std::string& c
 int MoonlightInstance::StartupEmssVideoTrack(
   int videoFormat, int width, int height, int redrawRate,
   uint8_t h264ProfileIdc, uint8_t h264ConstraintFlags, uint8_t h264LevelIdc,
-  const std::string& hevcCodecString,
   const std::string& av1CodecString
 ) {
   const auto emssVersionInfo = samsung::wasm::EmssVersionInfo::Create();
@@ -879,13 +863,13 @@ int MoonlightInstance::StartupEmssVideoTrack(
         return -1;
       }
     } else if (videoFormat & (VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10)) {
-      if (hevcCodecString.empty()) {
-        ClLogMessage("The first HEVC IDR did not provide a valid SPS profile_tier_level\n");
-        return -1;
-      }
-      hevcMimeType = std::string("video/mp4; codecs=\"") + hevcCodecString + "\"";
+      // Temporary diagnostic fallback: restore the historical predefined MIME
+      // identifiers and bypass HEVC SPS parsing in the EMSS bootstrap path.
+      hevcMimeType = (videoFormat & VIDEO_FORMAT_H265_MAIN10)
+        ? "video/mp4; codecs=\"hev1.2.4.L153.B0\""
+        : "video/mp4; codecs=\"hev1.1.6.L153.B0\"";
       baseMimeType = hevcMimeType.c_str();
-      ClLogMessage("Declaring HEVC SPS codec identifier %s in EMSS MIME\n", hevcCodecString.c_str());
+      ClLogMessage("Using predefined HEVC MIME identifier for EMSS: %s\n", hevcMimeType.c_str());
     } else if (videoFormat & (VIDEO_FORMAT_AV1_MAIN8 | VIDEO_FORMAT_AV1_MAIN10)) {
       if (av1CodecString.empty()) {
         ClLogMessage("The first AV1 frame did not provide a valid Sequence Header OBU\n");
@@ -1511,19 +1495,10 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
   uint8_t profileIdc = 0;
   uint8_t constraintFlags = 0;
   uint8_t levelIdc = 0;
-  std::string hevcCodecString;
   std::string av1CodecString;
   if ((s_VideoFormat & VIDEO_FORMAT_H264) &&
       !ExtractH264SpsCodecParameters(decodeUnit, profileIdc, constraintFlags, levelIdc)) {
     ClLogMessage("Unable to extract profile_idc, constraint flags and level_idc from the first H.264 SPS\n");
-    LiDiscardVideoFrame(frameHandle);
-    LiReportVideoRendererError();
-    return nullptr;
-  }
-
-  if ((s_VideoFormat & (VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10)) &&
-      !ExtractHevcSpsCodecString(decodeUnit, hevcCodecString)) {
-    ClLogMessage("Unable to extract profile_tier_level from the first HEVC SPS\n");
     LiDiscardVideoFrame(frameHandle);
     LiReportVideoRendererError();
     return nullptr;
@@ -1540,7 +1515,7 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
   const int setupResult = StartupEmssVideoTrack(
     s_VideoFormat, static_cast<int>(s_Width), static_cast<int>(s_Height),
     static_cast<int>(s_Framerate), profileIdc, constraintFlags, levelIdc,
-    hevcCodecString, av1CodecString);
+    av1CodecString);
   if (setupResult != 0) {
     LiDiscardVideoFrame(frameHandle);
     if (!instance->m_VideoBootstrapCancelled.load(std::memory_order_acquire)) {
