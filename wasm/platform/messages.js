@@ -1022,8 +1022,8 @@ function createPerformanceStatsHardwareGauge(id, label, showGpuName) {
   item.dataset.metric = id;
   var canvas = document.createElement('canvas');
   canvas.className = 'performance-stats-hardware-gauge-canvas';
-  canvas.width = 120;
-  canvas.height = 78;
+  canvas.width = 96;
+  canvas.height = 54;
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', label);
   var value = document.createElement('div');
@@ -1054,16 +1054,16 @@ function drawPerformanceStatsHardwareGauge(gauge, value) {
   var context = gauge.canvas.getContext('2d');
   if (context) {
     context.clearRect(0, 0, gauge.canvas.width, gauge.canvas.height);
-    context.lineWidth = 9;
+    context.lineWidth = 7;
     context.lineCap = 'round';
     context.strokeStyle = 'rgba(255,255,255,0.16)';
     context.beginPath();
-    context.arc(60, 65, 43, Math.PI, Math.PI * 2, false);
+    context.arc(48, 47, 34, Math.PI, Math.PI * 2, false);
     context.stroke();
     if (valid && percent > 0) {
       context.strokeStyle = color;
       context.beginPath();
-      context.arc(60, 65, 43, Math.PI, Math.PI + Math.PI * percent / 100, false);
+      context.arc(48, 47, 34, Math.PI, Math.PI + Math.PI * percent / 100, false);
       context.stroke();
     }
   }
