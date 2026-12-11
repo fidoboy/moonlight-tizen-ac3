@@ -962,12 +962,12 @@ static std::atomic<bool> g_SurroundUpmixPreviousEnabled{false};
 
 int getSurroundUpmixStatus() {
   if (g_Instance == nullptr) return 0;
-  const int channels = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(g_Instance->m_AudioConfig);
+  const int channels = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(g_Instance->GetAudioConfiguration());
   if (channels <= 2) return 0;
   int status = 1;
-  if (g_Instance->m_DolbySoftwareDecode.load(std::memory_order_acquire) ||
-      g_Instance->m_OpusToDolbyTranscode.load(std::memory_order_acquire)) status |= 2;
-  if (g_Instance->m_SurroundUpmixEnabled.load(std::memory_order_acquire)) status |= 4;
+  if (g_Instance->IsDolbySoftwareDecodeEnabled() ||
+      g_Instance->IsOpusToDolbyTranscodeEnabled()) status |= 2;
+  if (g_Instance->IsSurroundUpmixEnabled()) status |= 4;
   if (g_SurroundUpmixCallbackId.load(std::memory_order_acquire) != -1) status |= 8;
   return status;
 }
@@ -980,7 +980,7 @@ void AudDecCompleteSurroundUpmixRequestForPacket(int callbackId, bool success) {
 
   if (success && g_Instance != nullptr) {
     const bool enabled = g_SurroundUpmixRequested.load(std::memory_order_acquire);
-    g_Instance->m_SurroundUpmixEnabled.store(enabled, std::memory_order_release);
+    g_Instance->SetSurroundUpmixEnabled(enabled);
     PostPromiseMessageAsync(callbackId, "resolve", "applied");
   } else {
     AudDecSetSurroundUpmixEnabled(
@@ -1014,7 +1014,7 @@ void setSurroundUpmixEnabled(int enabled, int callbackId) {
 
   const bool active = enabled != 0;
   g_SurroundUpmixPreviousEnabled.store(
-    g_Instance->m_SurroundUpmixEnabled.load(std::memory_order_acquire),
+    g_Instance->IsSurroundUpmixEnabled(),
     std::memory_order_release);
   g_SurroundUpmixRequested.store(active, std::memory_order_release);
   AudDecSetSurroundUpmixEnabled(active);
