@@ -1749,7 +1749,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 .host-center-icon {
     position: absolute;
     /* Center within the card area above the 42px title strip, not the full card. */
-    top: 27px;
+    top: calc(50% - 23px);
     left: 50%;
     transform: translate(-50%, -50%);
     font-size: 32px;
@@ -2053,7 +2053,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     height: 100%;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-start;
     overflow: hidden;
     white-space: nowrap;
 }
@@ -2061,12 +2061,12 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     display: block;
     width: 96px;
     max-width: 100%;
-    height: 54px;
-    flex: 0 0 54px;
+    height: 56px;
+    flex: 0 0 56px;
 }
 #performance-stats .performance-stats-hardware-gauge-value {
     position: absolute;
-    top: 25px;
+    top: 36px;
     left: 0;
     width: 100%;
     color: #858b96;
