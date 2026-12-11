@@ -1322,7 +1322,7 @@ vm.runInNewContext(source, transportContext);
     'the normal body theme background must be restored immediately before the closing transition fadeout');
   assert.ok(indexSource.includes('restoreBodyBackgroundOnHide === true && !window._directSmartHubLaunch'),
     'cold Smart Hub termination must never restore the themed body background');
-  assert.ok(indexSource.includes("document.documentElement.classList.add('direct-smart-hub-launch')") &&
+  assert.ok(htmlSource.includes("document.documentElement.classList.add('direct-smart-hub-launch')") &&
     indexSource.includes("window.addEventListener('appcontrol', handleDeepLink)") &&
     indexSource.includes('never set _directSmartHubLaunch: that flag belongs exclusively to cold start'),
     'cold and already-running Smart Hub deeplinks must retain their separate launch lifecycles');
