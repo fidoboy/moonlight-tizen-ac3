@@ -329,6 +329,7 @@ namespace MoonlightWmpHost
         internal readonly OpenUrlFn OpenUrl;
         internal readonly HttpRequestContextCreateFn CreateHttpRequestContext;
         internal readonly HttpRequestContextActionFn CancelHttpRequestContext;
+        internal readonly HttpRequestContextActionFn ResetHttpRequestContext;
         internal readonly HttpRequestContextActionFn FreeHttpRequestContext;
         internal readonly OpenUrlWithContextFn OpenUrlWithContext;
         internal readonly PairFn Pair;
@@ -406,6 +407,8 @@ namespace MoonlightWmpHost
                 resolve, "ml_engine_http_request_context_create");
             CancelHttpRequestContext = BindOptional<HttpRequestContextActionFn>(
                 resolve, "ml_engine_http_request_context_cancel");
+            ResetHttpRequestContext = BindOptional<HttpRequestContextActionFn>(
+                resolve, "ml_engine_http_request_context_reset");
             FreeHttpRequestContext = BindOptional<HttpRequestContextActionFn>(
                 resolve, "ml_engine_http_request_context_free");
             OpenUrlWithContext = BindOptional<OpenUrlWithContextFn>(
