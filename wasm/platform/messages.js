@@ -1026,7 +1026,7 @@ function createPerformanceStatsHardwareGauge(id, label, showGpuName) {
   var canvas = document.createElement('canvas');
   canvas.className = 'performance-stats-hardware-gauge-canvas';
   canvas.width = 96;
-  canvas.height = 54;
+  canvas.height = 56;
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', label);
   var value = document.createElement('div');
@@ -1054,19 +1054,37 @@ function drawPerformanceStatsHardwareGauge(gauge, value) {
   if (!gauge) return;
   var valid = Number.isFinite(value) && value >= 0;
   var percent = valid ? Math.max(0, Math.min(100, value)) : 0;
-  var color = !valid ? '#858b96' : percent >= 90 ? '#ff4d4f' :
-    percent >= 70 ? '#f2cc45' : '#35c879';
+  var green = '#35c879';
+  var amber = '#f2cc45';
+  var red = '#ff4d4f';
+  var color = !valid ? '#858b96' : percent >= 90 ? red :
+    percent >= 70 ? amber : green;
   var context = gauge.canvas.getContext('2d');
   if (context) {
     context.clearRect(0, 0, gauge.canvas.width, gauge.canvas.height);
-    context.lineWidth = 7;
-    context.lineCap = 'round';
+    context.lineWidth = 14;
+    context.lineCap = 'butt';
     context.strokeStyle = 'rgba(255,255,255,0.16)';
     context.beginPath();
     context.arc(48, 47, 34, Math.PI, Math.PI * 2, false);
     context.stroke();
     if (valid && percent > 0) {
-      context.strokeStyle = color;
+      var endX = 48 - 34 * Math.cos(Math.PI * percent / 100);
+      var gradient = context.createLinearGradient(14, 47, endX, 47);
+      if (percent >= 90) {
+        var amberX = 48 - 34 * Math.cos(Math.PI * 0.7);
+        var amberStop = (amberX - 14) / (endX - 14);
+        gradient.addColorStop(0, green);
+        gradient.addColorStop(Math.max(0, Math.min(1, amberStop)), amber);
+        gradient.addColorStop(1, red);
+      } else if (percent >= 70) {
+        gradient.addColorStop(0, green);
+        gradient.addColorStop(1, amber);
+      } else {
+        gradient.addColorStop(0, green);
+        gradient.addColorStop(1, green);
+      }
+      context.strokeStyle = gradient;
       context.beginPath();
       context.arc(48, 47, 34, Math.PI, Math.PI + Math.PI * percent / 100, false);
       context.stroke();
@@ -1075,7 +1093,6 @@ function drawPerformanceStatsHardwareGauge(gauge, value) {
   gauge.value.textContent = valid ? Math.round(percent) + '%' : '--';
   gauge.value.style.color = color;
 }
-
 function handlePerformanceStatsHardwareMetricsMessage(message) {
   if (!performanceStatsHardwareMetricsSupported) return;
   var payload = String(message).slice('HardwareMetricsMsg: '.length);
