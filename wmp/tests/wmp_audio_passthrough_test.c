@@ -24,6 +24,12 @@ void esplus_audio_preroll_record(uint32_t bytes, uint32_t codec)
 }
 
 void ml_engine_notify_audio_ready(void) {}
+void ml_engine_notify_surround_upmix_applied(uint64_t request_id, int enabled, int success)
+{
+    (void)request_id;
+    (void)enabled;
+    (void)success;
+}
 void LiReportVideoRendererError(void) {}
 
 static int g_fallback_ready, g_fallback_blocked, g_decode_samples, g_decode_channels;
@@ -54,6 +60,11 @@ int opus_eac3_transcoder_process(const uint8_t *data, int size, int collect_stat
     *packet_count = 1;
     return 0;
 }
+int opus_eac3_transcoder_set_upmix_enabled(int enabled)
+{
+    (void)enabled;
+    return 0;
+}
 int opus_eac3_transcoder_frame_samples(void) { return 1536; }
 uint32_t opus_eac3_transcoder_average_latency_us(void) { return 2300; }
 void opus_eac3_transcoder_cleanup(void) { ++g_transcoder_cleanup_calls; }
@@ -72,6 +83,11 @@ int dolby_pcm_decoder_process(const uint8_t *data, int size, int collect_stats,
     ++g_dolby_decoder_process_calls;
     *pcm = g_fake_dolby_pcm;
     *samples_per_channel = 1536;
+    return 0;
+}
+int dolby_pcm_decoder_set_upmix_enabled(int enabled)
+{
+    (void)enabled;
     return 0;
 }
 uint32_t dolby_pcm_decoder_average_latency_us(void) { return 1700; }
