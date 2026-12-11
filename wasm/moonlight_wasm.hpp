@@ -133,7 +133,8 @@ class MoonlightInstance {
     bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
     std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
     std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-    bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId);
+    bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId,
+   std::string hardwareMetricsUrl, std::string hardwareMetricsPpk, bool hardwareMetricsSupported);
   void SetDolbyChannelLayout(const std::string& channelLayout);
   std::string GetNegotiatedAudioInfo() const;
   MessageResult StopStream();
