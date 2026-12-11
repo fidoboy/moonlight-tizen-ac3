@@ -138,6 +138,19 @@ class MoonlightInstance {
    bool hostUsageStatsEnabled);
   void SetDolbyChannelLayout(const std::string& channelLayout);
   std::string GetNegotiatedAudioInfo() const;
+  int GetAudioConfiguration() const { return m_AudioConfig; }
+  bool IsDolbySoftwareDecodeEnabled() const {
+    return m_DolbySoftwareDecode.load(std::memory_order_acquire);
+  }
+  bool IsOpusToDolbyTranscodeEnabled() const {
+    return m_OpusToDolbyTranscode.load(std::memory_order_acquire);
+  }
+  bool IsSurroundUpmixEnabled() const {
+    return m_SurroundUpmixEnabled.load(std::memory_order_acquire);
+  }
+  void SetSurroundUpmixEnabled(bool enabled) {
+    m_SurroundUpmixEnabled.store(enabled, std::memory_order_release);
+  }
   MessageResult StopStream();
 
   MessageResult CancelRequest();
