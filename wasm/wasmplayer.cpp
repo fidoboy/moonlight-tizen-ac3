@@ -2693,8 +2693,7 @@ void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
     if (data != nullptr) http_free_data(data);
 
     if (!response.empty() &&
-        response.find("\"version\"") != std::string::npos &&
-        response.find("\"gpus\"") != std::string::npos) {
+        response.find("\"interval_ms\"") != std::string::npos) {
       intervalMs = GetHardwareMetricsIntervalMs(response.c_str(), response.size());
     }
 
@@ -2708,7 +2707,7 @@ void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
     http_request_context_free(requestContext);
 
     if (mayPublish && !response.empty() &&
-        response.find("\"version\":1") != std::string::npos) {
+        response.find("\"version\"") != std::string::npos) {
       PostToJsAsync(std::string("HardwareMetricsMsg: ") + response);
     }
 
