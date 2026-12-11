@@ -710,7 +710,7 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   if (connectionThreadResult != 0) {
     SetHardwareMetricsPollingEnabled(false);
     StopHardwareMetricsThread();
-    ClLogMessage("Unable to start the connection worker (pthread_create=%d)\\n",
+    ClLogMessage("Unable to start the connection worker (pthread_create=%d)\n",
       connectionThreadResult);
     return MessageResult::Reject(emscripten::val(std::string(
       "Unable to start the streaming connection worker")));
