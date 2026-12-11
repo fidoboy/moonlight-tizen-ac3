@@ -406,6 +406,12 @@ if len(valid) != 1 or invalid:
 print("Outer WGT config.xml web.service feature namespace verified.")
 PY
 
+  # The outer config.xml is the manifest of the installed hybrid Tizen app.
+  # ForceGM must be declared there as well as in the embedded Web manifest.
+  if [[ "$name" == *ForceGM* ]]; then
+    add_forcegm_metadata "$project/config.xml"
+  fi
+
   # Verify the managed WMP service and its private engine payload are present.
   test -s "$project/bin/MoonlightHost.dll"
   test -s "$project/res/lib/libmlengine.so"
@@ -641,6 +647,30 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
                 raise SystemExit("Moonlight Web payload changed or missing after signing: " + member)
 
     outer_config = ET.fromstring(package.read("config.xml"))
+    web_config_payload = ET.fromstring(package.read("res/wgt/config.xml"))
+    game_mode_key = "http://samsung.com/tv/metadata/use.game.mode"
+    outer_game_mode = [
+        node for node in outer_config.iter()
+        if node.tag.endswith("metadata") and node.get("key") == game_mode_key
+    ]
+    web_game_mode = [
+        node for node in web_config_payload.iter()
+        if node.tag.endswith("metadata") and node.get("key") == game_mode_key
+    ]
+    expected_game_mode_count = 1 if "ForceGM" in package_path.name else 0
+    if len(outer_game_mode) != expected_game_mode_count:
+        raise SystemExit(
+            "Final outer config.xml ForceGM metadata count must be "
+            f"{expected_game_mode_count}; found {len(outer_game_mode)}"
+        )
+    if len(web_game_mode) != expected_game_mode_count:
+        raise SystemExit(
+            "Final embedded res/wgt/config.xml ForceGM metadata count must be "
+            f"{expected_game_mode_count}; found {len(web_game_mode)}"
+        )
+    if any(node.get("value") != "true" for node in outer_game_mode + web_game_mode):
+        raise SystemExit("ForceGM metadata must have value=true in both manifests")
+
     tizen_widgets_ns = "{http://tizen.org/ns/widgets}"
     widget_ns = "{http://www.w3.org/ns/widgets}"
     web_service_features = [
@@ -701,7 +731,7 @@ else
   package_hybrid "$forcegm_source" MoonlightWebForceGM "$RUNNER_TEMP/$BASE_WGT_NAME" "$RUNNER_TEMP/$forcegm_name"
 
   # Enforce the key invariant: apart from regenerated signatures, the
-  # only differing member in the final signed WGTs is the Web config.xml.
+  # only differing members are the outer and embedded Web config.xml manifests.
   python3 - "$RUNNER_TEMP/$standard_name" "$RUNNER_TEMP/$forcegm_name" <<'PY'
 import sys
 import zipfile
@@ -717,17 +747,22 @@ with zipfile.ZipFile(standard_path) as standard, zipfile.ZipFile(forcegm_path) a
         name for name in standard_names
         if name not in signature_files and standard.read(name) != forcegm.read(name)
     )
-    if changed != ["res/wgt/config.xml"]:
+    expected_changes = ["config.xml", "res/wgt/config.xml"]
+    if changed != expected_changes:
         raise SystemExit(
-            "Standard and ForceGM WGTs must differ only in res/wgt/config.xml "
-            f"(excluding regenerated signatures); changed members: {changed}"
+            "Standard and ForceGM WGTs must differ only in config.xml and "
+            "res/wgt/config.xml (excluding regenerated signatures); "
+            f"changed members: {changed}"
         )
-    standard_config = standard.read("res/wgt/config.xml").decode("utf-8")
-    forcegm_config = forcegm.read("res/wgt/config.xml").decode("utf-8")
-    key = 'key="http://samsung.com/tv/metadata/use.game.mode"'
-    if key in standard_config or forcegm_config.count(key) != 1:
-        raise SystemExit("ForceGM metadata presence is incorrect in the final WGTs")
-print("Standard and ForceGM WGTs verified: identical payloads except the ForceGM metadata and regenerated signatures.")
+    metadata_key = 'key="http://samsung.com/tv/metadata/use.game.mode"'
+    for member in ("config.xml", "res/wgt/config.xml"):
+        standard_config = standard.read(member).decode("utf-8")
+        forcegm_config = forcegm.read(member).decode("utf-8")
+        if metadata_key in standard_config or forcegm_config.count(metadata_key) != 1:
+            raise SystemExit(
+                f"ForceGM metadata presence is incorrect in final {member}"
+            )
+print("Standard and ForceGM WGTs verified: identical payloads except ForceGM metadata in both manifests and regenerated signatures.")
 PY
 
   cp "$RUNNER_TEMP/$standard_name" "$RUNNER_TEMP/hybrid-output/$standard_name"
