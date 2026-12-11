@@ -2708,7 +2708,8 @@ void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
 
     if (mayPublish && !response.empty() &&
         response.find("\"version\"") != std::string::npos) {
-      PostToJsAsync(std::string("HardwareMetricsMsg: ") + response);
+      PostToJsAsync(std::string("HardwareMetricsMsg: ") +
+        std::to_string(instance->m_StatsLayoutSessionId) + "|" + response);
     }
 
     lock.lock();
