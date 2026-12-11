@@ -36,6 +36,7 @@ int  ml_engine_open_url(const char *url, const char *ppk, unsigned char **out, i
 /* Independent background HTTP requests; context lifetime must cover the request. */
 void* ml_engine_http_request_context_create(void);
 void  ml_engine_http_request_context_cancel(void *context);
+void  ml_engine_http_request_context_reset(void *context);
 void  ml_engine_http_request_context_free(void *context);
 int   ml_engine_open_url_with_context(const char *url, const char *ppk, void *context,
                                       int timeout_ms, unsigned char **out, int *out_len);
