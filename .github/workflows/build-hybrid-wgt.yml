@@ -59,6 +59,10 @@ jobs:
               {"variant":"release","build_variant":"release","dotnet_configuration":"Release","debug_mode":"false","show_private_data":"false","enable_native_traces":"false","standard_artifact":"Moonlight","forcegm_artifact":"Moonlight-ForceGM"}
             ]' <<< "$matrix")"
           fi
+          if [[ "$(jq '.include | length' <<< "$matrix")" -eq 0 ]]; then
+            echo "::error::No build variant is enabled. Select Release and/or Debug."
+            exit 1
+          fi
           if [[ "$BUILD_DEBUG" == "true" ]]; then
             matrix="$(jq -c --arg private_data "$SHOW_PRIVATE_DATA" --arg native_traces "$ENABLE_NATIVE_TRACES" '.include += [
               {"variant":"debug","build_variant":"debug","dotnet_configuration":"Debug","debug_mode":"true","show_private_data":$private_data,"enable_native_traces":$native_traces,"standard_artifact":"Moonlight-Debug","forcegm_artifact":"Moonlight-Debug-ForceGM"}
