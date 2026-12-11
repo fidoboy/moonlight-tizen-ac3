@@ -66,12 +66,22 @@ volatile int g_CancelHttpRequest = 0;
 struct _HTTP_REQUEST_CONTEXT {
   pthread_mutex_t mutex;
   int cancelled;
+  CURL* curl;
 };
 
 HTTP_REQUEST_CONTEXT* http_request_context_create(void) {
   HTTP_REQUEST_CONTEXT* context = calloc(1, sizeof(*context));
   if (context == NULL) return NULL;
   if (pthread_mutex_init(&context->mutex, NULL) != 0) {
+    free(context);
+    return NULL;
+  }
+  // This handle belongs exclusively to the hardware-metrics worker. Keeping
+  // it alive across polls lets libcurl reuse the HTTPS connection and TLS
+  // session instead of repeating a full handshake every second.
+  context->curl = curl_easy_init();
+  if (context->curl == NULL) {
+    pthread_mutex_destroy(&context->mutex);
     free(context);
     return NULL;
   }
@@ -87,6 +97,10 @@ void http_request_context_cancel(HTTP_REQUEST_CONTEXT* context) {
 
 void http_request_context_free(HTTP_REQUEST_CONTEXT* context) {
   if (context == NULL) return;
+  if (context->curl != NULL) {
+    curl_easy_cleanup(context->curl);
+    context->curl = NULL;
+  }
   pthread_mutex_destroy(&context->mutex);
   free(context);
 }
@@ -130,8 +144,15 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
     http_reset_cancel();
   }
 
-  curl = curl_easy_init();
-  if (curl == NULL) return GS_FAILED;
+  if (context != NULL) {
+    curl = context->curl;
+    if (curl == NULL) return GS_FAILED;
+    // Reset per-request options without discarding libcurl's connection cache.
+    curl_easy_reset(curl);
+  } else {
+    curl = curl_easy_init();
+    if (curl == NULL) return GS_FAILED;
+  }
 
   curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, curl_error_buffer);
   curl_easy_setopt(curl, CURLOPT_CAINFO, "/curl/ca-bundle.crt");
@@ -146,10 +167,13 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
     }
   }
   curl_easy_setopt(curl, CURLOPT_SSL_CTX_FUNCTION, *sslctx_function);
-  curl_easy_setopt(curl, CURLOPT_SSL_SESSIONID_CACHE, 0L);
-  curl_easy_setopt(curl, CURLOPT_MAXCONNECTS, 0L);
-  curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1L);
-  curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
+  if (context == NULL) {
+    // Preserve the legacy isolation behavior for ordinary Moonlight requests.
+    curl_easy_setopt(curl, CURLOPT_SSL_SESSIONID_CACHE, 0L);
+    curl_easy_setopt(curl, CURLOPT_MAXCONNECTS, 0L);
+    curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1L);
+    curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
+  }
   curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 3L);
   curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
   curl_easy_setopt(curl, CURLOPT_SSL_ENABLE_ALPN, 0L);
@@ -238,7 +262,9 @@ cleanup:
   if (rewritten_url) free(rewritten_url);
   if (resolve_string) free(resolve_string);
   if (resolve_list) curl_slist_free_all(resolve_list);
-  curl_easy_cleanup(curl);
+  // Context-owned handles stay alive between polls so their connection cache
+  // can be reused. Legacy one-shot requests still destroy their own handle.
+  if (context == NULL) curl_easy_cleanup(curl);
   return ret;
 }
 
