@@ -2521,6 +2521,7 @@ const Views = {
       'performanceStatsBtn',
       'selectPerformanceStatsPosition',
       'selectPerformanceStatsOpacity',
+      'hostUsageStatsBtn',
       'decryptHostAudioBtn',
       'ipAddressFieldModeBtn'
     ]),

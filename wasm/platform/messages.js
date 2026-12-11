@@ -97,7 +97,9 @@ function startESPlusPlayerSession(args, sessionId) {
       ? String(window.api._baseUrlHttps || '') + '/api/hardware-metrics' : '',
     hardwareMetricsPpk: window.api && window.api.hardwareMetricsVersion > 0
       ? (window.api.ppkstr || '') : '',
-    hardwareMetricsSupported: !!(window.api && window.api.hardwareMetricsVersion > 0),
+    hostUsageStatsEnabled: args[36] === true || args[36] === 1 || args[36] === 'true',
+    hardwareMetricsSupported: (args[36] === true || args[36] === 1 || args[36] === 'true') &&
+      !!(window.api && window.api.hardwareMetricsVersion > 0),
     sessionId: sessionId
   };
 
@@ -164,6 +166,8 @@ const SyncFunctions = {
     // Reset overlay state for every new session, including sessions started after
     // a previous stream set performanceStatsStreamTerminated.
     var activeStatsSessionId = beginPerformanceStatsStream();
+    performanceStatsHostUsageStatsEnabled =
+      args[36] === true || args[36] === 1 || args[36] === 'true';
 
     // Use only the explicitly selected engine. An unknown/unavailable preference
     // must fail closed; it must never be interpreted as permission to use EMSS.
@@ -199,13 +203,16 @@ const SyncFunctions = {
     if (typeof Module.setDolbyChannelLayout === 'function') {
       Module.setDolbyChannelLayout(dolbyChannelLayout);
     }
-    const hardwareMetricsSupported = !!(window.api && window.api.hardwareMetricsVersion > 0);
+    const hostUsageStatsEnabled = performanceStatsHostUsageStatsEnabled;
+    const hardwareMetricsSupported = hostUsageStatsEnabled &&
+      !!(window.api && window.api.hardwareMetricsVersion > 0);
     const hardwareMetricsUrl = hardwareMetricsSupported
       ? String(window.api._baseUrlHttps || '') + '/api/hardware-metrics' : '';
     const hardwareMetricsPpk = hardwareMetricsSupported ? (window.api.ppkstr || '') : '';
     const startStreamArgs = args.slice(0, 31).concat([
       selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, activeStatsSessionId,
-      hardwareMetricsUrl, hardwareMetricsPpk, hardwareMetricsSupported
+      hardwareMetricsUrl, hardwareMetricsPpk, hardwareMetricsSupported,
+      hostUsageStatsEnabled
     ]);
     return Module.startStream(startStreamArgs);
   },
@@ -451,6 +458,7 @@ var performanceStatsRttSortValues = [];
 var performanceStatsHostLatencySortValues = [];
 var performanceStatsHostLatencyLatest = null;
 var performanceStatsCaptureTimingSupported = null;
+var performanceStatsHostUsageStatsEnabled = false;
 var performanceStatsHardwareMetricsSupported = false;
 var performanceStatsHardwareMetricsLatest = null;
 var performanceStatsCaptureTimingLatest = null;
@@ -523,6 +531,7 @@ function resetPerformanceStatsGraph() {
   performanceStatsHostLatencySortValues.length = 0;
   performanceStatsHostLatencyLatest = null;
   performanceStatsCaptureTimingSupported = null;
+  performanceStatsHostUsageStatsEnabled = false;
   performanceStatsCaptureTimingLatest = null;
   performanceStatsCaptureTimingPresentationState = null;
   performanceStatsCaptureTimingRowVisible = false;
@@ -1019,7 +1028,7 @@ function createPerformanceStatsTextRow(textElement, rowId) {
     prefixText:prefixText,hq:hq,middleText:middleText,hdr:hdr,modeGroup:modeGroup,
     modeIcon:modeIcon,modeIconText:modeIconText,modeText:modeText,suffixText:suffixText};
 }
-function createPerformanceStatsHardwareGauge(id, label, showGpuName) {
+function createPerformanceStatsHardwareGauge(id, label) {
   var item = document.createElement('div');
   item.className = 'performance-stats-hardware-gauge';
   item.dataset.metric = id;
@@ -1038,14 +1047,7 @@ function createPerformanceStatsHardwareGauge(id, label, showGpuName) {
   item.appendChild(canvas);
   item.appendChild(value);
   item.appendChild(caption);
-  var gpuName = null;
-  if (showGpuName) {
-    gpuName = document.createElement('div');
-    gpuName.className = 'performance-stats-hardware-gauge-gpu-name';
-    gpuName.textContent = '';
-    item.appendChild(gpuName);
-  }
-  var gauge = {item:item,canvas:canvas,value:value,label:caption,gpuName:gpuName};
+  var gauge = {item:item,canvas:canvas,value:value,label:caption};
   drawPerformanceStatsHardwareGauge(gauge, null);
   return gauge;
 }
@@ -1141,9 +1143,17 @@ function renderPerformanceStatsHardwareMetrics(data) {
   drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.gpu,
     selectedGpu ? selectedGpu.usage : null);
   drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.vram, vramValue);
-  if (elements.hardwareMetrics.gpu.gpuName) {
-    elements.hardwareMetrics.gpu.gpuName.textContent =
-      selectedGpu && selectedGpu.source.name ? String(selectedGpu.source.name) : '';
+  if (elements.hardwareMetricsTitle) {
+    var title = t('Current host usage status');
+    if (selectedGpu) {
+      var gpuName = selectedGpu.source.name ? String(selectedGpu.source.name).trim() : '';
+      var rawTemperature = gpuMetrics ? gpuMetrics.gpu_temperature_c : null;
+      var temperature = rawTemperature != null && Number.isFinite(Number(rawTemperature))
+        ? Number(rawTemperature) : null;
+      if (gpuName) title += ' - ' + gpuName;
+      if (temperature !== null) title += ' (' + Math.round(temperature) + 'º)';
+    }
+    elements.hardwareMetricsTitle.textContent = title;
   }
 }
 
@@ -1199,7 +1209,9 @@ function ensurePerformanceStatsOverlayElements() {
   var textRows = [];
   var textRowsById = Object.create(null);
   var declaredRows = performanceStatsLayoutContract && Array.isArray(performanceStatsLayoutContract.rows)
-    ? performanceStatsLayoutContract.rows : [];
+    ? performanceStatsLayoutContract.rows.filter(function(rowId) {
+        return performanceStatsHostUsageStatsEnabled || rowId !== 'captureTiming';
+      }) : [];
   declaredRows.forEach(function(rowId) {
     var slot = createPerformanceStatsTextRow(textElement, rowId);
     textRows.push(slot);
@@ -1292,18 +1304,26 @@ function ensurePerformanceStatsOverlayElements() {
   captureCanvas.style.marginTop = '16px';
   var hardwareMetricsBlock = null;
   var hardwareMetricsGauges = null;
+  var hardwareMetricsTitle = null;
   if (performanceStatsHardwareMetricsSupported) {
     hardwareMetricsBlock = document.createElement('div');
     hardwareMetricsBlock.id = 'performance-stats-hardware-metrics';
     hardwareMetricsBlock.className = 'performance-stats-hardware-metrics';
+    hardwareMetricsTitle = document.createElement('div');
+    hardwareMetricsTitle.className = 'performance-stats-hardware-metrics-title';
+    hardwareMetricsTitle.textContent = t('Current host usage status');
+    var hardwareMetricsGaugeRow = document.createElement('div');
+    hardwareMetricsGaugeRow.className = 'performance-stats-hardware-gauges';
     hardwareMetricsGauges = {
-      cpu:createPerformanceStatsHardwareGauge('cpu', t('CPU Usage'), false),
-      gpu:createPerformanceStatsHardwareGauge('gpu', t('GPU Usage'), true),
-      vram:createPerformanceStatsHardwareGauge('vram', t('VRAM Usage'), false)
+      cpu:createPerformanceStatsHardwareGauge('cpu', t('CPU Usage')),
+      gpu:createPerformanceStatsHardwareGauge('gpu', t('GPU Usage')),
+      vram:createPerformanceStatsHardwareGauge('vram', t('VRAM Usage'))
     };
-    hardwareMetricsBlock.appendChild(hardwareMetricsGauges.cpu.item);
-    hardwareMetricsBlock.appendChild(hardwareMetricsGauges.gpu.item);
-    hardwareMetricsBlock.appendChild(hardwareMetricsGauges.vram.item);
+    hardwareMetricsGaugeRow.appendChild(hardwareMetricsGauges.cpu.item);
+    hardwareMetricsGaugeRow.appendChild(hardwareMetricsGauges.gpu.item);
+    hardwareMetricsGaugeRow.appendChild(hardwareMetricsGauges.vram.item);
+    hardwareMetricsBlock.appendChild(hardwareMetricsTitle);
+    hardwareMetricsBlock.appendChild(hardwareMetricsGaugeRow);
   }
   var captureWaiting = document.createElement('div');
   captureWaiting.id = 'performance-stats-capture-waiting';
@@ -1347,8 +1367,10 @@ function ensurePerformanceStatsOverlayElements() {
   container.appendChild(slowOpusIndicator);
   container.appendChild(engineElement);
   container.appendChild(textElement);
-  container.appendChild(captureWaiting);
-  container.appendChild(captureCanvas);
+  if (performanceStatsHostUsageStatsEnabled) {
+    container.appendChild(captureWaiting);
+    container.appendChild(captureCanvas);
+  }
   if (hardwareMetricsBlock) container.appendChild(hardwareMetricsBlock);
   container.appendChild(canvas);
   container.appendChild(hostCanvas);
@@ -1361,7 +1383,8 @@ function ensurePerformanceStatsOverlayElements() {
     container:container,text:textElement,textRows:textRows,textRowsById:textRowsById,
     captureTimingRow:captureTimingRow,captureTimingValueText:captureTimingValueText,nudgeRow:nudgeRow,canvas:canvas,hostCanvas:hostCanvas,
     captureCanvas:captureCanvas,captureWaiting:captureWaiting,
-    hardwareMetrics:hardwareMetricsGauges,encryptionStatus:encryptionStatus,
+    hardwareMetrics:hardwareMetricsGauges,hardwareMetricsTitle:hardwareMetricsTitle,
+    encryptionStatus:encryptionStatus,
     encryptionStatusSlot:encryptionStatusSlot,
     engineLabelText:engineLabelText,engineValueText:engineValueText,
     slowOpusIndicator:slowOpusIndicator,pillsRow:pillsRow
@@ -1581,7 +1604,8 @@ function parsePerformanceStatsGraphSample(message) {
   if (values.length < 3 || !values.every(Number.isFinite)) return null;
 
   // Audio FEC fields are optional and remain unavailable when not supplied.
-  var captureTimingSupported = performanceStatsCaptureTimingSupported === true;
+  var captureTimingSupported = performanceStatsHostUsageStatsEnabled &&
+    performanceStatsCaptureTimingSupported === true;
   var captureTimingCount = values.length >= 10 ? Math.max(0, values[6]) : 0;
   if (captureTimingSupported && captureTimingCount > 0) {
     // Plot one representative measured value: the minimum in this sample window.
@@ -1838,7 +1862,8 @@ function drawCaptureTimingLatencyGraph(elements, width) {
 
   var canvas = elements.captureCanvas;
   var waiting = elements.captureWaiting;
-  if (performanceStatsCaptureTimingPresentationState === 'unsupported') return;
+  if (!performanceStatsHostUsageStatsEnabled ||
+      performanceStatsCaptureTimingPresentationState === 'unsupported') return;
   if (performanceStatsCaptureTimingSupported === null) return;
   if (performanceStatsCaptureTimingSupported !== true) {
     setPerformanceStatsElementDisplay(canvas, 'block');
@@ -1943,6 +1968,7 @@ function drawCaptureTimingLatencyGraph(elements, width) {
 
 
 function updatePerformanceStatsCaptureTimingRow(textElement) {
+  if (!performanceStatsHostUsageStatsEnabled) return;
   var elements = performanceStatsOverlayElements;
   if (!elements || (textElement && elements.text !== textElement) ||
       !performanceStatsPresentationInitialized || !elements.captureTimingRow) return;
@@ -3568,12 +3594,15 @@ function handleMessage(msg) {
     performanceStatsLayoutContract = layoutContract;
     window._slowOpusDecoderActive = layoutContract.slowOpusActive;
     performanceStatsSlowOpusStatusReady = true;
-    performanceStatsCaptureTimingSupported = layoutContract.captureTimingSupported === true;
-    performanceStatsHardwareMetricsSupported = layoutContract.hardwareMetricsSupported === true;
+    performanceStatsCaptureTimingSupported =
+      performanceStatsHostUsageStatsEnabled && layoutContract.captureTimingSupported === true;
+    performanceStatsHardwareMetricsSupported =
+      performanceStatsHostUsageStatsEnabled && layoutContract.hardwareMetricsSupported === true;
     initializePerformanceStatsLayout();
     if (performanceStatsPendingSessionInfo &&
         performanceStatsPendingSessionInfo.sessionId === performanceStatsSessionId) {
-      performanceStatsCaptureTimingSupported = performanceStatsPendingSessionInfo.captureTimingSupported;
+      performanceStatsCaptureTimingSupported = performanceStatsHostUsageStatsEnabled &&
+        performanceStatsPendingSessionInfo.captureTimingSupported;
       window._slowOpusDecoderActive = performanceStatsPendingSessionInfo.slowOpusActive;
       performanceStatsSlowOpusStatusReady = true;
       performanceStatsSessionInfoText = performanceStatsPendingSessionInfo.text;

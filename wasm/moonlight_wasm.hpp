@@ -134,7 +134,8 @@ class MoonlightInstance {
     std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
     std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
     bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId,
-   std::string hardwareMetricsUrl, std::string hardwareMetricsPpk, bool hardwareMetricsSupported);
+   std::string hardwareMetricsUrl, std::string hardwareMetricsPpk, bool hardwareMetricsSupported,
+   bool hostUsageStatsEnabled);
   void SetDolbyChannelLayout(const std::string& channelLayout);
   std::string GetNegotiatedAudioInfo() const;
   MessageResult StopStream();
@@ -322,6 +323,7 @@ class MoonlightInstance {
   std::atomic<bool> m_PerformanceStatsEnabled {false};
   std::string m_HardwareMetricsUrl;
   std::string m_HardwareMetricsPpk;
+  bool m_HostUsageStatsEnabled{false};
   bool m_HardwareMetricsSupported{false};
   pthread_t m_HardwareMetricsThread{0};
   bool m_HardwareMetricsThreadStarted{false};

@@ -747,5 +747,9 @@
   "Syncing": "Synchronisierung",
   "CPU Usage": "CPU-Auslastung",
   "GPU Usage": "GPU-Auslastung",
-  "VRAM Usage": "VRAM-Auslastung"
+  "VRAM Usage": "VRAM-Auslastung",
+  "Current host usage status": "Aktuelle Host-Auslastung",
+  "Display host usage stats": "Host-Auslastungsstatistiken anzeigen",
+  "Host usage statistics": "Host-Auslastungsstatistiken",
+  "When enabled, Moonlight uses hardware metrics provided by some hosts, such as Vibeshine, when available. Availability depends on the host and its configuration; enabling this option does not guarantee that metrics will be provided.": "Wenn diese Option aktiviert ist, verwendet Moonlight verfügbare Hardware-Metriken, die von einigen Hosts wie Vibeshine bereitgestellt werden. Ob sie verfügbar sind, hängt vom Host und seiner Konfiguration ab; die Aktivierung dieser Option garantiert nicht, dass Metriken bereitgestellt werden."
 }

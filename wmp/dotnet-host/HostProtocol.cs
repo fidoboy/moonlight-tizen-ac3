@@ -184,6 +184,7 @@ namespace MoonlightWmpHost
             internal string RtspUrl;
             internal string HardwareMetricsUrl;
             internal string HardwareMetricsPpk;
+            internal bool HostUsageStatsEnabled;
             internal bool HardwareMetricsSupported;
             internal string VideoCodec;
             internal string AudioConfig;
@@ -497,13 +498,21 @@ namespace MoonlightWmpHost
             value.AppVersion = Arg(bundle, "appVer") ?? String.Empty;
             value.GfeVersion = Arg(bundle, "gfeVer") ?? String.Empty;
             value.RtspUrl = Arg(bundle, "rtspUrl");
-            value.HardwareMetricsUrl = Arg(bundle, "hardwareMetricsUrl");
-            value.HardwareMetricsPpk = Arg(bundle, "hardwareMetricsPpk");
-            int hardwareMetricsSupportedValue;
-            if (!TryBool(Arg(bundle, "hardwareMetricsSupported"),
-                         out hardwareMetricsSupportedValue))
-                hardwareMetricsSupportedValue = 0;
-            value.HardwareMetricsSupported = hardwareMetricsSupportedValue != 0;
+            int hostUsageStatsEnabledValue;
+            if (!TryBool(Arg(bundle, "hostUsageStatsEnabled"),
+                         out hostUsageStatsEnabledValue))
+                hostUsageStatsEnabledValue = 0;
+            value.HostUsageStatsEnabled = hostUsageStatsEnabledValue != 0;
+            if (value.HostUsageStatsEnabled)
+            {
+                value.HardwareMetricsUrl = Arg(bundle, "hardwareMetricsUrl");
+                value.HardwareMetricsPpk = Arg(bundle, "hardwareMetricsPpk");
+                int hardwareMetricsSupportedValue;
+                if (!TryBool(Arg(bundle, "hardwareMetricsSupported"),
+                             out hardwareMetricsSupportedValue))
+                    hardwareMetricsSupportedValue = 0;
+                value.HardwareMetricsSupported = hardwareMetricsSupportedValue != 0;
+            }
             if (value.HardwareMetricsSupported &&
                 (String.IsNullOrEmpty(value.HardwareMetricsUrl) ||
                  !value.HardwareMetricsUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
@@ -1837,7 +1846,8 @@ namespace MoonlightWmpHost
 
         private static void StartHardwareMetricsWorker(StartRequest request, string appId, string remotePort)
         {
-            if (request == null || !request.HardwareMetricsSupported)
+            if (request == null || !request.HostUsageStatsEnabled ||
+                !request.HardwareMetricsSupported)
                 return;
             if (String.IsNullOrEmpty(request.HardwareMetricsUrl) ||
                 String.IsNullOrEmpty(request.HardwareMetricsPpk) || _engine == null ||
@@ -2169,7 +2179,8 @@ namespace MoonlightWmpHost
                         ? _engine.TakeOpusSoftwareDecodeAverageUs() : 0;
                     var captureTiming = new EngineApi.CaptureTimingInfo();
                     captureTiming.StructSize = Marshal.SizeOf(typeof(EngineApi.CaptureTimingInfo));
-                    if (_engine.GetCaptureTimingInfo(ref captureTiming) != 0)
+                    if (request.HostUsageStatsEnabled &&
+                        _engine.GetCaptureTimingInfo(ref captureTiming) != 0)
                         captureTiming = new EngineApi.CaptureTimingInfo();
 
                     // Only publish a session snapshot after the registered video
@@ -2189,7 +2200,7 @@ namespace MoonlightWmpHost
                         {
                             string sessionInfo = "StatsSessionInfoMsg: v1|" +
                                 request.SessionId.ToString(CultureInfo.InvariantCulture) + "|" +
-                                (captureTiming.Supported != 0 ? "1|0\n" : "0|0\n") +
+                                (request.HostUsageStatsEnabled && captureTiming.Supported != 0 ? "1|0\n" : "0|0\n") +
                                 FormatSessionInfo(request, streamInfo,
                                     requestedAudioQuality, hostReportedAudioQuality);
                             if (SendStatsEventIfEnabled(appId, remotePort, sessionInfo, null))
@@ -2228,11 +2239,15 @@ namespace MoonlightWmpHost
                         streamInfo.VideoDroppedFramesInterval.ToString(CultureInfo.InvariantCulture) + "," +
                         streamInfo.AudioFecRecovered.ToString(CultureInfo.InvariantCulture) + "," +
                         streamInfo.AudioFecFailed.ToString(CultureInfo.InvariantCulture) + "," +
-                        streamInfo.AudioFecOutOfOrder.ToString(CultureInfo.InvariantCulture) + "," +
-                        captureTiming.SampleCount.ToString(CultureInfo.InvariantCulture) + "," +
-                        captureTiming.MinLatencyUs.ToString(CultureInfo.InvariantCulture) + "," +
-                        captureTiming.MaxLatencyUs.ToString(CultureInfo.InvariantCulture) + "," +
-                        captureTiming.AverageLatencyUs.ToString(CultureInfo.InvariantCulture);
+                        streamInfo.AudioFecOutOfOrder.ToString(CultureInfo.InvariantCulture);
+                    if (request.HostUsageStatsEnabled)
+                    {
+                        graphMessage += "," +
+                            captureTiming.SampleCount.ToString(CultureInfo.InvariantCulture) + "," +
+                            captureTiming.MinLatencyUs.ToString(CultureInfo.InvariantCulture) + "," +
+                            captureTiming.MaxLatencyUs.ToString(CultureInfo.InvariantCulture) + "," +
+                            captureTiming.AverageLatencyUs.ToString(CultureInfo.InvariantCulture);
+                    }
                     SendStatsEventIfEnabled(appId, remotePort, graphMessage, null);
 
                     // Match EMSS: the first snapshot is reveal-ready only when it contains
@@ -2245,7 +2260,7 @@ namespace MoonlightWmpHost
                         streamInfo.VideoDroppedFramesInterval > 0 ||
                         streamInfo.NetworkRttMs > 0 ||
                         streamInfo.HostLatencyMaxTenthsMs > 0 ||
-                        captureTiming.SampleCount > 0 ||
+                        (request.HostUsageStatsEnabled && captureTiming.SampleCount > 0) ||
                         streamInfo.AudioFecRecovered > 0 ||
                         streamInfo.AudioFecFailed > 0 ||
                         streamInfo.AudioFecOutOfOrder > 0;
@@ -2594,9 +2609,11 @@ namespace MoonlightWmpHost
 
                             var layoutCaptureTiming = new EngineApi.CaptureTimingInfo();
                             layoutCaptureTiming.StructSize = Marshal.SizeOf(typeof(EngineApi.CaptureTimingInfo));
-                            if (_engine.GetCaptureTimingInfo(ref layoutCaptureTiming) != 0)
+                            if (request.HostUsageStatsEnabled &&
+                                _engine.GetCaptureTimingInfo(ref layoutCaptureTiming) != 0)
                                 layoutCaptureTiming = new EngineApi.CaptureTimingInfo();
-                            bool captureTimingSupported = layoutCaptureTiming.Supported != 0;
+                            bool captureTimingSupported = request.HostUsageStatsEnabled &&
+                                layoutCaptureTiming.Supported != 0;
                             if (captureTimingSupported)
                                 layoutRows.Add("captureTiming");
 

@@ -1709,7 +1709,7 @@ void MoonlightInstance::TryPublishPerformanceStatsLayout() {
   }
 
   CAPTURE_TIMING_INFO captureTimingInfo = {};
-  const bool captureTimingSupported =
+  const bool captureTimingSupported = m_HostUsageStatsEnabled &&
     LiGetCaptureTimingInfo(&captureTimingInfo) && captureTimingInfo.supported;
 
   const bool audioEnabled = m_AudioBackend != AudioBackend::Disabled;
@@ -1836,7 +1836,7 @@ int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
   // entry into this renderer callback. This is not decode-completion or display latency.
   bool captureTimingLatencyValid = false;
   uint64_t captureTimingLatencyUs = 0;
-  if (collectPerformanceStats &&
+  if (collectPerformanceStats && g_Instance->m_HostUsageStatsEnabled &&
       g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
       decodeUnit->hostCaptureTimeUs != 0) {
     CAPTURE_TIMING_INFO captureTimingInfo = {};
@@ -2522,7 +2522,7 @@ void* MoonlightInstance::PerformanceStatsThreadFunc(void* context) {
       char sessionInfo[1024] = {};
       FormatVideoSessionInfo(sessionInfo, sizeof(sessionInfo));
       CAPTURE_TIMING_INFO captureTimingInfo = {};
-      const bool captureTimingSupported =
+      const bool captureTimingSupported = instance->m_HostUsageStatsEnabled &&
         LiGetCaptureTimingInfo(&captureTimingInfo) && captureTimingInfo.supported;
       const std::string sessionInfoMessage =
         std::string("StatsSessionInfoMsg: v1|") +
@@ -2560,20 +2560,29 @@ void* MoonlightInstance::PerformanceStatsThreadFunc(void* context) {
         ? stats.totalCaptureTimingLatencyUs / stats.framesWithCaptureTimingLatency
         : 0;
     char graphMessage[256];
-    const int graphMessageLength = snprintf(
-      graphMessage, sizeof(graphMessage),
-      "GraphMsg: %u,%u,%u,%u,%u,%u,%u,%llu,%llu,%llu",
-      stats.lastRtt,
-      stats.lastRttVariance,
-      snapshot.activeWindow.networkDroppedFrames,
-      s_AudioFecWindowStats.recoveredPackets,
-      s_AudioFecWindowStats.failedBlocks,
-      s_AudioFecWindowStats.outOfOrderPackets,
-      stats.framesWithCaptureTimingLatency,
-      static_cast<unsigned long long>(stats.minCaptureTimingLatencyUs),
-      static_cast<unsigned long long>(stats.maxCaptureTimingLatencyUs),
-      static_cast<unsigned long long>(captureTimingAverageUs)
-    );
+    const int graphMessageLength = instance->m_HostUsageStatsEnabled
+      ? snprintf(
+          graphMessage, sizeof(graphMessage),
+          "GraphMsg: %u,%u,%u,%u,%u,%u,%u,%llu,%llu,%llu",
+          stats.lastRtt,
+          stats.lastRttVariance,
+          snapshot.activeWindow.networkDroppedFrames,
+          s_AudioFecWindowStats.recoveredPackets,
+          s_AudioFecWindowStats.failedBlocks,
+          s_AudioFecWindowStats.outOfOrderPackets,
+          stats.framesWithCaptureTimingLatency,
+          static_cast<unsigned long long>(stats.minCaptureTimingLatencyUs),
+          static_cast<unsigned long long>(stats.maxCaptureTimingLatencyUs),
+          static_cast<unsigned long long>(captureTimingAverageUs))
+      : snprintf(
+          graphMessage, sizeof(graphMessage),
+          "GraphMsg: %u,%u,%u,%u,%u,%u",
+          stats.lastRtt,
+          stats.lastRttVariance,
+          snapshot.activeWindow.networkDroppedFrames,
+          s_AudioFecWindowStats.recoveredPackets,
+          s_AudioFecWindowStats.failedBlocks,
+          s_AudioFecWindowStats.outOfOrderPackets);
     if (snapshotIsCurrent() && graphMessageLength > 0 &&
         graphMessageLength < (int)sizeof(graphMessage)) {
       if (!postIfCurrent(graphMessage)) continue;

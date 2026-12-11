@@ -1324,6 +1324,7 @@ function attachListeners() {
   $('#optimizeBitrateSwitch').on('click', saveOptimizeBitrate);
   $('#disableWarningsSwitch').on('click', saveDisableWarnings);
   $('#performanceStatsSwitch').on('click', savePerformanceStats);
+  $('#hostUsageStatsSwitch').on('click', saveHostUsageStats);
   $('#navigationGuideBtn').on('click', navigationGuideDialog);
   $('#checkUpdatesBtn').on('click', checkForAppUpdates);
   $('#automaticUpdateChecksSwitch').on('click', saveAutomaticUpdateChecks);
@@ -8044,6 +8045,7 @@ function startGame(host, appID) {
       var gameMode = streamSettings.gameMode;
       var disableWarnings = streamSettings.disableWarnings;
       var performanceStats = streamSettings.performanceStats;
+      var hostUsageStats = streamSettings.hostUsageStats;
       var dolbyChannelLayout = streamSettings.dolbyChannelLayout;
 
       rikey = generateRemoteInputKey();
@@ -8244,6 +8246,7 @@ function startGame(host, appID) {
             mouseEmulationStick,
             streamSettings.streamingEngine,
             streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
+            hostUsageStats
           ]);
         }, async function(failedResumeApp) {
           await abortPreparedNativeService();
@@ -8325,6 +8328,7 @@ function startGame(host, appID) {
           mouseEmulationStick,
           streamSettings.streamingEngine,
           streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
+          hostUsageStats
         ]);
       }, async function(failedLaunchApp) {
         await abortPreparedNativeService();
@@ -11131,6 +11135,20 @@ function updatePerformanceStatsPositionAvailability(enabled) {
     opacitySlider.disabled = !enabled;
     opacitySlider.setAttribute('aria-disabled', enabled ? 'false' : 'true');
   }
+  var hostUsageStatsSwitch = document.getElementById('hostUsageStatsSwitch');
+  if (hostUsageStatsSwitch) {
+    hostUsageStatsSwitch.disabled = !enabled;
+    hostUsageStatsSwitch.setAttribute('aria-disabled', enabled ? 'false' : 'true');
+  }
+}
+
+function saveHostUsageStats() {
+  setTimeout(function() {
+    var enabled = $('#hostUsageStatsSwitch').prop('checked');
+    storeData('hostUsageStats', enabled, null).catch(function(error) {
+      console.error('%c[index.js, saveHostUsageStats]', 'color: red;', 'Could not save host usage stats preference:', error);
+    });
+  }, 100);
 }
 
 function savePerformanceStats() {
@@ -11332,6 +11350,10 @@ function restoreDefaultsSettingsValues() {
   document.querySelector('#performanceStatsBtn').MaterialSwitch.off();
   storeData('performanceStats', defaultPerformanceStats, null);
   updatePerformanceStatsPositionAvailability(false);
+
+  const defaultHostUsageStats = false;
+  document.querySelector('#hostUsageStatsBtn').MaterialSwitch.off();
+  storeData('hostUsageStats', defaultHostUsageStats, null);
 
   setPerformanceStatsPosition('top-left', true);
   setPerformanceStatsOverlayOpacity(70, true);
@@ -11916,7 +11938,7 @@ var CONFIG_SUMMARY_PREFERENCE_KEYS = [
   'rumbleFeedback', 'mouseEmulation', 'mouseEmulationStick', 'selectHoldStreamMenu', 'flipABfaceButtons',
   'flipXYfaceButtons', 'audioPlaybackMode', 'audioConfig', 'ac3AudioMode', 'audioSync',
   'audioJitter', 'playHostAudio', 'decryptHostAudio', 'videoCodec',
-  'hdrMode', 'fullRange', 'gameMode', 'disableWarnings', 'performanceStats',
+  'hdrMode', 'fullRange', 'gameMode', 'disableWarnings', 'performanceStats', 'hostUsageStats',
   'dolbyChannelLayout', 'streamingEngine', 'optimizeBitrate', 'showConfigSummaryBar', 'performanceStatsPosition', 'streamTransitionBackground', 'colorTheme', 'quitAppAfterDisconnect'
 ];
 
@@ -11975,7 +11997,7 @@ function readStreamingSettingsSnapshot() {
       ac3AudioMode: false, audioSync: false, audioJitter: 100,
       playHostAudio: false, decryptHostAudio: false, videoCodec: 'H264',
       hdrMode: false, fullRange: false, gameMode: gameModeDefault,
-      disableWarnings: false, performanceStats: false,
+      disableWarnings: false, performanceStats: false, hostUsageStats: false,
       dolbyChannelLayout: 'Back',
       streamingEngine: 'EMSS', optimizeBitrate: true,
       performanceStatsPosition: 'top-left', streamTransitionBackground: true,
@@ -12070,6 +12092,7 @@ function readStreamingSettingsSnapshot() {
       gameMode: boolValue(values.gameMode, gameModeDefault) ? 1 : 0,
       disableWarnings: boolValue(values.disableWarnings, false) ? 1 : 0,
       performanceStats: boolValue(values.performanceStats, false) ? 1 : 0,
+      hostUsageStats: boolValue(values.hostUsageStats, false) ? 1 : 0,
       dolbyChannelLayout: values.dolbyChannelLayout || 'Back',
       streamingEngine: engine,
       optimizeBitrate: boolValue(values.optimizeBitrate, false)
@@ -12566,6 +12589,19 @@ function loadUserDataCb() {
   getData('performanceStatsOverlayOpacity', function(opacityValue) {
     var savedOpacity = opacityValue && opacityValue.performanceStatsOverlayOpacity;
     setPerformanceStatsOverlayOpacity(savedOpacity == null ? 70 : savedOpacity, false);
+  });
+
+  console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored host usage stats preferences.');
+  getData('hostUsageStats', function(previousValue) {
+    var value = previousValue.hostUsageStats;
+    if (value == null) {
+      document.querySelector('#hostUsageStatsBtn').MaterialSwitch.off();
+      storeData('hostUsageStats', false, null);
+    } else if (value === false || value === 'false' || value === 0) {
+      document.querySelector('#hostUsageStatsBtn').MaterialSwitch.off();
+    } else {
+      document.querySelector('#hostUsageStatsBtn').MaterialSwitch.on();
+    }
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored performanceStats preferences.');

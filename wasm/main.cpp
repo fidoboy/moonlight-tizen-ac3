@@ -445,12 +445,14 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
   std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
   bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId,
-   std::string hardwareMetricsUrl, std::string hardwareMetricsPpk, bool hardwareMetricsSupported) {
+   std::string hardwareMetricsUrl, std::string hardwareMetricsPpk, bool hardwareMetricsSupported,
+   bool hostUsageStatsEnabled) {
   
   m_StatsLayoutSessionId = statsSessionId;
-  m_HardwareMetricsUrl = hardwareMetricsSupported ? hardwareMetricsUrl : std::string();
-  m_HardwareMetricsPpk = hardwareMetricsSupported ? hardwareMetricsPpk : std::string();
-  m_HardwareMetricsSupported = hardwareMetricsSupported &&
+  m_HostUsageStatsEnabled = hostUsageStatsEnabled;
+  m_HardwareMetricsUrl = m_HostUsageStatsEnabled && hardwareMetricsSupported ? hardwareMetricsUrl : std::string();
+  m_HardwareMetricsPpk = m_HostUsageStatsEnabled && hardwareMetricsSupported ? hardwareMetricsPpk : std::string();
+  m_HardwareMetricsSupported = m_HostUsageStatsEnabled && hardwareMetricsSupported &&
     m_HardwareMetricsUrl.rfind("https://", 0) == 0 &&
     !m_HardwareMetricsPpk.empty();
   if (m_HardwareMetricsSupported && !StartHardwareMetricsThread()) {
@@ -924,7 +926,7 @@ MessageResult startStream(emscripten::val args) {
     args[28].as<bool>(), args[29].as<bool>(), args[30].as<bool>(),
     args[31].as<bool>(), args[32].as<std::string>(), args[33].as<std::string>(),
     args[34].as<uint32_t>(), args[35].as<std::string>(),
-    args[36].as<std::string>(), args[37].as<bool>());
+    args[36].as<std::string>(), args[37].as<bool>(), args[38].as<bool>());
 }
 
 emscripten::val getAudioCapabilities() {
