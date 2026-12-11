@@ -1133,6 +1133,7 @@ void AudEsplus_SetDolbyPassthroughEnabled(int enabled)
     s_opus_eac3_pts_initialized = 0;
     s_opus_eac3_next_pts_ns = 0;
     s_opus_software_active = 0;
+    s_opus_ffmpeg_active = 0;
     s_opus_fallback_failed = 0;
     __atomic_store_n(&esplus_stats.opus_decode_window, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.audio_input_channels, 0, __ATOMIC_RELAXED);
@@ -1232,6 +1233,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     s_opus_eac3_pts_initialized = 0;
     s_opus_eac3_next_pts_ns = 0;
     s_opus_software_active = 0;
+    s_opus_ffmpeg_active = 0;
     s_opus_fallback_failed = 0;
     __atomic_store_n(&esplus_stats.opus_decode_window, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&s_audio_codec_candidate, 0, __ATOMIC_RELEASE);
@@ -1464,6 +1466,7 @@ static void ar_cleanup(void)
     s_opus_eac3_pts_initialized = 0;
     s_opus_eac3_next_pts_ns = 0;
     s_opus_software_active = 0;
+    s_opus_ffmpeg_active = 0;
     s_opus_fallback_failed = 0;
     __atomic_store_n(&esplus_stats.opus_decode_window, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&s_audio_codec_candidate, 0, __ATOMIC_RELEASE);
