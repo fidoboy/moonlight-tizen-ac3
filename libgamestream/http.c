@@ -247,7 +247,7 @@ int http_request(const char* url, const char* ppkstr, PHTTP_DATA data) {
 }
 
 int http_request_with_context(const char* url, const char* ppkstr, PHTTP_DATA data,
-                              HTTP_REQUEST_CONTEXT* context, long timeout_ms) {
+                              HTTP_REQUEST_CONTEXT* context, int timeout_ms) {
   if (context == NULL) return GS_INVALID;
   return http_request_internal(url, ppkstr, data, context, timeout_ms);
 }
