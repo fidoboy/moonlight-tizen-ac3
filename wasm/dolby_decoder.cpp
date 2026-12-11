@@ -5,6 +5,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
+#include <libavutil/mem.h>
 #include <libavutil/samplefmt.h>
 #include <libswresample/swresample.h>
 }
@@ -19,6 +20,58 @@ DolbySoftwareDecoder::~DolbySoftwareDecoder() {
 
 void DolbySoftwareDecoder::SetUpmixEnabled(bool enabled) {
   m_UpmixEnabled.store(enabled, std::memory_order_release);
+}
+
+bool DolbySoftwareDecoder::InitializeOpus(
+  int sampleRate, int outputChannels, int streams, int coupledStreams,
+  const uint8_t* mapping, bool useBackSurround
+) {
+  Cleanup();
+  if ((outputChannels != 2 && outputChannels != 6 && outputChannels != 8) ||
+      sampleRate <= 0 || streams <= 0 || coupledStreams < 0 ||
+      coupledStreams > streams || streams + coupledStreams > 255 ||
+      (outputChannels > 2 && mapping == nullptr)) return false;
+
+  const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_OPUS);
+  if (!codec) return false;
+  m_CodecContext = avcodec_alloc_context3(codec);
+  m_Frame = av_frame_alloc();
+  if (!m_CodecContext || !m_Frame) { Cleanup(); return false; }
+
+  const int extraSize = outputChannels == 2 ? 19 : 21 + outputChannels;
+  m_CodecContext->extradata = static_cast<uint8_t*>(
+    av_mallocz(static_cast<size_t>(extraSize) + AV_INPUT_BUFFER_PADDING_SIZE));
+  if (!m_CodecContext->extradata) { Cleanup(); return false; }
+  m_CodecContext->extradata_size = extraSize;
+  uint8_t* head = m_CodecContext->extradata;
+  std::memcpy(head, "OpusHead", 8);
+  head[8] = 1;
+  head[9] = static_cast<uint8_t>(outputChannels);
+  head[10] = head[11] = 0;
+  head[12] = static_cast<uint8_t>(sampleRate & 0xff);
+  head[13] = static_cast<uint8_t>((sampleRate >> 8) & 0xff);
+  head[14] = static_cast<uint8_t>((sampleRate >> 16) & 0xff);
+  head[15] = static_cast<uint8_t>((sampleRate >> 24) & 0xff);
+  head[16] = head[17] = 0;
+  head[18] = outputChannels == 2 ? 0 : 255;
+  if (outputChannels > 2) {
+    head[19] = static_cast<uint8_t>(streams);
+    head[20] = static_cast<uint8_t>(coupledStreams);
+    for (int i = 0; i < outputChannels; ++i) head[21 + i] = mapping[i];
+  }
+
+  m_CodecContext->thread_count = 1;
+  m_CodecContext->sample_rate = sampleRate;
+  if (avcodec_open2(m_CodecContext, codec, nullptr) < 0) { Cleanup(); return false; }
+
+  m_OutputChannels = outputChannels;
+  m_OutputChannelLayout = outputChannels == 2 ? AV_CH_LAYOUT_STEREO :
+    (outputChannels == 8 ? AV_CH_LAYOUT_7POINT1 :
+      (useBackSurround ? AV_CH_LAYOUT_5POINT1_BACK : AV_CH_LAYOUT_5POINT1));
+  m_OpusInputChannelLayout = outputChannels == 2 ? AV_CH_LAYOUT_STEREO :
+    (outputChannels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1_BACK);
+  m_IsOpus = true;
+  return true;
 }
 
 bool DolbySoftwareDecoder::Initialize(bool eac3, int outputChannels, bool useBackSurround) {
@@ -183,6 +236,13 @@ bool DolbySoftwareDecoder::Decode(
       av_frame_unref(m_Frame);
       return false;
     }
+    if (m_IsOpus) {
+      av_channel_layout_uninit(&m_Frame->ch_layout);
+      if (av_channel_layout_from_mask(&m_Frame->ch_layout, m_OpusInputChannelLayout) < 0) {
+        av_frame_unref(m_Frame);
+        return false;
+      }
+    }
 
     if (m_UpmixEnabled.load(std::memory_order_acquire)) {
       m_UpmixFilter.SetOutputLayout(m_OutputChannelLayout);
@@ -246,4 +306,6 @@ void DolbySoftwareDecoder::Cleanup() {
   m_InputSampleFormat = -1;
   m_InputChannelLayout = 0;
   m_OutputChannelLayout = 0;
+  m_OpusInputChannelLayout = 0;
+  m_IsOpus = false;
 }
