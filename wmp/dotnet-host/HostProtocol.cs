@@ -175,6 +175,9 @@ namespace MoonlightWmpHost
             internal string AppVersion;
             internal string GfeVersion;
             internal string RtspUrl;
+            internal string HardwareMetricsUrl;
+            internal string HardwareMetricsPpk;
+            internal bool HardwareMetricsSupported;
             internal string VideoCodec;
             internal string AudioConfig;
             internal int AudioEnabled;
@@ -487,6 +490,10 @@ namespace MoonlightWmpHost
             value.AppVersion = Arg(bundle, "appVer") ?? String.Empty;
             value.GfeVersion = Arg(bundle, "gfeVer") ?? String.Empty;
             value.RtspUrl = Arg(bundle, "rtspUrl");
+            value.HardwareMetricsUrl = Arg(bundle, "hardwareMetricsUrl");
+            value.HardwareMetricsPpk = Arg(bundle, "hardwareMetricsPpk");
+            value.HardwareMetricsSupported =
+                Arg(bundle, "hardwareMetricsSupported") == "true";
             value.VideoCodec = Arg(bundle, "videoCodec");
             value.AudioConfig = Arg(bundle, "audioConfig");
 
