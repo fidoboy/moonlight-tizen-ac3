@@ -493,7 +493,7 @@ function streamStartupTimeoutFailure(stage, customMessage) {
         });
       });
     };
-    if (typeof showStreamTransitionBackground === 'function') showStreamTransitionBackground(finishFailure);
+    if (typeof showStreamTransitionBackground === 'function') showStreamTransitionBackground(finishFailure, false, true);
     else {
       var layer = document.getElementById('stream-transition-layer');
       if (layer) {
