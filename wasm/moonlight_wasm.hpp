@@ -198,7 +198,7 @@ class MoonlightInstance {
   static int StartupVidDecSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags);
   static int StartupEmssVideoTrack(int videoFormat, int width, int height, int redrawRate,
     uint8_t h264ProfileIdc, uint8_t h264ConstraintFlags, uint8_t h264LevelIdc,
-    const std::string& av1CodecString);
+    const std::string& hevcCodecString, const std::string& av1CodecString);
   static void* VideoBootstrapThreadFunc(void* context);
   static void VidDecStop(void);
   static void VidDecCleanup(void);
