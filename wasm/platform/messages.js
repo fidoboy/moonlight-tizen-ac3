@@ -3088,7 +3088,6 @@ function handleMessage(msg) {
     // This marks connection setup, not the availability of the first decoded video frame.
     // Prepare the screen for video stream, but keep the negotiation animation visible
     // until the first decoded host frame arrives.
-    $('body').css('backgroundColor', 'transparent');
     // ESPlusPlayer presents through its native Tizen surface, not #wasm_module.
     if (!window.isNativeStreamingEngineActive()) {
       $('#wasm_module').css('display', '');
