@@ -357,6 +357,8 @@ var connectionWarningMessage = null;
 window._startupSyncDegradedWarningPendingMessage = null;
 function renderConnectionWarnings() {
   var message = connectionWarningMessage || startupSyncWarningMessage;
+  var showingStartupSync = !connectionWarningMessage && !!startupSyncWarningMessage;
+  $('#connection-warnings').toggleClass('startup-sync-warning', showingStartupSync);
   if (message) {
     $('#connection-warnings').css('background', 'rgba(0, 0, 0, 0.5)');
     $('#connection-warnings').text(translateBackendMessage(message));
@@ -365,6 +367,7 @@ function renderConnectionWarnings() {
     fadeOutUiElement('connection-warnings', function() {
       $('#connection-warnings').css('background', 'transparent');
       $('#connection-warnings').text('');
+      $('#connection-warnings').removeClass('startup-sync-warning');
     });
   }
 }
@@ -3463,19 +3466,16 @@ function handleMessage(msg) {
     }
 
   } else if (msg.indexOf('StartupSyncMsg: ') === 0) {
-    // A new startup phase supersedes any previous session's convergence indicator.
-    $('#loadingSpinnerMessage').removeClass('startup-syncing')
-      .text(t(msg.replace('StartupSyncMsg: ', '')));
+    // Startup phase messages remain part of the transition UI.
+    $('#loadingSpinnerMessage').text(t(msg.replace('StartupSyncMsg: ', '')));
   } else if (msg.indexOf('StartupSyncDegradedMsg:') === 0 ||
              msg.indexOf('StartupSyncPendingMsg:') === 0) {
-    // The initial correction is still active; keep a compact translated status visible.
-    window._startupSyncDegradedWarningPendingMessage = null;
+    // Keep the warning pending until the transition has completely disappeared.
+    window._startupSyncDegradedWarningPendingMessage = t('Syncing');
     startupSyncWarningMessage = null;
-    $('#loadingSpinnerMessage').text(t('Syncing')).addClass('startup-syncing');
-    renderConnectionWarnings();
+    renderPendingStartupSyncWarning();
   } else if (msg.indexOf('StartupSyncRecoveredMsg:') === 0 ||
              msg.indexOf('StartupSyncDoneMsg:') === 0) {
-    $('#loadingSpinnerMessage').empty().removeClass('startup-syncing');
     window._startupSyncDegradedWarningPendingMessage = null;
     startupSyncWarningMessage = null;
     renderConnectionWarnings();
