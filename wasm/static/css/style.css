@@ -2059,7 +2059,8 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 #performance-stats .performance-stats-hardware-gauge-canvas {
     display: block;
-    width: min(100%, 96px);
+    width: 96px;
+    max-width: 100%;
     height: 54px;
     flex: 0 0 54px;
 }
