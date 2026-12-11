@@ -3504,13 +3504,13 @@ html:not(.streaming-active) body * {
 }
 
 
-/* Startup synchronization remains visible while NUDGE is still converging. */
-#loadingSpinnerMessage.startup-syncing {
+/* The degraded startup-sync warning belongs to the top-right connection overlay. */
+#connection-warnings.startup-sync-warning {
     display: inline-flex;
     align-items: center;
     gap: 9px;
 }
-#loadingSpinnerMessage.startup-syncing::before {
+#connection-warnings.startup-sync-warning::before {
     content: "";
     display: inline-block;
     flex: 0 0 16px;
@@ -3520,8 +3520,8 @@ html:not(.streaming-active) body * {
     border: 2px solid currentColor;
     border-right-color: transparent;
     border-radius: 50%;
-    animation: startup-sync-spin 0.8s linear infinite;
+    animation: connection-warning-sync-spin 0.8s linear infinite;
 }
-@keyframes startup-sync-spin {
+@keyframes connection-warning-sync-spin {
     to { transform: rotate(360deg); }
 }
