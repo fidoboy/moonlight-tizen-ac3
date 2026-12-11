@@ -105,7 +105,8 @@ function startESPlusPlayerSession(args, sessionId) {
     var diagnosticParameters = {};
     Object.keys(parameters).forEach(function(name) {
       // Keep the debug log useful without exposing addresses or session secrets.
-      diagnosticParameters[name] = name === 'host' || name === 'rikey' || name === 'rtspUrl'
+      diagnosticParameters[name] = name === 'host' || name === 'rikey' ||
+        name === 'rtspUrl' || name === 'hardwareMetricsUrl' || name === 'hardwareMetricsPpk'
         ? '<redacted>'
         : parameters[name];
     });
