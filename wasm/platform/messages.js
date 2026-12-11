@@ -1091,21 +1091,26 @@ function renderPerformanceStatsHardwareMetrics(data) {
   var elements = performanceStatsOverlayElements;
   if (!performanceStatsHardwareMetricsSupported || !elements ||
       !elements.hardwareMetrics || !data || data.version !== 1) return;
-  var cpuValue = data.cpu && Number.isFinite(Number(data.cpu.cpu_usage_percent))
-    ? Number(data.cpu.cpu_usage_percent) : null;
+  var cpuRaw = data.cpu ? data.cpu.cpu_usage_percent : null;
+  var cpuValue = cpuRaw != null && Number.isFinite(Number(cpuRaw))
+    ? Number(cpuRaw) : null;
   var gpus = Array.isArray(data.gpus) ? data.gpus : [];
   var selectedGpu = null;
   gpus.forEach(function(gpu) {
     if (!gpu || !gpu.metrics) return;
-    var usage = Number(gpu.metrics.gpu_usage_percent);
-    if (!Number.isFinite(usage) || usage < 0) return;
-    if (!selectedGpu || usage > selectedGpu.usage) {
+    var rawUsage = gpu.metrics.gpu_usage_percent;
+    var usage = rawUsage != null && Number.isFinite(Number(rawUsage))
+      ? Number(rawUsage) : null;
+    if (usage !== null && usage < 0) return;
+    if (!selectedGpu || (usage !== null &&
+        (selectedGpu.usage === null || usage > selectedGpu.usage))) {
       selectedGpu = {source:gpu,usage:usage};
     }
   });
   var gpuMetrics = selectedGpu && selectedGpu.source.metrics ? selectedGpu.source.metrics : null;
-  var vramValue = gpuMetrics && Number.isFinite(Number(gpuMetrics.gpu_vram_usage_percent))
-    ? Number(gpuMetrics.gpu_vram_usage_percent) : null;
+  var rawVram = gpuMetrics ? gpuMetrics.gpu_vram_usage_percent : null;
+  var vramValue = rawVram != null && Number.isFinite(Number(rawVram))
+    ? Number(rawVram) : null;
   drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.cpu, cpuValue);
   drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.gpu,
     selectedGpu ? selectedGpu.usage : null);
