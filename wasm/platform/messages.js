@@ -1042,7 +1042,9 @@ function createPerformanceStatsHardwareGauge(id, label, showGpuName) {
     gpuName.textContent = '';
     item.appendChild(gpuName);
   }
-  return {item:item,canvas:canvas,value:value,label:caption,gpuName:gpuName};
+  var gauge = {item:item,canvas:canvas,value:value,label:caption,gpuName:gpuName};
+  drawPerformanceStatsHardwareGauge(gauge, null);
+  return gauge;
 }
 
 function drawPerformanceStatsHardwareGauge(gauge, value) {
