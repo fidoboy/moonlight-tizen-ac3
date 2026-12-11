@@ -1305,6 +1305,7 @@ namespace MoonlightWmpHost
                             _statsSnapshotPending = true;
                             StatsStateChanged.Set();
                             if (_engine != null) _engine.SetPerformanceStatsEnabled(1);
+                            SetHardwareMetricsPollingEnabled(true);
 
                             Event(appId, remotePort, "StatsStateMsg: 1", null);
                         }
@@ -1321,6 +1322,7 @@ namespace MoonlightWmpHost
                         StatsStateChanged.Set();
                     }
                     if (_engine != null) _engine.SetPerformanceStatsEnabled(0);
+                    SetHardwareMetricsPollingEnabled(false);
 
                     // Drain any sampling pass that was already in progress before
                     // publishing the hide transition to the WebApp.
@@ -2358,6 +2360,11 @@ namespace MoonlightWmpHost
                     return;
                 }
 
+                // The hardware worker waits idle until the statistics overlay is requested.
+                // Its HTTPS request path has independent cancellation and does not use the
+                // serialized native HTTP gate used by session-control operations.
+                StartHardwareMetricsWorker(request, appId, remotePort);
+
                 // The layout is published later, once both video readiness and the
                 // effective audio codec are known. Keep startup independent of stats collection.
                 Event(appId, remotePort, "Connection Established", null);
@@ -2653,6 +2660,7 @@ namespace MoonlightWmpHost
                     (String.IsNullOrEmpty(diagnostic) ? String.Empty : ", diagnostic=" + diagnostic));
                 statsStop.Set();
                 if (statsThread != null && statsThread.IsAlive) statsThread.Join();
+                StopHardwareMetricsWorker();
                 Log.Info("WMP_LIFECYCLE engine_stop_after_loop_begin");
                 _engine.Stop();
                 Log.Info("WMP_LIFECYCLE engine_stop_after_loop_complete");
@@ -2665,6 +2673,7 @@ namespace MoonlightWmpHost
                 Log.Error("WMP_LIFECYCLE session_worker_exception " + ex);
                 statsStop.Set();
                 if (statsThread != null) statsThread.Join();
+                StopHardwareMetricsWorker();
                 try { _engine.Stop(); } catch (Exception stopError) {
                     Log.Error("WMP_LIFECYCLE engine_stop_after_exception_failed " + stopError);
                 }
@@ -2678,6 +2687,7 @@ namespace MoonlightWmpHost
             {
                 statsStop.Set();
                 if (statsThread != null && statsThread.IsAlive) statsThread.Join();
+                StopHardwareMetricsWorker();
                 Log.Info("WMP_LIFECYCLE session_worker_finally_begin");
                 lock (Gate)
                 {
