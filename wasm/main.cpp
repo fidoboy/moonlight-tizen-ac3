@@ -956,6 +956,10 @@ void toggleStats() {
   g_Instance->TogglePerformanceStats();
 }
 
+static std::atomic<int> g_SurroundUpmixCallbackId{-1};
+static std::atomic<bool> g_SurroundUpmixRequested{false};
+static std::atomic<bool> g_SurroundUpmixPreviousEnabled{false};
+
 int getSurroundUpmixStatus() {
   if (g_Instance == nullptr) return 0;
   const int channels = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(g_Instance->m_AudioConfig);
@@ -964,15 +968,57 @@ int getSurroundUpmixStatus() {
   if (g_Instance->m_DolbySoftwareDecode.load(std::memory_order_acquire) ||
       g_Instance->m_OpusToDolbyTranscode.load(std::memory_order_acquire)) status |= 2;
   if (g_Instance->m_SurroundUpmixEnabled.load(std::memory_order_acquire)) status |= 4;
+  if (g_SurroundUpmixCallbackId.load(std::memory_order_acquire) != -1) status |= 8;
   return status;
 }
 
-int setSurroundUpmixEnabled(int enabled) {
-  if (g_Instance == nullptr || !(getSurroundUpmixStatus() & 2)) return 0;
+void AudDecCompleteSurroundUpmixRequestForPacket(int callbackId, bool success) {
+  if (callbackId <= 0) return;
+  int expected = callbackId;
+  if (!g_SurroundUpmixCallbackId.compare_exchange_strong(
+        expected, -1, std::memory_order_acq_rel)) return;
+
+  if (success && g_Instance != nullptr) {
+    const bool enabled = g_SurroundUpmixRequested.load(std::memory_order_acquire);
+    g_Instance->m_SurroundUpmixEnabled.store(enabled, std::memory_order_release);
+    PostPromiseMessageAsync(callbackId, "resolve", "applied");
+  } else {
+    AudDecSetSurroundUpmixEnabled(
+      g_SurroundUpmixPreviousEnabled.load(std::memory_order_acquire));
+    PostPromiseMessageAsync(callbackId, "reject", "audio_processing_rejected");
+  }
+}
+
+void AudDecCompleteSurroundUpmixRequest(bool success) {
+  const int callbackId = g_SurroundUpmixCallbackId.load(std::memory_order_acquire);
+  AudDecCompleteSurroundUpmixRequestForPacket(callbackId, success);
+}
+
+int AudDecCaptureSurroundUpmixRequest() {
+  return g_SurroundUpmixCallbackId.load(std::memory_order_acquire);
+}
+
+void setSurroundUpmixEnabled(int enabled, int callbackId) {
+  if (callbackId <= 0) return;
+  if (g_Instance == nullptr || !(getSurroundUpmixStatus() & 2)) {
+    PostPromiseMessageAsync(callbackId, "reject", "upmix_unavailable");
+    return;
+  }
+
+  int expected = -1;
+  if (!g_SurroundUpmixCallbackId.compare_exchange_strong(
+        expected, -2, std::memory_order_acq_rel)) {
+    PostPromiseMessageAsync(callbackId, "reject", "upmix_request_pending");
+    return;
+  }
+
   const bool active = enabled != 0;
-  g_Instance->m_SurroundUpmixEnabled.store(active, std::memory_order_release);
+  g_SurroundUpmixPreviousEnabled.store(
+    g_Instance->m_SurroundUpmixEnabled.load(std::memory_order_acquire),
+    std::memory_order_release);
+  g_SurroundUpmixRequested.store(active, std::memory_order_release);
   AudDecSetSurroundUpmixEnabled(active);
-  return 1;
+  g_SurroundUpmixCallbackId.store(callbackId, std::memory_order_release);
 }
 
 void stun(int callbackId) {
@@ -1014,6 +1060,28 @@ void PostToJsAsync(std::string msg) {
     _free($0);
     window['handleMessage'](message);
   }, queuedMessage);
+}
+
+void PostPromiseMessageAsync(int callbackId, const char* type, const char* response) {
+  const size_t typeSize = strlen(type) + 1;
+  const size_t responseSize = strlen(response) + 1;
+  char* queuedType = static_cast<char*>(malloc(typeSize));
+  char* queuedResponse = static_cast<char*>(malloc(responseSize));
+  if (queuedType == nullptr || queuedResponse == nullptr) {
+    free(queuedType);
+    free(queuedResponse);
+    MoonlightInstance::ClLogMessage("Unable to allocate an asynchronous promise response buffer\n");
+    return;
+  }
+  memcpy(queuedType, type, typeSize);
+  memcpy(queuedResponse, response, responseSize);
+  MAIN_THREAD_ASYNC_EM_ASM({
+    const type = UTF8ToString($1);
+    const response = UTF8ToString($2);
+    _free($1);
+    _free($2);
+    window['handlePromiseMessage']($0, type, response);
+  }, callbackId, queuedType, queuedResponse);
 }
 
 void PostPromiseMessage(int callbackId, const std::string& type, const std::string& response) {

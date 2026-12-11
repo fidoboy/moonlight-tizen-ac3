@@ -431,6 +431,7 @@ extern MoonlightInstance* g_Instance;
 void PostToJs(std::string msg);
 void PostToJsAsync(std::string msg);
 void PostPromiseMessage(int callbackId, const std::string& type, const std::string& response);
+void PostPromiseMessageAsync(int callbackId, const char* type, const char* response);
 void PostPromiseMessage(int callbackId, const std::string& type, const std::vector<uint8_t>& response);
 
 MessageResult makeCert();
@@ -445,6 +446,9 @@ MessageResult cancelRequest();
 
 void toggleStats();
 void AudDecSetSurroundUpmixEnabled(bool enabled);
+void AudDecCompleteSurroundUpmixRequest(bool success);
+void AudDecCompleteSurroundUpmixRequestForPacket(int callbackId, bool success);
+int AudDecCaptureSurroundUpmixRequest();
 void stun(int callbackId);
 void pair(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber, std::string uniqueId);
 void wakeOnLan(int callbackId, std::string macAddress);

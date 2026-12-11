@@ -32,7 +32,7 @@ extern void AudEsplus_SetAudioPlaybackMode(int mode);                 /* audio_o
 extern int AudEsplus_GetActiveAudioCodec(void);
 extern int AudEsplus_GetAudioProcessingRoute(void);
 extern int AudEsplus_GetSurroundUpmixStatus(void);
-extern int AudEsplus_SetSurroundUpmixEnabled(int enabled);
+extern int AudEsplus_SetSurroundUpmixEnabled(int enabled, uint64_t request_id);
 extern uint32_t AudEsplus_TakeOpusSoftwareDecodeAverageUs(void);
 
 static int g_dolby_passthrough_enabled;
@@ -377,12 +377,25 @@ int ml_engine_get_audio_processing_route(void) {
   return AudEsplus_GetAudioProcessingRoute();
 }
 
+static ml_engine_surround_upmix_callback g_surround_upmix_callback;
+
+void ml_engine_set_surround_upmix_callback(ml_engine_surround_upmix_callback callback) {
+  __atomic_store_n(&g_surround_upmix_callback, callback, __ATOMIC_RELEASE);
+}
+
+void ml_engine_notify_surround_upmix_applied(uint64_t request_id, int enabled, int success) {
+  ml_engine_surround_upmix_callback callback =
+      __atomic_load_n(&g_surround_upmix_callback, __ATOMIC_ACQUIRE);
+  if (callback && request_id != 0)
+    callback(request_id, enabled != 0, success != 0);
+}
+
 int ml_engine_get_surround_upmix_status(void) {
   return AudEsplus_GetSurroundUpmixStatus();
 }
 
-int ml_engine_set_surround_upmix_enabled(int enabled) {
-  return AudEsplus_SetSurroundUpmixEnabled(enabled != 0);
+int ml_engine_set_surround_upmix_enabled(int enabled, uint64_t request_id) {
+  return AudEsplus_SetSurroundUpmixEnabled(enabled != 0, request_id);
 }
 
 int ml_engine_get_requested_audio_quality(void) {

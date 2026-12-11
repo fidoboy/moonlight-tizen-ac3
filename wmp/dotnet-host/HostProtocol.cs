@@ -44,6 +44,17 @@ namespace MoonlightWmpHost
         private static int _nativeHttpPendingOperations;
         private static MessagePort _port;
         private static EngineApi _engine;
+        private sealed class SurroundUpmixPendingRequest
+        {
+            internal string AppId;
+            internal string RemotePort;
+            internal string MessageId;
+            internal bool Enabled;
+        }
+        private static readonly object SurroundUpmixRequestGate = new object();
+        private static readonly Dictionary<ulong, SurroundUpmixPendingRequest> SurroundUpmixRequests =
+            new Dictionary<ulong, SurroundUpmixPendingRequest>();
+        private static long _nextSurroundUpmixRequestId;
         private static Thread _worker;
         private static bool _workerActive;
         private static bool _stopRequested;
@@ -602,8 +613,8 @@ namespace MoonlightWmpHost
         private static string JsonQuote(string value)
         {
             if (value == null) return "null";
-            return "\"" + value.Replace("\\", "\\\\")
-                .Replace("\"", "\\\"")
+            return "\"" + value.Replace("\", "\\\")
+                .Replace("\"", "\\"")
                 .Replace("\r", "\\r")
                 .Replace("\n", "\n") + "\"";
         }
@@ -1333,16 +1344,67 @@ namespace MoonlightWmpHost
                 Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
                 return;
             }
+
             bool enabled = String.Equals(Arg(bundle, "enabled"), "true", StringComparison.OrdinalIgnoreCase) ||
                 Arg(bundle, "enabled") == "1";
-            int success = engine.SetSurroundUpmixEnabled(enabled ? 1 : 0);
-            int status = engine.GetSurroundUpmixStatus();
-            if (success == 0)
+            ulong requestId = unchecked((ulong)Interlocked.Increment(ref _nextSurroundUpmixRequestId));
+            var pending = new SurroundUpmixPendingRequest
             {
+                AppId = appId,
+                RemotePort = remotePort,
+                MessageId = id,
+                Enabled = enabled
+            };
+
+            lock (SurroundUpmixRequestGate)
+                SurroundUpmixRequests[requestId] = pending;
+
+            int accepted = engine.SetSurroundUpmixEnabled(enabled ? 1 : 0, requestId);
+            if (accepted == 0)
+            {
+                lock (SurroundUpmixRequestGate)
+                    SurroundUpmixRequests.Remove(requestId);
                 Respond(appId, remotePort, id, "error", "{\"error\":\"upmix_unavailable\"}");
-                return;
             }
-            Respond(appId, remotePort, id, "ok", "{\"status\":" + status.ToString(CultureInfo.InvariantCulture) + "}");
+            // No response yet: the audio processing callback completes this request
+            // only after the audio processing route has accepted a packet using the requested state.
+        }
+
+        internal static void NativeSurroundUpmixCompleted(ulong requestId, int enabled, int success)
+        {
+            SurroundUpmixPendingRequest pending;
+            lock (SurroundUpmixRequestGate)
+            {
+                if (!SurroundUpmixRequests.TryGetValue(requestId, out pending))
+                    return;
+                SurroundUpmixRequests.Remove(requestId);
+            }
+
+            ThreadPool.QueueUserWorkItem(delegate(object state)
+            {
+                var request = (SurroundUpmixPendingRequest)state;
+                try
+                {
+                    if (success != 0 && request.Enabled == (enabled != 0))
+                    {
+                        EngineApi engine = _engine;
+                        int status = engine != null ? engine.GetSurroundUpmixStatus() : 0;
+                        Respond(request.AppId, request.RemotePort, request.MessageId, "ok",
+                            "{\"status\":" + status.ToString(CultureInfo.InvariantCulture) + "}");
+                    }
+                    else
+                    {
+                        Respond(request.AppId, request.RemotePort, request.MessageId, "error",
+                            "{\"error\":\"audio_processing_rejected\"}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("WMP surround upmix completion callback failed: " + ex.Message);
+                    Respond(request.AppId, request.RemotePort, request.MessageId, "error",
+                        "{\"error\":\"audio_processing_rejected\"}");
+                }
+            }, pending);
         }
 
         private static void ToggleStats(string appId, string remotePort, string id)

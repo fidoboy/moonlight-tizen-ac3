@@ -256,6 +256,8 @@ const AsyncFunctions = {
   'pair': (...args) => Module.pair(...args),
   // macAddress
   'wakeOnLan': (...args) => Module.wakeOnLan(...args),
+  // Resolve only when the active audio processing route confirms the change.
+  'setSurroundUpmixEnabled': (id, enabled) => Module.setSurroundUpmixEnabled(enabled ? 1 : 0, id),
 };
 
 var callbacks = {}

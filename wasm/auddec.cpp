@@ -422,6 +422,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 }
 
 void MoonlightInstance::AudDecCleanup(void) {
+  AudDecCompleteSurroundUpmixRequest(false);
   s_OpusDolbyTranscoder.Cleanup();
   s_EncodedDolbyPackets.clear();
   s_OpusDolbyTranscodeErrors = 0;
@@ -455,6 +456,7 @@ void MoonlightInstance::AudDecCleanup(void) {
 }
 
 void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLength) {
+  const int upmixCallbackId = AudDecCaptureSurroundUpmixRequest();
   // Count compressed payload bytes for a measured incoming audio bitrate in the stats overlay.
   if (g_Instance != nullptr && sampleLength > 0 &&
       g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
@@ -505,12 +507,15 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       if (!s_DolbyDecoder.Decode(
             reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
             s_DolbyPcm, decodedSamples)) {
+        AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
         if (++s_DolbyDecodeErrors % 100 == 1) {
           ClLogMessage("FFmpeg rejected %s audio packet (%d consecutive decode errors)\n",
             codecName, s_DolbyDecodeErrors);
         }
         return;
       }
+
+      AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, true);
 
       const TimeStamp decodedDuration = FrameDuration(decodedSamples, s_sampleRate);
       samsung::wasm::ElementaryMediaPacket pcmPacket {
@@ -523,11 +528,14 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         0, 0, 0, 1,
         g_Instance->m_AudioSessionId.load()
       };
+      if (decodedSamples <= 0 || s_DolbyPcm.empty()) {
+        return; // The surround filter may still be filling its DSP window.
+      }
       if (!g_Instance->m_AudioTrack.AppendPacket(pcmPacket)) {
+        AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
         ClLogMessage("Append FFmpeg-decoded %s PCM packet failed\n", codecName);
         return;
       }
-
       s_DolbyDecodeErrors = 0;
       s_pktPts = packetPts + decodedDuration;
       s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + decodedDuration;
@@ -577,6 +585,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
     if (!s_OpusDolbyTranscoder.Transcode(
           reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
           s_EncodedDolbyPackets, collectPerformanceStats)) {
+      AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
       if (++s_OpusDolbyTranscodeErrors % 100 == 1) {
         ClLogMessage("FFmpeg Opus-to-%s transcoder failed (%d consecutive errors)\n",
           kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3", s_OpusDolbyTranscodeErrors);
@@ -595,8 +604,10 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
     // EMSS receives timestamps and durations matching the encoded access units.
     const int outputFrameSamples = s_OpusDolbyTranscoder.GetOutputFrameSamples();
     if (outputFrameSamples <= 0) {
+      AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
       return;
     }
+    AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, true);
     const TimeStamp encodedFrameDuration = FrameDuration(outputFrameSamples, s_sampleRate);
 
     for (const auto& encodedPacket : s_EncodedDolbyPackets) {

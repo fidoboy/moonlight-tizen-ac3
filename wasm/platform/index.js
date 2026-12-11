@@ -8522,7 +8522,7 @@ function getStreamMenuOptions(surroundStatus) {
       option: {
         id: 'streamMenuToggleSurroundUpmix',
         text: t((surroundStatus & 4) ? 'Disable surround upmix' : 'Enable surround upmix'),
-        disabled: !(surroundStatus & 2),
+        disabled: !(surroundStatus & 2) || !!(surroundStatus & 8),
         action: function() {
           var enable = !(surroundStatus & 4);
           setSurroundUpmixEnabled(enable).then(function() {

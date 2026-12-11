@@ -217,7 +217,13 @@ namespace MoonlightWmpHost
         internal delegate int SurroundUpmixStatusFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate int SetSurroundUpmixEnabledFn(int enabled);
+        internal delegate int SetSurroundUpmixEnabledFn(int enabled, ulong requestId);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void SurroundUpmixCallbackFn(ulong requestId, int enabled, int success);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void SetSurroundUpmixCallbackFn(SurroundUpmixCallbackFn callback);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int AudioQualityFn();
@@ -291,6 +297,8 @@ namespace MoonlightWmpHost
         private static readonly ConnectionStatusCallbackFn NativeConnectionStatusCallback = HostProtocol.NativeConnectionStatusUpdate;
         private static readonly LogCallbackFn NativeLogCallback = HostProtocol.NativeLogLine;
         private static readonly LogCallbackFn NativeDiagnosticCallback = HostProtocol.NativeDiagnosticMarkerLine;
+        private static readonly SurroundUpmixCallbackFn NativeSurroundUpmixCallback = HostProtocol.NativeSurroundUpmixCompleted;
+        private readonly SetSurroundUpmixCallbackFn _setSurroundUpmixCallback;
         private readonly SetStageCallbackFn _setStageCallback;
         private readonly SetConnectionStatusCallbackFn _setConnectionStatusCallback;
         private readonly SetLogCallbackFn _setLogCallback;
@@ -302,6 +310,7 @@ namespace MoonlightWmpHost
             _setConnectionStatusCallback(NativeConnectionStatusCallback);
             _setLogCallback(NativeLogCallback);
             _setDiagnosticCallback(NativeDiagnosticCallback);
+            _setSurroundUpmixCallback(NativeSurroundUpmixCallback);
         }
 
         internal readonly RunningFn Running;
@@ -393,6 +402,8 @@ namespace MoonlightWmpHost
                 resolve, "ml_engine_get_surround_upmix_status");
             SetSurroundUpmixEnabled = Bind<SetSurroundUpmixEnabledFn>(
                 resolve, "ml_engine_set_surround_upmix_enabled");
+            _setSurroundUpmixCallback = Bind<SetSurroundUpmixCallbackFn>(
+                resolve, "ml_engine_set_surround_upmix_callback");
             GetRequestedAudioQuality = Bind<AudioQualityFn>(
                 resolve, "ml_engine_get_requested_audio_quality");
             GetHostReportedAudioQuality = Bind<AudioQualityFn>(
