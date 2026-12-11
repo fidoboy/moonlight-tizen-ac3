@@ -1862,7 +1862,7 @@ namespace MoonlightWmpHost
             {
                 _hardwareMetricsThread = new Thread(delegate()
                 {
-                    RunHardwareMetricsLoop(appId, remotePort);
+                    RunHardwareMetricsLoop(appId, remotePort, request.SessionId);
                 });
                 _hardwareMetricsThread.IsBackground = true;
                 _hardwareMetricsThread.Priority = ThreadPriority.BelowNormal;
@@ -1939,7 +1939,7 @@ namespace MoonlightWmpHost
             return Math.Max(500, Math.Min(10000, value));
         }
 
-        private static void RunHardwareMetricsLoop(string appId, string remotePort)
+        private static void RunHardwareMetricsLoop(string appId, string remotePort, uint sessionId)
         {
             int intervalMs = 1000;
             WaitHandle[] waitHandles = new WaitHandle[] { HardwareMetricsStop, HardwareMetricsEnabled };
@@ -2014,7 +2014,8 @@ namespace MoonlightWmpHost
                 {
                     intervalMs = ReadHardwareMetricsInterval(response);
                     SendStatsEventIfEnabled(appId, remotePort,
-                        "HardwareMetricsMsg: " + response, null);
+                        "HardwareMetricsMsg: " +
+                        sessionId.ToString(CultureInfo.InvariantCulture) + "|" + response, null);
                 }
 
                 if (HardwareMetricsStop.WaitOne(intervalMs)) break;
