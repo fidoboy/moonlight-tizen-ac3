@@ -2757,6 +2757,7 @@ void MoonlightInstance::TogglePerformanceStats() {
         s_PerformanceStatsCollecting.store(false, std::memory_order_relaxed);
       }
       DisableAndDrainPerformanceStatsCallbacks();
+      SetHardwareMetricsPollingEnabled(false);
       LiSetPerformanceStatsEnabled(false);
       PostToJs("StatsStateMsg: 0");
       PostToJs("NoStatMsg: ");
