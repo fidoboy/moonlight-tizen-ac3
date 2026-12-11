@@ -14,6 +14,9 @@
 #include <mutex>
 
 #include <emscripten.h>
+#include <http.h>
+#include <cstdlib>
+#include <cstring>
 
 #include <h264_stream.h>
 
@@ -2591,6 +2594,136 @@ void* MoonlightInstance::PerformanceStatsThreadFunc(void* context) {
           (hasStatisticsValues ? "1" : "0"))) continue;
     }
   }
+}
+
+static uint32_t GetHardwareMetricsIntervalMs(const char* json, size_t length) {
+  if (json == nullptr || length == 0) return 1000;
+  const char* key = std::strstr(json, "\"interval_ms\"");
+  if (key == nullptr || key >= json + length) return 1000;
+  const char* colon = std::strchr(key, ':');
+  if (colon == nullptr || colon >= json + length) return 1000;
+  char* end = nullptr;
+  long value = std::strtol(colon + 1, &end, 10);
+  if (end == colon + 1 || value < 500) return 500;
+  if (value > 10000) return 10000;
+  return static_cast<uint32_t>(value);
+}
+
+bool MoonlightInstance::StartHardwareMetricsThread() {
+  if (!m_HardwareMetricsSupported || m_HardwareMetricsThreadStarted) return true;
+  {
+    std::lock_guard<std::mutex> lock(m_HardwareMetricsMutex);
+    m_HardwareMetricsStop = false;
+    m_HardwareMetricsPollingEnabled = false;
+    m_HardwareMetricsRequestContext = nullptr;
+  }
+  const int result = pthread_create(
+    &m_HardwareMetricsThread, nullptr,
+    MoonlightInstance::HardwareMetricsThreadFunc, this);
+  if (result != 0) {
+    m_HardwareMetricsThread = 0;
+    ClLogMessage("Unable to start the hardware metrics worker (pthread_create=%d)\n", result);
+    return false;
+  }
+  m_HardwareMetricsThreadStarted = true;
+  return true;
+}
+
+void MoonlightInstance::SetHardwareMetricsPollingEnabled(bool enabled) {
+  std::lock_guard<std::mutex> lock(m_HardwareMetricsMutex);
+  if (!m_HardwareMetricsThreadStarted || m_HardwareMetricsStop) return;
+  m_HardwareMetricsPollingEnabled = enabled && m_HardwareMetricsSupported;
+  if (!m_HardwareMetricsPollingEnabled && m_HardwareMetricsRequestContext != nullptr) {
+    http_request_context_cancel(
+      static_cast<HTTP_REQUEST_CONTEXT*>(m_HardwareMetricsRequestContext));
+  }
+  m_HardwareMetricsChanged.notify_all();
+}
+
+void MoonlightInstance::StopHardwareMetricsThread() {
+  if (!m_HardwareMetricsThreadStarted) return;
+  {
+    std::lock_guard<std::mutex> lock(m_HardwareMetricsMutex);
+    m_HardwareMetricsStop = true;
+    m_HardwareMetricsPollingEnabled = false;
+    if (m_HardwareMetricsRequestContext != nullptr) {
+      http_request_context_cancel(
+        static_cast<HTTP_REQUEST_CONTEXT*>(m_HardwareMetricsRequestContext));
+    }
+    m_HardwareMetricsChanged.notify_all();
+  }
+  if (!pthread_equal(pthread_self(), m_HardwareMetricsThread)) {
+    pthread_join(m_HardwareMetricsThread, nullptr);
+  }
+  m_HardwareMetricsThread = 0;
+  m_HardwareMetricsThreadStarted = false;
+}
+
+void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
+  MoonlightInstance* instance = static_cast<MoonlightInstance*>(context);
+  std::unique_lock<std::mutex> lock(instance->m_HardwareMetricsMutex);
+  uint32_t intervalMs = 1000;
+
+  while (!instance->m_HardwareMetricsStop) {
+    instance->m_HardwareMetricsChanged.wait(lock, [&]() {
+      return instance->m_HardwareMetricsStop ||
+        instance->m_HardwareMetricsPollingEnabled;
+    });
+    if (instance->m_HardwareMetricsStop) break;
+    if (!instance->m_HardwareMetricsPollingEnabled) continue;
+
+    HTTP_REQUEST_CONTEXT* requestContext = http_request_context_create();
+    if (requestContext == nullptr) {
+      instance->m_HardwareMetricsChanged.wait_for(lock, std::chrono::milliseconds(1000));
+      continue;
+    }
+    instance->m_HardwareMetricsRequestContext = requestContext;
+    const std::string url = instance->m_HardwareMetricsUrl;
+    const std::string ppk = instance->m_HardwareMetricsPpk;
+    lock.unlock();
+
+    PHTTP_DATA data = http_create_data();
+    int result = data != nullptr
+      ? http_request_with_context(url.c_str(), ppk.c_str(), data, requestContext, 2500)
+      : GS_OUT_OF_MEMORY;
+    std::string response;
+    if (result == 0 && data != nullptr && data->size > 0) {
+      response.assign(data->memory, data->size);
+    }
+    if (data != nullptr) http_free_data(data);
+
+    if (!response.empty() &&
+        response.find("\"version\"") != std::string::npos &&
+        response.find("\"gpus\"") != std::string::npos) {
+      intervalMs = GetHardwareMetricsIntervalMs(response.c_str(), response.size());
+    }
+
+    lock.lock();
+    const bool mayPublish = !instance->m_HardwareMetricsStop &&
+      instance->m_HardwareMetricsPollingEnabled;
+    if (instance->m_HardwareMetricsRequestContext == requestContext) {
+      instance->m_HardwareMetricsRequestContext = nullptr;
+    }
+    lock.unlock();
+    http_request_context_free(requestContext);
+
+    if (mayPublish && !response.empty() &&
+        response.find("\"version\":1") != std::string::npos) {
+      PostToJsAsync(std::string("HardwareMetricsMsg: ") + response);
+    }
+
+    lock.lock();
+    if (!instance->m_HardwareMetricsStop && instance->m_HardwareMetricsPollingEnabled) {
+      instance->m_HardwareMetricsChanged.wait_for(
+        lock, std::chrono::milliseconds(intervalMs), [&]() {
+          return instance->m_HardwareMetricsStop ||
+            !instance->m_HardwareMetricsPollingEnabled;
+        });
+    }
+  }
+
+  instance->m_HardwareMetricsRequestContext = nullptr;
+  return nullptr;
 }
 
 void MoonlightInstance::TogglePerformanceStats() {
