@@ -7,6 +7,7 @@ All notable changes to the independently maintained fidoboy Moonlight Tizen fork
 
 ### Fixed
 - **Native WMP frame pacing:** Fixed an issue with wrong PTS being used before the nudge tries to relocate the video stream.
+- **Fixed visibility status of the app background:** Toward the end of a broadcast, an annoying flickering might occur because the background of the app's interface would revert to its normal color prematurely.
 
 ## v1.3.5
 
