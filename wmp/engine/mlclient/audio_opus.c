@@ -1365,7 +1365,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
         return -1;
     }
 
-    if (!s_dolby && !s_opus_eac3_transcoding && !s_opus_fallback_available)
+    if (!s_dolby && !s_opus_eac3_transcoding && !s_opus_ffmpeg_active && !s_opus_fallback_available)
         opus_software_decoder_init(config);
 
     __atomic_store_n(&s_audio_codec_candidate,
