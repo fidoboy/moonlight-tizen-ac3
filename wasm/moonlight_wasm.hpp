@@ -142,6 +142,9 @@ class MoonlightInstance {
   bool IsDolbySoftwareDecodeEnabled() const {
     return m_DolbySoftwareDecode.load(std::memory_order_acquire);
   }
+  bool IsOpusSoftwareDecodeEnabled() const {
+    return m_OpusSoftwareDecode.load(std::memory_order_acquire);
+  }
   bool IsOpusToDolbyTranscodeEnabled() const {
     return m_OpusToDolbyTranscode.load(std::memory_order_acquire);
   }
@@ -409,6 +412,7 @@ class MoonlightInstance {
   std::atomic<bool> m_OpusHardwareActive{false};
   std::atomic<bool> m_DolbyHardwareActive{false};
   std::atomic<bool> m_DolbySoftwareDecode{false};
+  std::atomic<bool> m_OpusSoftwareDecode{false};
   std::atomic<bool> m_SurroundUpmixEnabled{false};
   std::atomic<int> m_AudioTrackCodec{0};
   std::atomic<int> m_AudioTrackChannels{0};
