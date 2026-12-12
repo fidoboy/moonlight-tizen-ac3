@@ -366,6 +366,23 @@ bool OpusDolbyTranscoder::Transcode(
     return false;
   }
 
+  bool filterRequested = false;
+  if (upmixEnabled) {
+    filterRequested = !m_UpmixFailed.load(std::memory_order_acquire) &&
+      m_Channels > 2 && m_UpmixStagingFrame != nullptr &&
+      m_BypassStagingFrame != nullptr;
+  }
+  bool flushRequested = !upmixEnabled &&
+    !m_UpmixFailed.load(std::memory_order_acquire) && m_UpmixFilter.IsActive();
+  bool useBypassStaging = m_UpmixBypassPrepared;
+  bool packetFailed = false;
+  bool flushAttempted = false;
+  int packetFrames = 0;
+  int packetSamples = 0;
+  m_UpmixStagedSamples = 0;
+  m_BypassStagedSamples = 0;
+  m_BypassStagingOverflow = false;
+
   while (true) {
     const int receiveResult = avcodec_receive_frame(m_DecoderContext, m_DecodedFrame);
     if (receiveResult == AVERROR(EAGAIN) || receiveResult == AVERROR_EOF) {
@@ -381,8 +398,7 @@ bool OpusDolbyTranscoder::Transcode(
     }
 
     // Mapping family 255 preserves Moonlight's Opus channel order. Its 5.1 mapping
-    // is back-surround ordered; swresample remaps it when the selected Dolby layout
-    // requests conventional side-surround channels.
+    // is back-surround ordered; swresample remaps it when side-surround is selected.
     const uint64_t inputLayout = m_Channels == 8 ? AV_CH_LAYOUT_7POINT1 :
       (m_Channels == 6 ? AV_CH_LAYOUT_5POINT1_BACK : AV_CH_LAYOUT_STEREO);
     av_channel_layout_uninit(&m_DecodedFrame->ch_layout);
@@ -391,113 +407,110 @@ bool OpusDolbyTranscoder::Transcode(
       return false;
     }
 
-    if (upmixEnabled) {
-      // Stage filtered samples separately. A failed optional filter must not
-      // leave partial output in the encoder FIFO or abort the audio route.
-      AVAudioFifo* upmixFifo = av_audio_fifo_alloc(
-        m_EncoderContext->sample_fmt, m_Channels, m_EncoderContext->frame_size * 2);
-      if (upmixFifo == nullptr) {
-        av_frame_unref(m_DecodedFrame);
-        return false;
+    if ((filterRequested || flushRequested) && !useBypassStaging) {
+      if (EnsureBypassShadow()) {
+        useBypassStaging = true;
+      } else {
+        MarkUpmixFailed(2); // Cannot clone bypass SwrContext without losing its state.
+        filterRequested = false;
+        flushRequested = false;
+        packetFailed = true;
       }
+    }
 
-      m_UpmixFilter.SetOutputLayout(m_ChannelLayout);
-      const bool filtered = m_UpmixFilter.Process(
-        m_DecodedFrame, [&](AVFrame* upmixed, int validSamples) {
-          return WriteUpmixFifoFrame(upmixFifo, upmixed, validSamples);
-        });
-
-      if (filtered) {
-        const int stagedSamples = av_audio_fifo_size(upmixFifo);
-        bool committed = true;
-        if (stagedSamples > 0) {
-          AVFrame* stagedFrame = av_frame_alloc();
-          if (stagedFrame == nullptr) {
-            committed = false;
-          } else {
-            stagedFrame->format = m_EncoderContext->sample_fmt;
-            stagedFrame->sample_rate = m_EncoderContext->sample_rate;
-            stagedFrame->nb_samples = stagedSamples;
-            if (av_channel_layout_from_mask(
-                  &stagedFrame->ch_layout, m_ChannelLayout) < 0 ||
-                av_frame_get_buffer(stagedFrame, 0) < 0 ||
-                av_audio_fifo_read(upmixFifo,
-                  reinterpret_cast<void**>(stagedFrame->extended_data),
-                  stagedSamples) != stagedSamples ||
-                !WriteUpmixFifoFrame(m_AudioFifo, stagedFrame, stagedSamples)) {
-              committed = false;
-            }
-            av_frame_free(&stagedFrame);
-          }
+    if (useBypassStaging) {
+      if (!AppendBypassFrame(m_DecodedFrame)) {
+        if (!m_BypassStagingOverflow) {
+          av_frame_unref(m_DecodedFrame);
+          return false;
         }
-        av_audio_fifo_free(upmixFifo);
-        if (!committed) {
+        // The fixed packet staging bound was exceeded. Commit the already
+        // converted prefix, then bypass the current and remaining frames directly.
+        MarkUpmixFailed(4);
+        packetFailed = true;
+        filterRequested = false;
+        flushRequested = false;
+        if (!CommitStagedFrame(m_BypassStagingFrame, m_BypassStagedSamples)) {
+          av_frame_unref(m_DecodedFrame);
+          return false;
+        }
+        m_BypassStagedSamples = 0;
+        useBypassStaging = false;
+        if (!AppendNormalBypassFrame(m_DecodedFrame)) {
           av_frame_unref(m_DecodedFrame);
           return false;
         }
         av_frame_unref(m_DecodedFrame);
         continue;
       }
-
-      // KEEP_REF leaves the decoded input frame available. Drop the failed
-      // graph and its staged output, then send this frame through the original
-      // multichannel path below.
-      av_audio_fifo_free(upmixFifo);
-      m_UpmixFilter.Cleanup();
     }
 
-    if (!m_UpmixFilter.Flush([&](AVFrame* upmixed, int validSamples) {
-          return WriteUpmixFifoFrame(m_AudioFifo, upmixed, validSamples);
-        })) {
-      // A failed flush must not terminate the underlying Opus-to-E-AC-3 path.
-      m_UpmixFilter.Cleanup();
+    if (filterRequested && !packetFailed) {
+      if (!CanUpmixFrame(packetFrames, packetSamples, m_DecodedFrame->nb_samples)) {
+        MarkUpmixFailed(3); // More than one AVFrame or more than 5760 samples.
+        packetFailed = true;
+        filterRequested = false;
+      } else {
+        ++packetFrames;
+        packetSamples += m_DecodedFrame->nb_samples;
+        m_UpmixFilter.SetOutputLayout(m_ChannelLayout);
+        bool filtered = false;
+        try {
+          filtered = m_UpmixFilter.Process(m_DecodedFrame,
+            [&](AVFrame* upmixed, int validSamples) {
+              return AppendUpmixFrame(upmixed, validSamples);
+            });
+        } catch (...) {
+          MarkUpmixFailed(8);
+        }
+        if (!filtered) {
+          MarkUpmixFailed(6);
+          packetFailed = true;
+          filterRequested = false;
+        }
+      }
+    } else if (flushRequested && !flushAttempted) {
+      flushAttempted = true;
+      bool flushed = false;
+      try {
+        flushed = m_UpmixFilter.Flush([&](AVFrame* upmixed, int validSamples) {
+          return AppendUpmixFrame(upmixed, validSamples);
+        });
+      } catch (...) {
+        MarkUpmixFailed(8);
+      }
+      if (!flushed) {
+        MarkUpmixFailed(7);
+        packetFailed = true;
+        flushRequested = false;
+      }
     }
 
-    AVFrame* fifoFrame = m_DecodedFrame;
-    if (m_Resampler != nullptr) {
-      const int maximumSamples = swr_get_out_samples(m_Resampler, m_DecodedFrame->nb_samples);
-      if (maximumSamples <= 0) {
-        av_frame_unref(m_DecodedFrame);
-        return false;
-      }
-      av_frame_unref(m_ResampledFrame);
-      m_ResampledFrame->format = AV_SAMPLE_FMT_FLTP;
-      m_ResampledFrame->sample_rate = 48000;
-      if (av_channel_layout_from_mask(&m_ResampledFrame->ch_layout, m_ChannelLayout) < 0) {
-        av_frame_unref(m_DecodedFrame);
-        return false;
-      }
-      m_ResampledFrame->nb_samples = maximumSamples;
-      if (av_frame_get_buffer(m_ResampledFrame, 0) < 0) {
-        av_frame_unref(m_DecodedFrame);
-        return false;
-      }
-      const int convertedSamples = swr_convert(
-        m_Resampler,
-        m_ResampledFrame->extended_data,
-        maximumSamples,
-        const_cast<const uint8_t**>(m_DecodedFrame->extended_data),
-        m_DecodedFrame->nb_samples);
-      if (convertedSamples <= 0) {
-        av_frame_unref(m_ResampledFrame);
-        av_frame_unref(m_DecodedFrame);
-        return false;
-      }
-      m_ResampledFrame->nb_samples = convertedSamples;
-      fifoFrame = m_ResampledFrame;
-    }
-
-    if (!WriteUpmixFifoFrame(m_AudioFifo, fifoFrame, fifoFrame->nb_samples)) {
-      if (fifoFrame == m_ResampledFrame) {
-        av_frame_unref(m_ResampledFrame);
-      }
+    if (!useBypassStaging && !AppendNormalBypassFrame(m_DecodedFrame)) {
       av_frame_unref(m_DecodedFrame);
       return false;
     }
-    if (fifoFrame == m_ResampledFrame) {
-      av_frame_unref(m_ResampledFrame);
-    }
     av_frame_unref(m_DecodedFrame);
+  }
+
+  if (useBypassStaging) {
+    if (filterRequested && !packetFailed) {
+      if (!CommitStagedFrame(m_UpmixStagingFrame, m_UpmixStagedSamples)) {
+        MarkUpmixFailed(9);
+        if (!CommitStagedFrame(m_BypassStagingFrame, m_BypassStagedSamples))
+          return false;
+      }
+    } else if (flushRequested && flushAttempted && !packetFailed) {
+      if (!CommitStagedFrame(m_UpmixStagingFrame, m_UpmixStagedSamples)) {
+        MarkUpmixFailed(9);
+        if (!CommitStagedFrame(m_BypassStagingFrame, m_BypassStagedSamples))
+          return false;
+      } else if (!CommitStagedFrame(m_BypassStagingFrame, m_BypassStagedSamples)) {
+        return false;
+      }
+    } else if (!CommitStagedFrame(m_BypassStagingFrame, m_BypassStagedSamples)) {
+      return false;
+    }
   }
 
   while (av_audio_fifo_size(m_AudioFifo) >= m_EncoderContext->frame_size) {
