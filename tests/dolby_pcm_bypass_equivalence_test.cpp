@@ -24,9 +24,13 @@ extern "C" {
 #include <libavutil/samplefmt.h>
 #include <libavutil/sha.h>
 #include <libswresample/swresample.h>
+#include <opus/opus_multistream.h>
 }
 #define private public
 #include "../wmp/engine/mlclient/dolby_pcm_decoder.cpp"
+#undef private
+#define private public
+#include "../wmp/engine/mlclient/opus_eac3_transcoder.hpp"
 #undef private
 
 extern "C" {
@@ -105,6 +109,131 @@ struct Encoder {
     return packets;
   }
 };
+
+
+struct OpusPacketEncoder {
+  OpusMSEncoder* encoder = nullptr;
+  OPUS_MULTISTREAM_CONFIGURATION config = {};
+  int channels = 0;
+  int frameSamples = 0;
+
+  ~OpusPacketEncoder() {
+    if (encoder) opus_multistream_encoder_destroy(encoder);
+  }
+
+  void Initialize(int channelCount, int samplesPerPacket) {
+    channels = channelCount;
+    frameSamples = samplesPerPacket;
+    config.channelCount = static_cast<uint8_t>(channels);
+    config.streams = channels == 8 ? 5 : 4;
+    config.coupledStreams = channels == 8 ? 3 : 2;
+    unsigned char mapping[8] = {};
+    for (int i = 0; i < channels; ++i) {
+      mapping[i] = static_cast<unsigned char>(i);
+      config.mapping[i] = mapping[i];
+    }
+    int error = OPUS_OK;
+    encoder = opus_multistream_encoder_create(48000, channels,
+      config.streams, config.coupledStreams, mapping, OPUS_APPLICATION_AUDIO, &error);
+    Check(encoder != nullptr && error == OPUS_OK, "libopus multistream encoder init failed");
+    Check(opus_multistream_encoder_ctl(encoder, OPUS_SET_BITRATE(channels * 64000)) == OPUS_OK,
+          "libopus bitrate setup failed");
+  }
+
+  std::vector<uint8_t> Encode(int packetIndex) {
+    std::vector<float> input(static_cast<size_t>(frameSamples) * channels);
+    for (int sample = 0; sample < frameSamples; ++sample) {
+      for (int channel = 0; channel < channels; ++channel) {
+        const double phase = (packetIndex * frameSamples + sample) *
+          (440.0 + channel * 31.0) * 6.283185307179586 / 48000.0;
+        input[static_cast<size_t>(sample) * channels + channel] =
+          static_cast<float>(std::sin(phase) * 0.12);
+      }
+    }
+    std::vector<unsigned char> output(8192);
+    const int bytes = opus_multistream_encode_float(encoder, input.data(),
+      frameSamples, output.data(), static_cast<opus_int32>(output.size()));
+    Check(bytes > 0, "libopus failed to encode multistream packet");
+    return std::vector<uint8_t>(output.begin(), output.begin() + bytes);
+  }
+};
+
+void RunOpusTranscoderFailureCase(int failPoint, int packetSamples,
+                                  bool sideSurround, int stressPackets) {
+  OpusPacketEncoder source;
+  source.Initialize(6, packetSamples);
+  const int packetCount = stressPackets > 0 ? stressPackets + 1 : 2;
+  std::vector<std::vector<uint8_t>> packets;
+  packets.reserve(packetCount);
+  for (int i = 0; i < packetCount; ++i) packets.push_back(source.Encode(i));
+
+  OpusDolbyTranscoder baseline, candidate;
+  Check(baseline.Initialize(&source.config, 6, !sideSurround, true),
+        "baseline OpusDolbyTranscoder initialization failed");
+  Check(candidate.Initialize(&source.config, 6, !sideSurround, true),
+        "candidate OpusDolbyTranscoder initialization failed");
+  candidate.SetUpmixEnabled(true);
+  SurroundUpmixFilter::SetTestFailurePoint(failPoint);
+
+  std::vector<std::vector<uint8_t>> expected, actual;
+  Check(baseline.Transcode(packets[0].data(), static_cast<int>(packets[0].size()),
+                           expected, false),
+        "baseline Opus Transcode failed");
+  Check(candidate.Transcode(packets[0].data(), static_cast<int>(packets[0].size()),
+                            actual, false),
+        "Transcode returned false for optional Opus upmix failure");
+  Check(expected == actual,
+        "Opus fail-safe bypass E-AC-3 packets differ byte-for-byte from baseline");
+  Check(candidate.GetUpmixFailureCode() != 0 &&
+        candidate.GetUpmixFailureCount() == 1,
+        "Opus injected failure did not latch FAILED exactly once");
+
+  candidate.SetUpmixEnabled(true);
+  for (int i = 1; i < packetCount; ++i) {
+    expected.clear();
+    actual.clear();
+    Check(baseline.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
+                             expected, false),
+          "baseline Opus stress Transcode failed");
+    Check(candidate.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
+                              actual, false),
+          "Opus Transcode returned false after FAILED");
+    Check(expected == actual,
+          "Opus bypass output diverged after failure or reactivation");
+    Check(candidate.GetUpmixFailureCount() == 1,
+          "Opus FAILED counter changed after attempted reactivation");
+  }
+  std::printf("PASS: Opus failpoint=%d samples/packet=%d side=%d stress=%d; bypass identical\\n",
+    failPoint, packetSamples, sideSurround ? 1 : 0, stressPackets);
+}
+
+void TestOpusTranscoderFlushFailure() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 5760);
+  const auto first = source.Encode(0);
+  const auto second = source.Encode(1);
+  OpusDolbyTranscoder candidate;
+  Check(candidate.Initialize(&source.config, 6, true, true),
+        "Opus Flush candidate initialization failed");
+  candidate.SetUpmixEnabled(true);
+  std::vector<std::vector<uint8_t>> output;
+  Check(candidate.Transcode(first.data(), static_cast<int>(first.size()), output, false),
+        "Opus upmix warmup Transcode failed");
+  candidate.SetUpmixEnabled(false);
+  SurroundUpmixFilter::SetTestFailurePoint(
+    SurroundUpmixFilter::TestFailFlushAfterOutput);
+  Check(candidate.Transcode(second.data(), static_cast<int>(second.size()), output, false),
+        "Opus Transcode returned false after partial Flush output failure");
+  Check(candidate.GetUpmixFailureCode() != 0 &&
+        candidate.GetUpmixFailureCount() == 1,
+        "Opus partial Flush failure did not latch FAILED");
+  candidate.SetUpmixEnabled(true);
+  Check(candidate.Transcode(first.data(), static_cast<int>(first.size()), output, false),
+        "Opus Transcode failed after FAILED reactivation attempt");
+  Check(candidate.GetUpmixFailureCount() == 1,
+        "Opus FAILED state was not persistent");
+  std::puts("PASS: Opus Flush failure after partial sink output and FAILED persistence");
+}
 
 void CheckSha256(const uint8_t digest[32], const char* expected) {
   char actual[65];
@@ -541,6 +670,16 @@ int main() {
   ReportMemoryBudget("Dolby-Opus", 6, true);
   ReportMemoryBudget("Dolby-Opus", 8, true);
   TestPacketBounds();
+  RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailGraphAllocation, 5760, false, 1);
+  RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailGraphInitialization, 5760, false, 1);
+  RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailSourceSend, 5760, false, 1);
+  RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailSinkRead, 5760, false, 1);
+  RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailOutputCallback, 5760, false, 1);
+  RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailException, 5760, false, 1);
+  RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailStagingBuffer, 5760, false, 1);
+  RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailSourceSend, 5760, true, 1);
+  RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailSourceSend, 120, true, 1000);
+  TestOpusTranscoderFlushFailure();
   TestFlushPartialFailure();
   TestOversizedBypassStaging();
   RunActivationAfterBypassCase(0);
