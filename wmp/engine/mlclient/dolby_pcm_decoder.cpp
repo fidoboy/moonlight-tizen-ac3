@@ -440,17 +440,21 @@ private:
       av_channel_layout_default(&input, m_Channels);
     }
     const int rate = frame->sample_rate > 0 ? frame->sample_rate : m_Context->sample_rate;
-    const bool ready = rate > 0 && ConfigureContext(m_BypassResampler,
-      m_BypassInputLayout, m_BypassInputFormat, m_BypassInputRate,
-      input, static_cast<AVSampleFormat>(frame->format), rate);
+    SwrContext*& activeResampler = m_BypassResampler ? m_BypassResampler : m_Resampler;
+    AVChannelLayout*& activeLayout = m_BypassResampler ? m_BypassInputLayout : m_InputLayout;
+    AVSampleFormat& activeFormat = m_BypassResampler ? m_BypassInputFormat : m_InputFormat;
+    int& activeRate = m_BypassResampler ? m_BypassInputRate : m_InputRate;
+    const bool ready = rate > 0 && ConfigureContext(activeResampler,
+      activeLayout, activeFormat, activeRate, input,
+      static_cast<AVSampleFormat>(frame->format), rate);
     av_channel_layout_uninit(&input);
     if (!ready) return false;
-    const int capacity = swr_get_out_samples(m_BypassResampler, validSamples);
+    const int capacity = swr_get_out_samples(activeResampler, validSamples);
     if (capacity <= 0) return false;
     const size_t offset = pcm.size();
     pcm.resize(offset + static_cast<size_t>(capacity) * static_cast<size_t>(m_Channels));
     uint8_t* output[] = { reinterpret_cast<uint8_t*>(pcm.data() + offset) };
-    const int converted = swr_convert(m_BypassResampler, output, capacity,
+    const int converted = swr_convert(activeResampler, output, capacity,
       const_cast<const uint8_t**>(frame->extended_data), validSamples);
     if (converted < 0) return false;
     pcm.resize(offset + static_cast<size_t>(converted) * static_cast<size_t>(m_Channels));
