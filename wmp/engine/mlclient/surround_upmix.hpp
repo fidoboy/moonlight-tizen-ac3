@@ -78,15 +78,15 @@ public:
   // with silence, but expose only the real samples to the caller.
   bool Flush(const OutputCallback& output) {
     if (m_Graph == nullptr) return true;
+#ifdef MOONLIGHT_UPMIX_TESTING
+    if (ShouldInjectTestFailure(TestFailFlushSource)) return false;
+#endif
     const int realSamples = m_PendingSamples;
     if (realSamples > 0) {
       const int padding = (512 - (realSamples % 512)) % 512;
       if (padding > 0) {
         if (m_SilenceFrame == nullptr) return false;
         m_SilenceFrame->nb_samples = padding;
-#ifdef MOONLIGHT_UPMIX_TESTING
-        if (ShouldInjectTestFailure(TestFailFlushSource)) return false;
-#endif
         m_PendingSamples += padding;
         const int result = av_buffersrc_add_frame_flags(
           m_Source, m_SilenceFrame, AV_BUFFERSRC_FLAG_KEEP_REF);
