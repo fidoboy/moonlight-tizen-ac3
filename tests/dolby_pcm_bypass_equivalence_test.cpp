@@ -58,14 +58,14 @@ struct Encoder {
     avcodec_free_context(&context);
   }
 
-  void Initialize(uint64_t layout) {
+  void Initialize(uint64_t layout, int bitrate = 640000) {
     const AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_EAC3);
     Check(codec != nullptr, "E-AC-3 encoder unavailable");
     context = avcodec_alloc_context3(codec);
     Check(context != nullptr, "encoder context allocation failed");
     context->sample_rate = kRate;
     context->sample_fmt = AV_SAMPLE_FMT_FLTP;
-    context->bit_rate = 640000;
+    context->bit_rate = bitrate;
     context->time_base = AVRational{1, kRate};
     Check(av_channel_layout_from_mask(&context->ch_layout, layout) >= 0,
           "encoder channel layout failed");
@@ -250,6 +250,47 @@ void TestPacketBounds() {
   std::puts("PASS: Dolby 8-frame/2048-sample and Opus 1-frame/5760-sample bounds");
 }
 
+
+void TestFlushPartialFailure() {
+  Encoder encoder;
+  encoder.Initialize(AV_CH_LAYOUT_5POINT1_BACK, 6144000);
+  Check(encoder.context->frame_size == 256,
+        "test E-AC-3 encoder did not produce one-block frames");
+  const auto first = encoder.Encode(0);
+  const auto second = encoder.Encode(1);
+  Check(!first.empty() && !second.empty(), "one-block E-AC-3 packets missing");
+
+  DolbyPcmDecoder baseline, candidate;
+  Check(baseline.Initialize(true, 6) && candidate.Initialize(true, 6),
+        "Flush failure decoder initialization failed");
+  std::vector<int16_t> expected, ignored;
+  int expectedSamples = 0, ignoredSamples = 0;
+  Check(baseline.Decode(first[0].data(), static_cast<int>(first[0].size()),
+                        expected, expectedSamples, false),
+        "baseline one-block warmup decode failed");
+  candidate.SetUpmixEnabled(true);
+  Check(candidate.Decode(first[0].data(), static_cast<int>(first[0].size()),
+                         ignored, ignoredSamples, false),
+        "upmix one-block warmup decode failed");
+
+  candidate.SetUpmixEnabled(false);
+  SurroundUpmixFilter::SetTestFailurePoint(
+    SurroundUpmixFilter::TestFailFlushAfterOutput);
+  Check(baseline.Decode(second[0].data(), static_cast<int>(second[0].size()),
+                        expected, expectedSamples, false),
+        "baseline one-block Flush reference decode failed");
+  std::vector<int16_t> actual;
+  int actualSamples = 0;
+  Check(candidate.Decode(second[0].data(), static_cast<int>(second[0].size()),
+                         actual, actualSamples, false),
+        "Decode returned false after partial Flush output failure");
+  Check(expectedSamples == actualSamples && expected == actual,
+        "partial Flush staging escaped the transaction or changed bypass PCM");
+  Check(candidate.UpmixFailureCode() != 0 && candidate.UpmixFailureCount() == 1,
+        "partial Flush failure did not latch FAILED");
+  std::puts("PASS: Flush failure after partial sink output is transactionally discarded");
+}
+
 void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
                     int packetsAfterFailure) {
   const int packetCount = warmupPackets + 1 + packetsAfterFailure;
@@ -315,6 +356,7 @@ void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
 int main() {
   av_log_set_level(AV_LOG_ERROR);
   TestPacketBounds();
+  TestFlushPartialFailure();
   RunFailureCase(SurroundUpmixFilter::TestFailGraphAllocation, 0, false, 1);
   RunFailureCase(SurroundUpmixFilter::TestFailGraphInitialization, 0, false, 1);
   RunFailureCase(SurroundUpmixFilter::TestFailSourceSend, 0, false, 1);
