@@ -1120,6 +1120,7 @@ static bool test_audio_sync_model_ignores_transport_status(void)
 }
 
 /* Verifies bit 16, reason retrieval, and request rejection after FAILED. */
+/* Completion tests inject failure both before and during the final decision. */
 static bool test_surround_upmix_failed_status(void)
 {
     pthread_mutex_lock(&s_audio_lifecycle_lock);
