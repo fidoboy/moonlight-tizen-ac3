@@ -93,7 +93,7 @@ public:
 
   bool Decode(const uint8_t* data, int size, std::vector<int16_t>& pcm,
               int& samples, bool stats) {
-    const bool upmixRequested = m_UpmixEnabled.load(std::memory_order_acquire);
+    const bool upmixEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
     pcm.clear();
     samples = 0;
     if (!m_Context || !m_Frame || !data || size <= 0) return false;
@@ -110,7 +110,7 @@ public:
     av_packet_free(&packet);
     if (sent < 0) return false;
 
-    bool filterRequested = upmixRequested &&
+    bool filterRequested = upmixEnabled &&
       !m_UpmixFailed.load(std::memory_order_acquire) &&
       m_UpmixResampler != nullptr && m_Channels > 2;
     bool flushRequested = !upmixRequested && !m_UpmixFailed.load(std::memory_order_acquire) &&
