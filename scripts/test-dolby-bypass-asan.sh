@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PREFIX="${FFMPEG_TEST_PREFIX:-$ROOT/.cache/surround-upmix-ffmpeg}"
+export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 
 pkg-config --exists libavcodec libavutil libswresample || {
     echo "FFmpeg 9.0.2 host build is required; run scripts/test-surround-upmix.sh first." >&2
