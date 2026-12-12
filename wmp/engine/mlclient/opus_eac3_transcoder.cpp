@@ -564,6 +564,14 @@ double OpusDolbyTranscoder::GetAverageProcessingLatencyMs() const {
   return static_cast<double>(totalNs) / static_cast<double>(packetCount) / 1000000.0;
 }
 
+int OpusDolbyTranscoder::GetUpmixFailureCode() const {
+  return m_UpmixFailureCode.load(std::memory_order_acquire);
+}
+
+uint32_t OpusDolbyTranscoder::GetUpmixFailureCount() const {
+  return m_UpmixFailureCount.load(std::memory_order_acquire);
+}
+
 
 bool OpusDolbyTranscoder::DrainEncoder(
   std::vector<std::vector<uint8_t>>& encodedPackets
@@ -590,6 +598,9 @@ void OpusDolbyTranscoder::Cleanup() {
   av_audio_fifo_free(m_AudioFifo);
   m_AudioFifo = nullptr;
   swr_free(&m_Resampler);
+  swr_free(&m_BypassResampler);
+  av_frame_free(&m_UpmixStagingFrame);
+  av_frame_free(&m_BypassStagingFrame);
   av_packet_free(&m_EncodedPacket);
   av_frame_free(&m_EncodeFrame);
   av_frame_free(&m_ResampledFrame);
@@ -599,6 +610,14 @@ void OpusDolbyTranscoder::Cleanup() {
   m_ChannelLayout = 0;
   m_Channels = 0;
   m_NextEncoderPts = 0;
+  m_UpmixEnabled.store(false, std::memory_order_relaxed);
+  m_UpmixFailed.store(false, std::memory_order_relaxed);
+  m_UpmixFailureCode.store(0, std::memory_order_relaxed);
+  m_UpmixFailureCount.store(0, std::memory_order_relaxed);
+  m_UpmixBypassPrepared = false;
+  m_BypassStagingOverflow = false;
+  m_UpmixStagedSamples = m_BypassStagedSamples = 0;
+  m_MaxPacketFrames = m_MaxPacketSamples = 0;
   m_ProcessingTimeNs.store(0, std::memory_order_relaxed);
   m_ProcessedPackets.store(0, std::memory_order_relaxed);
 }
