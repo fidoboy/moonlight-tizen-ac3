@@ -480,6 +480,9 @@ bool OpusDolbyTranscoder::Transcode(
   std::vector<std::vector<uint8_t>>& encodedPackets,
   bool collectStats
 ) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+  m_TestLastTranscodeFailureStage = 0;
+#endif
   const bool upmixEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
   encodedPackets.clear();
   const auto processingStart = collectStats
@@ -660,6 +663,9 @@ bool OpusDolbyTranscoder::Transcode(
         if (!CommitBypassStaging()) return false;
       }
     } else if (!CommitBypassStaging()) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+      m_TestLastTranscodeFailureStage = 13;
+#endif
       return false;
     }
   }
@@ -779,6 +785,20 @@ void OpusDolbyTranscoder::Cleanup() {
  * mapped by the managed host, so do not rely on global C++ constructors. */
 static OpusDolbyTranscoder* s_nativeTranscoder;
 static std::vector<std::vector<uint8_t>>* s_nativeEncodedPackets;
+
+#ifdef MOONLIGHT_UPMIX_TESTING
+extern "C" void opus_eac3_transcoder_test_fail_graph_config(void)
+{
+    SurroundUpmixFilter::SetTestFailurePoint(
+        SurroundUpmixFilter::TestFailGraphConfig);
+}
+
+extern "C" int opus_eac3_transcoder_test_last_failure_stage(void)
+{
+    return s_nativeTranscoder != nullptr
+        ? s_nativeTranscoder->GetTestLastTranscodeFailureStage() : -1;
+}
+#endif
 
 extern "C" int opus_eac3_transcoder_init(const void* opusConfiguration, int channels)
 {
