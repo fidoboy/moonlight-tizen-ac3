@@ -966,6 +966,7 @@ int getSurroundUpmixStatus() {
   if (channels <= 2) return 0;
   int status = 1;
   if (g_Instance->IsDolbySoftwareDecodeEnabled() ||
+      g_Instance->IsOpusSoftwareDecodeEnabled() ||
       g_Instance->IsOpusToDolbyTranscodeEnabled()) status |= 2;
   if (g_Instance->IsSurroundUpmixEnabled()) status |= 4;
   if (g_SurroundUpmixCallbackId.load(std::memory_order_acquire) != -1) status |= 8;
