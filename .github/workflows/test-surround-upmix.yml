@@ -31,7 +31,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             build-essential \
-            pkg-config
+            pkg-config \
+            libopus-dev
 
       - name: Cache FFmpeg 9.0.2 host build
         uses: actions/cache@v4
