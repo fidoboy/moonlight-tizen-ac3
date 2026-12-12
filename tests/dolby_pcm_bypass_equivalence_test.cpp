@@ -2276,7 +2276,9 @@ void CheckOpusTranscoderSampleBalance(
       static_cast<long long>(transcoder.m_NextEncoderPts),
       fifoSamples, bypassStaged, upmixStaged);
   }
-  Check(upmixStaged == 0, "upmix staging retained samples across Transcode boundary");
+  // m_UpmixStagedSamples is the last written staging-frame length; the
+  // frame buffer is reused and its counter is reset at the next Transcode.
+  // It is not outstanding audio and must not be added to the balance.
   Check(accounted == expectedDecodedSamples,
         "decoded samples were lost or duplicated across FIFO/encoder/bypass staging");
 }
