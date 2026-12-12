@@ -948,7 +948,6 @@ void RunBypassStagingWindowScenario(int packetSamples, int packetCount,
   BypassWindowTotals totals;
   uint64_t referenceWindow = 0;
   bool failed = false;
-  bool previousCallCommittedBypass = false;
 
   std::printf(
     "WINDOW scenario=%s packet_samples=%d packets=%d fail_after_callbacks=%d\n",
@@ -1012,8 +1011,7 @@ void RunBypassStagingWindowScenario(int packetSamples, int packetCount,
     const int postMarkFilter = s_nativeTranscoder->m_UpmixFilter.m_PendingSamples;
     const int postBypass = s_nativeTranscoder->m_BypassStagedSamples;
     const int postUpmixStage = s_nativeTranscoder->m_UpmixStagedSamples;
-    const uint64_t overwrittenThisCall = previousCallCommittedBypass
-      ? 0 : static_cast<uint64_t>(preBypass);
+    const uint64_t overwrittenThisCall = 0;
 
     if (!failed) {
       referenceWindow += decoded;
@@ -1032,7 +1030,8 @@ void RunBypassStagingWindowScenario(int packetSamples, int packetCount,
       referenceWindow -= fifoWriteDelta;
       modelWriteThisCall = fifoWriteDelta;
       Check(referenceWindow ==
-              static_cast<uint64_t>(s_nativeTranscoder->m_UpmixFilter.m_PendingSamples),
+              static_cast<uint64_t>(s_nativeTranscoder->m_UpmixFilter.m_PendingSamples) &&
+            postBypass == static_cast<int>(referenceWindow),
             "sliding bypass window differs from filter pending samples");
     } else if (failedThisCall) {
       Check(injectFailure && failureCode == 6 && failureCount == 1,
@@ -1043,17 +1042,20 @@ void RunBypassStagingWindowScenario(int packetSamples, int packetCount,
             "window pre-Mark filter pending count is invalid");
       Check(postMarkFilter == 0 && !s_nativeTranscoder->m_UpmixFilter.IsActive(),
             "window MarkUpmixFailed cleanup did not clear the filter");
-      Check(referenceWindow == static_cast<uint64_t>(preFilter) + decoded,
-            "window reference does not contain prior residue plus current packet");
+      Check(referenceWindow == static_cast<uint64_t>(preFilter) + decoded &&
+            preBypass == preFilter,
+            "window reference does not contain the prior filter residue plus current packet");
       totals.failureIndex = index;
       totals.callbackSuccessesBeforeFailure = callbackCallsAfter - 1;
       totals.discardedWindowAtFailure = windowBeforeCall;
-      // The failed Transcode is transactional: successful callbacks earlier
-      // in this same call were staged, not committed. Preserve the whole window.
+      // Callbacks accepted earlier in this same failed Transcode are still
+      // provisional. The entire bypass window must be committed exactly once.
       modelWriteThisCall = referenceWindow;
+      Check(postBypass == 0,
+            "FAILED transition left an uncommitted bypass window");
+      Check(fifoWriteDelta == modelWriteThisCall,
+            "failed call did not commit prior residue plus current packet");
       referenceWindow = 0;
-      Check(fifoWriteDelta == decoded,
-            "actual failed call did not commit exactly its current bypass packet");
       failed = true;
       Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
             "window ABI rejected post-FAILED enable request");
@@ -1062,7 +1064,7 @@ void RunBypassStagingWindowScenario(int packetSamples, int packetCount,
     } else {
       Check(failureCode == 6 && failureCount == 1,
             "window FAILED code/count changed after failure");
-      Check(fifoWriteDelta == decoded,
+      Check(fifoWriteDelta == decoded && postBypass == 0,
             "post-FAILED direct bypass did not commit the complete packet");
       modelWriteThisCall = decoded;
     }
@@ -1079,7 +1081,7 @@ void RunBypassStagingWindowScenario(int packetSamples, int packetCount,
     }
 
     totals.decoded += decoded;
-    totals.bypassAppended += static_cast<uint64_t>(postBypass);
+    if (!failedAtCallStart) totals.bypassAppended += decoded;
     totals.bypassOverwritten += overwrittenThisCall;
     totals.abiPackets += static_cast<uint64_t>(outputCount);
     totals.actualFifoWritten += fifoWriteDelta;
@@ -1105,7 +1107,6 @@ void RunBypassStagingWindowScenario(int packetSamples, int packetCount,
       static_cast<unsigned long long>(encoderDelta),
       static_cast<unsigned long long>(packetDelta), failureCode);
 
-    if (failedThisCall) previousCallCommittedBypass = true;
     if (failed && index > totals.failureIndex) {
       Check(failureCode == 6 && failureCount == 1,
             "window FAILED latch was not stable on subsequent packets");
@@ -1126,14 +1127,16 @@ void RunBypassStagingWindowScenario(int packetSamples, int packetCount,
             totals.callbackSuccessesBeforeFailure >= 2,
             "large-packet scenario did not fail after multiple callbacks in one Transcode");
     }
-    Check(totals.actualFifoWritten ==
-            totals.decoded - totals.discardedWindowAtFailure,
-          "actual staging-loss balance differs from pre-failure residual window");
+    Check(totals.actualFifoWritten == totals.decoded,
+          "actual FIFO did not receive every decoded sample across FAILED transition");
+    Check(totals.finalBypassPending == 0,
+          "FAILED transition retained samples in bypass staging");
     Check(totals.modelFifoWritten == totals.decoded,
           "sliding-window reference lost or duplicated decoded samples");
   } else {
-    Check(totals.actualFifoWritten + referenceWindow == totals.decoded,
-          "no-failure control did not reconcile committed output and filter residue");
+    Check(totals.actualFifoWritten + referenceWindow == totals.decoded &&
+          totals.finalBypassPending == referenceWindow,
+          "no-failure control did not reconcile FIFO commits and retained filter residue");
   }
 
   totals.finalBypassPending = static_cast<uint64_t>(
