@@ -25,6 +25,12 @@ public:
   void SetUpmixEnabled(bool enabled);
 #ifdef MOONLIGHT_UPMIX_TESTING
   int GetTestLastTranscodeFailureStage() const { return m_TestLastTranscodeFailureStage; }
+  void GetTestLastFailureDetails(int* fifoSize, int* fifoSpace,
+                                 int* bypassSamples) const {
+    if (fifoSize) *fifoSize = m_TestLastFailureFifoSize;
+    if (fifoSpace) *fifoSpace = m_TestLastFailureFifoSpace;
+    if (bypassSamples) *bypassSamples = m_TestLastBypassStagedSamples;
+  }
 #endif
   bool Transcode(const uint8_t* data, int size,
     std::vector<std::vector<uint8_t>>& encodedPackets, bool collectStats);
@@ -115,6 +121,9 @@ private:
   std::atomic<uint64_t> m_ProcessedPackets{0};
 #ifdef MOONLIGHT_UPMIX_TESTING
   int m_TestLastTranscodeFailureStage = 0;
+  int m_TestLastFailureFifoSize = -1;
+  int m_TestLastFailureFifoSpace = -1;
+  int m_TestLastBypassStagedSamples = -1;
 #endif
 };
 
