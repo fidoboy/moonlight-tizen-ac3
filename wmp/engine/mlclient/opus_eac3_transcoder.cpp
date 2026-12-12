@@ -684,6 +684,16 @@ extern "C" int opus_eac3_transcoder_frame_samples(void)
         ? s_nativeTranscoder->GetOutputFrameSamples() : 0;
 }
 
+extern "C" int opus_eac3_transcoder_get_upmix_failure(
+    int* failureCode, uint32_t* failureCount)
+{
+    if (s_nativeTranscoder == nullptr || failureCode == nullptr || failureCount == nullptr)
+        return -1;
+    *failureCode = s_nativeTranscoder->GetUpmixFailureCode();
+    *failureCount = s_nativeTranscoder->GetUpmixFailureCount();
+    return 0;
+}
+
 extern "C" uint32_t opus_eac3_transcoder_average_latency_us(void)
 {
     if (s_nativeTranscoder == nullptr) return 0;
