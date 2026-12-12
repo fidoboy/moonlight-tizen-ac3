@@ -31,6 +31,13 @@ public:
   int GetUpmixFailureCode() const;
   uint32_t GetUpmixFailureCount() const;
 #ifdef MOONLIGHT_UPMIX_TESTING
+  static void ResetTestEnsureBypassShadowCalls() {
+    s_TestEnsureBypassShadowCalls.store(0, std::memory_order_relaxed);
+  }
+  static uint64_t GetTestEnsureBypassShadowCalls() {
+    return s_TestEnsureBypassShadowCalls.load(std::memory_order_relaxed);
+  }
+  inline static std::atomic<uint64_t> s_TestEnsureBypassShadowCalls{0};
   static void ResetTestBypassCopyCounters() {
     s_TestAppendBypassCalls.store(0, std::memory_order_relaxed);
     s_TestAppendBypassBytes.store(0, std::memory_order_relaxed);

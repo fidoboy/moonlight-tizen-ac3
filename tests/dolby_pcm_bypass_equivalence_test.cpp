@@ -391,25 +391,173 @@ void TestDolbyRealDecodePacketBoundsAndFailurePosition() {
 void TestOpusBypassShadowFailure() {
   OpusPacketEncoder source;
   source.Initialize(6, 5760);
-  const auto packet = source.Encode(0);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i < 5; ++i) packets.push_back(source.Encode(i));
   OpusDolbyTranscoder baseline, failed;
   Check(baseline.Initialize(&source.config, 6, false, true) &&
         failed.Initialize(&source.config, 6, false, true),
         "shadow-failure test initialization failed");
   failed.SetUpmixEnabled(true);
+  OpusDolbyTranscoder::ResetTestEnsureBypassShadowCalls();
   SurroundUpmixFilter::SetTestFailurePoint(SurroundUpmixFilter::TestFailBypassShadow);
   std::vector<std::vector<uint8_t>> baselinePackets, failedPackets;
-  Check(baseline.Transcode(packet.data(), static_cast<int>(packet.size()),
+  Check(baseline.Transcode(packets[0].data(), static_cast<int>(packets[0].size()),
                            baselinePackets, false),
         "shadow-failure baseline Transcode failed");
-  Check(failed.Transcode(packet.data(), static_cast<int>(packet.size()),
+  Check(failed.Transcode(packets[0].data(), static_cast<int>(packets[0].size()),
                          failedPackets, false),
         "EnsureBypassShadow failure made Transcode return false");
   Check(failed.GetUpmixFailureCount() == 1 && failed.GetUpmixFailureCode() == 2,
         "EnsureBypassShadow failure did not latch FAILED with reason 2");
   Check(failedPackets == baselinePackets,
         "EnsureBypassShadow failure did not preserve the direct bypass output");
+  Check(OpusDolbyTranscoder::GetTestEnsureBypassShadowCalls() == 1,
+        "EnsureBypassShadow was not called exactly once for the failing transition");
+  for (int i = 1; i < 5; ++i) {
+    failed.SetUpmixEnabled(true);
+    failedPackets.clear();
+    Check(failed.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
+                           failedPackets, false),
+          "Transcode failed after EnsureBypassShadow latched FAILED");
+    Check(failed.GetUpmixFailureCount() == 1 &&
+          OpusDolbyTranscoder::GetTestEnsureBypassShadowCalls() == 1,
+          "FAILED retried EnsureBypassShadow on a later packet");
+  }
   std::puts("PASS: EnsureBypassShadow failure latches FAILED and bypasses without Transcode false");
+}
+
+void TestOpusNeverActivatedDoesNotPrepareShadow() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 5760);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i < 3; ++i) packets.push_back(source.Encode(i));
+
+  OpusDolbyTranscoder reference, candidate;
+  Check(reference.Initialize(&source.config, 6, false, true) &&
+        candidate.Initialize(&source.config, 6, false, true),
+        "never-activated shadow test initialization failed");
+  Check(!candidate.m_UpmixFilter.IsActive() &&
+        !candidate.m_BypassShadowPrepared && candidate.m_BypassResampler == nullptr,
+        "never-activated candidate started with filter or shadow active");
+  SwrContext* const originalResampler = candidate.m_Resampler;
+  const int64_t initialDelay = swr_get_delay(originalResampler, 48000);
+  OpusDolbyTranscoder::ResetTestEnsureBypassShadowCalls();
+  OpusDolbyTranscoder::ResetTestBypassCopyCounters();
+
+  auto capture = [&](OpusDolbyTranscoder& decoder,
+                     const std::vector<uint8_t>& packet,
+                     std::vector<std::vector<uint8_t>>& encoded) {
+    std::vector<std::vector<float>> pcm(6);
+    g_counterInjectionEnabled = false;
+    g_captureFifo = decoder.m_AudioFifo;
+    g_captureChannels = 6;
+    g_capturePcm = &pcm;
+    const bool ok = decoder.Transcode(packet.data(), static_cast<int>(packet.size()),
+                                      encoded, false);
+    g_capturePcm = nullptr;
+    g_captureFifo = nullptr;
+    Check(ok, "never-activated bypass Transcode failed");
+    return pcm;
+  };
+
+  std::vector<std::vector<uint8_t>> refEncoded, candidateEncoded;
+  for (const auto& packet : packets) {
+    const auto refPcm = capture(reference, packet, refEncoded);
+    const auto candidatePcm = capture(candidate, packet, candidateEncoded);
+    Check(refPcm == candidatePcm,
+          "never-activated bypass PCM differs from reference");
+    Check(candidate.m_Resampler == originalResampler &&
+          swr_get_delay(candidate.m_Resampler, 48000) == initialDelay,
+          "never-activated path changed the original SwrContext");
+    Check(!candidate.m_UpmixFilter.IsActive() &&
+          !candidate.m_BypassShadowPrepared && candidate.m_BypassResampler == nullptr,
+          "never-activated path prepared filter or shadow");
+  }
+  Check(OpusDolbyTranscoder::GetTestEnsureBypassShadowCalls() == 0,
+        "EnsureBypassShadow was called although upmix was never activated");
+  Check(OpusDolbyTranscoder::GetTestAppendBypassCalls() == 0,
+        "never-activated bypass unexpectedly used staging copies");
+  std::puts("PASS: never-activated path makes zero EnsureBypassShadow calls, creates no shadow, and preserves bypass PCM");
+}
+
+void TestFlushPreparesMissingShadowWithoutChangingOriginalResampler() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 5760);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i < 4; ++i) packets.push_back(source.Encode(i));
+
+  OpusDolbyTranscoder reference, candidate;
+  Check(reference.Initialize(&source.config, 6, false, true) &&
+        candidate.Initialize(&source.config, 6, false, true),
+        "unprepared-shadow Flush test initialization failed");
+  SwrContext* const originalResampler = candidate.m_Resampler;
+  OpusDolbyTranscoder::ResetTestEnsureBypassShadowCalls();
+
+  auto capture = [&](OpusDolbyTranscoder& decoder,
+                     const std::vector<uint8_t>& packet,
+                     std::vector<std::vector<uint8_t>>& encoded) {
+    std::vector<std::vector<float>> pcm(6);
+    g_counterInjectionEnabled = false;
+    g_captureFifo = decoder.m_AudioFifo;
+    g_captureChannels = 6;
+    g_capturePcm = &pcm;
+    const bool ok = decoder.Transcode(packet.data(), static_cast<int>(packet.size()),
+                                      encoded, false);
+    g_capturePcm = nullptr;
+    g_captureFifo = nullptr;
+    Check(ok, "unprepared-shadow Flush Transcode failed");
+    return pcm;
+  };
+
+  std::vector<std::vector<uint8_t>> refEncoded, candidateEncoded;
+  for (int i = 0; i < 2; ++i) {
+    Check(capture(reference, packets[i], refEncoded) ==
+          capture(candidate, packets[i], candidateEncoded),
+          "pre-Flush bypass histories differ");
+  }
+  Check(OpusDolbyTranscoder::GetTestEnsureBypassShadowCalls() == 0 &&
+        !candidate.m_BypassShadowPrepared && candidate.m_BypassResampler == nullptr,
+        "shadow was prepared before the synthetic active-filter Flush case");
+
+  AVFrame* pending = av_frame_alloc();
+  Check(pending != nullptr, "pending filter frame allocation failed");
+  pending->format = AV_SAMPLE_FMT_FLTP;
+  pending->sample_rate = 48000;
+  pending->nb_samples = 120;
+  Check(av_channel_layout_from_mask(&pending->ch_layout, AV_CH_LAYOUT_5POINT1_BACK) >= 0 &&
+        av_frame_get_buffer(pending, 0) >= 0,
+        "pending filter frame buffer failed");
+  for (int channel = 0; channel < 6; ++channel) {
+    float* samples = reinterpret_cast<float*>(pending->extended_data[channel]);
+    for (int sample = 0; sample < pending->nb_samples; ++sample)
+      samples[sample] = 0.01f * static_cast<float>(channel + 1);
+  }
+  candidate.m_UpmixFilter.SetOutputLayout(candidate.m_ChannelLayout);
+  Check(candidate.m_UpmixFilter.Process(pending,
+        [](AVFrame*, int) { return true; }),
+        "could not create pending active-filter state for Flush test");
+  av_frame_free(&pending);
+  Check(candidate.m_UpmixFilter.IsActive() && !candidate.m_BypassShadowPrepared,
+        "Flush test did not establish active filter with unprepared shadow");
+
+  const int64_t delayBeforeFlush = swr_get_delay(originalResampler, 48000);
+  candidate.SetUpmixEnabled(false);
+  capture(candidate, packets[2], candidateEncoded);
+  capture(reference, packets[2], refEncoded);
+  Check(OpusDolbyTranscoder::GetTestEnsureBypassShadowCalls() == 1 &&
+        candidate.m_BypassShadowPrepared && candidate.m_BypassResampler != nullptr,
+        "Flush request did not prepare the previously absent shadow exactly once");
+  Check(candidate.m_Resampler == originalResampler &&
+        swr_get_delay(candidate.m_Resampler, 48000) == delayBeforeFlush,
+        "Flush/shadow preparation changed the original SwrContext pointer or delay");
+
+  const auto referenceAfterFlush = capture(reference, packets[3], refEncoded);
+  const auto candidateAfterFlush = capture(candidate, packets[3], candidateEncoded);
+  Check(candidateAfterFlush == referenceAfterFlush,
+        "original SwrContext did not preserve bypass continuity after Flush used a newly prepared shadow");
+  Check(OpusDolbyTranscoder::GetTestEnsureBypassShadowCalls() == 1,
+        "steady bypass called EnsureBypassShadow again after Flush");
+  std::puts("PASS: Flush prepares an absent shadow once and leaves original SwrContext bypass PCM unchanged");
 }
 
 void TestOpusBypassCopyAfterDisableAndFailed() {
@@ -1596,6 +1744,8 @@ int main() {
   ReportMemoryBudget("Dolby-Opus", 6, true);
   ReportMemoryBudget("Dolby-Opus", 8, true);
   TestDolbyRealDecodePacketBoundsAndFailurePosition();
+  TestOpusNeverActivatedDoesNotPrepareShadow();
+  TestFlushPreparesMissingShadowWithoutChangingOriginalResampler();
   TestOpusBypassShadowFailure();
   TestOpusBypassCopyAfterDisableAndFailed();
   TestCounterInstrumentValidityAndAlignedTransitions();

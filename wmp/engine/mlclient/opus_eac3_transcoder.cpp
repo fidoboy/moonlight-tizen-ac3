@@ -222,7 +222,10 @@ bool OpusDolbyTranscoder::PrepareUpmixStaging() {
 
 bool OpusDolbyTranscoder::EnsureBypassShadow() {
 #ifdef MOONLIGHT_UPMIX_TESTING
+  s_TestEnsureBypassShadowCalls.fetch_add(1, std::memory_order_relaxed);
   if (SurroundUpmixFilter::ShouldInjectTestFailure(
+        SurroundUpmixFilter::TestFailBypassShadow)) return false;
+#endif
         SurroundUpmixFilter::TestFailBypassShadow)) return false;
 #endif
   if (m_BypassShadowPrepared) return true;
