@@ -911,9 +911,6 @@ static void audio_surround_upmix_complete(uint64_t request_id, int success)
         return;
 
     enabled = __atomic_load_n(&s_surround_upmix_requested, __ATOMIC_ACQUIRE);
-    ALOG("surround upmix packet-boundary result: request=%llu enabled=%d success=%d route=eac3=%d pcm=%d opus_pcm=%d\n",
-         (unsigned long long)request_id, enabled, success, s_opus_eac3_transcoding,
-         s_dolby_software_active, s_opus_ffmpeg_active);
     if (success) {
         __atomic_store_n(&s_surround_upmix_enabled, enabled, __ATOMIC_RELEASE);
     } else {
@@ -930,16 +927,11 @@ int AudEsplus_SetSurroundUpmixEnabled(int enabled, uint64_t request_id)
     int previous;
     int route_available;
 
-    ALOG("surround upmix hot-toggle request: enabled=%d request=%llu\n", enabled != 0, (unsigned long long)request_id);
     if (request_id == 0) return 0;
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     route_available = s_audio_accepting && !s_audio_rebuilding && !s_audio_closing &&
         s_requested_channel_count > 2 &&
         (s_dolby_software_active || s_opus_ffmpeg_active || (s_opus_eac3_transcoding && !__atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE)));
-    ALOG("surround upmix route check: available=%d accepting=%d rebuilding=%d closing=%d requested_channels=%d eac3=%d dolby_pcm=%d opus_pcm=%d failed=%d\n",
-         route_available, s_audio_accepting, s_audio_rebuilding, s_audio_closing,
-         s_requested_channel_count, s_opus_eac3_transcoding, s_dolby_software_active,
-         s_opus_ffmpeg_active, __atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE));
     if (!route_available ||
         !__atomic_compare_exchange_n(&s_surround_upmix_request_id, &expected,
             UINT64_MAX, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -1574,9 +1566,7 @@ static void ar_decodePlay(char *data, int len)
                 collect_transcode_stats, encoded_data, encoded_sizes, 8, &encoded_count) != 0) {
             audio_surround_upmix_complete(upmix_request_id, 0);
             __atomic_store_n(&s_opus_eac3_failed, 1, __ATOMIC_RELEASE);
-            ALOG("FFmpeg OPUS -> E-AC-3 transcode failed after hot-toggle: request=%llu upmix_enabled=%d; terminating the audio renderer\n",
-                 (unsigned long long)upmix_request_id,
-                 __atomic_load_n(&s_surround_upmix_enabled, __ATOMIC_ACQUIRE));
+            ALOG("FFmpeg OPUS -> E-AC-3 transcode failed; terminating the audio renderer\n");
             LiReportVideoRendererError();
             goto producer_done;
         }
