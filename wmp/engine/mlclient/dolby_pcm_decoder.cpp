@@ -110,9 +110,11 @@ public:
     av_packet_free(&packet);
     if (sent < 0) return false;
 
-    bool filterRequested = upmixEnabled &&
-      !m_UpmixFailed.load(std::memory_order_acquire) &&
-      m_UpmixResampler != nullptr && m_Channels > 2;
+    bool filterRequested = false;
+    if (upmixEnabled) {
+      filterRequested = !m_UpmixFailed.load(std::memory_order_acquire) &&
+        m_UpmixResampler != nullptr && m_Channels > 2;
+    }
     bool flushRequested = !upmixRequested && !m_UpmixFailed.load(std::memory_order_acquire) &&
       m_UpmixFilter.IsActive();
     bool useBypassShadow = m_BypassResampler != nullptr;
