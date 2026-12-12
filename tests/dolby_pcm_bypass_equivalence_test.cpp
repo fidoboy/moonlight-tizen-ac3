@@ -1481,6 +1481,8 @@ void TestFlushPreparesMissingShadowWithoutChangingOriginalResampler() {
       samples[sample] = 0.01f * static_cast<float>(channel + 1);
   }
   candidate.m_UpmixFilter.SetOutputLayout(candidate.m_ChannelLayout);
+  Check(candidate.AppendBypassFrame(pending),
+        "could not stage the matching bypass samples for synthetic pending filter state");
   Check(candidate.m_UpmixFilter.Process(pending,
         [](AVFrame*, int) { return true; }),
         "could not create pending active-filter state for Flush test");
@@ -2047,7 +2049,7 @@ void TestTranscoderFifoCommitPrecheck() {
           count) == count, "failed to fill reserved FIFO for commit precheck");
   }
   const int before = av_audio_fifo_size(transcoder.m_AudioFifo);
-  Check(!transcoder.CommitStagedFrame(transcoder.m_UpmixStagingFrame, 1),
+  Check(transcoder.CommitStagedFrame(transcoder.m_UpmixStagingFrame, 1) < 0,
         "staged FIFO commit ignored insufficient space");
   Check(av_audio_fifo_size(transcoder.m_AudioFifo) == before,
         "staged FIFO commit partially modified destination without space");
