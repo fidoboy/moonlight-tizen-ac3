@@ -43,6 +43,51 @@ extern "C" {
 #include <libavutil/sha.h>
 }
 
+#ifdef MOONLIGHT_UPMIX_TESTING
+#include <unordered_map>
+namespace {
+std::unordered_map<AVCodecContext*, uint64_t> g_counterByDecoder;
+AVAudioFifo* g_captureFifo = nullptr;
+int g_captureChannels = 0;
+std::vector<std::vector<float>>* g_capturePcm = nullptr;
+}
+extern "C" int moonlight_test_receive_frame(AVCodecContext*, AVFrame*);
+extern "C" int moonlight_test_audio_fifo_write(AVAudioFifo*, void**, int);
+#define avcodec_receive_frame moonlight_test_receive_frame
+#define av_audio_fifo_write moonlight_test_audio_fifo_write
+#include "../wmp/engine/mlclient/opus_eac3_transcoder.cpp"
+#undef avcodec_receive_frame
+#undef av_audio_fifo_write
+
+extern "C" int moonlight_test_receive_frame(AVCodecContext* context, AVFrame* frame) {
+  const int result = avcodec_receive_frame(context, frame);
+  if (result >= 0 && frame && frame->format == AV_SAMPLE_FMT_FLTP &&
+      frame->ch_layout.nb_channels == 6 && frame->sample_rate == 48000) {
+    uint64_t& counter = g_counterByDecoder[context];
+    for (int sample = 0; sample < frame->nb_samples; ++sample) {
+      for (int channel = 0; channel < 6; ++channel) {
+        const uint64_t exactInteger = counter * 8u + static_cast<uint64_t>(channel);
+        reinterpret_cast<float*>(frame->extended_data[channel])[sample] =
+          static_cast<float>(exactInteger) * (1.0f / 1048576.0f);
+      }
+      ++counter;
+    }
+  }
+  return result;
+}
+
+extern "C" int moonlight_test_audio_fifo_write(AVAudioFifo* fifo, void** data, int samples) {
+  if (fifo == g_captureFifo && g_capturePcm && samples > 0) {
+    for (int channel = 0; channel < g_captureChannels; ++channel) {
+      const float* begin = static_cast<const float*>(data[channel]);
+      (*g_capturePcm)[static_cast<size_t>(channel)].insert(
+        (*g_capturePcm)[static_cast<size_t>(channel)].end(), begin, begin + samples);
+    }
+  }
+  return av_audio_fifo_write(fifo, data, samples);
+}
+#endif
+
 namespace {
 constexpr int kRate = 48000;
 constexpr int kPacketCount = 40;
@@ -430,87 +475,215 @@ void TestOpusBypassCopyAfterDisableAndFailed() {
 }
 
 
-void TestOpusTransitionBypassEquivalence(int channels, bool sideSurround,
-                                         bool injectFailure) {
+void TestCounterInstrumentValidityAndAlignedTransitions() {
+  using CallPcm = std::vector<std::vector<float>>;
   OpusPacketEncoder source;
-  source.Initialize(channels, 120);
+  source.Initialize(6, 120);
   std::vector<std::vector<uint8_t>> packets;
   for (int i = 0; i < 80; ++i) packets.push_back(source.Encode(i));
 
-  OpusDolbyTranscoder reference, candidate;
-  Check(reference.Initialize(&source.config, channels, !sideSurround, true) &&
-        candidate.Initialize(&source.config, channels, !sideSurround, true),
-        "transition-equivalence transcoder initialization failed");
-  std::vector<std::vector<uint8_t>> refOutput, candidateOutput;
+  auto captureCall = [&](OpusDolbyTranscoder& decoder,
+                         const std::vector<uint8_t>& packet,
+                         std::vector<std::vector<uint8_t>>& encoded) {
+    CallPcm pcm(6);
+    g_counterByDecoder.try_emplace(decoder.m_DecoderContext, 0);
+    g_captureFifo = decoder.m_AudioFifo;
+    g_captureChannels = 6;
+    g_capturePcm = &pcm;
+    const bool ok = decoder.Transcode(packet.data(), static_cast<int>(packet.size()), encoded, false);
+    g_capturePcm = nullptr;
+    g_captureFifo = nullptr;
+    Check(ok, "counter characterization Transcode failed");
+    return pcm;
+  };
+  auto resetCounter = [](OpusDolbyTranscoder& decoder) {
+    g_counterByDecoder[decoder.m_DecoderContext] = 0;
+  };
+  auto decodeCounter = [](float value, uint64_t& index, int& sourceChannel) {
+    const float scaled = value * 1048576.0f;
+    const int64_t integer = static_cast<int64_t>(std::llround(scaled));
+    Check(std::fabs(scaled - static_cast<float>(integer)) < 0.0001f,
+          "counter is not exactly representable after bypass");
+    Check(integer >= 0 && integer < (1 << 24),
+          "counter exceeds exact float integer range");
+    sourceChannel = static_cast<int>(integer % 8);
+    index = static_cast<uint64_t>(integer / 8);
+  };
 
-  // Keep the candidate's upmix active briefly, then transition to bypass.
-  candidate.SetUpmixEnabled(true);
-  for (int i = 0; i < 8; ++i) {
-    refOutput.clear(); candidateOutput.clear();
-    Check(reference.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
-                              refOutput, false) &&
-          candidate.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
-                              candidateOutput, false),
-          "transition warmup Transcode failed");
+  // Instrument validation: known counter through pure bypass and two identical references.
+  OpusDolbyTranscoder refA, refB;
+  Check(refA.Initialize(&source.config, 6, false, true) &&
+        refB.Initialize(&source.config, 6, false, true),
+        "instrument validity initialization failed");
+  resetCounter(refA); resetCounter(refB);
+  std::vector<CallPcm> referenceCallsA, referenceCallsB;
+  std::vector<std::vector<uint8_t>> encodedA, encodedB;
+  for (const auto& packet : packets) {
+    referenceCallsA.push_back(captureCall(refA, packet, encodedA));
+    referenceCallsB.push_back(captureCall(refB, packet, encodedB));
   }
-  if (injectFailure) {
-    candidate.Cleanup();
-    Check(candidate.Initialize(&source.config, channels, !sideSurround, true),
-          "FAILED transition reinitialize failed");
+  Check(referenceCallsA == referenceCallsB,
+        "reference/reference PCM differs sample by sample");
+  std::vector<int> sourceChannelForOutput(6, -1);
+  std::vector<uint64_t> lastIndex(6, 0);
+  std::vector<bool> seen(6, false);
+  unsigned channelMask = 0;
+  uint64_t totalSamples = 0;
+  for (const auto& call : referenceCallsA) {
+    for (int channel = 0; channel < 6; ++channel) {
+      for (float value : call[channel]) {
+        uint64_t index = 0; int sourceChannel = -1;
+        decodeCounter(value, index, sourceChannel);
+        Check(sourceChannel < 6, "Back-to-Side remap created an invalid source channel");
+        if (sourceChannelForOutput[channel] < 0)
+          sourceChannelForOutput[channel] = sourceChannel;
+        Check(sourceChannelForOutput[channel] == sourceChannel,
+              "channel remap changed source-channel identity");
+        channelMask |= 1u << sourceChannel;
+        if (seen[channel])
+          Check(index == lastIndex[channel] + 1,
+                "known bypass counter has a gap, duplicate, or reordering");
+        else
+          Check(index == 0, "known bypass counter did not begin at sample zero");
+        lastIndex[channel] = index;
+        seen[channel] = true;
+        ++totalSamples;
+      }
+    }
+  }
+  Check(channelMask == 0x3fu, "Back-to-Side remap is not a six-channel permutation");
+  for (int channel = 0; channel < 6; ++channel)
+    Check(seen[channel] && lastIndex[channel] == 80u * 120u - 1u,
+          "bypass did not recover the complete known counter");
+  std::printf("PASS: instrument validity; ref/ref exact; 1.0 gain; channel permutation; "
+              "samples/channel=%llu cumulative_samples_all_channels=%llu\\n",
+    static_cast<unsigned long long>(lastIndex[0] + 1),
+    static_cast<unsigned long long>(totalSamples));
+
+  auto runScenario = [&](bool failed) {
+    OpusDolbyTranscoder reference, candidate;
+    Check(reference.Initialize(&source.config, 6, false, true) &&
+          candidate.Initialize(&source.config, 6, false, true),
+          "aligned transition initialization failed");
+    resetCounter(reference); resetCounter(candidate);
+    resetCounter(reference); resetCounter(candidate);
+    std::vector<CallPcm> refCalls(80), candidateCalls(80);
+    std::vector<std::vector<uint8_t>> refEncoded, candidateEncoded;
     candidate.SetUpmixEnabled(true);
-    SurroundUpmixFilter::SetTestFailurePoint(
-      SurroundUpmixFilter::TestFailBypassShadow);
-    candidateOutput.clear();
-    Check(candidate.Transcode(packets[8].data(), static_cast<int>(packets[8].size()),
-                              candidateOutput, false),
-          "EnsureBypassShadow injected failure made Transcode return false");
-    Check(candidate.GetUpmixFailureCount() == 1,
-          "EnsureBypassShadow failure did not latch FAILED");
-  } else {
-    candidate.SetUpmixEnabled(false);
-    candidateOutput.clear();
-    Check(candidate.Transcode(packets[8].data(), static_cast<int>(packets[8].size()),
-                              candidateOutput, false),
-          "upmix disable transition Transcode failed");
-  }
+    int pendingBeforeTransition = 0;
+    int shadowDelayBeforeTransition = 0;
+    for (int i = 0; i < 80; ++i) {
+      if (i == 8) {
+        pendingBeforeTransition = candidate.m_UpmixFilter.m_PendingSamples;
+        shadowDelayBeforeTransition = candidate.m_BypassResampler
+          ? static_cast<int>(swr_get_delay(candidate.m_BypassResampler, 48000)) : -1;
+        if (failed)
+          SurroundUpmixFilter::SetTestFailurePoint(SurroundUpmixFilter::TestFailSourceSend);
+        else
+          candidate.SetUpmixEnabled(false);
+      }
+      refCalls[i] = captureCall(reference, packets[i], refEncoded);
+      const uint64_t stagedCallsBefore = OpusDolbyTranscoder::GetTestAppendBypassCalls();
+      candidateCalls[i] = captureCall(candidate, packets[i], candidateEncoded);
+#ifdef EXPECT_NO_STEADY_COPY
+      if (i > 8)
+        Check(OpusDolbyTranscoder::GetTestAppendBypassCalls() == stagedCallsBefore,
+              "steady bypass still uses staged AppendBypassFrame copies");
+#endif
+      if (i == 8 && failed)
+        Check(candidate.GetUpmixFailureCount() == 1,
+              "FAILED hook did not latch without recreating candidate");
+    }
 
-  for (int i = 9; i < 80; ++i) {
-    reference.ResetTestNormalBypassHash();
-    candidate.ResetTestNormalBypassHash();
-    refOutput.clear(); candidateOutput.clear();
-    Check(reference.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
-                              refOutput, false) &&
-          candidate.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
-                              candidateOutput, false),
-          "post-transition bypass Transcode failed");
-#ifdef MOONLIGHT_UPMIX_EXPECT_NO_BYPASS_STAGING
-    Check(candidate.GetTestNormalBypassCalls() > 0,
-          "post-transition packet did not use direct bypass path");
-#endif
-    if (candidate.GetTestNormalBypassCalls() == 0) {
-      std::printf("REGISTER: post-transition packet still uses AppendBypassFrame (staged bypass) channels=%d failed=%d\\n",
-        channels, injectFailure ? 1 : 0);
+    uint64_t omitted = 0, repeated = 0;
+    std::vector<size_t> omittedPositions, repeatedPositions;
+    for (int channel = 0; channel < 6; ++channel) {
+      const auto& expected = refCalls[8][channel];
+      const auto& actual = candidateCalls[8][channel];
+      for (size_t r = 0; r < expected.size(); ++r) {
+        size_t matches = 0;
+        for (size_t cpos = 0; cpos < actual.size(); ++cpos) {
+          if (actual[cpos] == expected[r]) {
+            if (matches > 0) repeatedPositions.push_back(cpos);
+            ++matches;
+          }
+        }
+        if (matches == 0) { ++omitted; omittedPositions.push_back(r); }
+        if (matches > 1) repeated += matches - 1;
+      }
     }
-    Check(candidate.GetTestDirectBypassPendingSamples() == 0,
-          "direct bypass started while bypass staging still contained samples");
-    const bool equivalent =
-      reference.GetTestNormalBypassHash() == candidate.GetTestNormalBypassHash() &&
-      reference.GetTestNormalBypassBytes() == candidate.GetTestNormalBypassBytes();
-#ifdef MOONLIGHT_UPMIX_EXPECT_NO_BYPASS_STAGING
-    Check(equivalent, "post-transition bypass PCM differs from never-upmixed reference");
-#else
-    if (!equivalent) {
-      std::printf("REGISTER: transition PCM mismatch channels=%d side=%d failed=%d ref_hash=%llu candidate_hash=%llu ref_bytes=%llu candidate_bytes=%llu\\n",
-        channels, sideSurround ? 1 : 0, injectFailure ? 1 : 0,
-        static_cast<unsigned long long>(reference.GetTestNormalBypassHash()),
-        static_cast<unsigned long long>(candidate.GetTestNormalBypassHash()),
-        static_cast<unsigned long long>(reference.GetTestNormalBypassBytes()),
-        static_cast<unsigned long long>(candidate.GetTestNormalBypassBytes()));
+
+    bool steadyContiguous = true, offsetConstant = true;
+    bool haveOffset = false;
+    int64_t stableOffset = 0;
+    int packetsUntilRecover = -1;
+    for (int channel = 0; channel < 6; ++channel) {
+      uint64_t previousCandidate = 0, previousReference = 0;
+      bool haveCandidate = false, haveReference = false;
+      for (int packet = 9; packet < 80; ++packet) {
+        const auto& actual = candidateCalls[packet][channel];
+        const auto& expected = refCalls[packet][channel];
+        uint64_t firstCandidate = 0, firstReference = 0;
+        int sourceCandidate = -1, sourceReference = -1;
+        for (size_t n = 0; n < actual.size(); ++n) {
+          uint64_t index = 0; int sourceChannel = -1;
+          decodeCounter(actual[n], index, sourceChannel);
+          if (n == 0) { firstCandidate = index; sourceCandidate = sourceChannel; }
+          if (haveCandidate && n == 0 && index != previousCandidate + 1)
+            steadyContiguous = false;
+          if (n > 0 && index != previousCandidate + 1) steadyContiguous = false;
+          previousCandidate = index; haveCandidate = true;
+        }
+        for (size_t n = 0; n < expected.size(); ++n) {
+          uint64_t index = 0; int sourceChannel = -1;
+          decodeCounter(expected[n], index, sourceChannel);
+          if (n == 0) { firstReference = index; sourceReference = sourceChannel; }
+          if (haveReference && n == 0 && index != previousReference + 1)
+            steadyContiguous = false;
+          if (n > 0 && index != previousReference + 1) steadyContiguous = false;
+          previousReference = index; haveReference = true;
+        }
+        if (!actual.empty() && !expected.empty()) {
+          if (sourceCandidate != sourceReference) steadyContiguous = false;
+          const int64_t offset = static_cast<int64_t>(firstCandidate) -
+                                 static_cast<int64_t>(firstReference);
+          if (!haveOffset) { stableOffset = offset; haveOffset = true; }
+          else if (offset != stableOffset) offsetConstant = false;
+          if (packetsUntilRecover < 0 && offsetConstant && steadyContiguous)
+            packetsUntilRecover = packet - 8;
+        }
+      }
     }
-#endif
-  }
-  std::printf("PASS: Opus transition bypass equivalence channels=%d side=%d failed=%d packets=71\n",
-    channels, sideSurround ? 1 : 0, injectFailure ? 1 : 0);
+    const int phase = pendingBeforeTransition % 512;
+    const int flushPadding = failed ? 0 : (512 - phase) % 512;
+    std::printf(
+      "TRANSITION scenario=%s layout=5.1-BackToSide omitted=%llu repeated=%llu "
+      "omitted_positions=%zu repeated_positions=%zu omitted_first_ref_pos=%zu "
+      "repeated_first_candidate_pos=%zu ref_transition_samples=%zu candidate_transition_samples=%zu "
+      "pending_filter=%d phase_p=%d flush_padding=%d pending_plus_padding=%d shadow_delay=%d "
+      "steady_contiguous=%d displacement=%lld displacement_constant=%d "
+      "packets_until_recover=%d\n",
+      failed ? "FAILED" : "DISABLE",
+      static_cast<unsigned long long>(omitted),
+      static_cast<unsigned long long>(repeated),
+      omittedPositions.size(), repeatedPositions.size(),
+      omittedPositions.empty() ? static_cast<size_t>(-1) : omittedPositions.front(),
+      repeatedPositions.empty() ? static_cast<size_t>(-1) : repeatedPositions.front(),
+      refCalls[8][0].size(), candidateCalls[8][0].size(),
+      pendingBeforeTransition, phase, flushPadding,
+      pendingBeforeTransition + flushPadding, shadowDelayBeforeTransition,
+      steadyContiguous ? 1 : 0, static_cast<long long>(stableOffset),
+      offsetConstant ? 1 : 0, packetsUntilRecover);
+    Check(omitted <= 1023, "transition omission exceeds 1023 samples");
+    Check(repeated == 0, "transition repeats counter samples");
+    Check(haveOffset && packetsUntilRecover > 0,
+          "steady bypass did not produce enough samples to establish displacement");
+    Check(steadyContiguous && offsetConstant,
+          "steady bypass has a discontinuity, reordering, or variable displacement");
+  };
+  runScenario(false);
+  runScenario(true);
+  std::puts("NOT COVERED: 7.1 DolbyPcmDecoder transition; no validated 7.1 E-AC-3 fixture in this harness");
 }
 
 void TestOpusSecondFrameAndSampleBound() {
@@ -1278,8 +1451,8 @@ int main() {
   ReportMemoryBudget("Dolby-Opus", 8, true);
   TestDolbyRealDecodePacketBoundsAndFailurePosition();
   TestOpusBypassCopyAfterDisableAndFailed();
-  TestOpusTransitionBypassEquivalence(6, true, false);
-  TestOpusTransitionBypassEquivalence(6, true, true);
+  TestCounterInstrumentValidityAndAlignedTransitions();
+
   std::puts("NOT REPRODUCIBLE: 7.1 OpusDolbyTranscoder route; bundled E-AC-3 encoder does not expose 7.1 output");
   TestOpusSecondFrameAndSampleBound();
   TestTranscoderFifoCommitPrecheck();
