@@ -751,7 +751,11 @@ static int audio_surround_upmix_failure_code(void)
 
 int AudEsplus_GetSurroundUpmixFailureCode(void)
 {
-    return audio_surround_upmix_failure_code();
+    int failure_code;
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    failure_code = audio_surround_upmix_failure_code();
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+    return failure_code;
 }
 
 int AudEsplus_GetSurroundUpmixStatus(void)

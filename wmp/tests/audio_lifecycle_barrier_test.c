@@ -46,6 +46,7 @@ static bool g_tracker_overflow;
 static size_t g_preroll_stub_calls;
 static uint32_t g_last_preroll_bytes;
 static uint32_t g_last_preroll_codec;
+static int g_stub_upmix_failure_code;
 
 static thread_lock_entry_t *get_or_create_thread_locked(pthread_t tid, bool create)
 {
@@ -378,8 +379,8 @@ int opus_eac3_transcoder_process(const uint8_t *data, int size, int collect_stat
 int opus_eac3_transcoder_frame_samples(void) { return 0; }
 int opus_eac3_transcoder_get_upmix_failure(int *failure_code, uint32_t *failure_count)
 {
-    if (failure_code) *failure_code = 0;
-    if (failure_count) *failure_count = 0;
+    if (failure_code) *failure_code = g_stub_upmix_failure_code;
+    if (failure_count) *failure_count = g_stub_upmix_failure_code ? 1u : 0u;
     return 0;
 }
 uint32_t opus_eac3_transcoder_average_latency_us(void) { return 0; }
@@ -408,8 +409,8 @@ int dolby_pcm_decoder_init(int eac3, int channels)
 { (void)eac3; (void)channels; return -1; }
 int dolby_pcm_decoder_get_upmix_failure(int *failure_code, uint32_t *failure_count)
 {
-    if (failure_code) *failure_code = 0;
-    if (failure_count) *failure_count = 0;
+    if (failure_code) *failure_code = g_stub_upmix_failure_code;
+    if (failure_count) *failure_count = g_stub_upmix_failure_code ? 1u : 0u;
     return 0;
 }
 int dolby_pcm_decoder_process(const uint8_t *data, int size, int stats,
@@ -1143,6 +1144,10 @@ static bool test_audio_sync_session_reset(void)
 
 static bool run_concurrency_suite(void)
 {
+    if (!test_surround_upmix_failed_status()) {
+        fprintf(stderr, "Surround upmix FAILED status/reason test failed\\n");
+        return false;
+    }
     bool ok = true;
     if (!test_audio_sync_burst_limit()) { fprintf(stderr, "Audio Sync burst limit failed\\n"); ok = false; }
     if (!test_audio_sync_pause_recovers_admission()) { fprintf(stderr, "Audio Sync pause recovery failed\\n"); ok = false; }
