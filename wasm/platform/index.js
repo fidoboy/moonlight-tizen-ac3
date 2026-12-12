@@ -8589,11 +8589,12 @@ function setSurroundUpmixEnabled(enabled) {
       return status;
     });
   }
-  if (typeof Module.setSurroundUpmixEnabled !== 'function' ||
-      Module.setSurroundUpmixEnabled(enabled ? 1 : 0) !== 1) {
-    return Promise.reject(new Error('Surround upmix is unavailable for this audio route.'));
+  if (typeof sendMessage !== 'function') {
+    return Promise.reject(new Error('Surround upmix request channel is unavailable.'));
   }
-  return Promise.resolve(true);
+  return sendMessage('setSurroundUpmixEnabled', [enabled]).then(function() {
+    return true;
+  });
 }
 
 function requestManualStreamStop() {
