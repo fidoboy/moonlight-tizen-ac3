@@ -691,7 +691,26 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
       }
     }
     const uint64_t expectedTotal = 80u * 120u;
-    if (!failed) {
+    std::printf(
+      "FULL-HISTORY scenario=%s channel=FL missing=%llu repeated=%llu "
+      "missing_first=%llu missing_last=%llu transition_first=%llu transition_last=%llu "
+      "candidate_transition_samples=%zu expected_total=%llu final_next=%llu first_indices=%llu,%llu,%llu,%llu,%llu,%llu\\n",
+      failed ? "FAILED" : "DISABLE",
+      static_cast<unsigned long long>(missingSamples),
+      static_cast<unsigned long long>(repeatedSamples),
+      missingIndices.empty() ? UINT64_MAX : static_cast<unsigned long long>(missingIndices.front()),
+      missingIndices.empty() ? UINT64_MAX : static_cast<unsigned long long>(missingIndices.back()),
+      static_cast<unsigned long long>(transitionFirst),
+      static_cast<unsigned long long>(transitionLast),
+      candidateCalls[8][0].size(),
+      static_cast<unsigned long long>(expectedTotal),
+      static_cast<unsigned long long>(expectedNext),
+      static_cast<unsigned long long>(candidateCalls[0][0].empty() ? UINT64_MAX : decodeFilteredCounter(candidateCalls[0][0][0])),
+      static_cast<unsigned long long>(candidateCalls[0][0].size() < 2 ? UINT64_MAX : decodeFilteredCounter(candidateCalls[0][0][1])),
+      static_cast<unsigned long long>(candidateCalls[0][0].size() < 3 ? UINT64_MAX : decodeFilteredCounter(candidateCalls[0][0][2])),
+      static_cast<unsigned long long>(candidateCalls[0][0].size() < 4 ? UINT64_MAX : decodeFilteredCounter(candidateCalls[0][0][3])),
+      static_cast<unsigned long long>(candidateCalls[0][0].size() < 5 ? UINT64_MAX : decodeFilteredCounter(candidateCalls[0][0][4])),
+      static_cast<unsigned long long>(candidateCalls[0][0].size() < 6 ? UINT64_MAX : decodeFilteredCounter(candidateCalls[0][0][5])));    if (!failed) {
       Check(missingSamples == 0 && repeatedSamples == 0 &&
             expectedNext == expectedTotal,
             "DISABLE transition repeated or omitted counter samples across full history");
@@ -706,19 +725,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
             missingIndices.front() == 512 && missingIndices.back() == 959,
             "FAILED transition omitted samples outside the pending filter interval");
     }
-    std::printf(
-      "FULL-HISTORY scenario=%s channel=FL missing=%llu repeated=%llu "
-      "missing_first=%llu missing_last=%llu transition_first=%llu transition_last=%llu "
-      "candidate_transition_samples=%zu expected_total=%llu\\n",
-      failed ? "FAILED" : "DISABLE",
-      static_cast<unsigned long long>(missingSamples),
-      static_cast<unsigned long long>(repeatedSamples),
-      missingIndices.empty() ? UINT64_MAX : static_cast<unsigned long long>(missingIndices.front()),
-      missingIndices.empty() ? UINT64_MAX : static_cast<unsigned long long>(missingIndices.back()),
-      static_cast<unsigned long long>(transitionFirst),
-      static_cast<unsigned long long>(transitionLast),
-      candidateCalls[8][0].size(),
-      static_cast<unsigned long long>(expectedTotal));
+
 
     const int phase = pendingBeforeTransition % 512;
     const int flushPadding = failed ? 0 : (512 - phase) % 512;
