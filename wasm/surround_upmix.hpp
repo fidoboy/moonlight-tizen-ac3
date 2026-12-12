@@ -64,21 +64,23 @@ public:
       const int padding = (512 - (realSamples % 512)) % 512;
       if (padding > 0) {
         AVFrame* silence = av_frame_alloc();
-        if (silence == nullptr) return false;
+        if (silence == nullptr) { LogError("allocate flush silence frame", AVERROR(ENOMEM)); return false; }
         silence->format = m_InputFormat;
         silence->sample_rate = m_InputRate;
         silence->nb_samples = padding;
-        if (av_channel_layout_copy(&silence->ch_layout, &m_InputLayout) < 0 ||
-            av_frame_get_buffer(silence, 0) < 0 ||
-            av_samples_set_silence(silence->extended_data, 0, padding,
-              m_InputLayout.nb_channels, static_cast<AVSampleFormat>(m_InputFormat)) < 0) {
-          av_frame_free(&silence);
-          return false;
+        int flushResult = av_channel_layout_copy(&silence->ch_layout, &m_InputLayout);
+        if (flushResult < 0) LogError("copy flush channel layout", flushResult);
+        if (flushResult >= 0) { flushResult = av_frame_get_buffer(silence, 0); if (flushResult < 0) LogError("allocate flush frame buffer", flushResult); }
+        if (flushResult >= 0) {
+          flushResult = av_samples_set_silence(silence->extended_data, 0, padding,
+            m_InputLayout.nb_channels, static_cast<AVSampleFormat>(m_InputFormat));
+          if (flushResult < 0) LogError("fill flush frame with silence", flushResult);
         }
+        if (flushResult < 0) { av_frame_free(&silence); return false; }
         m_PendingSamples += padding;
         const int result = av_buffersrc_add_frame_flags(m_Source, silence, 0);
         av_frame_free(&silence);
-        if (result < 0) return false;
+        if (result < 0) { LogError("append flush silence to filter", result); return false; }
       }
       if (!Drain(output, realSamples)) return false;
     }
@@ -131,13 +133,16 @@ private:
     if (result < 0) { LogError("describe input channel layout", result); return false; }
     AVChannelLayout target = {};
     if (m_OutputLayout != 0) {
-      if (av_channel_layout_from_mask(&target, m_OutputLayout) < 0) return false;
+      result = av_channel_layout_from_mask(&target, m_OutputLayout);
     } else if (input->ch_layout.nb_channels == 8) {
-      if (av_channel_layout_from_mask(&target, AV_CH_LAYOUT_7POINT1) < 0) return false;
+      result = av_channel_layout_from_mask(&target, AV_CH_LAYOUT_7POINT1);
     } else {
-      if (av_channel_layout_from_mask(&target, AV_CH_LAYOUT_5POINT1) < 0) return false;
+      result = av_channel_layout_from_mask(&target, AV_CH_LAYOUT_5POINT1);
     }
-    if (av_channel_layout_describe(&target, outputLayout, sizeof(outputLayout)) < 0) {
+    if (result < 0) { LogError("create output channel layout", result); return false; }
+    result = av_channel_layout_describe(&target, outputLayout, sizeof(outputLayout));
+    if (result < 0) {
+      LogError("describe output channel layout", result);
       av_channel_layout_uninit(&target);
       return false;
     }
