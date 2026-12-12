@@ -115,7 +115,7 @@ public:
       filterRequested = !m_UpmixFailed.load(std::memory_order_acquire) &&
         m_UpmixResampler != nullptr && m_Channels > 2;
     }
-    bool flushRequested = !upmixRequested && !m_UpmixFailed.load(std::memory_order_acquire) &&
+    bool flushRequested = !upmixEnabled && !m_UpmixFailed.load(std::memory_order_acquire) &&
       m_UpmixFilter.IsActive();
     bool useBypassShadow = m_BypassResampler != nullptr;
     bool packetFailed = false;
