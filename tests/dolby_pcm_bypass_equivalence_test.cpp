@@ -49,6 +49,7 @@ namespace {
 std::unordered_map<AVCodecContext*, uint64_t> g_counterByDecoder;
 AVAudioFifo* g_captureFifo = nullptr;
 int g_captureChannels = 0;
+bool g_counterInjectionEnabled = false;
 std::vector<std::vector<float>>* g_capturePcm = nullptr;
 }
 extern "C" int moonlight_test_receive_frame(AVCodecContext*, AVFrame*);
@@ -61,7 +62,8 @@ extern "C" int moonlight_test_audio_fifo_write(AVAudioFifo*, void**, int);
 
 extern "C" int moonlight_test_receive_frame(AVCodecContext* context, AVFrame* frame) {
   const int result = avcodec_receive_frame(context, frame);
-  if (result >= 0 && frame && frame->format == AV_SAMPLE_FMT_FLTP &&
+  if (result >= 0 && g_counterInjectionEnabled && frame &&
+      frame->format == AV_SAMPLE_FMT_FLTP &&
       frame->ch_layout.nb_channels == 6 && frame->sample_rate == 48000) {
     uint64_t& counter = g_counterByDecoder[context];
     for (int sample = 0; sample < frame->nb_samples; ++sample) {
@@ -490,7 +492,9 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
     g_captureFifo = decoder.m_AudioFifo;
     g_captureChannels = 6;
     g_capturePcm = &pcm;
+    g_counterInjectionEnabled = true;
     const bool ok = decoder.Transcode(packet.data(), static_cast<int>(packet.size()), encoded, false);
+    g_counterInjectionEnabled = false;
     g_capturePcm = nullptr;
     g_captureFifo = nullptr;
     Check(ok, "counter characterization Transcode failed");
