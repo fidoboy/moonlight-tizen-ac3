@@ -298,6 +298,7 @@ bool DolbySoftwareDecoder::Decode(
 }
 
 void DolbySoftwareDecoder::Cleanup() {
+  m_UpmixEnabled.store(false, std::memory_order_release);
   m_UpmixFilter.Cleanup();
   swr_free(&m_Resampler);
   av_frame_free(&m_Frame);
