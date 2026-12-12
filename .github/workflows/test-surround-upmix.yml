@@ -5,8 +5,6 @@ on:
   push:
     branches:
       - feature/ffmpeg-surround-filter
-      - wip/2a-failsafe
-      - wip/2a-failsafe-v2
 
 permissions:
   contents: read
