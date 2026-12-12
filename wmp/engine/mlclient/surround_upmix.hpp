@@ -48,21 +48,11 @@ public:
     if (realSamples > 0) {
       const int padding = (512 - (realSamples % 512)) % 512;
       if (padding > 0) {
-        AVFrame* silence = av_frame_alloc();
-        if (silence == nullptr) return false;
-        silence->format = m_InputFormat;
-        silence->sample_rate = m_InputRate;
-        silence->nb_samples = padding;
-        if (av_channel_layout_copy(&silence->ch_layout, &m_InputLayout) < 0 ||
-            av_frame_get_buffer(silence, 0) < 0 ||
-            av_samples_set_silence(silence->extended_data, 0, padding,
-              m_InputLayout.nb_channels, static_cast<AVSampleFormat>(m_InputFormat)) < 0) {
-          av_frame_free(&silence);
-          return false;
-        }
+        if (m_SilenceFrame == nullptr) return false;
+        m_SilenceFrame->nb_samples = padding;
         m_PendingSamples += padding;
-        const int result = av_buffersrc_add_frame_flags(m_Source, silence, 0);
-        av_frame_free(&silence);
+        const int result = av_buffersrc_add_frame_flags(
+          m_Source, m_SilenceFrame, AV_BUFFERSRC_FLAG_KEEP_REF);
         if (result < 0) return false;
       }
       if (!Drain(output, realSamples)) return false;
@@ -72,6 +62,8 @@ public:
   }
 
   void Cleanup() {
+    av_frame_free(&m_SinkFrame);
+    av_frame_free(&m_SilenceFrame);
     avfilter_graph_free(&m_Graph);
     m_Source = nullptr;
     m_Sink = nullptr;
@@ -165,7 +157,31 @@ private:
       return false;
     }
 
+    AVFrame* sinkFrame = av_frame_alloc();
+    AVFrame* silenceFrame = av_frame_alloc();
+    if (sinkFrame == nullptr || silenceFrame == nullptr) {
+      av_frame_free(&sinkFrame);
+      av_frame_free(&silenceFrame);
+      avfilter_graph_free(&graph);
+      return false;
+    }
+    silenceFrame->format = input->format;
+    silenceFrame->sample_rate = input->sample_rate;
+    silenceFrame->nb_samples = 512;
+    if (av_channel_layout_copy(&silenceFrame->ch_layout, &input->ch_layout) < 0 ||
+        av_frame_get_buffer(silenceFrame, 0) < 0 ||
+        av_samples_set_silence(silenceFrame->extended_data, 0, 512,
+          input->ch_layout.nb_channels,
+          static_cast<AVSampleFormat>(input->format)) < 0) {
+      av_frame_free(&sinkFrame);
+      av_frame_free(&silenceFrame);
+      avfilter_graph_free(&graph);
+      return false;
+    }
+
     m_Graph = graph;
+    m_SinkFrame = sinkFrame;
+    m_SilenceFrame = silenceFrame;
     m_Source = source;
     m_Sink = sink;
     m_InputFormat = input->format;
@@ -180,27 +196,37 @@ private:
   bool Drain(const OutputCallback& output, int maximumRealSamples) {
     int realRemaining = maximumRealSamples;
     while (true) {
-      AVFrame* frame = av_frame_alloc();
+      AVFrame* frame = m_SinkFrame;
       if (frame == nullptr) return false;
+      av_frame_unref(frame);
       const int result = av_buffersink_get_frame(m_Sink, frame);
       if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) {
-        av_frame_free(&frame);
+        av_frame_unref(frame);
         break;
       }
       if (result < 0) {
-        av_frame_free(&frame);
+        av_frame_unref(frame);
         return false;
       }
       const int validSamples = maximumRealSamples > 0
         ? std::min(frame->nb_samples, realRemaining)
         : frame->nb_samples;
-      if (validSamples > 0 && !output(frame, validSamples)) {
-        av_frame_free(&frame);
+      bool accepted = true;
+      if (validSamples > 0) {
+        try {
+          accepted = output(frame, validSamples);
+        } catch (...) {
+          av_frame_unref(frame);
+          return false;
+        }
+      }
+      if (!accepted) {
+        av_frame_unref(frame);
         return false;
       }
       m_PendingSamples -= frame->nb_samples;
       if (maximumRealSamples > 0) realRemaining -= validSamples;
-      av_frame_free(&frame);
+      av_frame_unref(frame);
     }
     return true;
   }
@@ -208,6 +234,8 @@ private:
   AVFilterGraph* m_Graph = nullptr;
   AVFilterContext* m_Source = nullptr;
   AVFilterContext* m_Sink = nullptr;
+  AVFrame* m_SinkFrame = nullptr;
+  AVFrame* m_SilenceFrame = nullptr;
   AVChannelLayout m_InputLayout = {};
   int m_InputFormat = AV_SAMPLE_FMT_NONE;
   int m_InputRate = 0;
