@@ -1068,7 +1068,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     audio_diag_reset_session();
     audio_sync_diagnostic_reset();
     s_requested_channel_count = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(audioConfig);
-    s_audio_accepting = 0;
+    s_audio_accepting = 1;
     s_audio_rebuilding = 0;
     s_audio_closing = 0;
     s_audio_catchup_paused = 0;
@@ -1226,16 +1226,6 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     /* esplus_set_audio_info publishes the exact accepted sample rate. */
     if (s_opus_eac3_transcoding)
         __atomic_store_n(&esplus_stats.audio_input_channels, (uint32_t)s_channel_count, __ATOMIC_RELAXED);
-
-    /* Publish the fully initialized route before ESPlus can deliver audio. */
-    pthread_mutex_lock(&s_audio_lifecycle_lock);
-    if (s_audio_closing) {
-        pthread_mutex_unlock(&s_audio_lifecycle_lock);
-        esplus_audio_registration_complete(0);
-        return -1;
-    }
-    s_audio_accepting = 1;
-    pthread_mutex_unlock(&s_audio_lifecycle_lock);
 
     /* This is the lifecycle barrier: prepare_async cannot run before this. */
     MLT_DIAG("audio renderer audio_registration_complete ENTER success=1");
