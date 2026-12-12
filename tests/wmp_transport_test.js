@@ -595,7 +595,9 @@ const remotePort = {
             ? {count: 2, hostCount: 0}
             : request.command === 'toggle_stats'
               ? {enabled: true}
-              : {service: 'ready', engine: 'libmlengine', sessionState: 'idle', running: false,
+              : request.command === 'get_surround_upmix_status'
+                ? {status: 2}
+                : {service: 'ready', engine: 'libmlengine', sessionState: 'idle', running: false,
              workerActive: false, playbackClockAvailable: true, libraryLoaded: true,
              esplus: 'symbols_detected', streamApi: 'set'};
     const nativeResponse = request.command === 'start_session' && nextNativeResponse
@@ -765,6 +767,41 @@ vm.runInNewContext(source, transportContext);
   assert.strictEqual(status.libraryLoaded, true);
   assert.strictEqual(status.esplus, 'symbols_detected');
   assert.strictEqual(status.streamApi, 'set');
+
+  // The unsolicited terminal event carries its reason in detail and must not
+  // consume or resolve an unrelated request that is still pending.
+  const upmixFailureReasons = [];
+  window.handleSurroundUpmixFailure = function(reason) {
+    upmixFailureReasons.push(reason);
+  };
+  const pendingUpmixStatus = window.ESPlusPlayerTransport.getSurroundUpmixStatus();
+  const upmixStatusRequest = pendingMessages[pendingMessages.length - 1];
+  assert.strictEqual(upmixStatusRequest.command, 'get_surround_upmix_status');
+  messageListener([
+    {key: 'protocol', value: 'moonlight-wmp/1'},
+    {key: 'type', value: 'event'},
+    {key: 'event', value: 'surroundUpmixFailed'},
+    {key: 'detail', value: '3'}
+  ]);
+  assert.deepStrictEqual(upmixFailureReasons, [3],
+    'surroundUpmixFailed must forward the decimal reason from detail');
+  const upmixStatusResponse = await pendingUpmixStatus;
+  assert.strictEqual(upmixStatusResponse.status, 'ok',
+    'the unsolicited failure event must not steal a pending request response');
+
+  // A legacy client without the new UI callback must safely ignore the event.
+  delete window.handleSurroundUpmixFailure;
+  const handledBeforeUnknownFailure = handledEvents.length;
+  assert.doesNotThrow(function() {
+    messageListener([
+      {key: 'protocol', value: 'moonlight-wmp/1'},
+      {key: 'type', value: 'event'},
+      {key: 'event', value: 'surroundUpmixFailed'},
+      {key: 'detail', value: '3'}
+    ]);
+  }, 'a client without a failure-event handler must ignore the event without throwing');
+  assert.strictEqual(handledEvents.length, handledBeforeUnknownFailure,
+    'an unknown failure event must not be forwarded into unrelated legacy message handling');
   assert.deepStrictEqual(pendingMessages.slice(0, 2).map(message => message.command),
     ['ping', 'get_status'],
     'preflight must verify readiness and status without sending playback/session commands');
