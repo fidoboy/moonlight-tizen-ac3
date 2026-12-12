@@ -15,6 +15,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test-host-failure-coordinator:
+    name: Test host surround upmix failure coordinator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Run host failure coordinator tests
+        run: dotnet run --project wmp/dotnet-host/tests/SurroundUpmixFailureTests.csproj --configuration Release
+
   characterize-surround-upmix:
     name: Build FFmpeg and run surround upmix characterization
     runs-on: ubuntu-24.04
