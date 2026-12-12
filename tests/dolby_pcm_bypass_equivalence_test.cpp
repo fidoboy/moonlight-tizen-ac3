@@ -50,6 +50,8 @@ extern "C" {
 #include <unordered_map>
 namespace {
 std::unordered_map<AVCodecContext*, uint64_t> g_counterByDecoder;
+SwrContext* g_failNextSwrConvertContext = nullptr;
+int g_failNextSwrConvertCount = 0;
 AVAudioFifo* g_captureFifo = nullptr;
 AVCodecContext* g_nativeCaptureDecoder = nullptr;
 AVCodecContext* g_nativeCaptureEncoder = nullptr;
@@ -68,6 +70,8 @@ extern "C" int moonlight_test_audio_fifo_write(AVAudioFifo*, void**, int);
 extern "C" int moonlight_test_audio_fifo_read(AVAudioFifo*, void**, int);
 extern "C" int moonlight_test_send_frame(AVCodecContext*, const AVFrame*);
 extern "C" int moonlight_test_receive_packet(AVCodecContext*, AVPacket*);
+extern "C" int moonlight_test_swr_convert(SwrContext*, uint8_t**, int, const uint8_t**, int);
+#define swr_convert moonlight_test_swr_convert
 #define avcodec_receive_frame moonlight_test_receive_frame
 #define av_audio_fifo_write moonlight_test_audio_fifo_write
 #define av_audio_fifo_read moonlight_test_audio_fifo_read
@@ -75,6 +79,7 @@ extern "C" int moonlight_test_receive_packet(AVCodecContext*, AVPacket*);
 #define avcodec_receive_packet moonlight_test_receive_packet
 #include "../wmp/engine/mlclient/opus_eac3_transcoder.cpp"
 #undef avcodec_receive_frame
+#undef swr_convert
 #undef av_audio_fifo_write
 #undef av_audio_fifo_read
 #undef avcodec_send_frame
@@ -135,6 +140,16 @@ extern "C" int moonlight_test_receive_packet(AVCodecContext* context, AVPacket* 
   if (result >= 0 && context == g_nativeCaptureEncoder && packet && packet->size > 0)
     ++g_nativeEncodedPackets;
   return result;
+}
+
+extern "C" int moonlight_test_swr_convert(
+    SwrContext* context, uint8_t** output, int outputSamples,
+    const uint8_t** input, int inputSamples) {
+  if (context == g_failNextSwrConvertContext && g_failNextSwrConvertCount > 0) {
+    --g_failNextSwrConvertCount;
+    return AVERROR_INVALIDDATA;
+  }
+  return swr_convert(context, output, outputSamples, input, inputSamples);
 }
 #endif
 
