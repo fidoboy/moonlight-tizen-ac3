@@ -15,6 +15,7 @@ extern "C" {
 
 #include <chrono>
 #include <cstring>
+#include <limits>
 
 // The FIFO is allocated once in Initialize() with room for the largest
 // upmix staging window plus an encoder frame. Never resize it on the audio
@@ -172,9 +173,20 @@ bool OpusDolbyTranscoder::Initialize(
     return false;
   }
 
-  const int fifoCapacity = outputChannels > 2
-    ? std::max(m_EncoderContext->frame_size * 2, 6336 + m_EncoderContext->frame_size)
-    : m_EncoderContext->frame_size * 2;
+  // Reserve the complete worst-case transaction before entering Transcode():
+  // residual FIFO (< one encoder frame) + maximum bypass staging + one packet.
+  // The audio thread must never resize this FIFO.
+  const int64_t fifoCapacity64 = outputChannels > 2
+    ? std::max<int64_t>(
+        static_cast<int64_t>(m_EncoderContext->frame_size) * 2,
+        static_cast<int64_t>(m_EncoderContext->frame_size - 1) + 6336 + 5760)
+    : static_cast<int64_t>(m_EncoderContext->frame_size) * 2;
+  if (fifoCapacity64 <= 0 ||
+      fifoCapacity64 > std::numeric_limits<int>::max()) {
+    Cleanup();
+    return false;
+  }
+  const int fifoCapacity = static_cast<int>(fifoCapacity64);
   m_AudioFifo = av_audio_fifo_alloc(
     m_EncoderContext->sample_fmt,
     outputChannels,
