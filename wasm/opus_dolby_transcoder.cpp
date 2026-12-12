@@ -366,6 +366,7 @@ bool OpusDolbyTranscoder::DrainEncoder(
 }
 
 void OpusDolbyTranscoder::Cleanup() {
+  m_UpmixEnabled.store(false, std::memory_order_release);
   m_UpmixFilter.Cleanup();
   av_audio_fifo_free(m_AudioFifo);
   m_AudioFifo = nullptr;
