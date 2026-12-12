@@ -2110,7 +2110,7 @@ void ReportTranscoderMemoryBudget(int channels, bool useBackSurround) {
 
 void TestOpusTranscoderFlushFailure() {
   OpusPacketEncoder source;
-  source.Initialize(6, 5760);
+  source.Initialize(6, 240);
   const auto first = source.Encode(0);
   const auto second = source.Encode(1);
   OpusDolbyTranscoder candidate;
@@ -2129,14 +2129,14 @@ void TestOpusTranscoderFlushFailure() {
     SurroundUpmixFilter::TestFailFlushAfterOutput);
   Check(candidate.Transcode(second.data(), static_cast<int>(second.size()), output, false),
         "Opus Transcode returned false after partial Flush output failure");
-  Check(candidate.GetUpmixFailureCode() != 0 &&
+  Check(candidate.GetUpmixFailureCode() == 7 &&
         candidate.GetUpmixFailureCount() == 1,
-        "Opus partial Flush failure did not latch FAILED");
+        "Opus partial Flush failure did not latch FAILED with code 7");
   const int bypassPendingBeforeFlush = candidate.m_BypassStagedSamples;
   Check(bypassPendingBeforeFlush == candidate.m_UpmixFilter.m_PendingSamples,
         "pre-Flush bypass window is not synchronized with filter residue");
   const int expectedFifoRemainder =
-    (fifoBeforeFlush + bypassPendingBeforeFlush + 5760) % encoderFrameSamples;
+    (fifoBeforeFlush + bypassPendingBeforeFlush + 240) % encoderFrameSamples;
   Check(av_audio_fifo_size(candidate.m_AudioFifo) == expectedFifoRemainder &&
         candidate.m_BypassStagedSamples == 0,
         "partial Flush output leaked or the original bypass window was not committed");
