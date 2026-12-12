@@ -2261,6 +2261,105 @@ void ReportTranscoderMemoryBudget(int channels, bool useBackSurround) {
     static_cast<long long>(shadowDelay));
 }
 
+void CheckOpusTranscoderSampleBalance(
+    const OpusDolbyTranscoder& transcoder, int64_t expectedDecodedSamples,
+    const char* phase) {
+  const int fifoSamples = av_audio_fifo_size(transcoder.m_AudioFifo);
+  const int bypassStaged = transcoder.m_BypassStagedSamples;
+  const int upmixStaged = transcoder.m_UpmixStagedSamples;
+  const int64_t accounted = transcoder.m_NextEncoderPts +
+      static_cast<int64_t>(fifoSamples) + bypassStaged;
+  if (accounted != expectedDecodedSamples || upmixStaged != 0) {
+    std::fprintf(stderr,
+      "SAMPLE-BALANCE %s: expected=%lld encoded=%lld fifo=%d bypass=%d upmix=%d\n",
+      phase, static_cast<long long>(expectedDecodedSamples),
+      static_cast<long long>(transcoder.m_NextEncoderPts),
+      fifoSamples, bypassStaged, upmixStaged);
+  }
+  Check(upmixStaged == 0, "upmix staging retained samples across Transcode boundary");
+  Check(accounted == expectedDecodedSamples,
+        "decoded samples were lost or duplicated across FIFO/encoder/bypass staging");
+}
+
+void TestOpusProcessFailureAfterConfirmedBlocks() {
+  constexpr int packetSamples = 240;
+  constexpr int warmupPackets = 40; // 9600 input samples; >2 E-AC-3 frames confirmed.
+  OpusPacketEncoder source;
+  source.Initialize(6, packetSamples);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i <= warmupPackets; ++i) packets.push_back(source.Encode(i));
+
+  OpusDolbyTranscoder candidate;
+  Check(candidate.Initialize(&source.config, 6, true, true),
+        "Opus Process failure candidate initialization failed");
+  candidate.SetUpmixEnabled(true);
+  std::vector<std::vector<uint8_t>> output;
+  for (int i = 0; i < warmupPackets; ++i) {
+    Check(candidate.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
+          output, false), "Opus Process warmup Transcode failed");
+    CheckOpusTranscoderSampleBalance(candidate,
+          static_cast<int64_t>(i + 1) * packetSamples, "Process warmup");
+  }
+  Check(candidate.m_NextEncoderPts >= 3072,
+        "Process failure was not delayed until at least two E-AC-3 frames were confirmed");
+
+  SurroundUpmixFilter::SetTestFailurePoint(SurroundUpmixFilter::TestFailSourceSend);
+  Check(candidate.Transcode(packets[warmupPackets].data(),
+        static_cast<int>(packets[warmupPackets].size()), output, false),
+        "optional Process failure terminated the Opus transcoder");
+  Check(candidate.GetUpmixFailureCode() == 6 &&
+        candidate.GetUpmixFailureCount() == 1,
+        "Process failure did not latch FAILED exactly once");
+  CheckOpusTranscoderSampleBalance(candidate,
+        static_cast<int64_t>(warmupPackets + 1) * packetSamples,
+        "Process failure recovery");
+  Check(candidate.m_BypassStagedSamples == 0,
+        "Process failure left uncommitted bypass samples");
+  std::puts("PASS: Process failure after multiple confirmed blocks preserves exact sample balance");
+}
+
+void TestOpusFlushFailureAfterConfirmedBlocks() {
+  constexpr int packetSamples = 240;
+  constexpr int warmupPackets = 40;
+  OpusPacketEncoder source;
+  source.Initialize(6, packetSamples);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i <= warmupPackets; ++i) packets.push_back(source.Encode(i));
+
+  OpusDolbyTranscoder candidate;
+  Check(candidate.Initialize(&source.config, 6, true, true),
+        "Opus Flush failure candidate initialization failed");
+  candidate.SetUpmixEnabled(true);
+  std::vector<std::vector<uint8_t>> output;
+  for (int i = 0; i < warmupPackets; ++i) {
+    Check(candidate.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
+          output, false), "Opus Flush warmup Transcode failed");
+    CheckOpusTranscoderSampleBalance(candidate,
+          static_cast<int64_t>(i + 1) * packetSamples, "Flush warmup");
+  }
+  Check(candidate.m_NextEncoderPts >= 3072,
+        "Flush failure was not delayed until at least two E-AC-3 frames were confirmed");
+  Check(candidate.m_BypassStagedSamples > 0 &&
+        candidate.m_BypassStagedSamples == candidate.m_UpmixFilter.m_PendingSamples,
+        "Flush failure test did not retain the expected sliding bypass window");
+
+  candidate.SetUpmixEnabled(false);
+  SurroundUpmixFilter::SetTestFailurePoint(
+    SurroundUpmixFilter::TestFailFlushAfterOutput);
+  Check(candidate.Transcode(packets[warmupPackets].data(),
+        static_cast<int>(packets[warmupPackets].size()), output, false),
+        "optional Flush failure terminated the Opus transcoder");
+  Check(candidate.GetUpmixFailureCode() == 7 &&
+        candidate.GetUpmixFailureCount() == 1,
+        "Flush failure did not latch FAILED exactly once");
+  CheckOpusTranscoderSampleBalance(candidate,
+        static_cast<int64_t>(warmupPackets + 1) * packetSamples,
+        "Flush failure recovery");
+  Check(candidate.m_BypassStagedSamples == 0,
+        "Flush failure left uncommitted bypass samples");
+  std::puts("PASS: Flush failure after multiple confirmed blocks preserves exact sample balance");
+}
+
 void TestOpusTranscoderFlushFailure() {
   OpusPacketEncoder source;
   source.Initialize(6, 240);
@@ -3020,6 +3119,8 @@ int main() {
   RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailStagingBuffer, 5760, false, 1);
   RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailSourceSend, 5760, true, 1);
   RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailSourceSend, 120, true, 1000);
+  TestOpusProcessFailureAfterConfirmedBlocks();
+  TestOpusFlushFailureAfterConfirmedBlocks();
   TestOpusTranscoderFlushFailure();
   TestFlushPartialFailure();
   TestOversizedBypassStaging();
