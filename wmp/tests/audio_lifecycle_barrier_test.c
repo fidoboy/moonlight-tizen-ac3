@@ -375,6 +375,12 @@ int opus_eac3_transcoder_process(const uint8_t *data, int size, int collect_stat
     return -1;
 }
 int opus_eac3_transcoder_frame_samples(void) { return 0; }
+int opus_eac3_transcoder_get_upmix_failure(int *failure_code, uint32_t *failure_count)
+{
+    if (failure_code) *failure_code = 0;
+    if (failure_count) *failure_count = 0;
+    return 0;
+}
 uint32_t opus_eac3_transcoder_average_latency_us(void) { return 0; }
 int opus_multistream_decode(OpusMSDecoder *st, const unsigned char *data,
     opus_int32 len, opus_int16 *pcm, int frame_size, int decode_fec)
@@ -399,6 +405,12 @@ void mldiag_submit(int is_video, int ok, int status)
 void opus_eac3_transcoder_cleanup(void) {}
 int dolby_pcm_decoder_init(int eac3, int channels)
 { (void)eac3; (void)channels; return -1; }
+int dolby_pcm_decoder_get_upmix_failure(int *failure_code, uint32_t *failure_count)
+{
+    if (failure_code) *failure_code = 0;
+    if (failure_count) *failure_count = 0;
+    return 0;
+}
 int dolby_pcm_decoder_process(const uint8_t *data, int size, int stats,
     const int16_t **pcm, int *samples)
 {
