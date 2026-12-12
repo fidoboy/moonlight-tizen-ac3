@@ -2596,7 +2596,7 @@ namespace MoonlightWmpHost
                     // the control MessagePort exists; no native callback performs IPC.
                     SurroundUpmixFailure.Poll(_port != null,
                         delegate { return _engine.GetSurroundUpmixStatus(); },
-                        delegate { return _engine.GetSurroundUpmixFailureCode(); },
+                        delegate { return _engine.GetSurroundUpmixFailureCode != null ? _engine.GetSurroundUpmixFailureCode() : 0; },
                         ResolvePendingSurroundUpmixRequestsAsFailed,
                         delegate(int reason)
                         {
