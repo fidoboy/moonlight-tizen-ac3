@@ -746,7 +746,7 @@ void TestOversizedBypassStaging() {
 }
 
 void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
-                    int packetsAfterFailure) {
+                    int packetsAfterFailure, int failAfter = 0) {
   const int packetCount = warmupPackets + 1 + packetsAfterFailure;
   const auto packets = MakeEac3Packets(packetCount);
   DolbyPcmDecoder baseline, candidate;
@@ -775,7 +775,7 @@ void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
   Check(bypassDelay == 0 && upmixDelay == 0,
         "48-kHz bypass/upmix SwrContext unexpectedly retains samples");
   candidate.SetUpmixEnabled(!disableBeforeFailure);
-  SurroundUpmixFilter::SetTestFailurePoint(failPoint);
+  SurroundUpmixFilter::SetTestFailurePoint(failPoint, failAfter);
   const int failedPacket = warmupPackets;
   std::vector<int16_t> expected, actual;
   int expectedSamples = 0, actualSamples = 0;
@@ -852,9 +852,12 @@ int main() {
   RunFailureCase(SurroundUpmixFilter::TestFailSourceSend, 10, false, 1);
   RunFailureCase(SurroundUpmixFilter::TestFailSourceSend, 100, false, 1);
   RunFailureCase(SurroundUpmixFilter::TestFailSinkRead, 1, false, 1);
+  RunFailureCase(SurroundUpmixFilter::TestFailSinkRead, 1, false, 1, 1);
   RunFailureCase(SurroundUpmixFilter::TestFailOutputCallback, 1, false, 1);
+  RunFailureCase(SurroundUpmixFilter::TestFailOutputCallback, 1, false, 1, 1);
   RunFailureCase(SurroundUpmixFilter::TestFailException, 1, false, 1);
   RunFailureCase(SurroundUpmixFilter::TestFailStagingBuffer, 1, false, 1);
+  RunFailureCase(SurroundUpmixFilter::TestFailStagingBuffer, 1, false, 1, 1);
   RunFailureCase(SurroundUpmixFilter::TestFailFlushSource, 1, true, 1);
   RunFailureCase(SurroundUpmixFilter::TestFailSourceSend, 1, false, 1000);
   std::puts("PASS: Dolby fail-safe injection, FAILED persistence, and 1000-packet stress");
