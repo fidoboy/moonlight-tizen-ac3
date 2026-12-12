@@ -498,6 +498,9 @@ bool OpusDolbyTranscoder::Transcode(
 ) {
 #ifdef MOONLIGHT_UPMIX_TESTING
   m_TestLastTranscodeFailureStage = 0;
+  m_TestLastFailureFifoSize = -1;
+  m_TestLastFailureFifoSpace = -1;
+  m_TestLastBypassStagedSamples = -1;
 #endif
   const bool upmixEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
   encodedPackets.clear();
@@ -681,6 +684,9 @@ bool OpusDolbyTranscoder::Transcode(
     } else if (!CommitBypassStaging()) {
 #ifdef MOONLIGHT_UPMIX_TESTING
       m_TestLastTranscodeFailureStage = 13;
+      m_TestLastFailureFifoSize = av_audio_fifo_size(m_AudioFifo);
+      m_TestLastFailureFifoSpace = av_audio_fifo_space(m_AudioFifo);
+      m_TestLastBypassStagedSamples = m_BypassStagedSamples;
 #endif
       return false;
     }
@@ -828,6 +834,13 @@ extern "C" int opus_eac3_transcoder_test_last_failure_stage(void)
 {
     return s_nativeTranscoder != nullptr
         ? s_nativeTranscoder->GetTestLastTranscodeFailureStage() : -1;
+}
+
+extern "C" void opus_eac3_transcoder_test_last_failure_details(
+    int* fifoSize, int* fifoSpace, int* bypassSamples)
+{
+    if (s_nativeTranscoder != nullptr)
+        s_nativeTranscoder->GetTestLastFailureDetails(fifoSize, fifoSpace, bypassSamples);
 }
 #endif
 
