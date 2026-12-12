@@ -6,7 +6,7 @@ const path = require('path');
 const vm = require('vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../wasm/platform/index.js'), 'utf8');
-const handlerStart = source.indexOf('function handleSurroundUpmixFailure(reason) {');
+const handlerStart = source.indexOf('function resetSurroundUpmixFailureState() {');
 const statusStart = source.indexOf('\nfunction getSurroundUpmixStatus() {', handlerStart);
 const setterStart = source.indexOf('function setSurroundUpmixEnabled(enabled) {', statusStart);
 const stopStart = source.indexOf('\nfunction requestManualStreamStop() {', setterStart);
@@ -78,6 +78,11 @@ assert.strictEqual(buttonState.disabled, true,
 assert.strictEqual(buttonState.ariaDisabled, 'true');
 assert.strictEqual(buttonState.label, 'Surround upmix unavailable');
 assert.deepStrictEqual(snackbars, ['Surround upmix failed (4)']);
+
+context.resetSurroundUpmixFailureState();
+assert.strictEqual(context.surroundUpmixFailed, false,
+  'a new WMP session clears the previous session terminal state');
+assert.strictEqual(context.surroundUpmixFailureReason, null);
 
 context.getSurroundUpmixStatus().then(function(status) {
   assert.strictEqual(status & 16, 16,
