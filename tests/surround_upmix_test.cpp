@@ -60,7 +60,7 @@ void Check(bool condition, const char* message) {
 }
 
 uint64_t LayoutMask(const char* name) {
-    if (std::string(name) == "5.1-back") return AV_CH_LAYOUT_5POINT1;
+    if (std::string(name) == "5.1-back") return AV_CH_LAYOUT_5POINT1_BACK;
     if (std::string(name) == "5.1-side") return AV_CH_LAYOUT_5POINT1;
     if (std::string(name) == "7.1") return AV_CH_LAYOUT_7POINT1;
     Fail("unknown output layout");
