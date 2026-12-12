@@ -70,7 +70,9 @@ private:
   bool AppendBypassFrame(const AVFrame* frame);
   bool AppendUpmixFrame(AVFrame* frame, int validSamples);
   bool AppendNormalBypassFrame(AVFrame* frame);
-  bool CommitStagedFrame(AVFrame* frame, int samples);
+  int CommitStagedFrame(AVFrame* frame, int samples);
+  bool ConsumeBypassStaging(int samples);
+  bool CommitBypassStaging();
 
   SurroundUpmixFilter m_UpmixFilter;
   std::atomic<bool> m_UpmixEnabled{false};
