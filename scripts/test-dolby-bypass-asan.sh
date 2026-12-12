@@ -20,6 +20,7 @@ c++ -std=c++17 -O1 -g -Wall -Wextra -DMOONLIGHT_UPMIX_TESTING \
     -I"$ROOT/wmp/engine/mlclient" \
     -I"$PREFIX/include" \
     "$ROOT/tests/dolby_pcm_bypass_equivalence_test.cpp" \
+    "$ROOT/wmp/engine/mlclient/opus_eac3_transcoder.cpp" \
     -o "$TEST_BINARY" \
     $(PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
       pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
