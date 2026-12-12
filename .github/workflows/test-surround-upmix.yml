@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: surround-upmix-tests-\${{ github.ref }}
+  group: surround-upmix-tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -38,7 +38,7 @@ jobs:
         if: always() && hashFiles('ffmpeg-test-build/surround_upmix_test') != ''
         uses: actions/upload-artifact@v4
         with:
-          name: surround-upmix-test-\${{ github.sha }}
+          name: surround-upmix-test-${{ github.sha }}
           path: ffmpeg-test-build/surround_upmix_test
           if-no-files-found: ignore
           retention-days: 7
