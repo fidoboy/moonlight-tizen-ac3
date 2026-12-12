@@ -366,6 +366,7 @@ static bool run_smoke_check(void)
 
 
 /* External dependencies are deliberately stubbed at the test boundary. */
+/* Upmix failure getters are healthy-session stubs for this lifecycle-only harness. */
 int opus_eac3_transcoder_process(const uint8_t *data, int size, int collect_stats,
     const uint8_t **packet_data, int *packet_sizes, int packet_capacity,
     int *packet_count)
