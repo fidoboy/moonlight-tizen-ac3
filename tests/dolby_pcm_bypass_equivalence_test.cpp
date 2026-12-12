@@ -478,6 +478,64 @@ void ReportMemoryBudget(const char* route, int channels, bool opus) {
   av_channel_layout_uninit(&layout);
 }
 
+
+void TestTwoEac3Syncframes() {
+  Encoder encoder;
+  encoder.Initialize(AV_CH_LAYOUT_5POINT1_BACK);
+  const auto first = encoder.Encode(0);
+  const auto second = encoder.Encode(1);
+  Check(!first.empty() && !second.empty(), "two-syncframe E-AC-3 encoder output missing");
+  std::vector<uint8_t> combinedPacket;
+  for (const auto& packet : first)
+    combinedPacket.insert(combinedPacket.end(), packet.begin(), packet.end());
+  for (const auto& packet : second)
+    combinedPacket.insert(combinedPacket.end(), packet.begin(), packet.end());
+
+  DolbyPcmDecoder combinedDecoder, separateDecoder;
+  Check(combinedDecoder.Initialize(true, 6) && separateDecoder.Initialize(true, 6),
+        "two-syncframe decoder initialization failed");
+  std::vector<int16_t> combinedPcm, separatePcm, packetPcm;
+  int combinedSamples = 0, separateSamples = 0, packetSamples = 0;
+  Check(combinedDecoder.Decode(combinedPacket.data(),
+        static_cast<int>(combinedPacket.size()), combinedPcm, combinedSamples, false),
+        "combined two-syncframe Decode failed");
+  for (const auto& packet : first) {
+    Check(separateDecoder.Decode(packet.data(), static_cast<int>(packet.size()),
+          packetPcm, packetSamples, false), "first separate syncframe Decode failed");
+    separatePcm.insert(separatePcm.end(), packetPcm.begin(), packetPcm.end());
+    separateSamples += packetSamples;
+  }
+  for (const auto& packet : second) {
+    Check(separateDecoder.Decode(packet.data(), static_cast<int>(packet.size()),
+          packetPcm, packetSamples, false), "second separate syncframe Decode failed");
+    separatePcm.insert(separatePcm.end(), packetPcm.begin(), packetPcm.end());
+    separateSamples += packetSamples;
+  }
+
+  const size_t compareSamples = std::min(combinedPcm.size(), separatePcm.size());
+  uint64_t differing = 0;
+  int maxDelta = 0;
+  long double absoluteError = 0.0;
+  long double squaredError = 0.0;
+  for (size_t i = 0; i < compareSamples; ++i) {
+    const int delta = std::abs(static_cast<int>(combinedPcm[i]) -
+                               static_cast<int>(separatePcm[i]));
+    if (delta != 0) ++differing;
+    maxDelta = std::max(maxDelta, delta);
+    absoluteError += delta;
+    squaredError += static_cast<long double>(delta) * delta;
+  }
+  const double meanAbs = compareSamples
+    ? static_cast<double>(absoluteError / compareSamples) : 0.0;
+  const double rms = compareSamples
+    ? std::sqrt(static_cast<double>(squaredError / compareSamples)) : 0.0;
+  std::printf("EAC3-2-SYNCFRAMES combined=%d separate=%d compared=%zu differing=%llu "
+              "max-delta=%d mean-abs=%.6f rms=%.6f\n",
+    combinedSamples, separateSamples, compareSamples,
+    static_cast<unsigned long long>(differing), maxDelta, meanAbs, rms);
+  std::puts("DEPENDENT-SUBSTREAM: not emitted by the bundled E-AC-3 encoder; not covered");
+}
+
 void TestPacketBounds() {
   DolbyPcmDecoder dolby;
   Check(dolby.Initialize(true, 6), "Dolby bounds decoder initialization failed");
@@ -736,6 +794,7 @@ int main() {
   ReportMemoryBudget("Dolby-Opus", 8, true);
   ReportTranscoderMemoryBudget(6, false);
   ReportTranscoderMemoryBudget(8, true);
+  TestTwoEac3Syncframes();
   TestPacketBounds();
   RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailGraphAllocation, 5760, false, 1);
   RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailGraphInitialization, 5760, false, 1);
