@@ -2920,6 +2920,65 @@ void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
 
 } // namespace
 
+
+void TestOpusFixedFifoCapacityAndToggleCycles() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 240);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i < 201; ++i) packets.push_back(source.Encode(i));
+
+  OpusDolbyTranscoder transcoder;
+  Check(transcoder.Initialize(&source.config, 6, true, true),
+        "fixed-capacity Opus transcoder initialization failed");
+  const int frameSamples = transcoder.GetOutputFrameSamples();
+  const int requiredCapacity = frameSamples - 1 + 6336 + 5760;
+  const int initialCapacity = av_audio_fifo_size(transcoder.m_AudioFifo) +
+                              av_audio_fifo_space(transcoder.m_AudioFifo);
+  Check(initialCapacity >= requiredCapacity,
+        "initial Opus FIFO reservation does not cover residual + staging + packet");
+
+  // Force the FIFO to its complete reserved capacity, then empty it again.
+  AVFrame* maximumFrame = av_frame_alloc();
+  Check(maximumFrame != nullptr, "maximum-capacity FIFO test frame allocation failed");
+  maximumFrame->format = AV_SAMPLE_FMT_FLTP;
+  maximumFrame->sample_rate = 48000;
+  maximumFrame->nb_samples = initialCapacity;
+  Check(av_channel_layout_copy(&maximumFrame->ch_layout,
+        &transcoder.m_EncoderContext->ch_layout) >= 0 &&
+        av_frame_get_buffer(maximumFrame, 0) >= 0,
+        "maximum-capacity FIFO test frame buffer failed");
+  Check(av_audio_fifo_write(transcoder.m_AudioFifo,
+        reinterpret_cast<void**>(maximumFrame->extended_data),
+        initialCapacity) == initialCapacity,
+        "FIFO could not hold its full advertised initial capacity");
+  Check(av_audio_fifo_size(transcoder.m_AudioFifo) == initialCapacity &&
+        av_audio_fifo_space(transcoder.m_AudioFifo) == 0,
+        "FIFO maximum occupancy did not match its initial capacity");
+  Check(av_audio_fifo_drain(transcoder.m_AudioFifo, initialCapacity) >= 0,
+        "failed to drain maximum-capacity FIFO test data");
+  av_frame_free(&maximumFrame);
+
+  std::vector<std::vector<uint8_t>> encoded;
+  for (int i = 0; i < 200; ++i) {
+    transcoder.SetUpmixEnabled((i & 1) == 0);
+    encoded.clear();
+    Check(transcoder.Transcode(packets[static_cast<size_t>(i)].data(),
+          static_cast<int>(packets[static_cast<size_t>(i)].size()), encoded, false),
+          "Transcode failed during repeated upmix enable/disable cycles");
+    const int currentCapacity = av_audio_fifo_size(transcoder.m_AudioFifo) +
+                                av_audio_fifo_space(transcoder.m_AudioFifo);
+    Check(currentCapacity == initialCapacity,
+          "audio FIFO capacity changed during repeated upmix enable/disable cycles");
+    Check(av_audio_fifo_space(transcoder.m_AudioFifo) >= 5760,
+          "post-phase FIFO free space fell below one maximum Opus packet");
+    Check(transcoder.GetUpmixFailureCount() == 0,
+          "unexpected upmix FAILED during FIFO capacity toggle stress");
+  }
+  Check(transcoder.GetUpmixFailureCount() == 0,
+        "upmix FAILED latch changed after 100 enable/disable cycles");
+  std::puts("PASS: fixed FIFO capacity covers 13631-sample worst case and survives 100 toggle cycles");
+}
+
 int main() {
   av_log_set_level(AV_LOG_ERROR);
   TestNativeFailurePublicationAndCompletionGate();
@@ -2944,6 +3003,7 @@ int main() {
   std::puts("NOT REPRODUCIBLE: 7.1 OpusDolbyTranscoder route; bundled E-AC-3 encoder does not expose 7.1 output");
   TestOpusSecondFrameAndSampleBound();
   TestTranscoderFifoCommitPrecheck();
+  TestOpusFixedFifoCapacityAndToggleCycles();
   ReportTranscoderMemoryBudget(6, false);
   ReportTranscoderMemoryBudget(8, true);
   TestEac3BlockDurations();
