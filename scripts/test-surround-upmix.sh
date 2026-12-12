@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE_DIR="$ROOT/ffmpeg"
-WORK_DIR="\${FFMPEG_TEST_WORK_DIR:-$ROOT/ffmpeg-test-build}"
+WORK_DIR="${FFMPEG_TEST_WORK_DIR:-$ROOT/ffmpeg-test-build}"
 BUILD_SOURCE_DIR="$WORK_DIR/source"
-PREFIX="\${FFMPEG_TEST_PREFIX:-$ROOT/ffmpeg-test-install}"
-JOBS="\${JOBS:-2}"
+PREFIX="${FFMPEG_TEST_PREFIX:-$ROOT/ffmpeg-test-install}"
+JOBS="${JOBS:-2}"
 
 test -s "$SOURCE_DIR/configure" || {
     echo "Vendored FFmpeg source is missing: $SOURCE_DIR/configure" >&2
@@ -60,8 +60,8 @@ cd "$BUILD_SOURCE_DIR"
 make -j"$JOBS"
 make install-libs install-headers
 
-export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig\${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-pkg-config --exists libavfilter libavutil libswresample || {
+export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+pkg-config --exists libavfilter libavcodec libavutil libswresample || {
     echo "FFmpeg pkg-config metadata was not installed correctly." >&2
     exit 1
 }
@@ -71,7 +71,7 @@ c++ -std=c++17 -O2 -Wall -Wextra \
     -I"$PREFIX/include" \
     "$ROOT/tests/surround_upmix_test.cpp" \
     -o "$TEST_BINARY" \
-    $(pkg-config --static --cflags --libs libavfilter libavutil libswresample) \
+    $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
     -lm -pthread
 
 "$TEST_BINARY"
