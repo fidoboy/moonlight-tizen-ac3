@@ -286,8 +286,8 @@ bool OpusDolbyTranscoder::Transcode(
     if (!m_UpmixFilter.Flush([&](AVFrame* upmixed, int validSamples) {
           return WriteUpmixFifoFrame(m_AudioFifo, upmixed, validSamples);
         })) {
-      av_frame_unref(m_DecodedFrame);
-      return false;
+      // A failed flush must not terminate the underlying Opus-to-E-AC-3 path.
+      m_UpmixFilter.Cleanup();
     }
 
     AVFrame* fifoFrame = m_DecodedFrame;
