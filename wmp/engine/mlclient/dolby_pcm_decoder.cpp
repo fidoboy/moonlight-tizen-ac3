@@ -184,9 +184,7 @@ public:
       }
 
       if (filterRequested && !packetFailed) {
-        const bool exceedsFrames = packetFrames >= m_MaxPacketFrames;
-        const bool exceedsSamples = packetSamples + m_Frame->nb_samples > m_MaxPacketSamples;
-        if (exceedsFrames || exceedsSamples) {
+        if (!CanUpmixFrame(packetFrames, packetSamples, m_Frame->nb_samples)) {
           MarkUpmixFailed(kFailurePacketCapacity);
           packetFailed = true;
           filterRequested = false;
@@ -315,6 +313,11 @@ private:
   static constexpr int kFailureFilterFlush = 7;
   static constexpr int kFailureException = 8;
 
+  bool CanUpmixFrame(int currentFrames, int currentSamples, int nextSamples) const {
+    return currentFrames < m_MaxPacketFrames && nextSamples > 0 &&
+      currentSamples <= m_MaxPacketSamples - nextSamples;
+  }
+
   void MarkUpmixFailed(int code) {
     bool expected = false;
     if (m_UpmixFailed.compare_exchange_strong(expected, true,
@@ -433,6 +436,10 @@ private:
   }
 
   bool AppendUpmixStaging(AVFrame* frame, int validSamples) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+    if (SurroundUpmixFilter::ShouldInjectTestFailure(
+          SurroundUpmixFilter::TestFailStagingBuffer)) return false;
+#endif
     if (!m_UpmixResampler || validSamples <= 0) return validSamples == 0;
     const int capacity = swr_get_out_samples(m_UpmixResampler, validSamples);
     if (capacity <= 0 ||
