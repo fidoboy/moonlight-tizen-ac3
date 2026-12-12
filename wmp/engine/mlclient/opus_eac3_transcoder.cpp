@@ -229,15 +229,58 @@ bool OpusDolbyTranscoder::Transcode(
     }
 
     if (m_UpmixEnabled.load(std::memory_order_acquire)) {
-      m_UpmixFilter.SetOutputLayout(m_ChannelLayout);
-      if (!m_UpmixFilter.Process(m_DecodedFrame, [&](AVFrame* upmixed, int validSamples) {
-            return WriteUpmixFifoFrame(m_AudioFifo, upmixed, validSamples);
-          })) {
+      // Stage filtered samples separately. A failed optional filter must not
+      // leave partial output in the encoder FIFO or abort the audio route.
+      AVAudioFifo* upmixFifo = av_audio_fifo_alloc(
+        m_EncoderContext->sample_fmt, m_Channels, m_EncoderContext->frame_size * 2);
+      if (upmixFifo == nullptr) {
         av_frame_unref(m_DecodedFrame);
         return false;
       }
-      av_frame_unref(m_DecodedFrame);
-      continue;
+
+      m_UpmixFilter.SetOutputLayout(m_ChannelLayout);
+      const bool filtered = m_UpmixFilter.Process(
+        m_DecodedFrame, [&](AVFrame* upmixed, int validSamples) {
+          return WriteUpmixFifoFrame(upmixFifo, upmixed, validSamples);
+        });
+
+      if (filtered) {
+        const int stagedSamples = av_audio_fifo_size(upmixFifo);
+        bool committed = true;
+        if (stagedSamples > 0) {
+          AVFrame* stagedFrame = av_frame_alloc();
+          if (stagedFrame == nullptr) {
+            committed = false;
+          } else {
+            stagedFrame->format = m_EncoderContext->sample_fmt;
+            stagedFrame->sample_rate = m_EncoderContext->sample_rate;
+            stagedFrame->nb_samples = stagedSamples;
+            if (av_channel_layout_from_mask(
+                  &stagedFrame->ch_layout, m_ChannelLayout) < 0 ||
+                av_frame_get_buffer(stagedFrame, 0) < 0 ||
+                av_audio_fifo_read(upmixFifo,
+                  reinterpret_cast<void**>(stagedFrame->extended_data),
+                  stagedSamples) != stagedSamples ||
+                !WriteUpmixFifoFrame(m_AudioFifo, stagedFrame, stagedSamples)) {
+              committed = false;
+            }
+            av_frame_free(&stagedFrame);
+          }
+        }
+        av_audio_fifo_free(upmixFifo);
+        if (!committed) {
+          av_frame_unref(m_DecodedFrame);
+          return false;
+        }
+        av_frame_unref(m_DecodedFrame);
+        continue;
+      }
+
+      // KEEP_REF leaves the decoded input frame available. Drop the failed
+      // graph and its staged output, then send this frame through the original
+      // multichannel path below.
+      av_audio_fifo_free(upmixFifo);
+      m_UpmixFilter.Cleanup();
     }
 
     if (!m_UpmixFilter.Flush([&](AVFrame* upmixed, int validSamples) {
