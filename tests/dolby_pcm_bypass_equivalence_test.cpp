@@ -654,6 +654,64 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         }
       }
     }
+    // Compare the entire candidate output history against the injected input counter.
+    // FL/FR are the two channels retained by the pan stage and carry exact counter values.
+    uint64_t expectedNext = 0;
+    uint64_t missingSamples = 0;
+    uint64_t repeatedSamples = 0;
+    std::vector<uint64_t> missingIndices;
+    std::vector<uint64_t> repeatedIndices;
+    uint64_t transitionFirst = UINT64_MAX;
+    uint64_t transitionLast = UINT64_MAX;
+    for (int packet = 0; packet < 80; ++packet) {
+      for (float value : candidateCalls[packet][0]) {
+        uint64_t index = 0; int sourceChannel = -1;
+        decodeCounter(value, index, sourceChannel);
+        Check(sourceChannel == 0,
+              "left output no longer carries the exact left-channel counter");
+        if (packet == 8 && transitionFirst == UINT64_MAX) transitionFirst = index;
+        if (packet == 8) transitionLast = index;
+        if (index > expectedNext) {
+          for (uint64_t gap = expectedNext; gap < index; ++gap)
+            missingIndices.push_back(gap);
+          missingSamples += index - expectedNext;
+        } else if (index < expectedNext) {
+          repeatedIndices.push_back(index);
+          ++repeatedSamples;
+        }
+        if (index >= expectedNext) expectedNext = index + 1;
+      }
+    }
+    const uint64_t expectedTotal = 80u * 120u;
+    if (!failed) {
+      Check(missingSamples == 0 && repeatedSamples == 0 &&
+            expectedNext == expectedTotal,
+            "DISABLE transition repeated or omitted counter samples across full history");
+      Check(candidateCalls[8][0].size() == 568 &&
+            transitionFirst == 512 && transitionLast == 1079,
+            "DISABLE transition's 448-sample Flush output is not the contiguous 512..959 continuation");
+    } else {
+      Check(missingSamples == 448 && repeatedSamples == 0 &&
+            expectedNext == expectedTotal,
+            "FAILED transition did not omit exactly the 448 pending samples");
+      Check(missingIndices.size() == 448 &&
+            missingIndices.front() == 512 && missingIndices.back() == 959,
+            "FAILED transition omitted samples outside the pending filter interval");
+    }
+    std::printf(
+      "FULL-HISTORY scenario=%s channel=FL missing=%llu repeated=%llu "
+      "missing_first=%llu missing_last=%llu transition_first=%llu transition_last=%llu "
+      "candidate_transition_samples=%zu expected_total=%llu\\n",
+      failed ? "FAILED" : "DISABLE",
+      static_cast<unsigned long long>(missingSamples),
+      static_cast<unsigned long long>(repeatedSamples),
+      missingIndices.empty() ? UINT64_MAX : static_cast<unsigned long long>(missingIndices.front()),
+      missingIndices.empty() ? UINT64_MAX : static_cast<unsigned long long>(missingIndices.back()),
+      static_cast<unsigned long long>(transitionFirst),
+      static_cast<unsigned long long>(transitionLast),
+      candidateCalls[8][0].size(),
+      static_cast<unsigned long long>(expectedTotal));
+
     const int phase = pendingBeforeTransition % 512;
     const int flushPadding = failed ? 0 : (512 - phase) % 512;
     std::printf(
