@@ -16,6 +16,9 @@ command -v cc >/dev/null
 command -v c++ >/dev/null
 command -v make >/dev/null
 command -v pkg-config >/dev/null
+command -v python3 >/dev/null
+
+python3 "$ROOT/tests/test_upmix_state_snapshot.py"
 
 # Use a unique disposable directory. Never recursively delete caller-provided
 # paths: WORK_BASE is only a parent for this run, not a directory to clean.

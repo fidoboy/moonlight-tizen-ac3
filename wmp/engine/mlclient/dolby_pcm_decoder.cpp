@@ -77,6 +77,7 @@ public:
   }
   bool Decode(const uint8_t* data, int size, std::vector<int16_t>& pcm,
               int& samples, bool stats) {
+    const bool upmixEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
     pcm.clear(); samples = 0;
     if (!m_Context || !m_Frame || !data || size <= 0) return false;
     const auto start = stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -96,7 +97,7 @@ public:
           av_frame_unref(m_Frame); return false;
         }
       }
-      if (m_UpmixEnabled.load(std::memory_order_acquire)) {
+      if (upmixEnabled) {
         // Keep this packet's filtered output private until the complete filter
         // operation succeeds. A failed optional filter must not fail decoding.
         std::vector<int16_t> upmixedPcm;

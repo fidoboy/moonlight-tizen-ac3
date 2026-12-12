@@ -180,6 +180,7 @@ bool OpusDolbyTranscoder::Transcode(
   std::vector<std::vector<uint8_t>>& encodedPackets,
   bool collectStats
 ) {
+  const bool upmixEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
   encodedPackets.clear();
   const auto processingStart = collectStats
     ? std::chrono::steady_clock::now()
@@ -228,7 +229,7 @@ bool OpusDolbyTranscoder::Transcode(
       return false;
     }
 
-    if (m_UpmixEnabled.load(std::memory_order_acquire)) {
+    if (upmixEnabled) {
       // Stage filtered samples separately. A failed optional filter must not
       // leave partial output in the encoder FIFO or abort the audio route.
       AVAudioFifo* upmixFifo = av_audio_fifo_alloc(
