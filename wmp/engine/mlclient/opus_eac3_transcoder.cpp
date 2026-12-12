@@ -399,11 +399,38 @@ bool OpusDolbyTranscoder::AppendNormalBypassFrame(AVFrame* frame) {
   return written;
 }
 
-bool OpusDolbyTranscoder::CommitStagedFrame(AVFrame* frame, int samples) {
-  if (samples <= 0) return true;
-  if (!frame || av_audio_fifo_space(m_AudioFifo) < samples) return false;
+int OpusDolbyTranscoder::CommitStagedFrame(AVFrame* frame, int samples) {
+  if (samples <= 0) return 0;
+  if (!frame || !m_AudioFifo) return -1;
+  const int fifoSize = av_audio_fifo_size(m_AudioFifo);
+  if (samples > INT_MAX - fifoSize ||
+      av_audio_fifo_realloc(m_AudioFifo, fifoSize + samples) < 0) return -1;
   return av_audio_fifo_write(m_AudioFifo,
-    reinterpret_cast<void**>(frame->extended_data), samples) == samples;
+    reinterpret_cast<void**>(frame->extended_data), samples);
+}
+
+bool OpusDolbyTranscoder::ConsumeBypassStaging(int samples) {
+  if (samples < 0 || samples > m_BypassStagedSamples ||
+      (samples > 0 && !m_BypassStagingFrame)) return false;
+  if (samples == 0) return true;
+  const int remaining = m_BypassStagedSamples - samples;
+  for (int channel = 0; channel < m_Channels; ++channel) {
+    float* plane = reinterpret_cast<float*>(
+      m_BypassStagingFrame->extended_data[channel]);
+    std::memmove(plane, plane + samples,
+      static_cast<size_t>(remaining) * sizeof(float));
+  }
+  m_BypassStagedSamples = remaining;
+  return true;
+}
+
+bool OpusDolbyTranscoder::CommitBypassStaging() {
+  while (m_BypassStagedSamples > 0) {
+    const int written = CommitStagedFrame(
+      m_BypassStagingFrame, m_BypassStagedSamples);
+    if (written <= 0 || !ConsumeBypassStaging(written)) return false;
+  }
+  return true;
 }
 
 bool OpusDolbyTranscoder::Transcode(
