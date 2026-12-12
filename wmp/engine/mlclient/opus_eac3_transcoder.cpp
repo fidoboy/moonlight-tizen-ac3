@@ -14,6 +14,7 @@ extern "C" {
 }
 
 #include <chrono>
+#include <climits>
 #include <cstring>
 
 static bool WriteUpmixFifoFrame(AVAudioFifo* fifo, AVFrame* frame, int samples) {
@@ -481,7 +482,6 @@ bool OpusDolbyTranscoder::Transcode(
   int packetFrames = 0;
   int packetSamples = 0;
   m_UpmixStagedSamples = 0;
-  m_BypassStagedSamples = 0;
   m_BypassStagingOverflow = false;
 
   if (filterRequested || flushRequested) {
@@ -489,6 +489,7 @@ bool OpusDolbyTranscoder::Transcode(
       useBypassStaging = true;
     } else {
       MarkUpmixFailed(2); // Preserve the original SwrContext and bypass directly.
+      if (!CommitBypassStaging()) return false;
       filterRequested = false;
       flushRequested = false;
       packetFailed = true;
@@ -532,11 +533,10 @@ bool OpusDolbyTranscoder::Transcode(
         packetFailed = true;
         filterRequested = false;
         flushRequested = false;
-        if (!CommitStagedFrame(m_BypassStagingFrame, m_BypassStagedSamples)) {
+        if (!CommitBypassStaging()) {
           av_frame_unref(m_DecodedFrame);
           return false;
         }
-        m_BypassStagedSamples = 0;
         useBypassStaging = false;
         if (!AppendNormalBypassFrame(m_DecodedFrame)) {
           av_frame_unref(m_DecodedFrame);
@@ -596,21 +596,23 @@ bool OpusDolbyTranscoder::Transcode(
   }
 
   if (useBypassStaging) {
-    if (filterRequested && !packetFailed) {
-      if (!CommitStagedFrame(m_UpmixStagingFrame, m_UpmixStagedSamples)) {
-        MarkUpmixFailed(9);
-        if (!CommitStagedFrame(m_BypassStagingFrame, m_BypassStagedSamples))
-          return false;
-      }
-    } else if (flushRequested && flushAttempted && !packetFailed) {
-      if (!CommitStagedFrame(m_UpmixStagingFrame, m_UpmixStagedSamples)) {
-        MarkUpmixFailed(9);
-        if (!CommitStagedFrame(m_BypassStagingFrame, m_BypassStagedSamples))
-          return false;
-      } else if (!CommitStagedFrame(m_BypassStagingFrame, m_BypassStagedSamples)) {
+    if ((filterRequested || (flushRequested && flushAttempted)) && !packetFailed) {
+      const int upmixSamples = m_UpmixStagedSamples;
+      const int upmixWritten = CommitStagedFrame(m_UpmixStagingFrame, upmixSamples);
+      if (upmixWritten > 0 && !ConsumeBypassStaging(upmixWritten))
         return false;
+      if (upmixWritten != upmixSamples) {
+        // A short/failed FIFO write is not a confirmed upmix transaction.
+        // Retire only the prefix that really reached FIFO; preserve the rest
+        // as original-channel bypass before latching FAILED.
+        MarkUpmixFailed(9);
+        if (!CommitBypassStaging()) return false;
+      } else if (flushRequested && flushAttempted) {
+        // Flush drains the filter's retained samples. Any unmatched tail is
+        // still original audio and must be committed after the confirmed prefix.
+        if (!CommitBypassStaging()) return false;
       }
-    } else if (!CommitStagedFrame(m_BypassStagingFrame, m_BypassStagedSamples)) {
+    } else if (!CommitBypassStaging()) {
       return false;
     }
   }
