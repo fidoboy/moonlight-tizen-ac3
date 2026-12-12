@@ -54,6 +54,9 @@ jobs:
       - name: Require terminal upmix translations in every locale
         run: node tests/surround_upmix_locales_test.js
 
+      - name: Test terminal upmix UI state
+        run: node tests/surround_upmix_ui_test.js
+
   characterize-surround-upmix:
     name: Build FFmpeg and run surround upmix characterization
     runs-on: ubuntu-24.04
