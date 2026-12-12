@@ -2125,6 +2125,10 @@ void TestOpusTranscoderFlushFailure() {
   Check(fifoBeforeFlush < encoderFrameSamples,
         "Opus FIFO did not retain the expected pre-Flush partial frame");
   candidate.SetUpmixEnabled(false);
+  const int bypassPendingBeforeFlush = candidate.m_BypassStagedSamples;
+  const int filterPendingBeforeFlush = candidate.m_UpmixFilter.m_PendingSamples;
+  Check(bypassPendingBeforeFlush == filterPendingBeforeFlush,
+        "pre-Flush bypass window is not synchronized with filter residue");
   SurroundUpmixFilter::SetTestFailurePoint(
     SurroundUpmixFilter::TestFailFlushAfterOutput);
   g_nativeCaptureDecoder = candidate.m_DecoderContext;
@@ -2138,14 +2142,11 @@ void TestOpusTranscoderFlushFailure() {
   Check(candidate.GetUpmixFailureCode() == 7 &&
         candidate.GetUpmixFailureCount() == 1,
         "Opus partial Flush failure did not latch FAILED with code 7");
-  const int bypassPendingBeforeFlush = candidate.m_BypassStagedSamples;
-  Check(bypassPendingBeforeFlush == candidate.m_UpmixFilter.m_PendingSamples,
-        "pre-Flush bypass window is not synchronized with filter residue");
   const int expectedFifoRemainder =
     (fifoBeforeFlush + bypassPendingBeforeFlush + decodedThisCall) % encoderFrameSamples;
-  std::printf("FLUSH-FAIL accounting: fifo_before=%d bypass_before=%d filter_pending=%d "
+  std::printf("FLUSH-FAIL accounting: fifo_before=%d bypass_before=%d filter_pending_before=%d "
               "decoded_this_call=%d expected_remainder=%d actual_remainder=%d bypass_after=%d code=%d\\n",
-    fifoBeforeFlush, bypassPendingBeforeFlush, candidate.m_UpmixFilter.m_PendingSamples,
+    fifoBeforeFlush, bypassPendingBeforeFlush, filterPendingBeforeFlush,
     decodedThisCall, expectedFifoRemainder, av_audio_fifo_size(candidate.m_AudioFifo),
     candidate.m_BypassStagedSamples, candidate.GetUpmixFailureCode());
   Check(av_audio_fifo_size(candidate.m_AudioFifo) == expectedFifoRemainder,
