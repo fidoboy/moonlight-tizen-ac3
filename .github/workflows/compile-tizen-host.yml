@@ -61,6 +61,7 @@ jobs:
               cp wmp/dotnet-host/Program.cs wmp/dotnet-host/EngineApi.cs \
                  wmp/dotnet-host/HostLog.cs wmp/dotnet-host/HostProtocol.cs \
                  wmp/dotnet-host/SurroundUpmixFailureCoordinator.cs \
+                 wmp/dotnet-host/SurroundUpmixPendingRequestDispatcher.cs \
                  wmp/dotnet-host/ManualLoader.cs wmp/dotnet-host/WmpSupervisor.cs "$project/"
               cp wmp/dotnet-host/MoonlightHost.csproj "$project/WmpService.csproj"
               rm -f "$project/MoonlightHost.csproj"

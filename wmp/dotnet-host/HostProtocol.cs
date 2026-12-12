@@ -1478,20 +1478,20 @@ namespace MoonlightWmpHost
                 SurroundUpmixRequests.Clear();
             }
 
-            // MessagePort delivery can block. Never hold the request gate while
-            // responding; completion workers must remain free to acquire it.
-            foreach (SurroundUpmixPendingRequest request in failedRequests)
-            {
-                try
+            // MessagePort delivery can block or throw. Never hold the request gate
+            // while responding; the dispatcher attempts every claimed request and
+            // isolates each delivery exception so the FAILED event is still emitted.
+            SurroundUpmixPendingRequestDispatcher.Dispatch(
+                failedRequests,
+                delegate(SurroundUpmixPendingRequest request)
                 {
                     Respond(request.AppId, request.RemotePort, request.MessageId, "error",
                         "{\"error\":\"audio_processing_rejected\"}");
-                }
-                catch (Exception ex)
+                },
+                delegate(SurroundUpmixPendingRequest request, Exception ex)
                 {
                     Log.Error("WMP could not reject pending surround upmix request: " + ex.Message);
-                }
-            }
+                });
         }
 
         private static void ToggleStats(string appId, string remotePort, string id)

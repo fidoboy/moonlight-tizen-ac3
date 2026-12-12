@@ -95,6 +95,59 @@ internal static class Program
         Check(!completedAfterFailure, "completion after FAILED is rejected");
     }
 
+    private static void TestRespondExceptionDoesNotLoseRequestsOrFailureEvent()
+    {
+        var coordinator = new SurroundUpmixFailureCoordinator();
+        var pendingIds = new List<int> { 101, 102, 103, 104, 105 };
+        var attempted = new List<int>();
+        var delivered = new List<int>();
+        var failed = new List<int>();
+        int failureEvents = 0;
+
+        bool dispatched = coordinator.Poll(true, delegate { return 16; },
+            delegate { return 0; },
+            delegate
+            {
+                SurroundUpmixPendingRequestDispatcher.Dispatch(
+                    pendingIds,
+                    delegate(int id)
+                    {
+                        attempted.Add(id);
+                        if (id == 103)
+                            throw new InvalidOperationException("injected Respond failure");
+                        delivered.Add(id);
+                    },
+                    delegate(int id, Exception ex) { failed.Add(id); });
+            },
+            delegate(int reason)
+            {
+                Check(reason == 0, "FAILED event retains zero reason");
+                failureEvents++;
+            });
+
+        Check(dispatched, "FAILED dispatch completes despite one response exception");
+        Check(attempted.Count == 5, "all five Respond calls are attempted");
+        Check(attempted[0] == 101 && attempted[1] == 102 &&
+            attempted[2] == 103 && attempted[3] == 104 && attempted[4] == 105,
+            "Respond attempts preserve all original request IDs and order");
+        Check(delivered.Count == 4, "four non-throwing responses are delivered");
+        Check(failed.Count == 1 && failed[0] == 103,
+            "only the third Respond call is recorded as failed");
+        Check(failureEvents == 1, "FAILED event is not lost after Respond throws");
+
+        // A second poll must not retry or duplicate any response/event in this session.
+        coordinator.Poll(true, delegate { return 16; }, delegate { return 0; },
+            delegate
+            {
+                SurroundUpmixPendingRequestDispatcher.Dispatch(
+                    pendingIds, delegate(int id) { attempted.Add(id); },
+                    delegate(int id, Exception ex) { failed.Add(id); });
+            },
+            delegate { failureEvents++; });
+        Check(attempted.Count == 5, "no request is responded twice after terminal dispatch");
+        Check(failureEvents == 1, "terminal FAILED event remains one-shot");
+    }
+
     private static int Main()
     {
         TestFailureWithoutPendingRequest();
@@ -103,6 +156,7 @@ internal static class Program
         TestRepeatedNotificationIsSingle();
         TestNewSessionResetsNotification();
         TestCompletionFailureRace();
+        TestRespondExceptionDoesNotLoseRequestsOrFailureEvent();
         Console.WriteLine("PASS: " + _assertions + " host failure coordinator assertions");
         return 0;
     }

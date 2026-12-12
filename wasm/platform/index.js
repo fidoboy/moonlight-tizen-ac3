@@ -8514,8 +8514,11 @@ function handleSurroundUpmixFailure(reason) {
     button.prop('disabled', true).attr('aria-disabled', 'true');
     button.find('.stream-menu-option__label').text(t('Surround upmix unavailable'));
   }
-  snackbarLog(t('Surround upmix failed') + ' (' +
-    String(surroundUpmixFailureReason) + ')');
+  var failureMessage = t('Surround upmix failed');
+  if (surroundUpmixFailureReason !== 0) {
+    failureMessage += ' (' + String(surroundUpmixFailureReason) + ')';
+  }
+  snackbarLog(failureMessage);
 }
 
 // Define the options of the Stream Menu in display order, add, remove or reorder entries here to change the menu

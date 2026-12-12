@@ -88,6 +88,18 @@ assert.strictEqual(context.surroundUpmixFailed, false,
   'a new WMP session clears the previous session terminal state');
 assert.strictEqual(context.surroundUpmixFailureReason, null);
 
+context.handleSurroundUpmixFailure(0);
+assert.strictEqual(context.surroundUpmixFailureReason, 0,
+  'a zero failure reason is retained as a valid numeric reason');
+assert.strictEqual(snackbars[1], 'Surround upmix failed',
+  'reason zero displays the translated failure message without a numeric suffix');
+
+context.resetSurroundUpmixFailureState();
+context.handleSurroundUpmixFailure(7);
+assert.strictEqual(snackbars[2], 'Surround upmix failed (7)',
+  'a non-zero failure reason remains visible in the translated message');
+context.resetSurroundUpmixFailureState();
+
 context.getSurroundUpmixStatus().then(function(status) {
   assert.strictEqual(status & 16, 16,
     'a status response containing bit 16 persists terminal state');
