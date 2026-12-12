@@ -42,6 +42,20 @@ static int g_audio_enabled = 1;
  * every audio sample. This callback is diagnostic-only: it never touches audio. */
 static uint32_t g_audio_sample_metadata_counts[4];
 
+static void reset_audio_sample_metadata_counts(void)
+{
+  memset(g_audio_sample_metadata_counts, 0, sizeof(g_audio_sample_metadata_counts));
+}
+
+static void report_audio_sample_metadata_counts(void)
+{
+  MLT("Audio sample metadata summary received=%u fec_recovered=%u plc=%u unknown=%u",
+      __atomic_load_n(&g_audio_sample_metadata_counts[0], __ATOMIC_RELAXED),
+      __atomic_load_n(&g_audio_sample_metadata_counts[1], __ATOMIC_RELAXED),
+      __atomic_load_n(&g_audio_sample_metadata_counts[2], __ATOMIC_RELAXED),
+      __atomic_load_n(&g_audio_sample_metadata_counts[3], __ATOMIC_RELAXED));
+}
+
 static void log_audio_sample_metadata(char *sampleData, int sampleLength,
                                       const AUDIO_SAMPLE_METADATA *metadata)
 {
@@ -88,7 +102,9 @@ static void log_audio_sample_metadata(char *sampleData, int sampleLength,
 
   count = __atomic_add_fetch(&g_audio_sample_metadata_counts[origin_index], 1,
                              __ATOMIC_RELAXED);
-  if (count <= 8 || (count & 31u) == 0) {
+  /* Normal received packets are counted silently. Only exceptional recovery
+   * events are logged, once per recovered/lost sample. */
+  if (origin_index == 1 || origin_index == 2) {
     MLT("Audio sample metadata origin=%s count=%u seq=%u rtp_ts=%u receive_us=%llu recovery_us=%llu",
         origin_name, count, metadata->sequenceNumber, metadata->rtpTimestamp,
         (unsigned long long)metadata->receiveTimeUs,
@@ -288,6 +304,7 @@ static int start_connection(int game_mode) {
   DECODER_RENDERER_CALLBACKS dr; VidEsplus_FillCallbacks(&dr);
   AUDIO_RENDERER_CALLBACKS ar;
   PAUDIO_RENDERER_CALLBACKS arCallbacks = NULL;
+  reset_audio_sample_metadata_counts();
   if (g_audio_enabled) {
     AudEsplus_FillCallbacks(&ar);
     /* Compose diagnostics with the ESPlus callback instead of replacing it:
@@ -756,6 +773,7 @@ void ml_engine_stop(void) {
     fprintf(stderr, "[ml] stopping, releasing overlay\n");
     LiStopConnection();   /* tears down stages -> video sink cleanup -> esplus_close */
     MLT("ml_engine_stop phase=connection_stop_complete");
+    report_audio_sample_metadata_counts();
   } else {
     MLT("ml_engine_stop phase=connection_stop_skipped reason=no_active_connection");
   }
