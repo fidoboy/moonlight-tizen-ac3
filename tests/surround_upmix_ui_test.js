@@ -41,7 +41,11 @@ const context = {
     return {
       length: 1,
       prop: function(name, value) { buttonState[name] = value; return this; },
-      attr: function(name, value) { buttonState[name] = value; return this; },
+      attr: function(name, value) {
+        if (name === 'aria-disabled') buttonState.ariaDisabled = value;
+        else buttonState[name] = value;
+        return this;
+      },
       find: function() {
         return {text: function(value) { buttonState.label = value; }};
       }
