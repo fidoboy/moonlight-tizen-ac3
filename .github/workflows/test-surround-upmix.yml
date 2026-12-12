@@ -46,6 +46,13 @@ jobs:
           chmod +x scripts/test-surround-upmix.sh
           JOBS=2 scripts/test-surround-upmix.sh
 
+      - name: Build and run Dolby bypass equivalence under ASan/LSan
+        env:
+          FFMPEG_TEST_PREFIX: ${{ github.workspace }}/.cache/surround-upmix-ffmpeg
+        run: |
+          chmod +x scripts/test-dolby-bypass-asan.sh
+          scripts/test-dolby-bypass-asan.sh
+
       - name: Upload test executable
         if: always() && hashFiles('surround-upmix-test.*/surround_upmix_test') != ''
         uses: actions/upload-artifact@v4
