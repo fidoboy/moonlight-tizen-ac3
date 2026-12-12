@@ -2137,9 +2137,15 @@ void TestOpusTranscoderFlushFailure() {
         "pre-Flush bypass window is not synchronized with filter residue");
   const int expectedFifoRemainder =
     (fifoBeforeFlush + bypassPendingBeforeFlush + 240) % encoderFrameSamples;
-  Check(av_audio_fifo_size(candidate.m_AudioFifo) == expectedFifoRemainder &&
-        candidate.m_BypassStagedSamples == 0,
-        "partial Flush output leaked or the original bypass window was not committed");
+  std::printf("FLUSH-FAIL accounting: fifo_before=%d bypass_before=%d filter_pending=%d "
+              "current_packet=240 expected_remainder=%d actual_remainder=%d bypass_after=%d code=%d\\n",
+    fifoBeforeFlush, bypassPendingBeforeFlush, candidate.m_UpmixFilter.m_PendingSamples,
+    expectedFifoRemainder, av_audio_fifo_size(candidate.m_AudioFifo),
+    candidate.m_BypassStagedSamples, candidate.GetUpmixFailureCode());
+  Check(av_audio_fifo_size(candidate.m_AudioFifo) == expectedFifoRemainder,
+        "partial Flush output changed the expected FIFO sample balance");
+  Check(candidate.m_BypassStagedSamples == 0,
+        "partial Flush failure left samples in bypass staging");
   candidate.SetUpmixEnabled(true);
   Check(candidate.Transcode(first.data(), static_cast<int>(first.size()), output, false),
         "Opus Transcode failed after FAILED reactivation attempt");
