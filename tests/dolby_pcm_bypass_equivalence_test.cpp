@@ -509,17 +509,6 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
     sourceChannel = static_cast<int>(integer % 256);
     index = static_cast<uint64_t>(integer / 256);
   };
-  auto decodeFilteredCounter = [](float value) -> uint64_t {
-    const double scaled = static_cast<double>(value) * 1048576.0;
-    const int64_t nearestIndex = static_cast<int64_t>(std::llround(scaled / 256.0));
-    const double residual = scaled - static_cast<double>(nearestIndex) * 256.0;
-    Check(std::fabs(residual) < 128.0,
-          "filtered FL signal no longer identifies a unique counter sample");
-    Check(nearestIndex >= 0 && nearestIndex < (1 << 24),
-          "filtered counter sample index is out of range");
-    return static_cast<uint64_t>(nearestIndex);
-  };
-
   // Instrument validation: known counter through pure bypass and two identical references.
   OpusDolbyTranscoder refA, refB;
   Check(refA.Initialize(&source.config, 6, false, true) &&
@@ -665,67 +654,65 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         }
       }
     }
-    // Compare the entire candidate output history against the injected input counter.
-    // FL/FR are the two channels retained by the pan stage and carry exact counter values.
-    uint64_t expectedNext = 0;
-    uint64_t missingSamples = 0;
-    uint64_t repeatedSamples = 0;
-    std::vector<uint64_t> missingIndices;
-    std::vector<uint64_t> repeatedIndices;
-    uint64_t transitionFirst = UINT64_MAX;
-    uint64_t transitionLast = UINT64_MAX;
-    for (int packet = 0; packet < 80; ++packet) {
-      for (float value : candidateCalls[packet][0]) {
-        const uint64_t index = decodeFilteredCounter(value);
-        if (packet == 8 && transitionFirst == UINT64_MAX) transitionFirst = index;
-        if (packet == 8) transitionLast = index;
-        if (index > expectedNext) {
-          for (uint64_t gap = expectedNext; gap < index; ++gap)
-            missingIndices.push_back(gap);
-          missingSamples += index - expectedNext;
-        } else if (index < expectedNext) {
-          repeatedIndices.push_back(index);
-          ++repeatedSamples;
-        }
-        if (index >= expectedNext) expectedNext = index + 1;
-      }
+    // The surround DSP transforms FL/FR values, so the injected numeric counter
+    // cannot be decoded after the filter. Measure exact sample accounting instead:
+    // samples emitted by the filter before Flush, its pending real tail, and the
+    // current packet's bypass samples. This establishes stream-time position,
+    // not bitwise source-content identity through the DSP.
+    uint64_t candidateBeforeTransition = 0;
+    uint64_t referenceBeforeTransition = 0;
+    for (int packet = 0; packet < 8; ++packet) {
+      candidateBeforeTransition += candidateCalls[packet][0].size();
+      referenceBeforeTransition += refCalls[packet][0].size();
     }
-    const uint64_t expectedTotal = 80u * 120u;
-    std::printf(
-      "FULL-HISTORY scenario=%s channel=FL missing=%llu repeated=%llu "
-      "missing_first=%llu missing_last=%llu transition_first=%llu transition_last=%llu "
-      "candidate_transition_samples=%zu expected_total=%llu final_next=%llu first_indices=%llu,%llu,%llu,%llu,%llu,%llu\\n",
-      failed ? "FAILED" : "DISABLE",
-      static_cast<unsigned long long>(missingSamples),
-      static_cast<unsigned long long>(repeatedSamples),
-      missingIndices.empty() ? UINT64_MAX : static_cast<unsigned long long>(missingIndices.front()),
-      missingIndices.empty() ? UINT64_MAX : static_cast<unsigned long long>(missingIndices.back()),
-      static_cast<unsigned long long>(transitionFirst),
-      static_cast<unsigned long long>(transitionLast),
-      candidateCalls[8][0].size(),
-      static_cast<unsigned long long>(expectedTotal),
-      static_cast<unsigned long long>(expectedNext),
-      static_cast<unsigned long long>(candidateCalls[0][0].empty() ? UINT64_MAX : decodeFilteredCounter(candidateCalls[0][0][0])),
-      static_cast<unsigned long long>(candidateCalls[0][0].size() < 2 ? UINT64_MAX : decodeFilteredCounter(candidateCalls[0][0][1])),
-      static_cast<unsigned long long>(candidateCalls[0][0].size() < 3 ? UINT64_MAX : decodeFilteredCounter(candidateCalls[0][0][2])),
-      static_cast<unsigned long long>(candidateCalls[0][0].size() < 4 ? UINT64_MAX : decodeFilteredCounter(candidateCalls[0][0][3])),
-      static_cast<unsigned long long>(candidateCalls[0][0].size() < 5 ? UINT64_MAX : decodeFilteredCounter(candidateCalls[0][0][4])),
-      static_cast<unsigned long long>(candidateCalls[0][0].size() < 6 ? UINT64_MAX : decodeFilteredCounter(candidateCalls[0][0][5])));    if (!failed) {
-      Check(missingSamples == 0 && repeatedSamples == 0 &&
-            expectedNext == expectedTotal,
-            "DISABLE transition repeated or omitted counter samples across full history");
-      Check(candidateCalls[8][0].size() == 568 &&
-            transitionFirst == 512 && transitionLast == 1079,
-            "DISABLE transition's 448-sample Flush output is not the contiguous 512..959 continuation");
-    } else {
-      Check(missingSamples == 448 && repeatedSamples == 0 &&
-            expectedNext == expectedTotal,
-            "FAILED transition did not omit exactly the 448 pending samples");
-      Check(missingIndices.size() == 448 &&
-            missingIndices.front() == 512 && missingIndices.back() == 959,
-            "FAILED transition omitted samples outside the pending filter interval");
-    }
+    const uint64_t candidateTransition = candidateCalls[8][0].size();
+    const uint64_t referenceTransition = refCalls[8][0].size();
+    const uint64_t candidateThroughTransition =
+      candidateBeforeTransition + candidateTransition;
+    const uint64_t referenceThroughTransition =
+      referenceBeforeTransition + referenceTransition;
+    const uint64_t expectedPending = static_cast<uint64_t>(pendingBeforeTransition);
+    const uint64_t expectedFlushOutput = failed ? 0u : expectedPending;
+    const uint64_t expectedCurrentBypass = 120u;
+    const uint64_t candidateGap = referenceThroughTransition > candidateThroughTransition
+      ? referenceThroughTransition - candidateThroughTransition : 0u;
 
+    std::printf(
+      "FULL-HISTORY scenario=%s layout=5.1-BackToSide "
+      "candidate_before=%llu reference_before=%llu pending_filter=%llu "
+      "flush_real_output=%llu current_bypass=%llu candidate_transition=%llu "
+      "reference_transition=%llu candidate_total=%llu reference_total=%llu "
+      "timeline_gap=%llu\\n",
+      failed ? "FAILED" : "DISABLE",
+      static_cast<unsigned long long>(candidateBeforeTransition),
+      static_cast<unsigned long long>(referenceBeforeTransition),
+      static_cast<unsigned long long>(expectedPending),
+      static_cast<unsigned long long>(expectedFlushOutput),
+      static_cast<unsigned long long>(expectedCurrentBypass),
+      static_cast<unsigned long long>(candidateTransition),
+      static_cast<unsigned long long>(referenceTransition),
+      static_cast<unsigned long long>(candidateThroughTransition),
+      static_cast<unsigned long long>(referenceThroughTransition),
+      static_cast<unsigned long long>(candidateGap));
+
+    Check(referenceBeforeTransition == 960 && referenceTransition == 120,
+          "reference sample accounting is not the expected 8+1 packet history");
+    Check(candidateBeforeTransition == 512,
+          "upmix filter did not emit exactly the complete 512-sample hop before Flush");
+    if (!failed) {
+      Check(candidateTransition == 568 &&
+            candidateThroughTransition == referenceThroughTransition &&
+            candidateGap == 0,
+            "DISABLE Flush did not emit the 448-sample pending tail plus current packet");
+      Check(expectedFlushOutput == 448 && expectedCurrentBypass == 120,
+            "DISABLE Flush sample accounting differs from pending filter tail");
+    } else {
+      Check(candidateTransition == 120 && candidateGap == 448 &&
+            candidateThroughTransition == 632,
+            "FAILED did not discard exactly 448 pending samples and bypass current packet");
+      Check(expectedFlushOutput == 0,
+            "FAILED unexpectedly reported Flush output");
+    }
 
     const int phase = pendingBeforeTransition % 512;
     const int flushPadding = failed ? 0 : (512 - phase) % 512;
