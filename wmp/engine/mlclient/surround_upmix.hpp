@@ -27,6 +27,7 @@ public:
   SurroundUpmixFilter& operator=(const SurroundUpmixFilter&) = delete;
 
   void SetOutputLayout(uint64_t layout) { m_OutputLayout = layout; }
+  bool IsActive() const { return m_Graph != nullptr; }
 
   bool Process(AVFrame* input, const OutputCallback& output) {
     if (input == nullptr || input->nb_samples <= 0 || !output) return false;
