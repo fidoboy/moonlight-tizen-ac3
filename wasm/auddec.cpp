@@ -48,8 +48,19 @@ static bool s_DolbyDecoderInitializationFailed = false;
 static int s_DolbyDecodeErrors = 0;
 
 void AudDecSetSurroundUpmixEnabled(bool enabled) {
-  s_DolbyDecoder.SetUpmixEnabled(enabled);
-  s_OpusDolbyTranscoder.SetUpmixEnabled(enabled);
+  if (g_Instance == nullptr || s_AudioBackend != AudioBackend::Emss) {
+    return;
+  }
+
+  if (g_Instance->m_OpusToDolbyTranscode.load(std::memory_order_acquire)) {
+    s_OpusDolbyTranscoder.SetUpmixEnabled(enabled);
+    return;
+  }
+
+  if (g_Instance->m_DolbySoftwareDecode.load(std::memory_order_acquire) ||
+      s_DolbyDecoderInitialized || s_OpusPcmDecoderInitialized) {
+    s_DolbyDecoder.SetUpmixEnabled(enabled);
+  }
 }
 
 static TimeStamp s_frameDuration;
