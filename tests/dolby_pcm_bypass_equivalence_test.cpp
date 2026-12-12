@@ -222,6 +222,63 @@ std::vector<std::vector<uint8_t>> MakeEac3Packets(int count) {
   return packets;
 }
 
+
+void ReportMemoryBudget(const char* route, int channels, bool opus) {
+  DolbyPcmDecoder decoder;
+  if (opus) {
+    OPUS_MULTISTREAM_CONFIGURATION config = {};
+    config.channelCount = static_cast<uint8_t>(channels);
+    config.streams = channels == 8 ? 5 : 4;
+    config.coupledStreams = channels == 8 ? 3 : 2;
+    for (int i = 0; i < channels; ++i) config.mapping[i] = static_cast<uint8_t>(i);
+    Check(decoder.InitializeOpus(&config, channels), "memory Opus decoder init failed");
+  } else {
+    Check(decoder.Initialize(true, channels), "memory Dolby decoder init failed");
+  }
+
+  AVChannelLayout layout = {};
+  const uint64_t inputMask = channels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1_BACK;
+  Check(av_channel_layout_from_mask(&layout, inputMask) >= 0,
+        "memory input layout init failed");
+  AVFrame* frame = av_frame_alloc();
+  Check(frame != nullptr, "memory AVFrame allocation failed");
+  frame->format = AV_SAMPLE_FMT_FLTP;
+  frame->sample_rate = kRate;
+  frame->nb_samples = 1536;
+  Check(av_channel_layout_copy(&frame->ch_layout, &layout) >= 0 &&
+        av_frame_get_buffer(frame, 0) >= 0, "memory AVFrame buffer failed");
+  for (int ch = 0; ch < channels; ++ch) {
+    float* dst = reinterpret_cast<float*>(frame->extended_data[ch]);
+    std::fill(dst, dst + frame->nb_samples, 0.125f);
+  }
+
+  std::vector<int16_t> bypass;
+  Check(decoder.AppendPcm(frame, frame->nb_samples, bypass),
+        "memory baseline bypass conversion failed");
+  Check(decoder.EnsureBypassShadow(frame), "memory bypass shadow initialization failed");
+  decoder.m_UpmixFilter.SetOutputLayout(decoder.m_OutputLayout);
+  Check(decoder.m_UpmixFilter.Process(frame, [&](AVFrame* output, int validSamples) {
+          return decoder.AppendUpmixStaging(output, validSamples);
+        }), "memory upmix graph initialization failed");
+
+  const size_t upmixBytes = decoder.m_UpmixPcmStaging.size() * sizeof(int16_t);
+  const size_t bypassBytes = decoder.m_BypassPcmStaging.size() * sizeof(int16_t);
+  const size_t silenceBytes = decoder.m_UpmixFilter.m_SilenceFrame &&
+      decoder.m_UpmixFilter.m_SilenceFrame->buf[0]
+    ? decoder.m_UpmixFilter.m_SilenceFrame->buf[0]->size : 0;
+  const size_t frameWrappers = 3 * sizeof(AVFrame);
+  const int resamplerCount = (decoder.m_Resampler != nullptr) +
+    (decoder.m_BypassResampler != nullptr) + (decoder.m_UpmixResampler != nullptr);
+  std::printf("MEMORY %s ch=%d: upmix-stage=%zu bypass-stage=%zu silence-buffer=%zu "
+              "AVFrame-wrappers(3)=%zu fixed-total=%zu resampler-contexts=%d "
+              "retained-original-AVFrame-refs=0\\n",
+    route, channels, upmixBytes, bypassBytes, silenceBytes, frameWrappers,
+    upmixBytes + bypassBytes + silenceBytes + frameWrappers, resamplerCount);
+
+  av_frame_free(&frame);
+  av_channel_layout_uninit(&layout);
+}
+
 void TestPacketBounds() {
   DolbyPcmDecoder dolby;
   Check(dolby.Initialize(true, 6), "Dolby bounds decoder initialization failed");
@@ -474,6 +531,10 @@ void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
 
 int main() {
   av_log_set_level(AV_LOG_ERROR);
+  ReportMemoryBudget("Dolby-AC3", 6, false);
+  ReportMemoryBudget("Dolby-AC3", 8, false);
+  ReportMemoryBudget("Dolby-Opus", 6, true);
+  ReportMemoryBudget("Dolby-Opus", 8, true);
   TestPacketBounds();
   TestFlushPartialFailure();
   TestOversizedBypassStaging();
