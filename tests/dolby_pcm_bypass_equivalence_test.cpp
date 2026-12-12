@@ -308,6 +308,10 @@ void TestOpusTranscoderFlushFailure() {
   std::vector<std::vector<uint8_t>> output;
   Check(candidate.Transcode(first.data(), static_cast<int>(first.size()), output, false),
         "Opus upmix warmup Transcode failed");
+  const int fifoBeforeFlush = av_audio_fifo_size(candidate.m_AudioFifo);
+  const int encoderFrameSamples = candidate.m_EncoderContext->frame_size;
+  Check(fifoBeforeFlush < encoderFrameSamples,
+        "Opus FIFO did not retain the expected pre-Flush partial frame");
   candidate.SetUpmixEnabled(false);
   SurroundUpmixFilter::SetTestFailurePoint(
     SurroundUpmixFilter::TestFailFlushAfterOutput);
@@ -316,11 +320,19 @@ void TestOpusTranscoderFlushFailure() {
   Check(candidate.GetUpmixFailureCode() != 0 &&
         candidate.GetUpmixFailureCount() == 1,
         "Opus partial Flush failure did not latch FAILED");
+  const int expectedFifoRemainder =
+    (fifoBeforeFlush + 5760) % encoderFrameSamples;
+  Check(av_audio_fifo_size(candidate.m_AudioFifo) == expectedFifoRemainder,
+        "partial Flush output leaked into the FIFO transaction");
   candidate.SetUpmixEnabled(true);
   Check(candidate.Transcode(first.data(), static_cast<int>(first.size()), output, false),
         "Opus Transcode failed after FAILED reactivation attempt");
   Check(candidate.GetUpmixFailureCount() == 1,
         "Opus FAILED state was not persistent");
+  Check(candidate.Initialize(&source.config, 6, true, true),
+        "Opus new-session reinitialization failed");
+  Check(candidate.GetUpmixFailureCode() == 0 && candidate.GetUpmixFailureCount() == 0,
+        "Opus FAILED state did not reset in a new session");
   std::puts("PASS: Opus Flush failure after partial sink output and FAILED persistence");
 }
 
