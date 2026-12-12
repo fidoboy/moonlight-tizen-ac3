@@ -11,13 +11,19 @@
 #include <atomic>
 #include <chrono>
 #include <new>
+extern "C" {
 #include <libavfilter/avfilter.h>
 #include <libavfilter/buffersink.h>
 #include <libavfilter/buffersrc.h>
+#include <libavcodec/avcodec.h>
+#include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
+#include <libavutil/frame.h>
+#include <libavutil/mem.h>
 #include <libavutil/opt.h>
 #include <libavutil/samplefmt.h>
 #include <libswresample/swresample.h>
+}
 #define private public
 #include "../wmp/engine/mlclient/dolby_pcm_decoder.cpp"
 #undef private
