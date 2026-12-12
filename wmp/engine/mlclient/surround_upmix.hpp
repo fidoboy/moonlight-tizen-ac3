@@ -141,17 +141,22 @@ private:
     if (result >= 0)
       result = avfilter_graph_create_filter(&surround, surroundFilter,
         "upmix_surround", surroundArgs, nullptr, graph);
-    if (result >= 0)
-      result = avfilter_graph_create_filter(&sink, sinkFilter,
-        "upmix_output", nullptr, nullptr, graph);
+    if (result >= 0) {
+      // Configure abuffersink before initialization: sample_formats is not a
+      // runtime option in FFmpeg 9.0.2.
+      sink = avfilter_graph_alloc_filter(graph, sinkFilter, "upmix_output");
+      if (sink == nullptr) {
+        result = AVERROR(ENOMEM);
+      } else {
+        const enum AVSampleFormat format = AV_SAMPLE_FMT_FLTP;
+        result = av_opt_set_array(sink, "sample_formats", AV_OPT_SEARCH_CHILDREN,
+          0, 1, AV_OPT_TYPE_SAMPLE_FMT, &format);
+        if (result >= 0) result = avfilter_init_str(sink, nullptr);
+      }
+    }
     if (result >= 0) result = avfilter_link(source, 0, pan, 0);
     if (result >= 0) result = avfilter_link(pan, 0, surround, 0);
     if (result >= 0) result = avfilter_link(surround, 0, sink, 0);
-    if (result >= 0) {
-      const enum AVSampleFormat format = AV_SAMPLE_FMT_FLTP;
-      result = av_opt_set_array(sink, "sample_formats", AV_OPT_SEARCH_CHILDREN,
-        0, 1, AV_OPT_TYPE_SAMPLE_FMT, &format);
-    }
     if (result >= 0) result = avfilter_graph_config(graph, nullptr);
 
     av_channel_layout_uninit(&target);
