@@ -3,9 +3,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE_DIR="$ROOT/ffmpeg"
-WORK_DIR="${FFMPEG_TEST_WORK_DIR:-$ROOT/ffmpeg-test-build}"
-BUILD_SOURCE_DIR="$WORK_DIR/source"
-PREFIX="${FFMPEG_TEST_PREFIX:-$ROOT/ffmpeg-test-install}"
+WORK_BASE="${FFMPEG_TEST_WORK_DIR:-$ROOT}"
+
 JOBS="${JOBS:-2}"
 
 test -s "$SOURCE_DIR/configure" || {
@@ -17,9 +16,17 @@ command -v c++ >/dev/null
 command -v make >/dev/null
 command -v pkg-config >/dev/null
 
-# Build a disposable host copy. Never configure or compile inside the vendored
-# FFmpeg source tree, and never use the ARM toolchain for this test.
-rm -rf "$WORK_DIR" "$PREFIX"
+# Use a unique disposable directory. Never recursively delete caller-provided
+# paths: WORK_BASE is only a parent for this run, not a directory to clean.
+mkdir -p "$WORK_BASE"
+WORK_BASE="$(cd "$WORK_BASE" && pwd)"
+if [[ "$WORK_BASE" == "/" || "$WORK_BASE" == "$SOURCE_DIR" || "$WORK_BASE" == "$SOURCE_DIR/"* ]]; then
+    echo "Unsafe test work directory: $WORK_BASE" >&2
+    exit 1
+fi
+WORK_DIR="$(mktemp -d "$WORK_BASE/surround-upmix-test.XXXXXX")"
+BUILD_SOURCE_DIR="$WORK_DIR/source"
+PREFIX="$WORK_DIR/install"
 mkdir -p "$BUILD_SOURCE_DIR" "$PREFIX"
 tar -C "$SOURCE_DIR" \
     --exclude='./.git' --exclude='./build' --exclude='./install' \
