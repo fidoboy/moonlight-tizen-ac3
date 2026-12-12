@@ -664,6 +664,7 @@ void RunBypassStagingLifecycleActual(int packetSamples, int packetCount,
             "pre_mark_filter post_mark_filter end_bypass overwritten fifo_write "
             "fifo_read encoder_in eac3_packets");
   for (int index = 0; index < packetCount; ++index) {
+    const bool failedAtCallStart = failed;
     const int preBypass = s_nativeTranscoder->m_BypassStagedSamples;
     const int preFilter = s_nativeTranscoder->m_UpmixFilter.m_PendingSamples;
     const uint64_t decodedBefore = g_nativeDecodedSamples;
@@ -1115,6 +1116,8 @@ void RunBypassStagingWindowScenario(int packetSamples, int packetCount,
 
   Check(failed == injectFailure,
         "window scenario did not match requested failure mode");
+  totals.finalBypassPending = static_cast<uint64_t>(
+    s_nativeTranscoder->m_BypassStagedSamples);
   if (injectFailure) {
     Check(totals.failureIndex >= 0,
           "window scenario never reached its injected callback failure");
@@ -1139,8 +1142,6 @@ void RunBypassStagingWindowScenario(int packetSamples, int packetCount,
           "no-failure control did not reconcile FIFO commits and retained filter residue");
   }
 
-  totals.finalBypassPending = static_cast<uint64_t>(
-    s_nativeTranscoder->m_BypassStagedSamples);
   const uint64_t actualFifoPending =
     totals.actualFifoWritten - totals.actualFifoRead;
   Check(actualFifoPending == static_cast<uint64_t>(av_audio_fifo_size(g_captureFifo)),
