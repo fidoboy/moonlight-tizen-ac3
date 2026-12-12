@@ -47,17 +47,21 @@ static bool s_OpusPcmDecoderInitialized = false;
 static bool s_DolbyDecoderInitializationFailed = false;
 static int s_DolbyDecodeErrors = 0;
 
+// Audio backend rendering the stream, latched when the audio stream is initialized so that
+// the decoding callbacks cannot observe a backend change made while a stream is running
+static AudioBackend s_AudioBackend = AudioBackend::Emss;
+
 void AudDecSetSurroundUpmixEnabled(bool enabled) {
   if (g_Instance == nullptr || s_AudioBackend != AudioBackend::Emss) {
     return;
   }
 
-  if (g_Instance->m_OpusToDolbyTranscode.load(std::memory_order_acquire)) {
+  if (g_Instance->IsOpusToDolbyTranscodeEnabled()) {
     s_OpusDolbyTranscoder.SetUpmixEnabled(enabled);
     return;
   }
 
-  if (g_Instance->m_DolbySoftwareDecode.load(std::memory_order_acquire) ||
+  if (g_Instance->IsDolbySoftwareDecodeEnabled() ||
       s_DolbyDecoderInitialized || s_OpusPcmDecoderInitialized) {
     s_DolbyDecoder.SetUpmixEnabled(enabled);
   }
@@ -75,10 +79,6 @@ static std::chrono::time_point<std::chrono::steady_clock> s_firstAppend;
 
 static bool s_hasFirstFrame = false;
 static bool s_AudioSyncEnabled = false;
-
-// Audio backend rendering the stream, latched when the audio stream is initialized so that
-// the decoding callbacks cannot observe a backend change made while a stream is running
-static AudioBackend s_AudioBackend = AudioBackend::Emss;
 
 // Rotating pool of decoded frames for the Web Audio backend. This is statically allocated
 // because the scheduler on the main thread reads a slot asynchronously, so the memory must
