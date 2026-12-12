@@ -30,6 +30,20 @@ public:
   int GetOutputFrameSamples() const;
   int GetUpmixFailureCode() const;
   uint32_t GetUpmixFailureCount() const;
+#ifdef MOONLIGHT_UPMIX_TESTING
+  static void ResetTestBypassCopyCounters() {
+    s_TestAppendBypassCalls.store(0, std::memory_order_relaxed);
+    s_TestAppendBypassBytes.store(0, std::memory_order_relaxed);
+  }
+  static uint64_t GetTestAppendBypassCalls() {
+    return s_TestAppendBypassCalls.load(std::memory_order_relaxed);
+  }
+  static uint64_t GetTestAppendBypassBytes() {
+    return s_TestAppendBypassBytes.load(std::memory_order_relaxed);
+  }
+  inline static std::atomic<uint64_t> s_TestAppendBypassCalls{0};
+  inline static std::atomic<uint64_t> s_TestAppendBypassBytes{0};
+#endif
 
 private:
   bool DrainEncoder(std::vector<std::vector<uint8_t>>& encodedPackets);

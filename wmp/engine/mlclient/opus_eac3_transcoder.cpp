@@ -255,6 +255,9 @@ bool OpusDolbyTranscoder::CanUpmixFrame(
 }
 
 bool OpusDolbyTranscoder::AppendBypassFrame(const AVFrame* frame) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+  s_TestAppendBypassCalls.fetch_add(1, std::memory_order_relaxed);
+#endif
   if (!m_BypassStagingFrame || !frame || frame->nb_samples <= 0) return false;
   const int capacity = m_BypassResampler
     ? swr_get_out_samples(m_BypassResampler, frame->nb_samples) : frame->nb_samples;
@@ -273,6 +276,11 @@ bool OpusDolbyTranscoder::AppendBypassFrame(const AVFrame* frame) {
     const int converted = swr_convert(m_BypassResampler, output, capacity,
       const_cast<const uint8_t**>(frame->extended_data), frame->nb_samples);
     if (converted < 0) return false;
+#ifdef MOONLIGHT_UPMIX_TESTING
+    s_TestAppendBypassBytes.fetch_add(
+      static_cast<uint64_t>(converted) * static_cast<uint64_t>(m_Channels) * sizeof(float),
+      std::memory_order_relaxed);
+#endif
     m_BypassStagedSamples += converted;
   } else {
     for (int channel = 0; channel < m_Channels; ++channel) {
@@ -281,6 +289,11 @@ bool OpusDolbyTranscoder::AppendBypassFrame(const AVFrame* frame) {
         frame->extended_data[channel],
         static_cast<size_t>(frame->nb_samples) * sizeof(float));
     }
+#ifdef MOONLIGHT_UPMIX_TESTING
+    s_TestAppendBypassBytes.fetch_add(
+      static_cast<uint64_t>(frame->nb_samples) * static_cast<uint64_t>(m_Channels) * sizeof(float),
+      std::memory_order_relaxed);
+#endif
     m_BypassStagedSamples += frame->nb_samples;
   }
   return true;

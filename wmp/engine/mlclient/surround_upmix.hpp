@@ -31,6 +31,11 @@ public:
   SurroundUpmixFilter& operator=(const SurroundUpmixFilter&) = delete;
 
   void SetOutputLayout(uint64_t layout) { m_OutputLayout = layout; }
+#ifdef MOONLIGHT_UPMIX_TESTING
+  static void ResetTestProcessCalls() { s_TestProcessCalls.store(0, std::memory_order_relaxed); }
+  static uint64_t GetTestProcessCalls() { return s_TestProcessCalls.load(std::memory_order_relaxed); }
+  inline static std::atomic<uint64_t> s_TestProcessCalls{0};
+#endif
   bool IsActive() const { return m_Graph != nullptr; }
 #ifdef MOONLIGHT_UPMIX_TESTING
   enum TestFailurePoint {
@@ -61,6 +66,9 @@ public:
 #endif
 
   bool Process(AVFrame* input, const OutputCallback& output) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+    s_TestProcessCalls.fetch_add(1, std::memory_order_relaxed);
+#endif
     if (input == nullptr || input->nb_samples <= 0 || !output) return false;
     if (m_Graph == nullptr && !Initialize(input)) return false;
     if (!Matches(input)) return false;

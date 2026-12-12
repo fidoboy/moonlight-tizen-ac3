@@ -110,6 +110,29 @@ struct Encoder {
     }
     return packets;
   }
+
+  std::vector<std::vector<uint8_t>> EncodeCounter(int frameIndex) {
+    Check(av_frame_make_writable(frame) >= 0, "counter encoder frame not writable");
+    for (int ch = 0; ch < frame->ch_layout.nb_channels; ++ch) {
+      float* samples = reinterpret_cast<float*>(frame->extended_data[ch]);
+      for (int i = 0; i < frame->nb_samples; ++i) {
+        const int64_t counter = static_cast<int64_t>(frameIndex) * frame->nb_samples + i;
+        samples[i] = -0.75f + static_cast<float>(counter) * 0.00004f +
+          static_cast<float>(ch) * 0.0005f;
+      }
+    }
+    frame->pts = static_cast<int64_t>(frameIndex) * frame->nb_samples;
+    Check(avcodec_send_frame(context, frame) >= 0, "counter E-AC-3 send frame failed");
+    std::vector<std::vector<uint8_t>> packets;
+    while (true) {
+      const int result = avcodec_receive_packet(context, packet);
+      if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) break;
+      Check(result >= 0, "counter E-AC-3 receive packet failed");
+      packets.emplace_back(packet->data, packet->data + packet->size);
+      av_packet_unref(packet);
+    }
+    return packets;
+  }
 };
 
 
@@ -221,6 +244,190 @@ size_t FrameBufferBytes(const AVFrame* frame) {
 }
 
 
+
+
+std::vector<uint8_t> MakeCounterEac3Packet(int frameCount) {
+  Encoder encoder;
+  encoder.Initialize(AV_CH_LAYOUT_5POINT1_BACK, 6144000);
+  Check(encoder.context->frame_size == 256,
+        "counter E-AC-3 encoder did not select 256-sample frames");
+  std::vector<uint8_t> packet;
+  for (int i = 0; i < frameCount; ++i) {
+    const auto encoded = encoder.EncodeCounter(i);
+    Check(encoded.size() == 1, "counter E-AC-3 encoder did not emit one syncframe");
+    packet.insert(packet.end(), encoded[0].begin(), encoded[0].end());
+  }
+  return packet;
+}
+
+void TestDolbyRealDecodePacketBoundsAndFailurePosition() {
+  for (const int frameCount : {6, 8}) {
+    const auto packet = MakeCounterEac3Packet(frameCount);
+    DolbyPcmDecoder decoder;
+    Check(decoder.Initialize(true, 6), "real Decode packet-bound decoder init failed");
+    decoder.SetUpmixEnabled(true);
+    SurroundUpmixFilter::ResetTestProcessCalls();
+    std::vector<int16_t> pcm;
+    int samples = 0;
+    Check(decoder.Decode(packet.data(), static_cast<int>(packet.size()),
+                         pcm, samples, false),
+          "real Decode rejected an in-bound multiframe E-AC-3 packet");
+    Check(samples == frameCount * 256 &&
+          pcm.size() == static_cast<size_t>(samples) * 6,
+          "real Decode returned an unexpected sample count for an in-bound packet");
+    Check(decoder.UpmixFailureCount() == 0 &&
+          SurroundUpmixFilter::GetTestProcessCalls() == static_cast<uint64_t>(frameCount),
+          "in-bound packet did not process every AVFrame through the filter");
+    std::printf("PASS: real Decode %d x 256 samples; filter calls=%llu; output=%d samples\n",
+      frameCount,
+      static_cast<unsigned long long>(SurroundUpmixFilter::GetTestProcessCalls()), samples);
+  }
+
+  const auto nineFrames = MakeCounterEac3Packet(9);
+  DolbyPcmDecoder baseline, candidate;
+  Check(baseline.Initialize(true, 6) && candidate.Initialize(true, 6),
+        "real Decode 9-frame decoder init failed");
+  candidate.SetUpmixEnabled(true);
+  std::vector<int16_t> expected, actual;
+  int expectedSamples = 0, actualSamples = 0;
+  Check(baseline.Decode(nineFrames.data(), static_cast<int>(nineFrames.size()),
+                        expected, expectedSamples, false),
+        "baseline real Decode 9-frame packet failed");
+  SurroundUpmixFilter::ResetTestProcessCalls();
+  Check(candidate.Decode(nineFrames.data(), static_cast<int>(nineFrames.size()),
+                         actual, actualSamples, false),
+        "real Decode returned false for 9-frame capacity fallback");
+  Check(expectedSamples == 2304 && actualSamples == expectedSamples &&
+        actual == expected,
+        "9-frame real Decode did not produce complete byte-identical bypass");
+  Check(candidate.UpmixFailureCount() == 1 &&
+        SurroundUpmixFilter::GetTestProcessCalls() == 8,
+        "9-frame real Decode did not fail before the ninth filter Process call");
+  std::puts("PASS: real Decode 9 x 256 samples; FAILED at capacity; full bypass identical");
+
+  const auto sixFrames = MakeCounterEac3Packet(6);
+  for (int failFrame : {1, 2, 3}) {
+    DolbyPcmDecoder reference, failed;
+    Check(reference.Initialize(true, 6) && failed.Initialize(true, 6),
+          "frame-position failure decoder init failed");
+    failed.SetUpmixEnabled(true);
+    expected.clear(); actual.clear();
+    expectedSamples = actualSamples = 0;
+    Check(reference.Decode(sixFrames.data(), static_cast<int>(sixFrames.size()),
+                           expected, expectedSamples, false),
+          "frame-position baseline Decode failed");
+    SurroundUpmixFilter::ResetTestProcessCalls();
+    SurroundUpmixFilter::SetTestFailurePoint(
+      SurroundUpmixFilter::TestFailSourceSend, failFrame - 1);
+    Check(failed.Decode(sixFrames.data(), static_cast<int>(sixFrames.size()),
+                        actual, actualSamples, false),
+          "frame-position injected failure made Decode return false");
+    Check(actualSamples == expectedSamples && actual == expected,
+          "frame-position failure did not bypass the complete packet in order");
+    Check(failed.UpmixFailureCount() == 1 &&
+          SurroundUpmixFilter::GetTestProcessCalls() == static_cast<uint64_t>(failFrame),
+          "a frame after the injected failure entered SurroundUpmixFilter::Process");
+    std::printf("PASS: Dolby failure at AVFrame k=%d; Process calls=%llu; bypass=%d samples\n",
+      failFrame,
+      static_cast<unsigned long long>(SurroundUpmixFilter::GetTestProcessCalls()),
+      actualSamples);
+  }
+
+  candidate.Cleanup();
+  Check(candidate.Initialize(true, 6),
+        "same-instance Dolby Cleanup/Initialize failed");
+  Check(candidate.UpmixFailureCode() == 0 && candidate.UpmixFailureCount() == 0,
+        "FAILED did not reset after Cleanup/Initialize on the same decoder instance");
+  std::puts("PASS: Dolby Cleanup followed by Initialize resets FAILED on the same instance");
+}
+
+void TestOpusBypassCopyAfterDisableAndFailed() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 5760);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i < 8; ++i) packets.push_back(source.Encode(i));
+
+  OpusDolbyTranscoder transcoder;
+  Check(transcoder.Initialize(&source.config, 6, false, true),
+        "Opus copy-counter transcoder initialization failed");
+  transcoder.SetUpmixEnabled(true);
+  std::vector<std::vector<uint8_t>> output;
+  OpusDolbyTranscoder::ResetTestBypassCopyCounters();
+  for (int i = 0; i < 2; ++i) {
+    output.clear();
+    Check(transcoder.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
+                               output, false),
+          "Opus active-upmix Transcode failed in copy-counter test");
+  }
+  const uint64_t activeCalls = OpusDolbyTranscoder::GetTestAppendBypassCalls();
+  const uint64_t activeBytes = OpusDolbyTranscoder::GetTestAppendBypassBytes();
+  Check(activeCalls == 2 && activeBytes > 0,
+        "Opus active-upmix packets were not counted by AppendBypassFrame");
+
+  transcoder.SetUpmixEnabled(false);
+  output.clear();
+  Check(transcoder.Transcode(packets[2].data(), static_cast<int>(packets[2].size()),
+                             output, false),
+        "Opus disable-transition Transcode failed");
+  const uint64_t transitionCalls =
+    OpusDolbyTranscoder::GetTestAppendBypassCalls() - activeCalls;
+  const uint64_t transitionBytes =
+    OpusDolbyTranscoder::GetTestAppendBypassBytes() - activeBytes;
+
+  OpusDolbyTranscoder::ResetTestBypassCopyCounters();
+  for (int i = 3; i < 6; ++i) {
+    output.clear();
+    Check(transcoder.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
+                               output, false),
+          "Opus steady bypass Transcode failed after disabling upmix");
+  }
+  const uint64_t disabledCalls = OpusDolbyTranscoder::GetTestAppendBypassCalls();
+  const uint64_t disabledBytes = OpusDolbyTranscoder::GetTestAppendBypassBytes();
+  std::printf("COPY-AFTER-DISABLE transition: calls=%llu bytes=%llu; steady packets=3 calls=%llu bytes=%llu\n",
+    static_cast<unsigned long long>(transitionCalls),
+    static_cast<unsigned long long>(transitionBytes),
+    static_cast<unsigned long long>(disabledCalls),
+    static_cast<unsigned long long>(disabledBytes));
+  Check(disabledCalls == 3 && disabledBytes > 0,
+        "expected the test to detect current AppendBypassFrame copies after disable");
+
+  transcoder.SetUpmixEnabled(true);
+  output.clear();
+  Check(transcoder.Transcode(packets[6].data(), static_cast<int>(packets[6].size()),
+                             output, false),
+        "Opus reactivation Transcode failed");
+  Check(OpusDolbyTranscoder::GetTestAppendBypassCalls() == 4,
+        "Opus bypass staging did not resume on reactivation");
+
+  OpusDolbyTranscoder failed;
+  Check(failed.Initialize(&source.config, 6, false, true),
+        "Opus FAILED copy-counter initialization failed");
+  failed.SetUpmixEnabled(true);
+  SurroundUpmixFilter::SetTestFailurePoint(SurroundUpmixFilter::TestFailSourceSend);
+  OpusDolbyTranscoder::ResetTestBypassCopyCounters();
+  output.clear();
+  Check(failed.Transcode(packets[0].data(), static_cast<int>(packets[0].size()),
+                         output, false),
+        "Opus injected failure Transcode returned false");
+  Check(failed.GetUpmixFailureCount() == 1,
+        "Opus injected failure did not latch FAILED");
+  OpusDolbyTranscoder::ResetTestBypassCopyCounters();
+  for (int i = 1; i < 4; ++i) {
+    failed.SetUpmixEnabled(true);
+    output.clear();
+    Check(failed.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
+                           output, false),
+          "Opus steady FAILED bypass Transcode failed");
+  }
+  const uint64_t failedCalls = OpusDolbyTranscoder::GetTestAppendBypassCalls();
+  const uint64_t failedBytes = OpusDolbyTranscoder::GetTestAppendBypassBytes();
+  std::printf("COPY-AFTER-FAILED steady packets=3 calls=%llu bytes=%llu\n",
+    static_cast<unsigned long long>(failedCalls),
+    static_cast<unsigned long long>(failedBytes));
+  Check(failedCalls == 3 && failedBytes > 0,
+        "expected the test to detect current AppendBypassFrame copies after FAILED");
+  std::puts("PASS: Opus bypass staging copy counters after disable, reactivation, and FAILED");
+}
 
 void TestOpusSecondFrameAndSampleBound() {
   OPUS_MULTISTREAM_CONFIGURATION config = {};
@@ -985,6 +1192,8 @@ int main() {
   ReportMemoryBudget("Dolby-AC3", 8, false);
   ReportMemoryBudget("Dolby-Opus", 6, true);
   ReportMemoryBudget("Dolby-Opus", 8, true);
+  TestDolbyRealDecodePacketBoundsAndFailurePosition();
+  TestOpusBypassCopyAfterDisableAndFailed();
   TestOpusSecondFrameAndSampleBound();
   TestTranscoderFifoCommitPrecheck();
   ReportTranscoderMemoryBudget(6, false);
