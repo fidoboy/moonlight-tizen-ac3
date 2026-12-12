@@ -31,7 +31,7 @@ public:
 
   bool Process(AVFrame* input, const OutputCallback& output) {
     if (input == nullptr || input->nb_samples <= 0 || !output) {
-      av_log(nullptr, AV_LOG_ERROR, "[SurroundUpmix] invalid Process arguments: frame=%p samples=%d callback=%d\\n",
+      av_log(nullptr, AV_LOG_ERROR, "[SurroundUpmix] invalid Process arguments: frame=%p samples=%d callback=%d\n",
         static_cast<void*>(input), input != nullptr ? input->nb_samples : 0, output ? 1 : 0);
       return false;
     }
@@ -39,7 +39,7 @@ public:
     if (!Matches(input)) {
       char actualLayout[128] = "unknown";
       av_channel_layout_describe(&input->ch_layout, actualLayout, sizeof(actualLayout));
-      av_log(nullptr, AV_LOG_ERROR, "[SurroundUpmix] input frame changed unexpectedly: format=%s rate=%d layout=%s; expected format=%s rate=%d\\n",
+      av_log(nullptr, AV_LOG_ERROR, "[SurroundUpmix] input frame changed unexpectedly: format=%s rate=%d layout=%s; expected format=%s rate=%d\n",
         av_get_sample_fmt_name(static_cast<AVSampleFormat>(input->format)), input->sample_rate,
         actualLayout, av_get_sample_fmt_name(static_cast<AVSampleFormat>(m_InputFormat)), m_InputRate);
       return false;
@@ -100,7 +100,7 @@ private:
   static void LogError(const char* operation, int error) {
     char errorText[AV_ERROR_MAX_STRING_SIZE] = {};
     av_strerror(error, errorText, sizeof(errorText));
-    av_log(nullptr, AV_LOG_ERROR, "[SurroundUpmix] %s failed: %d (%s)\\n", operation, error, errorText);
+    av_log(nullptr, AV_LOG_ERROR, "[SurroundUpmix] %s failed: %d (%s)\n", operation, error, errorText);
   }
 
   bool Matches(const AVFrame* frame) const {
@@ -112,7 +112,7 @@ private:
   bool Initialize(const AVFrame* input) {
     char inputLayoutDescription[128] = "unknown";
     av_channel_layout_describe(&input->ch_layout, inputLayoutDescription, sizeof(inputLayoutDescription));
-    av_log(nullptr, AV_LOG_WARNING, "[SurroundUpmix] initializing: format=%s(%d) rate=%d channels=%d layout=%s samples=%d target_mask=0x%llx\\n",
+    av_log(nullptr, AV_LOG_WARNING, "[SurroundUpmix] initializing: format=%s(%d) rate=%d channels=%d layout=%s samples=%d target_mask=0x%llx\n",
       av_get_sample_fmt_name(static_cast<AVSampleFormat>(input->format)), input->format,
       input->sample_rate, input->ch_layout.nb_channels, inputLayoutDescription,
       input->nb_samples, static_cast<unsigned long long>(m_OutputLayout));
@@ -121,7 +121,7 @@ private:
         av_channel_layout_index_from_channel(&input->ch_layout, AV_CHAN_FRONT_RIGHT) < 0 ||
         input->sample_rate <= 0 || av_get_sample_fmt_name(
           static_cast<AVSampleFormat>(input->format)) == nullptr) {
-      av_log(nullptr, AV_LOG_ERROR, "[SurroundUpmix] unsupported input frame (stereo-or-less, missing FL/FR, invalid rate or format)\\n");
+      av_log(nullptr, AV_LOG_ERROR, "[SurroundUpmix] unsupported input frame (stereo-or-less, missing FL/FR, invalid rate or format)\n");
       return false;
     }
 
@@ -193,7 +193,7 @@ private:
       avfilter_graph_free(&graph);
       return false;
     }
-    av_log(nullptr, AV_LOG_WARNING, "[SurroundUpmix] graph configured successfully: input=%s output=%s\\n", layout, outputLayout);
+    av_log(nullptr, AV_LOG_WARNING, "[SurroundUpmix] graph configured successfully: input=%s output=%s\n", layout, outputLayout);
 
     m_Graph = graph;
     m_Source = source;
@@ -228,7 +228,7 @@ private:
         ? std::min(frame->nb_samples, realRemaining)
         : frame->nb_samples;
       if (validSamples > 0 && !output(frame, validSamples)) {
-        av_log(nullptr, AV_LOG_ERROR, "[SurroundUpmix] output callback rejected frame: samples=%d valid=%d format=%s channels=%d rate=%d\\n",
+        av_log(nullptr, AV_LOG_ERROR, "[SurroundUpmix] output callback rejected frame: samples=%d valid=%d format=%s channels=%d rate=%d\n",
           frame->nb_samples, validSamples, av_get_sample_fmt_name(static_cast<AVSampleFormat>(frame->format)),
           frame->ch_layout.nb_channels, frame->sample_rate);
         av_frame_free(&frame);
