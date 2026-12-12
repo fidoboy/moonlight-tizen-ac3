@@ -122,6 +122,7 @@ public:
     bool flushAttempted = false;
     int packetFrames = 0;
     int packetSamples = 0;
+    m_BypassStagingOverflow = false;
     m_UpmixStagedSamples = 0;
     m_BypassStagedSamples = 0;
 
@@ -153,10 +154,32 @@ public:
 
       if (useBypassShadow) {
         if (!AppendBypassStaging(m_Frame, m_Frame->nb_samples)) {
-          // A shadow conversion failure is a decoder-side conversion failure,
-          // not a filter failure. Do not feed the stale pre-activation context.
+          if (!m_BypassStagingOverflow) {
+            // A swresample failure is not recoverable by the optional filter.
+            av_frame_unref(m_Frame);
+            return false;
+          }
+          // The packet exceeded the fixed transaction buffer. The filter is
+          // now permanently failed; commit the already converted prefix and
+          // stream the remainder through the same bypass shadow in order.
+          MarkUpmixFailed(kFailureBypassStaging);
+          packetFailed = true;
+          filterRequested = false;
+          flushRequested = false;
+          try {
+            CommitStaging(m_BypassPcmStaging, m_BypassStagedSamples, pcm);
+          } catch (...) {
+            av_frame_unref(m_Frame);
+            return false;
+          }
+          m_BypassStagedSamples = 0;
+          useBypassShadow = false;
+          if (!AppendPcm(m_Frame, m_Frame->nb_samples, pcm)) {
+            av_frame_unref(m_Frame);
+            return false;
+          }
           av_frame_unref(m_Frame);
-          return false;
+          continue;
         }
       }
 
@@ -390,10 +413,10 @@ private:
   bool AppendBypassStaging(AVFrame* frame, int validSamples) {
     if (!EnsureBypassShadow(frame)) return false;
     const int capacity = swr_get_out_samples(m_BypassResampler, validSamples);
-    if (capacity <= 0 ||
-        m_BypassStagedSamples + capacity >
-          static_cast<int>(m_BypassPcmStaging.size() / static_cast<size_t>(m_Channels))) {
-      MarkUpmixFailed(kFailureBypassStaging);
+    if (capacity <= 0) return false;
+    if (m_BypassStagedSamples + capacity >
+        static_cast<int>(m_BypassPcmStaging.size() / static_cast<size_t>(m_Channels))) {
+      m_BypassStagingOverflow = true;
       return false;
     }
     uint8_t* output[] = { reinterpret_cast<uint8_t*>(
@@ -485,6 +508,7 @@ private:
   std::vector<int16_t> m_UpmixPcmStaging;
   std::vector<int16_t> m_BypassPcmStaging;
   int m_UpmixStagedSamples = 0, m_BypassStagedSamples = 0;
+  bool m_BypassStagingOverflow = false;
   std::atomic<uint64_t> m_TimeNs{0}, m_Count{0};
 };
 /* The manually mapped host does not run C++ global constructors. */
