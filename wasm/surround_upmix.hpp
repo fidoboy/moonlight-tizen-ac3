@@ -46,6 +46,10 @@ public:
     }
 
     m_PendingSamples += input->nb_samples;
+    if (!m_SourceFirstFrameLogged) {
+      av_log(nullptr, AV_LOG_WARNING, "[SurroundUpmix] submitting first decoded frame to abuffer: samples=%d\n", input->nb_samples);
+      m_SourceFirstFrameLogged = true;
+    }
     const int result = av_buffersrc_add_frame_flags(
       m_Source, input, AV_BUFFERSRC_FLAG_KEEP_REF);
     if (result < 0) {
@@ -96,6 +100,8 @@ public:
     m_InputFormat = AV_SAMPLE_FMT_NONE;
     m_InputRate = 0;
     m_PendingSamples = 0;
+    m_SourceFirstFrameLogged = false;
+    m_SinkFirstFrameLogged = false;
   }
 
 private:
@@ -190,7 +196,11 @@ private:
       result = av_opt_set_array(sink, "sample_formats", AV_OPT_SEARCH_CHILDREN,
         0, 1, AV_OPT_TYPE_SAMPLE_FMT, &format);
     }
-    if (result >= 0) { failedStage = "avfilter_graph_config"; result = avfilter_graph_config(graph, nullptr); }
+    if (result >= 0) {
+      failedStage = "avfilter_graph_config";
+      av_log(nullptr, AV_LOG_WARNING, "[SurroundUpmix] entering graph configuration\n");
+      result = avfilter_graph_config(graph, nullptr);
+    }
 
     av_channel_layout_uninit(&target);
     if (result < 0) {
@@ -219,6 +229,10 @@ private:
     while (true) {
       AVFrame* frame = av_frame_alloc();
       if (frame == nullptr) return false;
+      if (!m_SinkFirstFrameLogged) {
+        av_log(nullptr, AV_LOG_WARNING, "[SurroundUpmix] requesting first frame from abuffersink\n");
+        m_SinkFirstFrameLogged = true;
+      }
       const int result = av_buffersink_get_frame(m_Sink, frame);
       if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) {
         av_frame_free(&frame);
@@ -254,4 +268,6 @@ private:
   int m_InputRate = 0;
   int m_PendingSamples = 0;
   uint64_t m_OutputLayout = 0;
+  bool m_SourceFirstFrameLogged = false;
+  bool m_SinkFirstFrameLogged = false;
 };
