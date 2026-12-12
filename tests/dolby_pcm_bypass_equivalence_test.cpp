@@ -111,7 +111,7 @@ void CheckSha256(const uint8_t digest[32], const char* expected) {
   for (int i = 0; i < 32; ++i) std::snprintf(actual + i * 2, 3, "%02x", digest[i]);
   actual[64] = '\0';
   if (std::strcmp(actual, expected) != 0) {
-    std::fprintf(stderr, "expected SHA-256 %s, got %s\\n", expected, actual);
+    std::fprintf(stderr, "expected SHA-256 %s, got %s\n", expected, actual);
     Fail("bypass PCM differs from the pre-change golden reference");
   }
 }
@@ -201,7 +201,7 @@ void RunDirectSwrLayout(const char* name, uint64_t inputLayout, int channels,
   av_sha_final(sha, digest);
   av_free(sha);
   CheckSha256(digest, expectedSha256);
-  std::printf("SWR-DELAY %s: max=%lld samples\\n", name, static_cast<long long>(maxSwrDelay));
+  std::printf("SWR-DELAY %s: max=%lld samples\n", name, static_cast<long long>(maxSwrDelay));
   std::printf("BYPASS-EQUIVALENCE %s: packets=%d samples=%d bytes=%llu sha256=",
       name, kPacketCount, kPacketCount * 1536, static_cast<unsigned long long>(bytes));
   for (uint8_t byte : digest) std::printf("%02x", byte);
@@ -263,15 +263,20 @@ void ReportMemoryBudget(const char* route, int channels, bool opus) {
 
   const size_t upmixBytes = decoder.m_UpmixPcmStaging.size() * sizeof(int16_t);
   const size_t bypassBytes = decoder.m_BypassPcmStaging.size() * sizeof(int16_t);
-  const size_t silenceBytes = decoder.m_UpmixFilter.m_SilenceFrame &&
-      decoder.m_UpmixFilter.m_SilenceFrame->buf[0]
-    ? decoder.m_UpmixFilter.m_SilenceFrame->buf[0]->size : 0;
+  size_t silenceBytes = 0;
+  if (decoder.m_UpmixFilter.m_SilenceFrame) {
+    AVFrame* silence = decoder.m_UpmixFilter.m_SilenceFrame;
+    for (int i = 0; i < AV_NUM_DATA_POINTERS; ++i)
+      if (silence->buf[i]) silenceBytes += silence->buf[i]->size;
+    for (int i = 0; i < silence->nb_extended_buf; ++i)
+      if (silence->extended_buf[i]) silenceBytes += silence->extended_buf[i]->size;
+  }
   const size_t frameWrappers = 3 * sizeof(AVFrame);
   const int resamplerCount = (decoder.m_Resampler != nullptr) +
     (decoder.m_BypassResampler != nullptr) + (decoder.m_UpmixResampler != nullptr);
   std::printf("MEMORY %s ch=%d: upmix-stage=%zu bypass-stage=%zu silence-buffer=%zu "
               "AVFrame-wrappers(3)=%zu fixed-total=%zu resampler-contexts=%d "
-              "retained-original-AVFrame-refs=0\\n",
+              "retained-original-AVFrame-refs=0\n",
     route, channels, upmixBytes, bypassBytes, silenceBytes, frameWrappers,
     upmixBytes + bypassBytes + silenceBytes + frameWrappers, resamplerCount);
 
@@ -407,7 +412,7 @@ void RunActivationAfterBypassCase(int bypassPackets) {
         "post-activation-failure decode failed");
   Check(expectedSamples == actualSamples && expected == actual,
         "post-failure bypass shadow did not preserve resampler continuity");
-  std::printf("PASS: activation after %d bypass packets leaves original SwrContext untouched\\n",
+  std::printf("PASS: activation after %d bypass packets leaves original SwrContext untouched\n",
     bypassPackets);
 }
 
@@ -480,7 +485,7 @@ void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
     ? swr_get_delay(candidate.m_BypassResampler, kRate) : 0;
   int64_t upmixDelay = candidate.m_UpmixResampler
     ? swr_get_delay(candidate.m_UpmixResampler, kRate) : 0;
-  std::printf("SWR-DELAY failpoint=%d warmup=%d: bypass=%lld upmix=%lld samples\\n",
+  std::printf("SWR-DELAY failpoint=%d warmup=%d: bypass=%lld upmix=%lld samples\n",
     failPoint, warmupPackets, static_cast<long long>(bypassDelay),
     static_cast<long long>(upmixDelay));
   Check(bypassDelay == 0 && upmixDelay == 0,
@@ -502,7 +507,7 @@ void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
         "bypass output after injected failure differs from reference");
   Check(candidate.UpmixFailureCode() != 0 && candidate.UpmixFailureCount() == 1,
         "injected failure did not latch FAILED exactly once");
-  std::printf("PASS: failpoint=%d after=%d packets; bypass output byte-identical\\n",
+  std::printf("PASS: failpoint=%d after=%d packets; bypass output byte-identical\n",
     failPoint, warmupPackets);
 
   candidate.SetUpmixEnabled(true);
@@ -603,7 +608,7 @@ int main() {
   uint8_t digest[32];
   av_sha_final(sha, digest);
   av_free(sha);
-  std::printf("SWR-DELAY 7.1-no-layout-conversion: max=%lld samples\\n", static_cast<long long>(maxSwrDelay));
+  std::printf("SWR-DELAY 7.1-no-layout-conversion: max=%lld samples\n", static_cast<long long>(maxSwrDelay));
   CheckSha256(digest, "6f702565a28fa9737e8dd8396213bb398134102f9d876ca9cf5be54911d73190");
   std::printf("BYPASS-EQUIVALENCE 7.1-no-layout-conversion: packets=%d samples=%d bytes=%llu sha256=",
       kPacketCount, kPacketCount * 1536, static_cast<unsigned long long>(bytes));
