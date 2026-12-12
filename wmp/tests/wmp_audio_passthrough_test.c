@@ -661,6 +661,7 @@ static void test_audio_processing_route_classification(void)
 extern void opus_eac3_transcoder_test_fail_graph_config(void);
 extern int opus_eac3_transcoder_test_graph_config_error(void);
 extern int opus_eac3_transcoder_test_last_failure_stage(void);
+extern void opus_eac3_transcoder_test_last_failure_details(int *, int *, int *);
 
 static void run_real_upmix_graph_failure_case(int packet_samples, int activate_mid_session)
 {
@@ -726,8 +727,12 @@ static void run_real_upmix_graph_failure_case(int packet_samples, int activate_m
                 g_video_renderer_error_count,
                 __atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE),
                 failure_code, failure_count);
-            fprintf(stderr, "HARNESS TRANSCODE FAILURE STAGE: %d\\n",
-                opus_eac3_transcoder_test_last_failure_stage());
+            int fifo_size = -1, fifo_space = -1, bypass_samples = -1;
+            opus_eac3_transcoder_test_last_failure_details(
+                &fifo_size, &fifo_space, &bypass_samples);
+            fprintf(stderr, "HARNESS TRANSCODE FAILURE STAGE: %d fifo_size=%d fifo_space=%d bypass_samples=%d\\n",
+                opus_eac3_transcoder_test_last_failure_stage(),
+                fifo_size, fifo_space, bypass_samples);
         }
         assert(g_video_renderer_error_count == 0);
         assert(__atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE) == 0);
