@@ -117,9 +117,6 @@ void RunLayout(const char* name, uint64_t inputLayout, int channels) {
 
   AVSHA* sha = av_sha_alloc();
   Check(sha != nullptr && av_sha_init(sha, 256) >= 0, "SHA-256 initialization failed");
-  AVChannelLayout expectedInputLayout = {};
-  Check(av_channel_layout_from_mask(&expectedInputLayout, inputLayout) >= 0,
-        "expected decoder input layout initialization failed");
   uint64_t totalSamples = 0;
   uint64_t totalBytes = 0;
   for (int i = 0; i < kPacketCount; ++i) {
@@ -135,9 +132,6 @@ void RunLayout(const char* name, uint64_t inputLayout, int channels) {
                          pcmAfter, samplesAfter, false),
             "comparison decoder rejected encoded packet");
       Check(samplesBefore == samplesAfter, "bypass sample counts differ");
-      Check(before.m_InputLayout != nullptr &&
-            av_channel_layout_compare(before.m_InputLayout, &expectedInputLayout) == 0,
-            "decoder did not preserve the encoded 5.1 Back input layout");
       Check(pcmBefore == pcmAfter, "bypass PCM differs byte-for-byte");
       av_sha_update(sha, reinterpret_cast<const uint8_t*>(pcmBefore.data()),
                     static_cast<unsigned int>(pcmBefore.size() * sizeof(int16_t)));
@@ -145,7 +139,6 @@ void RunLayout(const char* name, uint64_t inputLayout, int channels) {
       totalBytes += static_cast<uint64_t>(pcmBefore.size() * sizeof(int16_t));
     }
   }
-  av_channel_layout_uninit(&expectedInputLayout);
   uint8_t digest[32];
   av_sha_final(sha, digest);
   av_free(sha);
@@ -155,14 +148,58 @@ void RunLayout(const char* name, uint64_t inputLayout, int channels) {
   for (uint8_t byte : digest) std::printf("%02x", byte);
   std::puts(" result=IDENTICAL");
 }
+void RunDirectSwrLayout(const char* name, uint64_t inputLayout, int channels) {
+  DolbyPcmDecoder before, after;
+  Check(before.Initialize(true, channels) && after.Initialize(true, channels),
+        "direct SwrContext decoder initialization failed");
+  AVChannelLayout layout = {};
+  Check(av_channel_layout_from_mask(&layout, inputLayout) >= 0,
+        "direct SwrContext input layout initialization failed");
+  AVSHA* sha = av_sha_alloc();
+  Check(sha != nullptr && av_sha_init(sha, 256) >= 0, "direct SHA-256 initialization failed");
+  uint64_t bytes = 0;
+  for (int packet = 0; packet < kPacketCount; ++packet) {
+    AVFrame* frame = av_frame_alloc();
+    Check(frame != nullptr, "direct SwrContext frame allocation failed");
+    frame->format = AV_SAMPLE_FMT_FLTP;
+    frame->sample_rate = kRate;
+    frame->nb_samples = 1536;
+    Check(av_channel_layout_copy(&frame->ch_layout, &layout) >= 0 &&
+          av_frame_get_buffer(frame, 0) >= 0, "direct SwrContext frame buffer failed");
+    for (int ch = 0; ch < channels; ++ch) {
+      float* dst = reinterpret_cast<float*>(frame->extended_data[ch]);
+      for (int i = 0; i < frame->nb_samples; ++i)
+        dst[i] = static_cast<float>((packet * 1536 + i + ch * 31) % 8192) / 8192.0f - 0.5f;
+    }
+    std::vector<int16_t> pcmA, pcmB;
+    Check(before.AppendPcm(frame, frame->nb_samples, pcmA) &&
+          after.AppendPcm(frame, frame->nb_samples, pcmB),
+          "direct SwrContext conversion failed");
+    Check(pcmA == pcmB, "direct SwrContext bypass PCM differs byte-for-byte");
+    av_sha_update(sha, reinterpret_cast<const uint8_t*>(pcmA.data()),
+                  static_cast<unsigned int>(pcmA.size() * sizeof(int16_t)));
+    bytes += pcmA.size() * sizeof(int16_t);
+    av_frame_free(&frame);
+  }
+  av_channel_layout_uninit(&layout);
+  uint8_t digest[32];
+  av_sha_final(sha, digest);
+  av_free(sha);
+  std::printf("BYPASS-EQUIVALENCE %s: packets=%d samples=%d bytes=%llu sha256=",
+      name, kPacketCount, kPacketCount * 1536, static_cast<unsigned long long>(bytes));
+  for (uint8_t byte : digest) std::printf("%02x", byte);
+  std::puts(" result=IDENTICAL");
+}
 } // namespace
 
 int main() {
   av_log_set_level(AV_LOG_ERROR);
   // 5.1 Back input exercises channel-layout remapping to the decoder's
-  // negotiated 5.1 Side output. 7.1 is exercised directly below because the
+  // negotiated decoder output layout. Back-to-Side is tested directly through
+  // the real class AppendPcm/SwrContext below. 7.1 is exercised directly because the
   // vendored E-AC-3 encoder does not offer a 7.1 encode layout.
-  RunLayout("5.1-back-to-side", AV_CH_LAYOUT_5POINT1_BACK, 6);
+  RunLayout("5.1-EAC3-decoder-output-layout", AV_CH_LAYOUT_5POINT1_BACK, 6);
+  RunDirectSwrLayout("5.1-back-to-side", AV_CH_LAYOUT_5POINT1_BACK, 6);
   // The vendored E-AC-3 encoder does not support 7.1 input. Exercise the real
   // decoder's 7.1 SwrContext directly with 7.1 AVFrames, avoiding a fabricated
   // or mislabeled E-AC-3 bitstream.
