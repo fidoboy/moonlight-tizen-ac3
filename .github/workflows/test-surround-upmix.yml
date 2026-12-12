@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/ffmpeg-surround-filter
+      - fix/bypass-staging-sliding-window
 
 permissions:
   contents: read
