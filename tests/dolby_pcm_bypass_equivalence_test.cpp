@@ -117,6 +117,9 @@ void RunLayout(const char* name, uint64_t inputLayout, int channels) {
 
   AVSHA* sha = av_sha_alloc();
   Check(sha != nullptr && av_sha_init(sha, 256) >= 0, "SHA-256 initialization failed");
+  AVChannelLayout expectedInputLayout = {};
+  Check(av_channel_layout_from_mask(&expectedInputLayout, inputLayout) >= 0,
+        "expected decoder input layout initialization failed");
   uint64_t totalSamples = 0;
   uint64_t totalBytes = 0;
   for (int i = 0; i < kPacketCount; ++i) {
@@ -132,6 +135,9 @@ void RunLayout(const char* name, uint64_t inputLayout, int channels) {
                          pcmAfter, samplesAfter, false),
             "comparison decoder rejected encoded packet");
       Check(samplesBefore == samplesAfter, "bypass sample counts differ");
+      Check(before.m_InputLayout != nullptr &&
+            av_channel_layout_compare(before.m_InputLayout, &expectedInputLayout) == 0,
+            "decoder did not preserve the encoded 5.1 Back input layout");
       Check(pcmBefore == pcmAfter, "bypass PCM differs byte-for-byte");
       av_sha_update(sha, reinterpret_cast<const uint8_t*>(pcmBefore.data()),
                     static_cast<unsigned int>(pcmBefore.size() * sizeof(int16_t)));
@@ -139,16 +145,23 @@ void RunLayout(const char* name, uint64_t inputLayout, int channels) {
       totalBytes += static_cast<uint64_t>(pcmBefore.size() * sizeof(int16_t));
     }
   }
-  std::printf("BYPASS-EQUIVALENCE %s: packets=%d samples=%llu bytes=%llu result=IDENTICAL\n",
+  av_channel_layout_uninit(&expectedInputLayout);
+  uint8_t digest[32];
+  av_sha_final(sha, digest);
+  av_free(sha);
+  std::printf("BYPASS-EQUIVALENCE %s: packets=%d samples=%llu bytes=%llu sha256=",
     name, kPacketCount, static_cast<unsigned long long>(totalSamples),
     static_cast<unsigned long long>(totalBytes));
+  for (uint8_t byte : digest) std::printf("%02x", byte);
+  std::puts(" result=IDENTICAL");
 }
 } // namespace
 
 int main() {
   av_log_set_level(AV_LOG_ERROR);
   // 5.1 Back input exercises channel-layout remapping to the decoder's
-  // negotiated 5.1 Side output. 7.1 exercises the no-remap path.
+  // negotiated 5.1 Side output. 7.1 is exercised directly below because the
+  // vendored E-AC-3 encoder does not offer a 7.1 encode layout.
   RunLayout("5.1-back-to-side", AV_CH_LAYOUT_5POINT1_BACK, 6);
   // The vendored E-AC-3 encoder does not support 7.1 input. Exercise the real
   // decoder's 7.1 SwrContext directly with 7.1 AVFrames, avoiding a fabricated
