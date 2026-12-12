@@ -22,7 +22,7 @@ WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/dolby-bypass-asan.XXXXXX")"
 trap 'rm -rf "$WORK_DIR"' EXIT
 TEST_BINARY="$WORK_DIR/dolby_pcm_bypass_equivalence_test"
 
-c++ -std=c++17 -O1 -g -Wall -Wextra -DMOONLIGHT_UPMIX_TESTING \
+c++ -std=c++17 -O1 -g -Wall -Wextra -DMOONLIGHT_UPMIX_TESTING -DEXPECT_NO_STEADY_COPY \
     -fsanitize=address,leak -fno-omit-frame-pointer \
     -I"$ROOT/moonlight-common-c/src" \
     -I"$ROOT/wmp/engine/mlclient" \

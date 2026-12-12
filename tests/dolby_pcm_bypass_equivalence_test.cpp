@@ -388,6 +388,30 @@ void TestDolbyRealDecodePacketBoundsAndFailurePosition() {
   std::puts("PASS: Dolby Cleanup followed by Initialize resets FAILED on the same instance");
 }
 
+void TestOpusBypassShadowFailure() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 5760);
+  const auto packet = source.Encode(0);
+  OpusDolbyTranscoder baseline, failed;
+  Check(baseline.Initialize(&source.config, 6, false, true) &&
+        failed.Initialize(&source.config, 6, false, true),
+        "shadow-failure test initialization failed");
+  failed.SetUpmixEnabled(true);
+  SurroundUpmixFilter::SetTestFailurePoint(SurroundUpmixFilter::TestFailBypassShadow);
+  std::vector<std::vector<uint8_t>> baselinePackets, failedPackets;
+  Check(baseline.Transcode(packet.data(), static_cast<int>(packet.size()),
+                           baselinePackets, false),
+        "shadow-failure baseline Transcode failed");
+  Check(failed.Transcode(packet.data(), static_cast<int>(packet.size()),
+                         failedPackets, false),
+        "EnsureBypassShadow failure made Transcode return false");
+  Check(failed.GetUpmixFailureCount() == 1 && failed.GetUpmixFailureCode() == 2,
+        "EnsureBypassShadow failure did not latch FAILED with reason 2");
+  Check(failedPackets == baselinePackets,
+        "EnsureBypassShadow failure did not preserve the direct bypass output");
+  std::puts("PASS: EnsureBypassShadow failure latches FAILED and bypasses without Transcode false");
+}
+
 void TestOpusBypassCopyAfterDisableAndFailed() {
   OpusPacketEncoder source;
   source.Initialize(6, 5760);
@@ -435,15 +459,17 @@ void TestOpusBypassCopyAfterDisableAndFailed() {
     static_cast<unsigned long long>(transitionBytes),
     static_cast<unsigned long long>(disabledCalls),
     static_cast<unsigned long long>(disabledBytes));
-  Check(disabledCalls == 3 && disabledBytes > 0,
-        "expected the test to detect current AppendBypassFrame copies after disable");
+  Check(transitionCalls == 1 && transitionBytes > 0,
+        "the first disable packet must retain the provisional Flush staging");
+  Check(disabledCalls == 0 && disabledBytes == 0,
+        "steady bypass after disable must not use AppendBypassFrame copies");
 
   transcoder.SetUpmixEnabled(true);
   output.clear();
   Check(transcoder.Transcode(packets[6].data(), static_cast<int>(packets[6].size()),
                              output, false),
         "Opus reactivation Transcode failed");
-  Check(OpusDolbyTranscoder::GetTestAppendBypassCalls() == 4,
+  Check(OpusDolbyTranscoder::GetTestAppendBypassCalls() == 1,
         "Opus bypass staging did not resume on reactivation");
 
   OpusDolbyTranscoder failed;
@@ -471,8 +497,8 @@ void TestOpusBypassCopyAfterDisableAndFailed() {
   std::printf("COPY-AFTER-FAILED steady packets=3 calls=%llu bytes=%llu\n",
     static_cast<unsigned long long>(failedCalls),
     static_cast<unsigned long long>(failedBytes));
-  Check(failedCalls == 3 && failedBytes > 0,
-        "expected the test to detect current AppendBypassFrame copies after FAILED");
+  Check(failedCalls == 0 && failedBytes == 0,
+        "FAILED steady bypass must not use AppendBypassFrame copies");
   std::puts("PASS: Opus bypass staging copy counters after disable, reactivation, and FAILED");
 }
 
@@ -498,6 +524,20 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
     g_capturePcm = nullptr;
     g_captureFifo = nullptr;
     Check(ok, "counter characterization Transcode failed");
+    return pcm;
+  };
+  auto capturePcmWithoutCounter = [&](OpusDolbyTranscoder& decoder,
+                                      const std::vector<uint8_t>& packet,
+                                      std::vector<std::vector<uint8_t>>& encoded) {
+    CallPcm pcm(6);
+    g_counterInjectionEnabled = false;
+    g_captureFifo = decoder.m_AudioFifo;
+    g_captureChannels = 6;
+    g_capturePcm = &pcm;
+    const bool ok = decoder.Transcode(packet.data(), static_cast<int>(packet.size()), encoded, false);
+    g_capturePcm = nullptr;
+    g_captureFifo = nullptr;
+    Check(ok, "PCM comparison Transcode failed");
     return pcm;
   };
   auto resetCounter = [](OpusDolbyTranscoder& decoder) {
@@ -747,6 +787,48 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
   };
   runScenario(false);
   runScenario(true);
+
+  auto compareLegacyAndDirect = [&](bool failedScenario) {
+    OpusDolbyTranscoder legacy, direct;
+    Check(legacy.Initialize(&source.config, 6, false, true) &&
+          direct.Initialize(&source.config, 6, false, true),
+          "legacy/direct PCM comparison initialization failed");
+    legacy.SetTestForceLegacyBypassStaging(true);
+    legacy.SetUpmixEnabled(true);
+    direct.SetUpmixEnabled(true);
+    std::vector<std::vector<uint8_t>> legacyEncoded, directEncoded;
+    uint64_t comparedSamples = 0;
+    for (int i = 0; i < 80; ++i) {
+      if (i == 8) {
+        if (failedScenario) {
+          SurroundUpmixFilter::SetTestFailurePoint(SurroundUpmixFilter::TestFailSourceSend);
+          auto legacyPcm = capturePcmWithoutCounter(legacy, packets[i], legacyEncoded);
+          SurroundUpmixFilter::SetTestFailurePoint(SurroundUpmixFilter::TestFailSourceSend);
+          auto directPcm = capturePcmWithoutCounter(direct, packets[i], directEncoded);
+          Check(legacyPcm == directPcm,
+                "legacy/direct PCM differs in the FAILED transition packet");
+          continue;
+        }
+        legacy.SetUpmixEnabled(false);
+        direct.SetUpmixEnabled(false);
+      }
+      auto legacyPcm = capturePcmWithoutCounter(legacy, packets[i], legacyEncoded);
+      auto directPcm = capturePcmWithoutCounter(direct, packets[i], directEncoded);
+      Check(legacyPcm == directPcm,
+            failedScenario
+              ? "legacy/direct PCM differs after FAILED"
+              : "legacy/direct PCM differs after disable");
+      for (int channel = 0; channel < 6; ++channel)
+        comparedSamples += legacyPcm[channel].size();
+    }
+    std::printf("PASS: 0bfe953 legacy staging vs corrected direct bypass PCM identical; "
+                "scenario=%s samples=%llu\\n",
+      failedScenario ? "FAILED" : "DISABLE",
+      static_cast<unsigned long long>(comparedSamples));
+  };
+  compareLegacyAndDirect(false);
+  compareLegacyAndDirect(true);
+
   std::puts("NOT COVERED: 7.1 DolbyPcmDecoder transition; no validated 7.1 E-AC-3 fixture in this harness");
 }
 
@@ -1514,6 +1596,7 @@ int main() {
   ReportMemoryBudget("Dolby-Opus", 6, true);
   ReportMemoryBudget("Dolby-Opus", 8, true);
   TestDolbyRealDecodePacketBoundsAndFailurePosition();
+  TestOpusBypassShadowFailure();
   TestOpusBypassCopyAfterDisableAndFailed();
   TestCounterInstrumentValidityAndAlignedTransitions();
 

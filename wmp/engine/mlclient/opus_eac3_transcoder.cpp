@@ -225,9 +225,9 @@ bool OpusDolbyTranscoder::EnsureBypassShadow() {
   if (SurroundUpmixFilter::ShouldInjectTestFailure(
         SurroundUpmixFilter::TestFailBypassShadow)) return false;
 #endif
-  if (m_UpmixBypassPrepared) return true;
+  if (m_BypassShadowPrepared) return true;
   if (!m_Resampler) {
-    m_UpmixBypassPrepared = true;
+    m_BypassShadowPrepared = true;
     return true;
   }
   if (swr_get_delay(m_Resampler, 48000) != 0) return false;
@@ -248,7 +248,7 @@ bool OpusDolbyTranscoder::EnsureBypassShadow() {
     swr_free(&m_BypassResampler);
     return false;
   }
-  m_UpmixBypassPrepared = true;
+  m_BypassShadowPrepared = true;
   return true;
 }
 
@@ -439,7 +439,11 @@ bool OpusDolbyTranscoder::Transcode(
   }
   bool flushRequested = !upmixEnabled &&
     !m_UpmixFailed.load(std::memory_order_acquire) && m_UpmixFilter.IsActive();
-  bool useBypassStaging = m_UpmixBypassPrepared;
+  bool useBypassStaging = filterRequested || flushRequested;
+#ifdef MOONLIGHT_UPMIX_TESTING
+  if (m_TestForceLegacyBypassStaging)
+    useBypassStaging = m_BypassShadowPrepared;
+#endif
   bool packetFailed = false;
   bool flushAttempted = false;
   int packetFrames = 0;
@@ -447,6 +451,18 @@ bool OpusDolbyTranscoder::Transcode(
   m_UpmixStagedSamples = 0;
   m_BypassStagedSamples = 0;
   m_BypassStagingOverflow = false;
+
+  if (filterRequested || flushRequested) {
+    if (EnsureBypassShadow()) {
+      useBypassStaging = true;
+    } else {
+      MarkUpmixFailed(2); // Preserve the original SwrContext and bypass directly.
+      filterRequested = false;
+      flushRequested = false;
+      packetFailed = true;
+      useBypassStaging = false;
+    }
+  }
 
   while (true) {
     const int receiveResult = avcodec_receive_frame(m_DecoderContext, m_DecodedFrame);
@@ -470,17 +486,6 @@ bool OpusDolbyTranscoder::Transcode(
     if (av_channel_layout_from_mask(&m_DecodedFrame->ch_layout, inputLayout) < 0) {
       av_frame_unref(m_DecodedFrame);
       return false;
-    }
-
-    if ((filterRequested || flushRequested) && !useBypassStaging) {
-      if (EnsureBypassShadow()) {
-        useBypassStaging = true;
-      } else {
-        MarkUpmixFailed(2); // Cannot clone bypass SwrContext without losing its state.
-        filterRequested = false;
-        flushRequested = false;
-        packetFailed = true;
-      }
     }
 
     if (useBypassStaging) {
@@ -679,7 +684,7 @@ void OpusDolbyTranscoder::Cleanup() {
   m_UpmixFailed.store(false, std::memory_order_relaxed);
   m_UpmixFailureCode.store(0, std::memory_order_relaxed);
   m_UpmixFailureCount.store(0, std::memory_order_relaxed);
-  m_UpmixBypassPrepared = false;
+  m_BypassShadowPrepared = false;
   m_BypassStagingOverflow = false;
   m_UpmixStagedSamples = m_BypassStagedSamples = 0;
   m_MaxPacketFrames = m_MaxPacketSamples = 0;

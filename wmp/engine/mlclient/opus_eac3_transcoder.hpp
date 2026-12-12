@@ -48,6 +48,9 @@ public:
   uint64_t GetTestNormalBypassBytes() const { return m_TestNormalBypassBytes; }
   uint64_t GetTestNormalBypassCalls() const { return m_TestNormalBypassCalls; }
   uint64_t GetTestDirectBypassPendingSamples() const { return m_TestDirectBypassPendingSamples; }
+  void SetTestForceLegacyBypassStaging(bool enabled) {
+    m_TestForceLegacyBypassStaging = enabled;
+  }
 #endif
 
 private:
@@ -80,7 +83,10 @@ private:
   uint64_t m_TestNormalBypassCalls = 0;
   uint64_t m_TestDirectBypassPendingSamples = 0;
 #endif
-  bool m_UpmixBypassPrepared = false;
+#ifdef MOONLIGHT_UPMIX_TESTING
+  bool m_TestForceLegacyBypassStaging = false;
+#endif
+  bool m_BypassShadowPrepared = false;
   bool m_BypassStagingOverflow = false;
   int m_UpmixStagedSamples = 0;
   int m_BypassStagedSamples = 0;
