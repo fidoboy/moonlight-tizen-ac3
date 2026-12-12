@@ -1383,6 +1383,8 @@ namespace MoonlightWmpHost
                 SurroundUpmixPendingRequest request = null;
                 string responseStatus = "error";
                 string responsePayload = "{\"error\":\"audio_processing_rejected\"}";
+                bool requestRemoved = false;
+                bool responseAttempted = false;
                 try
                 {
                     lock (SurroundUpmixRequestGate)
@@ -1398,6 +1400,7 @@ namespace MoonlightWmpHost
                             SurroundUpmixFailure.CompletionSucceeded(completion.Success, status) &&
                             request.Enabled == (completion.Enabled != 0);
                         SurroundUpmixRequests.Remove(completion.RequestId);
+                        requestRemoved = true;
 
                         if (finalSuccess)
                         {
@@ -1409,32 +1412,42 @@ namespace MoonlightWmpHost
 
                     // MessagePort delivery is outside the gate; it cannot stall
                     // ownership transfer for other requests or the FAILED poll.
+                    responseAttempted = true;
                     Respond(request.AppId, request.RemotePort, request.MessageId,
                         responseStatus, responsePayload);
                 }
                 catch (Exception ex)
                 {
-                    if (request == null)
+                    if (!responseAttempted)
                     {
-                        lock (SurroundUpmixRequestGate)
+                        if (!requestRemoved)
                         {
-                            if (SurroundUpmixRequests.TryGetValue(completion.RequestId, out request))
-                                SurroundUpmixRequests.Remove(completion.RequestId);
-                            else
-                                request = null;
+                            lock (SurroundUpmixRequestGate)
+                            {
+                                if (SurroundUpmixRequests.TryGetValue(completion.RequestId, out request))
+                                {
+                                    SurroundUpmixRequests.Remove(completion.RequestId);
+                                    requestRemoved = true;
+                                }
+                                else
+                                {
+                                    request = null;
+                                }
+                            }
                         }
-                    }
-                    if (request != null)
-                    {
-                        try
+                        if (request != null)
                         {
-                            Respond(request.AppId, request.RemotePort, request.MessageId, "error",
-                                "{\"error\":\"audio_processing_rejected\"}");
-                        }
-                        catch (Exception responseException)
-                        {
-                            Log.Error("WMP surround upmix completion error response failed: " +
-                                responseException.Message);
+                            try
+                            {
+                                responseAttempted = true;
+                                Respond(request.AppId, request.RemotePort, request.MessageId, "error",
+                                    "{\"error\":\"audio_processing_rejected\"}");
+                            }
+                            catch (Exception responseException)
+                            {
+                                Log.Error("WMP surround upmix completion error response failed: " +
+                                    responseException.Message);
+                            }
                         }
                     }
                     Log.Error("WMP surround upmix completion callback failed: " + ex.Message);
