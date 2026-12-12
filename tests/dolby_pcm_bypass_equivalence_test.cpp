@@ -960,6 +960,7 @@ void RunBypassStagingWindowScenario(int packetSamples, int packetCount,
     "actual_fifo_read encoder_in eac3_packets failure_code");
 
   for (int index = 0; index < packetCount; ++index) {
+    const bool failedAtCallStart = failed;
     const int preBypass = s_nativeTranscoder->m_BypassStagedSamples;
     const int preFilter = s_nativeTranscoder->m_UpmixFilter.m_PendingSamples;
     const uint64_t windowBeforeCall = referenceWindow;
