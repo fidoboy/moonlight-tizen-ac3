@@ -28,9 +28,19 @@ public:
   void Cleanup();
   double GetAverageProcessingLatencyMs() const;
   int GetOutputFrameSamples() const;
+  int GetUpmixFailureCode() const;
+  uint32_t GetUpmixFailureCount() const;
 
 private:
   bool DrainEncoder(std::vector<std::vector<uint8_t>>& encodedPackets);
+  void MarkUpmixFailed(int code);
+  bool PrepareUpmixStaging();
+  bool EnsureBypassShadow();
+  bool CanUpmixFrame(int currentFrames, int currentSamples, int nextSamples) const;
+  bool AppendBypassFrame(const AVFrame* frame);
+  bool AppendUpmixFrame(AVFrame* frame, int validSamples);
+  bool AppendNormalBypassFrame(AVFrame* frame);
+  bool CommitStagedFrame(AVFrame* frame, int samples);
 
   SurroundUpmixFilter m_UpmixFilter;
   std::atomic<bool> m_UpmixEnabled{false};
@@ -42,6 +52,18 @@ private:
   AVPacket* m_EncodedPacket = nullptr;
   AVAudioFifo* m_AudioFifo = nullptr;
   SwrContext* m_Resampler = nullptr;
+  SwrContext* m_BypassResampler = nullptr;
+  AVFrame* m_UpmixStagingFrame = nullptr;
+  AVFrame* m_BypassStagingFrame = nullptr;
+  bool m_UpmixBypassPrepared = false;
+  bool m_BypassStagingOverflow = false;
+  int m_UpmixStagedSamples = 0;
+  int m_BypassStagedSamples = 0;
+  int m_MaxPacketFrames = 0;
+  int m_MaxPacketSamples = 0;
+  std::atomic<bool> m_UpmixFailed{false};
+  std::atomic<int> m_UpmixFailureCode{0};
+  std::atomic<uint32_t> m_UpmixFailureCount{0};
   uint64_t m_ChannelLayout = 0;
   int m_Channels = 0;
   int64_t m_NextEncoderPts = 0;
