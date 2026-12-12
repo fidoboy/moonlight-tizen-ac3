@@ -126,17 +126,23 @@ private:
 
     AVFilterGraph* graph = avfilter_graph_alloc();
     AVFilterContext *source = nullptr, *pan = nullptr, *surround = nullptr, *sink = nullptr;
+    const AVFilter* sourceFilter = avfilter_get_by_name("abuffer");
+    const AVFilter* panFilter = avfilter_get_by_name("pan");
+    const AVFilter* surroundFilter = avfilter_get_by_name("surround");
+    const AVFilter* sinkFilter = avfilter_get_by_name("abuffersink");
     int result = graph == nullptr ? AVERROR(ENOMEM) :
-      avfilter_graph_create_filter(&source, avfilter_get_by_name("abuffer"),
-        "upmix_input", sourceArgs, nullptr, graph);
+      (!sourceFilter || !panFilter || !surroundFilter || !sinkFilter)
+        ? AVERROR_FILTER_NOT_FOUND
+        : avfilter_graph_create_filter(&source, sourceFilter,
+            "upmix_input", sourceArgs, nullptr, graph);
     if (result >= 0)
-      result = avfilter_graph_create_filter(&pan, avfilter_get_by_name("pan"),
+      result = avfilter_graph_create_filter(&pan, panFilter,
         "upmix_extract_lr", "stereo|c0=FL|c1=FR", nullptr, graph);
     if (result >= 0)
-      result = avfilter_graph_create_filter(&surround, avfilter_get_by_name("surround"),
+      result = avfilter_graph_create_filter(&surround, surroundFilter,
         "upmix_surround", surroundArgs, nullptr, graph);
     if (result >= 0)
-      result = avfilter_graph_create_filter(&sink, avfilter_get_by_name("abuffersink"),
+      result = avfilter_graph_create_filter(&sink, sinkFilter,
         "upmix_output", nullptr, nullptr, graph);
     if (result >= 0) result = avfilter_link(source, 0, pan, 0);
     if (result >= 0) result = avfilter_link(pan, 0, surround, 0);
