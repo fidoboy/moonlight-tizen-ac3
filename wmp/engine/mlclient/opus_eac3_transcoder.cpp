@@ -27,7 +27,7 @@ OpusDolbyTranscoder::~OpusDolbyTranscoder() {
 }
 
 void OpusDolbyTranscoder::SetUpmixEnabled(bool enabled) {
-  av_log(nullptr, AV_LOG_WARNING, "[OpusDolbyTranscoder] hot upmix toggle received: enabled=%d channels=%d\\n", enabled ? 1 : 0, m_Channels);
+  av_log(nullptr, AV_LOG_WARNING, "[OpusDolbyTranscoder] hot upmix toggle received: enabled=%d channels=%d\n", enabled ? 1 : 0, m_Channels);
   m_UpmixEnabled.store(enabled, std::memory_order_release);
 }
 
@@ -234,7 +234,7 @@ bool OpusDolbyTranscoder::Transcode(
       if (!m_UpmixFilter.Process(m_DecodedFrame, [&](AVFrame* upmixed, int validSamples) {
             return WriteUpmixFifoFrame(m_AudioFifo, upmixed, validSamples);
           })) {
-        av_log(nullptr, AV_LOG_ERROR, "[OpusDolbyTranscoder] surround filter rejected decoded Opus frame (channels=%d samples=%d)\\n", m_Channels, m_DecodedFrame->nb_samples);
+        av_log(nullptr, AV_LOG_ERROR, "[OpusDolbyTranscoder] surround filter rejected decoded Opus frame (channels=%d samples=%d)\n", m_Channels, m_DecodedFrame->nb_samples);
         av_frame_unref(m_DecodedFrame);
         return false;
       }
@@ -410,7 +410,7 @@ extern "C" int opus_eac3_transcoder_init(const void* opusConfiguration, int chan
 
 extern "C" int opus_eac3_transcoder_set_upmix_enabled(int enabled)
 {
-    av_log(nullptr, AV_LOG_WARNING, "[WMP/OpusEac3] native hot upmix request: enabled=%d transcoder=%p\\n", enabled != 0, static_cast<void*>(s_nativeTranscoder));
+    av_log(nullptr, AV_LOG_WARNING, "[WMP/OpusEac3] native hot upmix request: enabled=%d transcoder=%p\n", enabled != 0, static_cast<void*>(s_nativeTranscoder));
     if (s_nativeTranscoder == nullptr) return -1;
     s_nativeTranscoder->SetUpmixEnabled(enabled != 0);
     return 0;
@@ -429,7 +429,7 @@ extern "C" int opus_eac3_transcoder_process(
     *packetCount = 0;
     s_nativeEncodedPackets->clear();
     if (!s_nativeTranscoder->Transcode(data, size, *s_nativeEncodedPackets, collectStats != 0)) {
-        av_log(nullptr, AV_LOG_ERROR, "[WMP/OpusEac3] Transcode returned failure; aborting native audio packet\\n");
+        av_log(nullptr, AV_LOG_ERROR, "[WMP/OpusEac3] Transcode returned failure; aborting native audio packet\n");
         return -1;
     }
     if (s_nativeEncodedPackets->size() > static_cast<size_t>(packetCapacity)) {
