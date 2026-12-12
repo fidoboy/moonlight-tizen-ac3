@@ -444,7 +444,7 @@ void TestOpusTransitionBypassEquivalence(int channels, bool sideSurround,
   std::vector<std::vector<uint8_t>> refOutput, candidateOutput;
 
   // Keep the candidate's upmix active briefly, then transition to bypass.
-  candidate.SetUpmixEnabled(true);
+  if (!injectFailure) candidate.SetUpmixEnabled(true);
   for (int i = 0; i < 8; ++i) {
     refOutput.clear(); candidateOutput.clear();
     Check(reference.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
@@ -454,9 +454,6 @@ void TestOpusTransitionBypassEquivalence(int channels, bool sideSurround,
           "transition warmup Transcode failed");
   }
   if (injectFailure) {
-    candidate.Cleanup();
-    Check(candidate.Initialize(&source.config, channels, !sideSurround, true),
-          "FAILED transition reinitialize failed");
     candidate.SetUpmixEnabled(true);
     SurroundUpmixFilter::SetTestFailurePoint(
       SurroundUpmixFilter::TestFailBypassShadow);
