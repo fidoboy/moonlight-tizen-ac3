@@ -221,6 +221,10 @@ bool OpusDolbyTranscoder::PrepareUpmixStaging() {
 }
 
 bool OpusDolbyTranscoder::EnsureBypassShadow() {
+#ifdef MOONLIGHT_UPMIX_TESTING
+  if (SurroundUpmixFilter::ShouldInjectTestFailure(
+        SurroundUpmixFilter::TestFailBypassShadow)) return false;
+#endif
   if (m_UpmixBypassPrepared) return true;
   if (!m_Resampler) {
     m_UpmixBypassPrepared = true;
@@ -318,8 +322,25 @@ bool OpusDolbyTranscoder::AppendUpmixFrame(AVFrame* frame, int validSamples) {
 }
 
 bool OpusDolbyTranscoder::AppendNormalBypassFrame(AVFrame* frame) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+  ++m_TestNormalBypassCalls;
+  m_TestDirectBypassPendingSamples += static_cast<uint64_t>(m_BypassStagedSamples);
+#endif
   SwrContext* activeResampler = m_BypassResampler ? m_BypassResampler : m_Resampler;
-  if (!activeResampler) return WriteUpmixFifoFrame(m_AudioFifo, frame, frame->nb_samples);
+  if (!activeResampler) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+    for (int channel = 0; channel < m_Channels; ++channel) {
+      const uint8_t* bytes = reinterpret_cast<const uint8_t*>(frame->extended_data[channel]);
+      const size_t count = static_cast<size_t>(frame->nb_samples) * sizeof(float);
+      for (size_t i = 0; i < count; ++i) {
+        m_TestNormalBypassHash ^= bytes[i];
+        m_TestNormalBypassHash *= 1099511628211ULL;
+      }
+      m_TestNormalBypassBytes += count;
+    }
+#endif
+    return WriteUpmixFifoFrame(m_AudioFifo, frame, frame->nb_samples);
+  }
   if (!m_ResampledFrame) return false;
   const int maximumSamples = swr_get_out_samples(activeResampler, frame->nb_samples);
   if (maximumSamples <= 0) return false;
@@ -337,6 +358,17 @@ bool OpusDolbyTranscoder::AppendNormalBypassFrame(AVFrame* frame) {
     return false;
   }
   m_ResampledFrame->nb_samples = converted;
+#ifdef MOONLIGHT_UPMIX_TESTING
+  for (int channel = 0; channel < m_Channels; ++channel) {
+    const uint8_t* bytes = reinterpret_cast<const uint8_t*>(m_ResampledFrame->extended_data[channel]);
+    const size_t count = static_cast<size_t>(converted) * sizeof(float);
+    for (size_t i = 0; i < count; ++i) {
+      m_TestNormalBypassHash ^= bytes[i];
+      m_TestNormalBypassHash *= 1099511628211ULL;
+    }
+    m_TestNormalBypassBytes += count;
+  }
+#endif
   const bool written = WriteUpmixFifoFrame(m_AudioFifo, m_ResampledFrame, converted);
   av_frame_unref(m_ResampledFrame);
   return written;

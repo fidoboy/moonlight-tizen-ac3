@@ -43,6 +43,11 @@ public:
   }
   inline static std::atomic<uint64_t> s_TestAppendBypassCalls{0};
   inline static std::atomic<uint64_t> s_TestAppendBypassBytes{0};
+  void ResetTestNormalBypassHash() { m_TestNormalBypassHash = 1469598103934665603ULL; }
+  uint64_t GetTestNormalBypassHash() const { return m_TestNormalBypassHash; }
+  uint64_t GetTestNormalBypassBytes() const { return m_TestNormalBypassBytes; }
+  uint64_t GetTestNormalBypassCalls() const { return m_TestNormalBypassCalls; }
+  uint64_t GetTestDirectBypassPendingSamples() const { return m_TestDirectBypassPendingSamples; }
 #endif
 
 private:
@@ -69,6 +74,12 @@ private:
   SwrContext* m_BypassResampler = nullptr;
   AVFrame* m_UpmixStagingFrame = nullptr;
   AVFrame* m_BypassStagingFrame = nullptr;
+#ifdef MOONLIGHT_UPMIX_TESTING
+  uint64_t m_TestNormalBypassHash = 1469598103934665603ULL;
+  uint64_t m_TestNormalBypassBytes = 0;
+  uint64_t m_TestNormalBypassCalls = 0;
+  uint64_t m_TestDirectBypassPendingSamples = 0;
+#endif
   bool m_UpmixBypassPrepared = false;
   bool m_BypassStagingOverflow = false;
   int m_UpmixStagedSamples = 0;

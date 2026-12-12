@@ -429,6 +429,73 @@ void TestOpusBypassCopyAfterDisableAndFailed() {
   std::puts("PASS: Opus bypass staging copy counters after disable, reactivation, and FAILED");
 }
 
+
+void TestOpusTransitionBypassEquivalence(int channels, bool sideSurround,
+                                         bool injectFailure) {
+  OpusPacketEncoder source;
+  source.Initialize(channels, 120);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i < 80; ++i) packets.push_back(source.Encode(i));
+
+  OpusDolbyTranscoder reference, candidate;
+  Check(reference.Initialize(&source.config, channels, !sideSurround, true) &&
+        candidate.Initialize(&source.config, channels, !sideSurround, true),
+        "transition-equivalence transcoder initialization failed");
+  std::vector<std::vector<uint8_t>> refOutput, candidateOutput;
+
+  // Keep the candidate's upmix active briefly, then transition to bypass.
+  candidate.SetUpmixEnabled(true);
+  for (int i = 0; i < 8; ++i) {
+    refOutput.clear(); candidateOutput.clear();
+    Check(reference.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
+                              refOutput, false) &&
+          candidate.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
+                              candidateOutput, false),
+          "transition warmup Transcode failed");
+  }
+  if (injectFailure) {
+    candidate.Cleanup();
+    Check(candidate.Initialize(&source.config, channels, !sideSurround, true),
+          "FAILED transition reinitialize failed");
+    candidate.SetUpmixEnabled(true);
+    SurroundUpmixFilter::SetTestFailurePoint(
+      SurroundUpmixFilter::TestFailBypassShadow);
+    candidateOutput.clear();
+    Check(candidate.Transcode(packets[8].data(), static_cast<int>(packets[8].size()),
+                              candidateOutput, false),
+          "EnsureBypassShadow injected failure made Transcode return false");
+    Check(candidate.GetUpmixFailureCount() == 1,
+          "EnsureBypassShadow failure did not latch FAILED");
+  } else {
+    candidate.SetUpmixEnabled(false);
+    candidateOutput.clear();
+    Check(candidate.Transcode(packets[8].data(), static_cast<int>(packets[8].size()),
+                              candidateOutput, false),
+          "upmix disable transition Transcode failed");
+  }
+
+  for (int i = 9; i < 80; ++i) {
+    reference.ResetTestNormalBypassHash();
+    candidate.ResetTestNormalBypassHash();
+    refOutput.clear(); candidateOutput.clear();
+    Check(reference.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
+                              refOutput, false) &&
+          candidate.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
+                              candidateOutput, false),
+          "post-transition bypass Transcode failed");
+    Check(reference.GetTestNormalBypassCalls() > 0 &&
+          candidate.GetTestNormalBypassCalls() > 0,
+          "post-transition packet did not use direct bypass path");
+    Check(candidate.GetTestDirectBypassPendingSamples() == 0,
+          "direct bypass started while bypass staging still contained samples");
+    Check(reference.GetTestNormalBypassHash() == candidate.GetTestNormalBypassHash() &&
+          reference.GetTestNormalBypassBytes() == candidate.GetTestNormalBypassBytes(),
+          "post-transition bypass PCM differs from never-upmixed reference");
+  }
+  std::printf("PASS: Opus transition bypass equivalence channels=%d side=%d failed=%d packets=71\n",
+    channels, sideSurround ? 1 : 0, injectFailure ? 1 : 0);
+}
+
 void TestOpusSecondFrameAndSampleBound() {
   OPUS_MULTISTREAM_CONFIGURATION config = {};
   config.channelCount = 6;
@@ -1194,6 +1261,10 @@ int main() {
   ReportMemoryBudget("Dolby-Opus", 8, true);
   TestDolbyRealDecodePacketBoundsAndFailurePosition();
   TestOpusBypassCopyAfterDisableAndFailed();
+  TestOpusTransitionBypassEquivalence(6, true, false);
+  TestOpusTransitionBypassEquivalence(8, false, false);
+  TestOpusTransitionBypassEquivalence(6, true, true);
+  TestOpusTransitionBypassEquivalence(8, false, true);
   TestOpusSecondFrameAndSampleBound();
   TestTranscoderFifoCommitPrecheck();
   ReportTranscoderMemoryBudget(6, false);
