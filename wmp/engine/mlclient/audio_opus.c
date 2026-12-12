@@ -1281,7 +1281,6 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
                 esplus_audio_registration_complete(0);
                 return -1;
             }
-            dolby_pcm_decoder_set_upmix_enabled(__atomic_load_n(&s_surround_upmix_enabled, __ATOMIC_ACQUIRE));
             s_dolby_software_active = 1;
         } else {
             if (dolby_pcm_decoder_init_opus(config, s_channel_count) != 0) {
@@ -1289,7 +1288,6 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
                 esplus_audio_registration_complete(0);
                 return -1;
             }
-            dolby_pcm_decoder_set_upmix_enabled(__atomic_load_n(&s_surround_upmix_enabled, __ATOMIC_ACQUIRE));
             s_opus_ffmpeg_active = 1;
         }
     }
@@ -1304,7 +1302,6 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
             esplus_audio_registration_complete(0);
             return -1;
         }
-        opus_eac3_transcoder_set_upmix_enabled(__atomic_load_n(&s_surround_upmix_enabled, __ATOMIC_ACQUIRE));
         s_opus_eac3_transcoding = 1;
         MLT("OPUS -> E-AC-3 fallback selected: %d channels", s_channel_count);
     }
