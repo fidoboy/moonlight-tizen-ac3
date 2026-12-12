@@ -1440,15 +1440,19 @@ namespace MoonlightWmpHost
 
         private static void ResolvePendingSurroundUpmixRequestsAsFailed()
         {
+            List<SurroundUpmixPendingRequest> failedRequests;
             lock (SurroundUpmixRequestGate)
             {
-                foreach (KeyValuePair<ulong, SurroundUpmixPendingRequest> item in SurroundUpmixRequests)
-                {
-                    SurroundUpmixPendingRequest request = item.Value;
-                    Respond(request.AppId, request.RemotePort, request.MessageId, "error",
-                        "{\"error\":\"audio_processing_rejected\"}");
-                }
+                failedRequests = new List<SurroundUpmixPendingRequest>(SurroundUpmixRequests.Values);
                 SurroundUpmixRequests.Clear();
+            }
+
+            // MessagePort delivery can block. Never hold the request gate while
+            // responding; completion workers must remain free to acquire it.
+            foreach (SurroundUpmixPendingRequest request in failedRequests)
+            {
+                Respond(request.AppId, request.RemotePort, request.MessageId, "error",
+                    "{\"error\":\"audio_processing_rejected\"}");
             }
         }
 
