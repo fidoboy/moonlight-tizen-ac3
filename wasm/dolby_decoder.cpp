@@ -26,7 +26,9 @@ bool DolbySoftwareDecoder::InitializeOpus(
   int sampleRate, int outputChannels, int streams, int coupledStreams,
   const uint8_t* mapping, bool useBackSurround
 ) {
+  const bool upmixEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
   Cleanup();
+  m_UpmixEnabled.store(upmixEnabled, std::memory_order_release);
   if ((outputChannels != 2 && outputChannels != 6 && outputChannels != 8) ||
       sampleRate <= 0 || streams <= 0 || coupledStreams < 0 ||
       coupledStreams > streams || streams + coupledStreams > 255 ||
@@ -75,7 +77,9 @@ bool DolbySoftwareDecoder::InitializeOpus(
 }
 
 bool DolbySoftwareDecoder::Initialize(bool eac3, int outputChannels, bool useBackSurround) {
+  const bool upmixEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
   Cleanup();
+  m_UpmixEnabled.store(upmixEnabled, std::memory_order_release);
 
   if (outputChannels != 2 && outputChannels != 6 && outputChannels != 8) {
     return false;
