@@ -271,7 +271,8 @@ bool OpusDolbyTranscoder::AppendBypassFrame(const AVFrame* frame) {
   const int capacity = m_BypassResampler
     ? swr_get_out_samples(m_BypassResampler, frame->nb_samples) : frame->nb_samples;
   if (capacity <= 0) return false;
-  if (m_BypassStagedSamples + capacity > 6336) {
+  if (m_BypassStagedSamples < 0 || m_BypassStagedSamples > 6336 ||
+      capacity > 6336 - m_BypassStagedSamples) {
     m_BypassStagingOverflow = true;
     return false;
   }
@@ -284,7 +285,7 @@ bool OpusDolbyTranscoder::AppendBypassFrame(const AVFrame* frame) {
     }
     const int converted = swr_convert(m_BypassResampler, output, capacity,
       const_cast<const uint8_t**>(frame->extended_data), frame->nb_samples);
-    if (converted < 0) return false;
+    if (converted <= 0 || converted > capacity) return false;
 #ifdef MOONLIGHT_UPMIX_TESTING
     s_TestAppendBypassBytes.fetch_add(
       static_cast<uint64_t>(converted) * static_cast<uint64_t>(m_Channels) * sizeof(float),
@@ -335,7 +336,8 @@ bool OpusDolbyTranscoder::AppendUpmixFrame(AVFrame* frame, int validSamples) {
 #endif
   if (!m_UpmixStagingFrame || !frame || validSamples < 0) return false;
   if (validSamples == 0) return true;
-  if (m_UpmixStagedSamples + validSamples > 6336) return false;
+  if (m_UpmixStagedSamples < 0 || m_UpmixStagedSamples > 6336 ||
+      validSamples > 6336 - m_UpmixStagedSamples) return false;
   for (int channel = 0; channel < m_Channels; ++channel) {
     std::memcpy(m_UpmixStagingFrame->extended_data[channel] +
         static_cast<size_t>(m_UpmixStagedSamples) * sizeof(float),
@@ -351,8 +353,7 @@ bool OpusDolbyTranscoder::AppendNormalBypassFrame(AVFrame* frame) {
   ++m_TestNormalBypassCalls;
   m_TestDirectBypassPendingSamples += static_cast<uint64_t>(m_BypassStagedSamples);
 #endif
-  SwrContext* activeResampler = m_BypassResampler ? m_BypassResampler : m_Resampler;
-  if (!activeResampler) {
+  auto writeDirect = [&]() {
 #ifdef MOONLIGHT_UPMIX_TESTING
     for (int channel = 0; channel < m_Channels; ++channel) {
       const uint8_t* bytes = reinterpret_cast<const uint8_t*>(frame->extended_data[channel]);
@@ -365,38 +366,62 @@ bool OpusDolbyTranscoder::AppendNormalBypassFrame(AVFrame* frame) {
     }
 #endif
     return WriteUpmixFifoFrame(m_AudioFifo, frame, frame->nb_samples);
-  }
+  };
+
+  if (!m_BypassResampler && !m_Resampler) return writeDirect();
   if (!m_ResampledFrame) return false;
-  const int maximumSamples = swr_get_out_samples(activeResampler, frame->nb_samples);
-  if (maximumSamples <= 0) return false;
-  av_frame_unref(m_ResampledFrame);
-  m_ResampledFrame->format = AV_SAMPLE_FMT_FLTP;
-  m_ResampledFrame->sample_rate = 48000;
-  if (av_channel_layout_from_mask(&m_ResampledFrame->ch_layout, m_ChannelLayout) < 0)
-    return false;
-  m_ResampledFrame->nb_samples = maximumSamples;
-  if (av_frame_get_buffer(m_ResampledFrame, 0) < 0) return false;
-  const int converted = swr_convert(activeResampler, m_ResampledFrame->extended_data,
-    maximumSamples, const_cast<const uint8_t**>(frame->extended_data), frame->nb_samples);
-  if (converted <= 0) {
-    av_frame_unref(m_ResampledFrame);
-    return false;
-  }
-  m_ResampledFrame->nb_samples = converted;
-#ifdef MOONLIGHT_UPMIX_TESTING
-  for (int channel = 0; channel < m_Channels; ++channel) {
-    const uint8_t* bytes = reinterpret_cast<const uint8_t*>(m_ResampledFrame->extended_data[channel]);
-    const size_t count = static_cast<size_t>(converted) * sizeof(float);
-    for (size_t i = 0; i < count; ++i) {
-      m_TestNormalBypassHash ^= bytes[i];
-      m_TestNormalBypassHash *= 1099511628211ULL;
+
+  while (true) {
+    SwrContext* activeResampler = m_BypassResampler ? m_BypassResampler : m_Resampler;
+    if (!activeResampler) return writeDirect();
+    const bool usingShadow = m_BypassResampler != nullptr &&
+      activeResampler == m_BypassResampler;
+    const int maximumSamples = swr_get_out_samples(activeResampler, frame->nb_samples);
+    if (maximumSamples <= 0) {
+      if (usingShadow && m_Resampler) {
+        // The shadow has failed; discard it and retry this untouched input
+        // frame with the original context.
+        swr_free(&m_BypassResampler);
+        m_BypassShadowPrepared = false;
+        continue;
+      }
+      return false;
     }
-    m_TestNormalBypassBytes += count;
-  }
+
+    av_frame_unref(m_ResampledFrame);
+    m_ResampledFrame->format = AV_SAMPLE_FMT_FLTP;
+    m_ResampledFrame->sample_rate = 48000;
+    if (av_channel_layout_from_mask(&m_ResampledFrame->ch_layout, m_ChannelLayout) < 0)
+      return false;
+    m_ResampledFrame->nb_samples = maximumSamples;
+    if (av_frame_get_buffer(m_ResampledFrame, 0) < 0) return false;
+    const int converted = swr_convert(activeResampler, m_ResampledFrame->extended_data,
+      maximumSamples, const_cast<const uint8_t**>(frame->extended_data), frame->nb_samples);
+    if (converted <= 0) {
+      av_frame_unref(m_ResampledFrame);
+      if (usingShadow && m_Resampler) {
+        swr_free(&m_BypassResampler);
+        m_BypassShadowPrepared = false;
+        continue;
+      }
+      return false;
+    }
+    m_ResampledFrame->nb_samples = converted;
+#ifdef MOONLIGHT_UPMIX_TESTING
+    for (int channel = 0; channel < m_Channels; ++channel) {
+      const uint8_t* bytes = reinterpret_cast<const uint8_t*>(m_ResampledFrame->extended_data[channel]);
+      const size_t count = static_cast<size_t>(converted) * sizeof(float);
+      for (size_t i = 0; i < count; ++i) {
+        m_TestNormalBypassHash ^= bytes[i];
+        m_TestNormalBypassHash *= 1099511628211ULL;
+      }
+      m_TestNormalBypassBytes += count;
+    }
 #endif
-  const bool written = WriteUpmixFifoFrame(m_AudioFifo, m_ResampledFrame, converted);
-  av_frame_unref(m_ResampledFrame);
-  return written;
+    const bool written = WriteUpmixFifoFrame(m_AudioFifo, m_ResampledFrame, converted);
+    av_frame_unref(m_ResampledFrame);
+    return written;
+  }
 }
 
 int OpusDolbyTranscoder::CommitStagedFrame(AVFrame* frame, int samples) {
@@ -486,6 +511,8 @@ bool OpusDolbyTranscoder::Transcode(
       useBypassStaging = true;
     } else {
       MarkUpmixFailed(2); // Preserve the original SwrContext and bypass directly.
+      swr_free(&m_BypassResampler);
+      m_BypassShadowPrepared = false;
       if (!CommitBypassStaging()) return false;
       filterRequested = false;
       flushRequested = false;
@@ -520,13 +547,18 @@ bool OpusDolbyTranscoder::Transcode(
 
     if (useBypassStaging) {
       if (!AppendBypassFrame(m_DecodedFrame)) {
-        if (!m_BypassStagingOverflow) {
-          av_frame_unref(m_DecodedFrame);
-          return false;
+        const bool stagingOverflow = m_BypassStagingOverflow;
+        if (stagingOverflow) {
+          // The fixed staging bound was exceeded. Keep the healthy shadow
+          // resampler, commit the retained prefix, then bypass this frame.
+          MarkUpmixFailed(4);
+        } else {
+          // A shadow-resampler failure must not abort the stream. Its context
+          // is discarded; the original resampler has remained untouched.
+          MarkUpmixFailed(2);
+          swr_free(&m_BypassResampler);
+          m_BypassShadowPrepared = false;
         }
-        // The fixed packet staging bound was exceeded. Commit the already
-        // converted prefix, then bypass the current and remaining frames directly.
-        MarkUpmixFailed(4);
         packetFailed = true;
         filterRequested = false;
         flushRequested = false;
