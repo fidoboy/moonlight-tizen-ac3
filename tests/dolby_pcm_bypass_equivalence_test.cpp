@@ -1849,9 +1849,9 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
       Check(expectedFlushOutput == 448 && expectedCurrentBypass == 120,
             "DISABLE Flush sample accounting differs from pending filter tail");
     } else {
-      Check(candidateTransition == 120 && candidateGap == 448 &&
-            candidateThroughTransition == 632,
-            "FAILED did not discard exactly 448 pending samples and bypass current packet");
+      Check(candidateTransition == 568 && candidateGap == 0 &&
+            candidateThroughTransition == referenceThroughTransition,
+            "FAILED did not commit the 448-sample pending bypass window plus current packet");
       Check(expectedFlushOutput == 0,
             "FAILED unexpectedly reported Flush output");
     }
