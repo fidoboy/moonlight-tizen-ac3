@@ -285,19 +285,6 @@ bool OpusDolbyTranscoder::AppendBypassFrame(const AVFrame* frame) {
       static_cast<uint64_t>(converted) * static_cast<uint64_t>(m_Channels) * sizeof(float),
       std::memory_order_relaxed);
 #endif
-#ifdef MOONLIGHT_UPMIX_TESTING
-    for (int channel = 0; channel < m_Channels; ++channel) {
-      const uint8_t* bytes = reinterpret_cast<const uint8_t*>(
-        m_BypassStagingFrame->extended_data[channel] +
-        static_cast<size_t>(m_BypassStagedSamples) * sizeof(float));
-      const size_t count = static_cast<size_t>(converted) * sizeof(float);
-      for (size_t i = 0; i < count; ++i) {
-        m_TestNormalBypassHash ^= bytes[i];
-        m_TestNormalBypassHash *= 1099511628211ULL;
-      }
-      m_TestNormalBypassBytes += count;
-    }
-#endif
     m_BypassStagedSamples += converted;
   } else {
     for (int channel = 0; channel < m_Channels; ++channel) {
@@ -310,17 +297,6 @@ bool OpusDolbyTranscoder::AppendBypassFrame(const AVFrame* frame) {
     s_TestAppendBypassBytes.fetch_add(
       static_cast<uint64_t>(frame->nb_samples) * static_cast<uint64_t>(m_Channels) * sizeof(float),
       std::memory_order_relaxed);
-    for (int channel = 0; channel < m_Channels; ++channel) {
-      const uint8_t* bytes = reinterpret_cast<const uint8_t*>(
-        m_BypassStagingFrame->extended_data[channel] +
-        static_cast<size_t>(m_BypassStagedSamples) * sizeof(float));
-      const size_t count = static_cast<size_t>(frame->nb_samples) * sizeof(float);
-      for (size_t i = 0; i < count; ++i) {
-        m_TestNormalBypassHash ^= bytes[i];
-        m_TestNormalBypassHash *= 1099511628211ULL;
-      }
-      m_TestNormalBypassBytes += count;
-    }
 #endif
     m_BypassStagedSamples += frame->nb_samples;
   }
