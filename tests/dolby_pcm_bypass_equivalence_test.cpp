@@ -674,7 +674,6 @@ void RunBypassStagingLifecycleActual(int packetSamples, int packetCount,
     const uint64_t packetsBefore = g_nativeEncodedPackets;
     int outputCount = -1;
 
-    const bool failedAtCallStart = failed;
     const uint64_t overwrittenThisCall = 0;
     Check(opus_eac3_transcoder_process(
       packets[static_cast<size_t>(index)].data(),
