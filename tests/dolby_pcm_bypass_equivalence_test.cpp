@@ -220,6 +220,30 @@ size_t FrameBufferBytes(const AVFrame* frame) {
   return bytes;
 }
 
+
+void TestTranscoderFifoCommitPrecheck() {
+  OPUS_MULTISTREAM_CONFIGURATION config = {};
+  config.channelCount = 6;
+  config.streams = 4;
+  config.coupledStreams = 2;
+  for (int i = 0; i < 6; ++i) config.mapping[i] = static_cast<uint8_t>(i);
+  OpusDolbyTranscoder transcoder;
+  Check(transcoder.Initialize(&config, 6, true, true),
+        "FIFO commit test transcoder initialization failed");
+  while (av_audio_fifo_space(transcoder.m_AudioFifo) > 0) {
+    const int count = std::min(av_audio_fifo_space(transcoder.m_AudioFifo), 6336);
+    Check(av_audio_fifo_write(transcoder.m_AudioFifo,
+          reinterpret_cast<void**>(transcoder.m_BypassStagingFrame->extended_data),
+          count) == count, "failed to fill reserved FIFO for commit precheck");
+  }
+  const int before = av_audio_fifo_size(transcoder.m_AudioFifo);
+  Check(!transcoder.CommitStagedFrame(transcoder.m_UpmixStagingFrame, 1),
+        "staged FIFO commit ignored insufficient space");
+  Check(av_audio_fifo_size(transcoder.m_AudioFifo) == before,
+        "staged FIFO commit partially modified destination without space");
+  std::puts("PASS: Opus FIFO commit checks complete packet capacity before writing");
+}
+
 void ReportTranscoderMemoryBudget(int channels, bool useBackSurround) {
   OpusPacketEncoder source;
   source.Initialize(channels, 5760);
@@ -824,6 +848,7 @@ int main() {
   ReportMemoryBudget("Dolby-AC3", 8, false);
   ReportMemoryBudget("Dolby-Opus", 6, true);
   ReportMemoryBudget("Dolby-Opus", 8, true);
+  TestTranscoderFifoCommitPrecheck();
   ReportTranscoderMemoryBudget(6, false);
   ReportTranscoderMemoryBudget(8, true);
   TestEac3BlockDurations();
