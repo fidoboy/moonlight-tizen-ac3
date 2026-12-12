@@ -121,7 +121,6 @@ static bool InitializeDolbySoftwareDecoder(int audioConfiguration,
     return false;
   }
 
-  s_DolbyDecoder.SetUpmixEnabled(g_Instance->IsSurroundUpmixEnabled());
   s_DolbyDecoderInitialized = true;
   s_DolbyPcm.clear();
   s_DolbyDecodeErrors = 0;
@@ -266,7 +265,6 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 
   g_Instance->m_SurroundUpmixEnabled.store(false, std::memory_order_release);
   g_Instance->m_OpusSoftwareDecode.store(false, std::memory_order_release);
-  AudDecSetSurroundUpmixEnabled(false);
 
   // Latch the audio backend selected for this streaming session
   s_AudioBackend = g_Instance->m_AudioBackend;
@@ -298,7 +296,6 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
         kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3", outputChannels);
       return -1;
     }
-    s_OpusDolbyTranscoder.SetUpmixEnabled(g_Instance->m_SurroundUpmixEnabled.load(std::memory_order_acquire));
     s_OpusDolbyTranscodeErrors = 0;
     s_estimatedAudioEnd = 0s;
     s_hasFirstFrame = false;
@@ -385,8 +382,6 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
         static_cast<int>(s_channelCount));
       return -1;
     }
-    s_DolbyDecoder.SetUpmixEnabled(
-      g_Instance->m_SurroundUpmixEnabled.load(std::memory_order_acquire));
     s_OpusPcmDecoderInitialized = true;
     g_Instance->m_OpusSoftwareDecode.store(true, std::memory_order_release);
     s_DolbyPcm.clear();
