@@ -561,6 +561,8 @@ const launchedAppIds = [];
 let remotePortNotReadyAttempts = 0;
 let remotePortRequests = 0;
 let nextNativeResponse = null;
+let resolveUpmixStatusRequestSent = null;
+let heldUpmixStatusResponse = null;
 let runningServiceContexts = [];
 let killedServiceContexts = [];
 let launchedServiceCount = 0;
@@ -604,6 +606,20 @@ const remotePort = {
       ? nextNativeResponse
       : {status: 'ok', payload};
     if (request.command === 'start_session') nextNativeResponse = null;
+    if (request.command === 'get_surround_upmix_status' && resolveUpmixStatusRequestSent) {
+      heldUpmixStatusResponse = function() {
+        messageListener([
+          {key: 'protocol', value: request.protocol},
+          {key: 'id', value: request.id},
+          {key: 'type', value: 'response'},
+          {key: 'status', value: nativeResponse.status},
+          {key: 'payload', value: JSON.stringify(nativeResponse.payload)}
+        ]);
+      };
+      resolveUpmixStatusRequestSent();
+      resolveUpmixStatusRequestSent = null;
+      return;
+    }
     Promise.resolve().then(() => {
       if (request.command === 'get_new_logs') {
         ['native stage RTSP complete', 'video submit #1 status=ok'].forEach(line => {
@@ -778,7 +794,11 @@ vm.runInNewContext(source, transportContext);
   window.handleSurroundUpmixFailure = function(reason) {
     upmixFailureReasons.push(reason);
   };
+  const upmixStatusRequestSent = new Promise(function(resolve) {
+    resolveUpmixStatusRequestSent = resolve;
+  });
   const pendingUpmixStatus = window.ESPlusPlayerTransport.getSurroundUpmixStatus();
+  await upmixStatusRequestSent;
   const upmixStatusRequest = pendingMessages[pendingMessages.length - 1];
   assert.strictEqual(upmixStatusRequest.command, 'get_surround_upmix_status');
   messageListener([
@@ -789,6 +809,9 @@ vm.runInNewContext(source, transportContext);
   ]);
   assert.deepStrictEqual(upmixFailureReasons, [3],
     'surroundUpmixFailed must forward the decimal reason from detail');
+  assert.strictEqual(typeof heldUpmixStatusResponse, 'function',
+    'the test must hold the real request response while the event is delivered');
+  heldUpmixStatusResponse();
   const upmixStatusResponse = await pendingUpmixStatus;
   assert.strictEqual(upmixStatusResponse.status, 'ok',
     'the unsolicited failure event must not steal a pending request response');
