@@ -14,7 +14,6 @@ extern "C" {
 }
 
 #include <chrono>
-#include <climits>
 #include <cstring>
 
 static bool WriteUpmixFifoFrame(AVAudioFifo* fifo, AVFrame* frame, int samples) {
@@ -402,10 +401,8 @@ bool OpusDolbyTranscoder::AppendNormalBypassFrame(AVFrame* frame) {
 
 int OpusDolbyTranscoder::CommitStagedFrame(AVFrame* frame, int samples) {
   if (samples <= 0) return 0;
-  if (!frame || !m_AudioFifo) return -1;
-  const int fifoSize = av_audio_fifo_size(m_AudioFifo);
-  if (samples > INT_MAX - fifoSize ||
-      av_audio_fifo_realloc(m_AudioFifo, fifoSize + samples) < 0) return -1;
+  if (!frame || !m_AudioFifo ||
+      av_audio_fifo_space(m_AudioFifo) < samples) return -1;
   return av_audio_fifo_write(m_AudioFifo,
     reinterpret_cast<void**>(frame->extended_data), samples);
 }
