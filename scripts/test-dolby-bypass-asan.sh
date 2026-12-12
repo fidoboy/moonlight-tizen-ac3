@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PREFIX="${FFMPEG_TEST_PREFIX:-$ROOT/.cache/surround-upmix-ffmpeg}"
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 
-pkg-config --exists libavcodec libavutil libswresample || {
+pkg-config --exists libavfilter libavcodec libavutil libswresample || {
     echo "FFmpeg 9.0.2 host build is required; run scripts/test-surround-upmix.sh first." >&2
     exit 1
 }
@@ -22,7 +22,7 @@ c++ -std=c++17 -O1 -g -Wall -Wextra \
     "$ROOT/tests/dolby_pcm_bypass_equivalence_test.cpp" \
     -o "$TEST_BINARY" \
     $(PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
-      pkg-config --static --cflags --libs libavcodec libavutil libswresample) \
+      pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
     -lm -pthread -fsanitize=address,leak
 
 ASAN_OPTIONS="detect_leaks=1:halt_on_error=1" \
