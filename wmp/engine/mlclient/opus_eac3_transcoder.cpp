@@ -27,7 +27,8 @@ OpusDolbyTranscoder::~OpusDolbyTranscoder() {
 }
 
 void OpusDolbyTranscoder::SetUpmixEnabled(bool enabled) {
-  m_UpmixEnabled.store(enabled, std::memory_order_release);
+  if (enabled && m_UpmixFailed.load(std::memory_order_acquire)) return;
+  m_UpmixEnabled.store(enabled && m_Channels > 2, std::memory_order_release);
 }
 
 bool OpusDolbyTranscoder::Initialize(
@@ -161,17 +162,178 @@ bool OpusDolbyTranscoder::Initialize(
     return false;
   }
 
+  const int fifoCapacity = outputChannels > 2
+    ? std::max(m_EncoderContext->frame_size * 2, 6336 + m_EncoderContext->frame_size)
+    : m_EncoderContext->frame_size * 2;
   m_AudioFifo = av_audio_fifo_alloc(
     m_EncoderContext->sample_fmt,
     outputChannels,
-    m_EncoderContext->frame_size * 2);
+    fifoCapacity);
   if (m_AudioFifo == nullptr) {
     Cleanup();
     return false;
   }
 
   m_NextEncoderPts = 0;
+  PrepareUpmixStaging();
   return true;
+}
+
+
+void OpusDolbyTranscoder::MarkUpmixFailed(int code) {
+  bool expected = false;
+  if (m_UpmixFailed.compare_exchange_strong(expected, true,
+        std::memory_order_acq_rel, std::memory_order_acquire)) {
+    m_UpmixFailureCode.store(code, std::memory_order_release);
+    m_UpmixFailureCount.fetch_add(1, std::memory_order_relaxed);
+  }
+  m_UpmixEnabled.store(false, std::memory_order_release);
+  m_UpmixFilter.Cleanup();
+  m_UpmixStagedSamples = 0;
+}
+
+bool OpusDolbyTranscoder::PrepareUpmixStaging() {
+  if (m_Channels <= 2) return true;
+  m_MaxPacketFrames = 1;
+  m_MaxPacketSamples = 5760;
+  m_UpmixStagingFrame = av_frame_alloc();
+  m_BypassStagingFrame = av_frame_alloc();
+  if (!m_UpmixStagingFrame || !m_BypassStagingFrame) {
+    MarkUpmixFailed(1);
+    av_frame_free(&m_UpmixStagingFrame);
+    av_frame_free(&m_BypassStagingFrame);
+    return false;
+  }
+  AVFrame* frames[] = {m_UpmixStagingFrame, m_BypassStagingFrame};
+  for (AVFrame* frame : frames) {
+    frame->format = AV_SAMPLE_FMT_FLTP;
+    frame->sample_rate = 48000;
+    frame->nb_samples = 6336;
+    if (av_channel_layout_from_mask(&frame->ch_layout, m_ChannelLayout) < 0 ||
+        av_frame_get_buffer(frame, 0) < 0) {
+      MarkUpmixFailed(1);
+      av_frame_free(&m_UpmixStagingFrame);
+      av_frame_free(&m_BypassStagingFrame);
+      return false;
+    }
+  }
+  return true;
+}
+
+bool OpusDolbyTranscoder::EnsureBypassShadow() {
+  if (m_UpmixBypassPrepared) return true;
+  if (!m_Resampler) {
+    m_UpmixBypassPrepared = true;
+    return true;
+  }
+  if (swr_get_delay(m_Resampler, 48000) != 0) return false;
+
+  AVChannelLayout outputLayout = {};
+  AVChannelLayout inputLayout = {};
+  int result = av_channel_layout_from_mask(&outputLayout, m_ChannelLayout);
+  if (result >= 0)
+    result = av_channel_layout_from_mask(&inputLayout, AV_CH_LAYOUT_5POINT1_BACK);
+  if (result >= 0) {
+    result = swr_alloc_set_opts2(&m_BypassResampler,
+      &outputLayout, AV_SAMPLE_FMT_FLTP, 48000,
+      &inputLayout, AV_SAMPLE_FMT_FLTP, 48000, 0, nullptr);
+  }
+  av_channel_layout_uninit(&outputLayout);
+  av_channel_layout_uninit(&inputLayout);
+  if (result < 0 || !m_BypassResampler || swr_init(m_BypassResampler) < 0) {
+    swr_free(&m_BypassResampler);
+    return false;
+  }
+  m_UpmixBypassPrepared = true;
+  return true;
+}
+
+bool OpusDolbyTranscoder::CanUpmixFrame(
+  int currentFrames, int currentSamples, int nextSamples) const {
+  return currentFrames < m_MaxPacketFrames && nextSamples > 0 &&
+    currentSamples <= m_MaxPacketSamples - nextSamples;
+}
+
+bool OpusDolbyTranscoder::AppendBypassFrame(const AVFrame* frame) {
+  if (!m_BypassStagingFrame || !frame || frame->nb_samples <= 0) return false;
+  const int capacity = m_BypassResampler
+    ? swr_get_out_samples(m_BypassResampler, frame->nb_samples) : frame->nb_samples;
+  if (capacity <= 0) return false;
+  if (m_BypassStagedSamples + capacity > 6336) {
+    m_BypassStagingOverflow = true;
+    return false;
+  }
+  if (m_BypassResampler) {
+    uint8_t* output[8] = {};
+    for (int channel = 0; channel < m_Channels; ++channel) {
+      output[channel] = reinterpret_cast<uint8_t*>(
+        m_BypassStagingFrame->extended_data[channel] +
+        static_cast<size_t>(m_BypassStagedSamples) * sizeof(float));
+    }
+    const int converted = swr_convert(m_BypassResampler, output, capacity,
+      const_cast<const uint8_t**>(frame->extended_data), frame->nb_samples);
+    if (converted < 0) return false;
+    m_BypassStagedSamples += converted;
+  } else {
+    for (int channel = 0; channel < m_Channels; ++channel) {
+      std::memcpy(m_BypassStagingFrame->extended_data[channel] +
+          static_cast<size_t>(m_BypassStagedSamples) * sizeof(float),
+        frame->extended_data[channel],
+        static_cast<size_t>(frame->nb_samples) * sizeof(float));
+    }
+    m_BypassStagedSamples += frame->nb_samples;
+  }
+  return true;
+}
+
+bool OpusDolbyTranscoder::AppendUpmixFrame(AVFrame* frame, int validSamples) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+  if (SurroundUpmixFilter::ShouldInjectTestFailure(
+        SurroundUpmixFilter::TestFailStagingBuffer)) return false;
+#endif
+  if (!m_UpmixStagingFrame || !frame || validSamples < 0) return false;
+  if (validSamples == 0) return true;
+  if (m_UpmixStagedSamples + validSamples > 6336) return false;
+  for (int channel = 0; channel < m_Channels; ++channel) {
+    std::memcpy(m_UpmixStagingFrame->extended_data[channel] +
+        static_cast<size_t>(m_UpmixStagedSamples) * sizeof(float),
+      frame->extended_data[channel],
+      static_cast<size_t>(validSamples) * sizeof(float));
+  }
+  m_UpmixStagedSamples += validSamples;
+  return true;
+}
+
+bool OpusDolbyTranscoder::AppendNormalBypassFrame(AVFrame* frame) {
+  SwrContext* activeResampler = m_BypassResampler ? m_BypassResampler : m_Resampler;
+  if (!activeResampler) return WriteUpmixFifoFrame(m_AudioFifo, frame, frame->nb_samples);
+  if (!m_ResampledFrame) return false;
+  const int maximumSamples = swr_get_out_samples(activeResampler, frame->nb_samples);
+  if (maximumSamples <= 0) return false;
+  av_frame_unref(m_ResampledFrame);
+  m_ResampledFrame->format = AV_SAMPLE_FMT_FLTP;
+  m_ResampledFrame->sample_rate = 48000;
+  if (av_channel_layout_from_mask(&m_ResampledFrame->ch_layout, m_ChannelLayout) < 0)
+    return false;
+  m_ResampledFrame->nb_samples = maximumSamples;
+  if (av_frame_get_buffer(m_ResampledFrame, 0) < 0) return false;
+  const int converted = swr_convert(activeResampler, m_ResampledFrame->extended_data,
+    maximumSamples, const_cast<const uint8_t**>(frame->extended_data), frame->nb_samples);
+  if (converted <= 0) {
+    av_frame_unref(m_ResampledFrame);
+    return false;
+  }
+  m_ResampledFrame->nb_samples = converted;
+  const bool written = WriteUpmixFifoFrame(m_AudioFifo, m_ResampledFrame, converted);
+  av_frame_unref(m_ResampledFrame);
+  return written;
+}
+
+bool OpusDolbyTranscoder::CommitStagedFrame(AVFrame* frame, int samples) {
+  if (samples <= 0) return true;
+  if (!frame || av_audio_fifo_space(m_AudioFifo) < samples) return false;
+  return av_audio_fifo_write(m_AudioFifo,
+    reinterpret_cast<void**>(frame->extended_data), samples) == samples;
 }
 
 bool OpusDolbyTranscoder::Transcode(
