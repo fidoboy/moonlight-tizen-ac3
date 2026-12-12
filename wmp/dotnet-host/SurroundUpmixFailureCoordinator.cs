@@ -16,6 +16,21 @@ namespace MoonlightWmpHost
             return nativeSuccess != 0 && (currentStatus & FailedStatusBit) == 0;
         }
 
+        internal bool Poll(bool messagePortActive, Func<int> readStatus,
+            Func<int> readFailureReason, Action resolvePendingRequests,
+            Action<int> sendFailureEvent)
+        {
+            if (!messagePortActive || readStatus == null)
+                return false;
+
+            int status = readStatus();
+            if ((status & FailedStatusBit) == 0)
+                return false;
+
+            int reason = readFailureReason != null ? readFailureReason() : 0;
+            return TryDispatch(status, reason, resolvePendingRequests, sendFailureEvent);
+        }
+
         internal bool TryDispatch(int status, int reason,
             Action resolvePendingRequests, Action<int> sendFailureEvent)
         {

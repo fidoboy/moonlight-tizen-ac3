@@ -1389,11 +1389,10 @@ namespace MoonlightWmpHost
                             return;
 
                         EngineApi engine = _engine;
-                        int status = engine != null ? engine.GetSurroundUpmixStatus() : 0;
-                        int finalSuccess = SurroundUpmixFailure.CompletionSucceeded(
-                            completion.Success, status) &&
+                        int status = engine != null ? engine.GetSurroundUpmixStatus() : 16;
+                        int finalSuccess = engine != null &&
+                            SurroundUpmixFailure.CompletionSucceeded(completion.Success, status) &&
                             request.Enabled == (completion.Enabled != 0) ? 1 : 0;
-                        int finalEnabled = finalSuccess != 0 ? completion.Enabled : 0;
                         SurroundUpmixRequests.Remove(completion.RequestId);
 
                         if (finalSuccess != 0)
@@ -1410,6 +1409,16 @@ namespace MoonlightWmpHost
                 }
                 catch (Exception ex)
                 {
+                    lock (SurroundUpmixRequestGate)
+                    {
+                        SurroundUpmixPendingRequest request;
+                        if (SurroundUpmixRequests.TryGetValue(requestId, out request))
+                        {
+                            SurroundUpmixRequests.Remove(requestId);
+                            Respond(request.AppId, request.RemotePort, request.MessageId, "error",
+                                "{\"error\":\"audio_processing_rejected\"}");
+                        }
+                    }
                     Log.Error("WMP surround upmix completion callback failed: " + ex.Message);
                 }
             }, new SurroundUpmixCompletion(requestId, enabled, success));
@@ -2581,21 +2590,15 @@ namespace MoonlightWmpHost
 
                     // Failure is persistent in the native processor. Poll only while
                     // the control MessagePort exists; no native callback performs IPC.
-                    if (_port != null)
-                    {
-                        int upmixStatus = _engine.GetSurroundUpmixStatus();
-                        if ((upmixStatus & 16) != 0)
+                    SurroundUpmixFailure.Poll(_port != null,
+                        delegate { return _engine.GetSurroundUpmixStatus(); },
+                        delegate { return _engine.GetSurroundUpmixFailureCode(); },
+                        ResolvePendingSurroundUpmixRequestsAsFailed,
+                        delegate(int reason)
                         {
-                            int failureCode = _engine.GetSurroundUpmixFailureCode();
-                            SurroundUpmixFailure.TryDispatch(upmixStatus, failureCode,
-                                ResolvePendingSurroundUpmixRequestsAsFailed,
-                                delegate(int reason)
-                                {
-                                    Event(appId, remotePort, "surroundUpmixFailed",
-                                        reason.ToString(CultureInfo.InvariantCulture));
-                                });
-                        }
-                    }
+                            Event(appId, remotePort, "surroundUpmixFailed",
+                                reason.ToString(CultureInfo.InvariantCulture));
+                        });
                     if (!startupWatchdogRearmedAtVideoStart && _engine.VideoStartCompleted() != 0)
                     {
                         startupDeadline = DateTime.UtcNow.AddSeconds(StartupTimeoutSeconds);

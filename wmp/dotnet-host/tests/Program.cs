@@ -17,7 +17,8 @@ internal static class Program
     {
         var coordinator = new SurroundUpmixFailureCoordinator();
         int events = 0;
-        bool dispatched = coordinator.TryDispatch(16, 6, null,
+        bool dispatched = coordinator.Poll(true, delegate { return 16; },
+            delegate { return 6; }, null,
             delegate(int reason) { Check(reason == 6, "failure reason"); events++; });
         Check(dispatched && events == 1, "failure without pending request emits one event");
     }
@@ -26,7 +27,8 @@ internal static class Program
     {
         var coordinator = new SurroundUpmixFailureCoordinator();
         var order = new List<string>();
-        bool dispatched = coordinator.TryDispatch(16, 3,
+        bool dispatched = coordinator.Poll(true, delegate { return 16; },
+            delegate { return 3; },
             delegate { order.Add("response:false:id=73"); },
             delegate(int reason) { order.Add("event:reason=" + reason); });
         Check(dispatched, "pending failure dispatched");
@@ -40,12 +42,14 @@ internal static class Program
         var coordinator = new SurroundUpmixFailureCoordinator();
         bool messagePortActive = false;
         int sends = 0;
-        // RunSession skips the poll when MessagePort is absent. The native status
-        // remains independently queryable and no send delegate is invoked.
+        int statusReads = 0;
         int nativeStatus = 16;
-        if (messagePortActive)
-            coordinator.TryDispatch(nativeStatus, 2, null,
-                delegate(int reason) { sends++; });
+        bool dispatched = coordinator.Poll(messagePortActive,
+            delegate { statusReads++; return nativeStatus; },
+            delegate { return 2; }, null,
+            delegate(int reason) { sends++; });
+        Check(!dispatched, "no MessagePort skips failure polling");
+        Check(statusReads == 0, "no MessagePort does not query native state");
         Check((nativeStatus & 16) != 0, "native FAILED status remains queryable");
         Check(sends == 0, "no MessagePort means no sends");
     }
@@ -54,9 +58,12 @@ internal static class Program
     {
         var coordinator = new SurroundUpmixFailureCoordinator();
         int events = 0;
-        coordinator.TryDispatch(16, 4, null, delegate { events++; });
-        coordinator.TryDispatch(16, 4, null, delegate { events++; });
-        coordinator.TryDispatch(16, 4, null, delegate { events++; });
+        coordinator.Poll(true, delegate { return 16; }, delegate { return 4; },
+            null, delegate { events++; });
+        coordinator.Poll(true, delegate { return 16; }, delegate { return 4; },
+            null, delegate { events++; });
+        coordinator.Poll(true, delegate { return 16; }, delegate { return 4; },
+            null, delegate { events++; });
         Check(events == 1, "repeated polls produce one event");
     }
 
@@ -64,9 +71,11 @@ internal static class Program
     {
         var coordinator = new SurroundUpmixFailureCoordinator();
         int events = 0;
-        coordinator.TryDispatch(16, 4, null, delegate { events++; });
+        coordinator.Poll(true, delegate { return 16; }, delegate { return 4; },
+            null, delegate { events++; });
         coordinator.Reset();
-        coordinator.TryDispatch(16, 4, null, delegate { events++; });
+        coordinator.Poll(true, delegate { return 16; }, delegate { return 4; },
+            null, delegate { events++; });
         Check(events == 2, "new session can emit its own event");
     }
 
