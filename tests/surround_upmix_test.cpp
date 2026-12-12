@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 extern "C" {
@@ -20,6 +21,7 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
+#include <libavutil/log.h>
 #include <libavutil/samplefmt.h>
 }
 
@@ -30,7 +32,9 @@ extern "C" {
 namespace {
 
 constexpr int kRate = 48000;
-constexpr int kHop = 512;
+constexpr int kWindowSize = 1024;
+constexpr double kOverlap = 0.5;
+constexpr int kHop = static_cast<int>(kWindowSize * (1.0 - kOverlap));
 constexpr float kPi = 3.14159265358979323846f;
 
 struct Stats {
@@ -86,11 +90,15 @@ AVFrame* MakeFrame(int samples, uint64_t inputLayout, int sequence,
                 const uint32_t x = static_cast<uint32_t>((sequence + i + 1) *
                     (channel + 3) * 2654435761u);
                 value = (static_cast<float>((x >> 8) & 0xffffu) / 32768.0f - 1.0f) * 0.12f;
-            } else {
+            } else if (channel <= 1) {
+                const uint32_t x = static_cast<uint32_t>((sequence + i + 1) *
+                    (channel + 11) * 2246822519u);
+                const float noise =
+                    (static_cast<float>((x >> 8) & 0xffffu) / 32768.0f - 1.0f) * 0.12f;
                 const double t = static_cast<double>(sequence + i) / kRate;
-                const double f = channel == 0 ? 431.0 : (channel == 1 ? 733.0 : 0.0);
-                value = f == 0.0 ? 0.0f :
-                    static_cast<float>(0.12 * std::sin(2.0 * kPi * f * t));
+                const double f = channel == 0 ? 431.0 : 733.0;
+                value = noise + static_cast<float>(
+                    0.025 * std::sin(2.0 * kPi * f * t));
             }
             dst[i] = value;
         }
@@ -174,11 +182,16 @@ void RunCycleCharacterization(const char* layoutName) {
         }
 
         stats.pendingBeforeFlush = filter.m_PendingSamples;
+        const int residualBeforeFlush = stats.sinkResidualFrames;
         Check(filter.Flush(MakeCallback(stats)),
               "Flush failed during 100-cycle characterization");
         stats.pendingAfterFlush = filter.m_PendingSamples;
         Check(filter.m_Sink == nullptr, "Flush did not release the sink");
         Check(filter.m_Graph == nullptr, "Flush did not release the graph");
+        std::printf("  cycle=%d pending-before-flush=%d pending-after-flush=%d "
+                    "sink-residual-frames=%d\\n",
+                    cycle + 1, stats.pendingBeforeFlush, stats.pendingAfterFlush,
+                    stats.sinkResidualFrames - residualBeforeFlush);
 
         // A disabled interval is represented by bypassing the filter entirely.
         // Include its front-left samples in the continuity trace.
@@ -248,8 +261,10 @@ void TestLatency() {
             peakIndex = i;
         }
     }
-    std::printf("LATENCY: FL impulse peak index=%zu samples (%.3f ms), peak=%g\n",
-        peakIndex, 1000.0 * static_cast<double>(peakIndex) / kRate, peak);
+    std::printf("LATENCY: FL impulse peak index=%zu samples (%.3f ms), peak=%g; "
+                "hop=%d derived from window=%d overlap=%.2f\n",
+        peakIndex, 1000.0 * static_cast<double>(peakIndex) / kRate, peak,
+        kHop, kWindowSize, kOverlap);
     Check(peak > 0.0f, "impulse did not reach the front-left output");
     Check(peakIndex == kHop, "surround filter impulse latency changed from 512 samples");
 }
