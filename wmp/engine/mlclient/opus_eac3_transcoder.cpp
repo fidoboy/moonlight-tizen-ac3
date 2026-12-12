@@ -787,10 +787,20 @@ static OpusDolbyTranscoder* s_nativeTranscoder;
 static std::vector<std::vector<uint8_t>>* s_nativeEncodedPackets;
 
 #ifdef MOONLIGHT_UPMIX_TESTING
+extern "C" int __real_avfilter_graph_config(AVFilterGraph* graph, AVDictionary** options);
+
+static std::atomic<bool> s_testFailGraphConfig{false};
+
+extern "C" int __wrap_avfilter_graph_config(AVFilterGraph* graph, AVDictionary** options)
+{
+    if (s_testFailGraphConfig.exchange(false, std::memory_order_acq_rel))
+        return AVERROR(EINVAL);
+    return __real_avfilter_graph_config(graph, options);
+}
+
 extern "C" void opus_eac3_transcoder_test_fail_graph_config(void)
 {
-    SurroundUpmixFilter::SetTestFailurePoint(
-        SurroundUpmixFilter::TestFailGraphConfig);
+    s_testFailGraphConfig.store(true, std::memory_order_release);
 }
 
 extern "C" int opus_eac3_transcoder_test_last_failure_stage(void)
