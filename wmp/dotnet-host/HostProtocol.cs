@@ -1482,8 +1482,15 @@ namespace MoonlightWmpHost
             // responding; completion workers must remain free to acquire it.
             foreach (SurroundUpmixPendingRequest request in failedRequests)
             {
-                Respond(request.AppId, request.RemotePort, request.MessageId, "error",
-                    "{\"error\":\"audio_processing_rejected\"}");
+                try
+                {
+                    Respond(request.AppId, request.RemotePort, request.MessageId, "error",
+                        "{\"error\":\"audio_processing_rejected\"}");
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("WMP could not reject pending surround upmix request: " + ex.Message);
+                }
             }
         }
 
