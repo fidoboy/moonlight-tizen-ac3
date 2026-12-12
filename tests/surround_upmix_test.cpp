@@ -171,6 +171,7 @@ void RunCycleCharacterization(const char* layoutName) {
     int inputPosition = 0;
 
     for (int cycle = 0; cycle < 100; ++cycle) {
+        int cycleSinkResidualFrames = 0;
         for (int packet : packetSizes) {
             AVFrame* input = MakeFrame(packet, inputLayout, inputPosition);
             Check(filter.Process(input, MakeCallback(stats)),
@@ -178,11 +179,11 @@ void RunCycleCharacterization(const char* layoutName) {
             inputPosition += packet;
             stats.inputSamples += static_cast<uint64_t>(packet);
             av_frame_free(&input);
-            stats.sinkResidualFrames += CountSinkResidual(filter);
+            cycleSinkResidualFrames += CountSinkResidual(filter);
         }
 
         stats.pendingBeforeFlush = filter.m_PendingSamples;
-        const int residualBeforeFlush = stats.sinkResidualFrames;
+        stats.sinkResidualFrames += cycleSinkResidualFrames;
         Check(filter.Flush(MakeCallback(stats)),
               "Flush failed during 100-cycle characterization");
         stats.pendingAfterFlush = filter.m_PendingSamples;
@@ -191,7 +192,7 @@ void RunCycleCharacterization(const char* layoutName) {
         std::printf("  cycle=%d pending-before-flush=%d pending-after-flush=%d "
                     "sink-residual-frames=%d\n",
                     cycle + 1, stats.pendingBeforeFlush, stats.pendingAfterFlush,
-                    stats.sinkResidualFrames - residualBeforeFlush);
+                    cycleSinkResidualFrames);
 
         // A disabled interval is represented by bypassing the filter entirely.
         // Include its front-left samples in the continuity trace.
