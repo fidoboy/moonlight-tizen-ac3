@@ -22,6 +22,7 @@ extern "C" {
 #include <libavutil/mem.h>
 #include <libavutil/opt.h>
 #include <libavutil/samplefmt.h>
+#include <libavutil/sha.h>
 #include <libswresample/swresample.h>
 }
 #define private public
@@ -114,6 +115,8 @@ void RunLayout(const char* name, uint64_t inputLayout, int channels) {
   Check(before.Initialize(true, channels), "baseline decoder initialization failed");
   Check(after.Initialize(true, channels), "comparison decoder initialization failed");
 
+  AVSHA* sha = av_sha_alloc();
+  Check(sha != nullptr && av_sha_init(sha, 256) >= 0, "SHA-256 initialization failed");
   uint64_t totalSamples = 0;
   uint64_t totalBytes = 0;
   for (int i = 0; i < kPacketCount; ++i) {
@@ -130,6 +133,8 @@ void RunLayout(const char* name, uint64_t inputLayout, int channels) {
             "comparison decoder rejected encoded packet");
       Check(samplesBefore == samplesAfter, "bypass sample counts differ");
       Check(pcmBefore == pcmAfter, "bypass PCM differs byte-for-byte");
+      av_sha_update(sha, reinterpret_cast<const uint8_t*>(pcmBefore.data()),
+                    static_cast<unsigned int>(pcmBefore.size() * sizeof(int16_t)));
       totalSamples += static_cast<uint64_t>(samplesBefore);
       totalBytes += static_cast<uint64_t>(pcmBefore.size() * sizeof(int16_t));
     }
@@ -154,6 +159,8 @@ int main() {
   AVChannelLayout layout = {};
   Check(av_channel_layout_from_mask(&layout, AV_CH_LAYOUT_7POINT1) >= 0,
         "7.1 layout initialization failed");
+  AVSHA* sha = av_sha_alloc();
+  Check(sha != nullptr && av_sha_init(sha, 256) >= 0, "7.1 SHA-256 initialization failed");
   uint64_t bytes = 0;
   for (int packet = 0; packet < kPacketCount; ++packet) {
     AVFrame* frame = av_frame_alloc();
@@ -172,12 +179,19 @@ int main() {
     Check(before.AppendPcm(frame, frame->nb_samples, pcmA) &&
           after.AppendPcm(frame, frame->nb_samples, pcmB), "7.1 bypass conversion failed");
     Check(pcmA == pcmB, "7.1 bypass PCM differs byte-for-byte");
+    av_sha_update(sha, reinterpret_cast<const uint8_t*>(pcmA.data()),
+                  static_cast<unsigned int>(pcmA.size() * sizeof(int16_t)));
     bytes += pcmA.size() * sizeof(int16_t);
     av_frame_free(&frame);
   }
   av_channel_layout_uninit(&layout);
-  std::printf("BYPASS-EQUIVALENCE 7.1-no-layout-conversion: packets=%d samples=%d bytes=%llu result=IDENTICAL\\n",
+  uint8_t digest[32];
+  av_sha_final(sha, digest);
+  av_free(sha);
+  std::printf("BYPASS-EQUIVALENCE 7.1-no-layout-conversion: packets=%d samples=%d bytes=%llu sha256=",
       kPacketCount, kPacketCount * 1536, static_cast<unsigned long long>(bytes));
+  for (uint8_t byte : digest) std::printf("%02x", byte);
+  std::puts(" result=IDENTICAL");
   std::puts("PASS: long-run bypass equivalence");
   return 0;
 }
