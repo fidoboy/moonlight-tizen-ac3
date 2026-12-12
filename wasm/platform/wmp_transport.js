@@ -465,7 +465,7 @@
       if (message.event === 'surroundUpmixFailed') {
         // This is session state, not a response to any pending request. Keep
         // its reason separate from request IDs and forward only to new UI code.
-        var failureReason = /^\\d+$/.test(String(message.detail || ''))
+        var failureReason = /^\d+$/.test(String(message.detail || ''))
           ? Number(message.detail) : 0;
         if (typeof global.handleSurroundUpmixFailure === 'function') {
           global.handleSurroundUpmixFailure(failureReason);
