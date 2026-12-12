@@ -26,6 +26,7 @@ OpusDolbyTranscoder::~OpusDolbyTranscoder() {
 }
 
 void OpusDolbyTranscoder::SetUpmixEnabled(bool enabled) {
+  av_log(nullptr, AV_LOG_WARNING, "[OpusDolbyTranscoder] hot upmix toggle received: enabled=%d channels=%d\\n", enabled ? 1 : 0, m_Channels);
   m_UpmixEnabled.store(enabled, std::memory_order_release);
 }
 
@@ -232,6 +233,7 @@ bool OpusDolbyTranscoder::Transcode(
       if (!m_UpmixFilter.Process(m_DecodedFrame, [&](AVFrame* upmixed, int validSamples) {
             return WriteUpmixFifoFrame(m_AudioFifo, upmixed, validSamples);
           })) {
+        av_log(nullptr, AV_LOG_ERROR, "[OpusDolbyTranscoder] surround filter rejected decoded Opus frame (channels=%d samples=%d)\\n", m_Channels, m_DecodedFrame->nb_samples);
         av_frame_unref(m_DecodedFrame);
         return false;
       }
