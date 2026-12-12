@@ -2132,10 +2132,14 @@ void TestOpusTranscoderFlushFailure() {
   Check(candidate.GetUpmixFailureCode() != 0 &&
         candidate.GetUpmixFailureCount() == 1,
         "Opus partial Flush failure did not latch FAILED");
+  const int bypassPendingBeforeFlush = candidate.m_BypassStagedSamples;
+  Check(bypassPendingBeforeFlush == candidate.m_UpmixFilter.m_PendingSamples,
+        "pre-Flush bypass window is not synchronized with filter residue");
   const int expectedFifoRemainder =
-    (fifoBeforeFlush + 5760) % encoderFrameSamples;
-  Check(av_audio_fifo_size(candidate.m_AudioFifo) == expectedFifoRemainder,
-        "partial Flush output leaked into the FIFO transaction");
+    (fifoBeforeFlush + bypassPendingBeforeFlush + 5760) % encoderFrameSamples;
+  Check(av_audio_fifo_size(candidate.m_AudioFifo) == expectedFifoRemainder &&
+        candidate.m_BypassStagedSamples == 0,
+        "partial Flush output leaked or the original bypass window was not committed");
   candidate.SetUpmixEnabled(true);
   Check(candidate.Transcode(first.data(), static_cast<int>(first.size()), output, false),
         "Opus Transcode failed after FAILED reactivation attempt");
