@@ -1380,43 +1380,61 @@ namespace MoonlightWmpHost
             ThreadPool.QueueUserWorkItem(delegate(object state)
             {
                 var completion = (SurroundUpmixCompletion)state;
+                SurroundUpmixPendingRequest request = null;
+                string responseStatus = "error";
+                string responsePayload = "{\"error\":\"audio_processing_rejected\"}";
                 try
                 {
                     lock (SurroundUpmixRequestGate)
                     {
-                        SurroundUpmixPendingRequest request;
+                        // Lookup and removal are one atomic ownership transfer. A
+                        // second completion or FAILED poll cannot claim this request.
                         if (!SurroundUpmixRequests.TryGetValue(completion.RequestId, out request))
                             return;
 
                         EngineApi engine = _engine;
                         int status = engine != null ? engine.GetSurroundUpmixStatus() : 16;
-                        int finalSuccess = engine != null &&
+                        bool finalSuccess = engine != null &&
                             SurroundUpmixFailure.CompletionSucceeded(completion.Success, status) &&
-                            request.Enabled == (completion.Enabled != 0) ? 1 : 0;
+                            request.Enabled == (completion.Enabled != 0);
                         SurroundUpmixRequests.Remove(completion.RequestId);
 
-                        if (finalSuccess != 0)
+                        if (finalSuccess)
                         {
-                            Respond(request.AppId, request.RemotePort, request.MessageId, "ok",
-                                "{\"status\":" + status.ToString(CultureInfo.InvariantCulture) + "}");
-                        }
-                        else
-                        {
-                            Respond(request.AppId, request.RemotePort, request.MessageId, "error",
-                                "{\"error\":\"audio_processing_rejected\"}");
+                            responseStatus = "ok";
+                            responsePayload = "{\"status\":" +
+                                status.ToString(CultureInfo.InvariantCulture) + "}";
                         }
                     }
+
+                    // MessagePort delivery is outside the gate; it cannot stall
+                    // ownership transfer for other requests or the FAILED poll.
+                    Respond(request.AppId, request.RemotePort, request.MessageId,
+                        responseStatus, responsePayload);
                 }
                 catch (Exception ex)
                 {
-                    lock (SurroundUpmixRequestGate)
+                    if (request == null)
                     {
-                        SurroundUpmixPendingRequest request;
-                        if (SurroundUpmixRequests.TryGetValue(requestId, out request))
+                        lock (SurroundUpmixRequestGate)
                         {
-                            SurroundUpmixRequests.Remove(requestId);
+                            if (SurroundUpmixRequests.TryGetValue(completion.RequestId, out request))
+                                SurroundUpmixRequests.Remove(completion.RequestId);
+                            else
+                                request = null;
+                        }
+                    }
+                    if (request != null)
+                    {
+                        try
+                        {
                             Respond(request.AppId, request.RemotePort, request.MessageId, "error",
                                 "{\"error\":\"audio_processing_rejected\"}");
+                        }
+                        catch (Exception responseException)
+                        {
+                            Log.Error("WMP surround upmix completion error response failed: " +
+                                responseException.Message);
                         }
                     }
                     Log.Error("WMP surround upmix completion callback failed: " + ex.Message);
