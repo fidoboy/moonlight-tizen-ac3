@@ -3521,16 +3521,16 @@ html:not(.streaming-active) body * {
 #connection-warnings.startup-sync-warning {
     display: inline-flex;
     align-items: center;
-    gap: 9px;
 }
 #connection-warnings.startup-sync-warning::before {
     content: "";
     display: inline-block;
-    flex: 0 0 16px;
-    width: 16px;
-    height: 16px;
+    flex: 0 0 24px;
+    width: 24px;
+    height: 24px;
+    margin-right: 10px;
     box-sizing: border-box;
-    border: 2px solid currentColor;
+    border: 3px solid currentColor;
     border-right-color: transparent;
     border-radius: 50%;
     animation: connection-warning-sync-spin 0.8s linear infinite;
