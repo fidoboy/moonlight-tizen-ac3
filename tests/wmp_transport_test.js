@@ -627,8 +627,12 @@ const remotePort = {
 };
 
 const handledEvents = [];
+let upmixFailureStateResetCount = 0;
 const windowEventListeners = Object.create(null);
 const window = {
+  resetSurroundUpmixFailureState() {
+    upmixFailureStateResetCount++;
+  },
   DEBUG_MODE: true,
   getStreamingEngineState() {
     return {active: 'ESPLUSPLAYER', confirmed: true};
@@ -845,6 +849,8 @@ vm.runInNewContext(source, transportContext);
     fullRange: false
   });
   assert.strictEqual(start.payload.accepted, true);
+  assert.strictEqual(upmixFailureStateResetCount, 1,
+    'starting a new WMP session must reset the previous terminal upmix state');
   assert.strictEqual(killedServiceContexts.length, killedBeforeFirstStream,
     'start_session must reuse the WMP service prepared before host negotiation, without restarting its process');
   const startMessage = pendingMessages[pendingMessages.length - 1];
