@@ -49,7 +49,8 @@ public:
     TestFailException = 7,
     TestFailStagingBuffer = 8,
     TestFailFlushAfterOutput = 9,
-    TestFailBypassShadow = 10
+    TestFailBypassShadow = 10,
+    TestFailGraphConfig = 11
   };
   static void SetTestFailurePoint(int point, int after = 0) {
     s_TestFailAfter.store(after, std::memory_order_relaxed);
@@ -206,7 +207,14 @@ private:
     if (result >= 0) result = avfilter_link(source, 0, pan, 0);
     if (result >= 0) result = avfilter_link(pan, 0, surround, 0);
     if (result >= 0) result = avfilter_link(surround, 0, sink, 0);
-    if (result >= 0) result = avfilter_graph_config(graph, nullptr);
+    if (result >= 0) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+      if (ShouldInjectTestFailure(TestFailGraphConfig))
+        result = AVERROR(EINVAL);
+      else
+#endif
+        result = avfilter_graph_config(graph, nullptr);
+    }
 
     av_channel_layout_uninit(&target);
     if (result < 0) {
