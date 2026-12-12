@@ -16,10 +16,20 @@ extern "C" {
 #include <chrono>
 #include <cstring>
 
+// The FIFO is allocated once in Initialize() with room for the largest
+// upmix staging window plus an encoder frame. Never resize it on the audio
+// thread: av_audio_fifo_realloc() may also shrink it to the requested size.
+static int WriteAudioFifoFrame(AVAudioFifo* fifo, AVFrame* frame, int samples) {
+  if (samples <= 0) return 0;
+  if (!fifo || !frame || !frame->extended_data ||
+      av_audio_fifo_space(fifo) < samples) return -1;
+  const int written = av_audio_fifo_write(
+    fifo, reinterpret_cast<void**>(frame->extended_data), samples);
+  return written == samples ? written : -1;
+}
+
 static bool WriteUpmixFifoFrame(AVAudioFifo* fifo, AVFrame* frame, int samples) {
-  if (samples <= 0) return true;
-  return av_audio_fifo_realloc(fifo, av_audio_fifo_size(fifo) + samples) >= 0 &&
-    av_audio_fifo_write(fifo, reinterpret_cast<void**>(frame->extended_data), samples) == samples;
+  return samples <= 0 || WriteAudioFifoFrame(fifo, frame, samples) == samples;
 }
 
 OpusDolbyTranscoder::~OpusDolbyTranscoder() {
@@ -425,11 +435,7 @@ bool OpusDolbyTranscoder::AppendNormalBypassFrame(AVFrame* frame) {
 }
 
 int OpusDolbyTranscoder::CommitStagedFrame(AVFrame* frame, int samples) {
-  if (samples <= 0) return 0;
-  if (!frame || !m_AudioFifo ||
-      av_audio_fifo_space(m_AudioFifo) < samples) return -1;
-  return av_audio_fifo_write(m_AudioFifo,
-    reinterpret_cast<void**>(frame->extended_data), samples);
+  return WriteAudioFifoFrame(m_AudioFifo, frame, samples);
 }
 
 bool OpusDolbyTranscoder::ConsumeBypassStaging(int samples) {
