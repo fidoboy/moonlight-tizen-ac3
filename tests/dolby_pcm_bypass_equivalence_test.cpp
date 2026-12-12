@@ -515,11 +515,13 @@ void RunNativeOpusShortPacketFailureScenario(int packetSamples, int packetCount)
       bypassSamplesNotCommittedBeforeFailure =
         decodedBefore - fifoWrittenBefore;
       Check(bypassSamplesNotCommittedBeforeFailure ==
-              static_cast<uint64_t>(packetIndex) * packetSamples,
-            "pre-failure bypass staging loss did not match earlier short packets");
+              static_cast<uint64_t>(pendingBefore),
+            "pre-failure bypass window differs from filter residue");
+      Check(s_nativeTranscoder->m_BypassStagedSamples == 0,
+            "failed short-packet transaction left bypass samples staged");
       Check(g_nativeFifoWrittenSamples - fifoWrittenBefore ==
-              static_cast<uint64_t>(packetSamples),
-            "failure packet did not commit its own bypass samples");
+              static_cast<uint64_t>(pendingBefore) + decodedThisCall,
+            "failure did not commit the complete pending bypass window");
       Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
             "native ABI rejected an enable request after FAILED");
       Check(!s_nativeTranscoder->m_UpmixFilter.IsActive(),
@@ -528,8 +530,9 @@ void RunNativeOpusShortPacketFailureScenario(int packetSamples, int packetCount)
       Check(failureCode == 6 && failureCount == 1,
             "FAILED state changed during post-failure short-packet processing");
       Check(g_nativeFifoWrittenSamples - fifoWrittenBefore ==
-              static_cast<uint64_t>(packetSamples),
-            "post-failure packet did not append its complete bypass frame");
+              static_cast<uint64_t>(packetSamples) &&
+            s_nativeTranscoder->m_BypassStagedSamples == 0,
+            "post-failure direct bypass did not commit the complete packet");
     }
   }
 
@@ -548,9 +551,8 @@ void RunNativeOpusShortPacketFailureScenario(int packetSamples, int packetCount)
   Check(bypassSamplesNotCommittedBeforeFailure ==
           static_cast<uint64_t>(failurePacketIndex) * packetSamples,
         "short-packet pre-failure bypass loss counter was inconsistent");
-  Check(fifoWrittenSamples ==
-          receivedSamples - bypassSamplesNotCommittedBeforeFailure,
-        "FIFO writes did not account for received samples minus pre-failure staging loss");
+  Check(fifoWrittenSamples == receivedSamples,
+        "sliding bypass window lost or duplicated samples across FAILED transition");
   Check(fifoReadSamples == encodedSamples,
         "FIFO samples read differed from samples submitted to the E-AC-3 encoder");
   Check(encodedSamples ==
