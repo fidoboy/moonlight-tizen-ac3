@@ -173,39 +173,6 @@ typedef struct {
 
 static audio_fifo_diagnostics_t s_audio_fifo_diag;
 
-/* Lock-free SPSC trace queue: the audio receive callback only copies metadata
- * into this bounded ring. A dedicated worker performs all diagnostic I/O. */
-#ifdef MLT_TRACE
-#define AUDIO_SAMPLE_METADATA_TRACE_QUEUE_SIZE 2048u
-#define AUDIO_SAMPLE_METADATA_TRACE_QUEUE_MASK (AUDIO_SAMPLE_METADATA_TRACE_QUEUE_SIZE - 1u)
-typedef struct {
-    uint16_t sequence_number;
-    uint32_t rtp_timestamp;
-    uint64_t receive_time_us;
-    uint64_t recovery_time_us;
-    int sample_length;
-    unsigned origin;
-} audio_sample_metadata_trace_entry_t;
-
-static audio_sample_metadata_trace_entry_t
-    s_audio_sample_metadata_trace_queue[AUDIO_SAMPLE_METADATA_TRACE_QUEUE_SIZE];
-static volatile uint64_t s_audio_sample_metadata_trace_head;
-static volatile uint64_t s_audio_sample_metadata_trace_tail;
-static volatile uint64_t s_audio_sample_metadata_trace_dropped;
-static volatile int s_audio_sample_metadata_trace_stop_requested;
-static volatile int s_audio_sample_metadata_trace_active;
-static pthread_t s_audio_sample_metadata_trace_thread;
-typedef struct {
-    volatile uint64_t attempted_total;
-    volatile uint64_t enqueued_total;
-    volatile uint64_t written_total;
-    volatile uint64_t dropped_total;
-    volatile uint64_t enqueued_by_origin[3];
-    volatile uint64_t written_by_origin[3];
-} audio_sample_metadata_trace_counters_t;
-static audio_sample_metadata_trace_counters_t s_audio_sample_metadata_trace_counters;
-#endif
-
 /* Virtual 1x input-admission model; not ESPlus playback depth. */
 #define AUDIO_SYNC_MARGIN_NS 100000000ull
 typedef struct {
@@ -365,120 +332,6 @@ static void audio_diag_report(int force)
         __atomic_load_n(&s_audio_codec_active, __ATOMIC_ACQUIRE));
 
 }
-
-#ifdef MLT_TRACE
-static void *audio_sample_metadata_trace_worker(void *unused)
-{
-    static const char *const origins[] = { "RECEIVED", "FEC_RECOVERED", "PLC" };
-    const struct timespec idle_delay = { 0, 1000000L };
-
-    (void)unused;
-    for (;;) {
-        uint64_t tail = __atomic_load_n(&s_audio_sample_metadata_trace_tail, __ATOMIC_RELAXED);
-        uint64_t head = __atomic_load_n(&s_audio_sample_metadata_trace_head, __ATOMIC_ACQUIRE);
-        if (tail != head) {
-            audio_sample_metadata_trace_entry_t entry =
-                s_audio_sample_metadata_trace_queue[tail & AUDIO_SAMPLE_METADATA_TRACE_QUEUE_MASK];
-            const char *origin = entry.origin < 3u ? origins[entry.origin] : "UNKNOWN";
-            __atomic_store_n(&s_audio_sample_metadata_trace_tail, tail + 1u, __ATOMIC_RELEASE);
-            MLT_DIAG("audio_sample_metadata origin=%s sequence=%u rtp_timestamp=%u receive_time_us=%llu recovery_time_us=%llu sample_length=%d",
-                origin, (unsigned)entry.sequence_number, (unsigned)entry.rtp_timestamp,
-                (unsigned long long)entry.receive_time_us,
-                (unsigned long long)entry.recovery_time_us, entry.sample_length);
-            __atomic_fetch_add(&s_audio_sample_metadata_trace_counters.written_total,
-                               1ull, __ATOMIC_RELAXED);
-            if (entry.origin < 3u)
-                __atomic_fetch_add(&s_audio_sample_metadata_trace_counters.written_by_origin[entry.origin],
-                                   1ull, __ATOMIC_RELAXED);
-            continue;
-        }
-
-        if (__atomic_load_n(&s_audio_sample_metadata_trace_stop_requested, __ATOMIC_ACQUIRE))
-            break;
-        nanosleep(&idle_delay, NULL);
-    }
-
-    MLT_DIAG("audio_sample_metadata trace_stopped dropped=%llu",
-        (unsigned long long)__atomic_load_n(&s_audio_sample_metadata_trace_dropped, __ATOMIC_RELAXED));
-    return NULL;
-}
-
-static void audio_sample_metadata_trace_start(void)
-{
-    int result;
-
-    __atomic_store_n(&s_audio_sample_metadata_trace_head, 0, __ATOMIC_RELAXED);
-    __atomic_store_n(&s_audio_sample_metadata_trace_tail, 0, __ATOMIC_RELAXED);
-    __atomic_store_n(&s_audio_sample_metadata_trace_dropped, 0, __ATOMIC_RELAXED);
-    memset(&s_audio_sample_metadata_trace_counters, 0, sizeof(s_audio_sample_metadata_trace_counters));
-    __atomic_store_n(&s_audio_metadata_callbacks_pending, 0, __ATOMIC_RELAXED);
-    __atomic_store_n(&s_audio_sample_metadata_trace_stop_requested, 0, __ATOMIC_RELAXED);
-    result = pthread_create(&s_audio_sample_metadata_trace_thread, NULL,
-                            audio_sample_metadata_trace_worker, NULL);
-    if (result == 0) {
-        __atomic_store_n(&s_audio_sample_metadata_trace_active, 1, __ATOMIC_RELEASE);
-    } else {
-        __atomic_store_n(&s_audio_sample_metadata_trace_active, 0, __ATOMIC_RELEASE);
-        ALOG("audio metadata trace worker unavailable: pthread_create=%d\n", result);
-    }
-}
-
-static void audio_sample_metadata_trace_stop(void)
-{
-    if (!__atomic_load_n(&s_audio_sample_metadata_trace_active, __ATOMIC_ACQUIRE))
-        return;
-
-    __atomic_store_n(&s_audio_sample_metadata_trace_stop_requested, 1, __ATOMIC_RELEASE);
-    pthread_join(s_audio_sample_metadata_trace_thread, NULL);
-    __atomic_store_n(&s_audio_sample_metadata_trace_active, 0, __ATOMIC_RELEASE);
-    MLT_DIAG("audio_metadata_trace_summary attempted_total=%llu enqueued_total=%llu written_total=%llu dropped_total=%llu received_enqueued=%llu received_written=%llu fec_enqueued=%llu fec_written=%llu plc_enqueued=%llu plc_written=%llu",
-        (unsigned long long)__atomic_load_n(&s_audio_sample_metadata_trace_counters.attempted_total, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_audio_sample_metadata_trace_counters.enqueued_total, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_audio_sample_metadata_trace_counters.written_total, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_audio_sample_metadata_trace_counters.dropped_total, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_audio_sample_metadata_trace_counters.enqueued_by_origin[0], __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_audio_sample_metadata_trace_counters.written_by_origin[0], __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_audio_sample_metadata_trace_counters.enqueued_by_origin[1], __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_audio_sample_metadata_trace_counters.written_by_origin[1], __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_audio_sample_metadata_trace_counters.enqueued_by_origin[2], __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_audio_sample_metadata_trace_counters.written_by_origin[2], __ATOMIC_RELAXED));
-}
-
-static void audio_sample_metadata_trace_enqueue(const AUDIO_SAMPLE_METADATA *metadata,
-                                                int sample_length)
-{
-    uint64_t head, tail;
-    audio_sample_metadata_trace_entry_t *entry;
-
-    if (!__atomic_load_n(&s_audio_sample_metadata_trace_active, __ATOMIC_ACQUIRE))
-        return;
-
-    __atomic_fetch_add(&s_audio_sample_metadata_trace_counters.attempted_total,
-                       1ull, __ATOMIC_RELAXED);
-    head = __atomic_load_n(&s_audio_sample_metadata_trace_head, __ATOMIC_RELAXED);
-    tail = __atomic_load_n(&s_audio_sample_metadata_trace_tail, __ATOMIC_ACQUIRE);
-    if (head - tail >= AUDIO_SAMPLE_METADATA_TRACE_QUEUE_SIZE) {
-        __atomic_fetch_add(&s_audio_sample_metadata_trace_dropped, 1ull, __ATOMIC_RELAXED);
-        __atomic_fetch_add(&s_audio_sample_metadata_trace_counters.dropped_total,
-                           1ull, __ATOMIC_RELAXED);
-        return;
-    }
-
-    entry = &s_audio_sample_metadata_trace_queue[head & AUDIO_SAMPLE_METADATA_TRACE_QUEUE_MASK];
-    entry->sequence_number = metadata->sequenceNumber;
-    entry->rtp_timestamp = metadata->rtpTimestamp;
-    entry->receive_time_us = metadata->receiveTimeUs;
-    entry->recovery_time_us = metadata->recoveryTimeUs;
-    entry->sample_length = sample_length;
-    entry->origin = (unsigned)metadata->origin;
-    __atomic_fetch_add(&s_audio_sample_metadata_trace_counters.enqueued_total,
-                       1ull, __ATOMIC_RELAXED);
-    if (entry->origin < 3u)
-        __atomic_fetch_add(&s_audio_sample_metadata_trace_counters.enqueued_by_origin[entry->origin],
-                           1ull, __ATOMIC_RELAXED);
-    __atomic_store_n(&s_audio_sample_metadata_trace_head, head + 1u, __ATOMIC_RELEASE);
-}
-#endif
 
 static void audio_pending_clear(const char *reason)
 {
@@ -1374,11 +1227,6 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     if (s_opus_eac3_transcoding)
         __atomic_store_n(&esplus_stats.audio_input_channels, (uint32_t)s_channel_count, __ATOMIC_RELAXED);
 
-#ifdef MLT_TRACE
-    /* Start the optional trace worker before audio callbacks can be delivered. */
-    audio_sample_metadata_trace_start();
-#endif
-
     /* Publish the fully initialized route before ESPlus can deliver audio. */
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     if (s_audio_closing) {
@@ -1440,10 +1288,6 @@ static void ar_cleanup(void)
     /* The legacy callback hands off a pending token to the immediately
      * following metadata callback. Drain it with a dedicated condition. */
     audio_metadata_callbacks_wait_drained();
-#ifdef MLT_TRACE
-    /* All metadata callbacks have exited; drain queued records before teardown. */
-    audio_sample_metadata_trace_stop();
-#endif
     audio_diag_report(1);
     audio_sync_diagnostic_report_final();
     audio_pending_clear("renderer_cleanup");
@@ -1654,20 +1498,12 @@ producer_done:
 }
 
 /* The metadata callback completes the legacy callback's per-thread token
- * handoff and forwards metadata to an optional diagnostic observer. Trace
- * records remain fixed-size and are logged by the trace worker. */
+ * handoff and forwards metadata to an optional diagnostic observer. */
 static void ar_decodePlayWithMetadata(char *data, int len,
                                       const AUDIO_SAMPLE_METADATA *metadata)
 {
     int pending = audio_metadata_callback_pending_get();
     audio_sample_metadata_observer_t observer;
-
-    if (pending) {
-#ifdef MLT_TRACE
-        if (metadata)
-            audio_sample_metadata_trace_enqueue(metadata, len);
-#endif
-    }
 
     /* Keep the token outstanding until both ESPlus bookkeeping and the
      * diagnostic observer have completed. */
