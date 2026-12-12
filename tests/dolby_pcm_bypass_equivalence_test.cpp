@@ -2127,8 +2127,14 @@ void TestOpusTranscoderFlushFailure() {
   candidate.SetUpmixEnabled(false);
   SurroundUpmixFilter::SetTestFailurePoint(
     SurroundUpmixFilter::TestFailFlushAfterOutput);
+  g_nativeCaptureDecoder = candidate.m_DecoderContext;
+  g_nativeDecodedSamples = 0;
   Check(candidate.Transcode(second.data(), static_cast<int>(second.size()), output, false),
         "Opus Transcode returned false after partial Flush output failure");
+  g_nativeCaptureDecoder = nullptr;
+  const int decodedThisCall = static_cast<int>(g_nativeDecodedSamples);
+  Check(decodedThisCall > 0,
+        "partial Flush failure test did not receive decoded samples in its transition call");
   Check(candidate.GetUpmixFailureCode() == 7 &&
         candidate.GetUpmixFailureCount() == 1,
         "Opus partial Flush failure did not latch FAILED with code 7");
@@ -2136,11 +2142,11 @@ void TestOpusTranscoderFlushFailure() {
   Check(bypassPendingBeforeFlush == candidate.m_UpmixFilter.m_PendingSamples,
         "pre-Flush bypass window is not synchronized with filter residue");
   const int expectedFifoRemainder =
-    (fifoBeforeFlush + bypassPendingBeforeFlush + 240) % encoderFrameSamples;
+    (fifoBeforeFlush + bypassPendingBeforeFlush + decodedThisCall) % encoderFrameSamples;
   std::printf("FLUSH-FAIL accounting: fifo_before=%d bypass_before=%d filter_pending=%d "
-              "current_packet=240 expected_remainder=%d actual_remainder=%d bypass_after=%d code=%d\\n",
+              "decoded_this_call=%d expected_remainder=%d actual_remainder=%d bypass_after=%d code=%d\\n",
     fifoBeforeFlush, bypassPendingBeforeFlush, candidate.m_UpmixFilter.m_PendingSamples,
-    expectedFifoRemainder, av_audio_fifo_size(candidate.m_AudioFifo),
+    decodedThisCall, expectedFifoRemainder, av_audio_fifo_size(candidate.m_AudioFifo),
     candidate.m_BypassStagedSamples, candidate.GetUpmixFailureCode());
   Check(av_audio_fifo_size(candidate.m_AudioFifo) == expectedFifoRemainder,
         "partial Flush output changed the expected FIFO sample balance");
