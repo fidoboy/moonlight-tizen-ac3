@@ -226,8 +226,6 @@ bool OpusDolbyTranscoder::EnsureBypassShadow() {
   if (SurroundUpmixFilter::ShouldInjectTestFailure(
         SurroundUpmixFilter::TestFailBypassShadow)) return false;
 #endif
-        SurroundUpmixFilter::TestFailBypassShadow)) return false;
-#endif
   if (m_BypassShadowPrepared) return true;
   if (!m_Resampler) {
     m_BypassShadowPrepared = true;
