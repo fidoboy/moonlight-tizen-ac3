@@ -204,10 +204,130 @@ void RunDirectSwrLayout(const char* name, uint64_t inputLayout, int channels,
   for (uint8_t byte : digest) std::printf("%02x", byte);
   std::puts(" result=IDENTICAL");
 }
+
+std::vector<std::vector<uint8_t>> MakeEac3Packets(int count) {
+  Encoder encoder;
+  encoder.Initialize(AV_CH_LAYOUT_5POINT1_BACK);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i < count; ++i) {
+    auto encoded = encoder.Encode(i);
+    Check(!encoded.empty(), "E-AC-3 stress encoder produced no packet");
+    for (auto& packet : encoded) packets.push_back(std::move(packet));
+  }
+  Check(static_cast<int>(packets.size()) >= count,
+        "E-AC-3 stress encoder produced fewer packets than input frames");
+  return packets;
+}
+
+void TestPacketBounds() {
+  DolbyPcmDecoder dolby;
+  Check(dolby.Initialize(true, 6), "Dolby bounds decoder initialization failed");
+  int frames = 0, samples = 0;
+  for (int i = 0; i < 6; ++i) {
+    Check(dolby.CanUpmixFrame(frames, samples, 256), "6-frame/1536-sample packet rejected");
+    ++frames; samples += 256;
+  }
+  Check(frames == 6 && samples == 1536, "6-frame boundary accounting failed");
+  frames = 0; samples = 0;
+  for (int i = 0; i < 8; ++i) {
+    Check(dolby.CanUpmixFrame(frames, samples, 256), "8-frame/2048-sample packet rejected");
+    ++frames; samples += 256;
+  }
+  Check(!dolby.CanUpmixFrame(frames, samples, 1), "9th Dolby frame was accepted");
+  Check(dolby.CanUpmixFrame(0, 0, 2048), "2048-sample packet was rejected");
+  Check(!dolby.CanUpmixFrame(0, 0, 2049), "2049-sample packet was accepted");
+
+  DolbyPcmDecoder opus;
+  OPUS_MULTISTREAM_CONFIGURATION config = {};
+  config.channelCount = 6;
+  config.streams = 4;
+  config.coupledStreams = 2;
+  for (int i = 0; i < 6; ++i) config.mapping[i] = static_cast<uint8_t>(i);
+  Check(opus.InitializeOpus(&config, 6), "Opus bounds decoder initialization failed");
+  Check(opus.CanUpmixFrame(0, 0, 5760), "120-ms Opus packet was rejected");
+  Check(!opus.CanUpmixFrame(0, 0, 5761), "5761-sample Opus packet was accepted");
+  Check(!opus.CanUpmixFrame(1, 5760, 1), "second Opus AVFrame was accepted");
+  std::puts("PASS: Dolby 8-frame/2048-sample and Opus 1-frame/5760-sample bounds");
+}
+
+void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
+                    int packetsAfterFailure) {
+  const int packetCount = warmupPackets + 1 + packetsAfterFailure;
+  const auto packets = MakeEac3Packets(packetCount);
+  DolbyPcmDecoder baseline, candidate;
+  Check(baseline.Initialize(true, 6), "baseline failover decoder initialization failed");
+  Check(candidate.Initialize(true, 6), "candidate failover decoder initialization failed");
+
+  for (int i = 0; i < warmupPackets; ++i) {
+    std::vector<int16_t> expected, filtered;
+    int expectedSamples = 0, filteredSamples = 0;
+    Check(baseline.Decode(packets[i].data(), static_cast<int>(packets[i].size()),
+                          expected, expectedSamples, false),
+          "baseline warmup decode failed");
+    candidate.SetUpmixEnabled(true);
+    Check(candidate.Decode(packets[i].data(), static_cast<int>(packets[i].size()),
+                           filtered, filteredSamples, false),
+          "upmix warmup decode failed");
+  }
+
+  candidate.SetUpmixEnabled(!disableBeforeFailure);
+  SurroundUpmixFilter::SetTestFailurePoint(failPoint);
+  const int failedPacket = warmupPackets;
+  std::vector<int16_t> expected, actual;
+  int expectedSamples = 0, actualSamples = 0;
+  Check(baseline.Decode(packets[failedPacket].data(),
+                        static_cast<int>(packets[failedPacket].size()),
+                        expected, expectedSamples, false),
+        "baseline decode at injected failure failed");
+  Check(candidate.Decode(packets[failedPacket].data(),
+                         static_cast<int>(packets[failedPacket].size()),
+                         actual, actualSamples, false),
+        "Decode returned false for optional upmix failure");
+  Check(expectedSamples == actualSamples && expected == actual,
+        "bypass output after injected failure differs from reference");
+  Check(candidate.UpmixFailureCode() != 0 && candidate.UpmixFailureCount() == 1,
+        "injected failure did not latch FAILED exactly once");
+
+  candidate.SetUpmixEnabled(true);
+  for (int i = failedPacket + 1; i < packetCount; ++i) {
+    expected.clear(); actual.clear();
+    expectedSamples = actualSamples = 0;
+    Check(baseline.Decode(packets[i].data(), static_cast<int>(packets[i].size()),
+                          expected, expectedSamples, false),
+          "baseline post-failure decode failed");
+    Check(candidate.Decode(packets[i].data(), static_cast<int>(packets[i].size()),
+                           actual, actualSamples, false),
+          "Decode returned false after FAILED");
+    Check(expectedSamples == actualSamples && expected == actual,
+          "post-failure bypass differs from reference or FAILED was reactivated");
+    Check(candidate.UpmixFailureCount() == 1,
+          "FAILED counter changed after attempted reactivation");
+  }
+
+  DolbyPcmDecoder nextSession;
+  Check(nextSession.Initialize(true, 6), "new-session decoder initialization failed");
+  Check(nextSession.UpmixFailureCode() == 0 && nextSession.UpmixFailureCount() == 0,
+        "FAILED state did not reset in a new session");
+}
+
 } // namespace
 
 int main() {
   av_log_set_level(AV_LOG_ERROR);
+  TestPacketBounds();
+  RunFailureCase(SurroundUpmixFilter::TestFailGraphAllocation, 0, false, 1);
+  RunFailureCase(SurroundUpmixFilter::TestFailGraphInitialization, 0, false, 1);
+  RunFailureCase(SurroundUpmixFilter::TestFailSourceSend, 0, false, 1);
+  RunFailureCase(SurroundUpmixFilter::TestFailSourceSend, 1, false, 1);
+  RunFailureCase(SurroundUpmixFilter::TestFailSourceSend, 10, false, 1);
+  RunFailureCase(SurroundUpmixFilter::TestFailSourceSend, 100, false, 1);
+  RunFailureCase(SurroundUpmixFilter::TestFailSinkRead, 1, false, 1);
+  RunFailureCase(SurroundUpmixFilter::TestFailOutputCallback, 1, false, 1);
+  RunFailureCase(SurroundUpmixFilter::TestFailException, 1, false, 1);
+  RunFailureCase(SurroundUpmixFilter::TestFailStagingBuffer, 1, false, 1);
+  RunFailureCase(SurroundUpmixFilter::TestFailFlushSource, 1, true, 1);
+  RunFailureCase(SurroundUpmixFilter::TestFailSourceSend, 1, false, 1000);
+  std::puts("PASS: Dolby fail-safe injection, FAILED persistence, and 1000-packet stress");
   // 5.1 Back input exercises channel-layout remapping to the decoder's
   // negotiated decoder output layout. Back-to-Side is tested directly through
   // the real class AppendPcm/SwrContext below. 7.1 is exercised directly because the
