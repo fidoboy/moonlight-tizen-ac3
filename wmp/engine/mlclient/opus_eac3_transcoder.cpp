@@ -7,6 +7,7 @@ extern "C" {
 }
 #ifdef MOONLIGHT_UPMIX_TESTING
 static std::atomic<bool> s_testFailGraphConfig{false};
+static std::atomic<int> s_testGraphConfigAvError{0};
 static int TestAvfilterGraphConfig(AVFilterGraph* graph, AVDictionary** options);
 #define avfilter_graph_config TestAvfilterGraphConfig
 #endif
@@ -804,14 +805,23 @@ static std::vector<std::vector<uint8_t>>* s_nativeEncodedPackets;
 #ifdef MOONLIGHT_UPMIX_TESTING
 static int TestAvfilterGraphConfig(AVFilterGraph* graph, AVDictionary** options)
 {
-    if (s_testFailGraphConfig.exchange(false, std::memory_order_acq_rel))
-        return AVERROR(EINVAL);
+    if (s_testFailGraphConfig.exchange(false, std::memory_order_acq_rel)) {
+        const int error = AVERROR(EINVAL);
+        s_testGraphConfigAvError.store(error, std::memory_order_release);
+        return error;
+    }
     return avfilter_graph_config(graph, options);
 }
 
 extern "C" void opus_eac3_transcoder_test_fail_graph_config(void)
 {
+    s_testGraphConfigAvError.store(0, std::memory_order_relaxed);
     s_testFailGraphConfig.store(true, std::memory_order_release);
+}
+
+extern "C" int opus_eac3_transcoder_test_graph_config_error(void)
+{
+    return s_testGraphConfigAvError.load(std::memory_order_acquire);
 }
 
 extern "C" int opus_eac3_transcoder_test_last_failure_stage(void)
