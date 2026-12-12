@@ -237,6 +237,12 @@ void TestPacketBounds() {
     ++frames; samples += 256;
   }
   Check(!dolby.CanUpmixFrame(frames, samples, 1), "9th Dolby frame was accepted");
+  frames = 0; samples = 0;
+  for (int i = 0; i < 8; ++i) {
+    Check(dolby.CanUpmixFrame(frames, samples, 1), "frame-count-only boundary rejected early");
+    ++frames; ++samples;
+  }
+  Check(!dolby.CanUpmixFrame(frames, samples, 1), "9th frame accepted below sample limit");
   Check(dolby.CanUpmixFrame(0, 0, 2048), "2048-sample packet was rejected");
   Check(!dolby.CanUpmixFrame(0, 0, 2049), "2049-sample packet was accepted");
 
@@ -294,6 +300,105 @@ void TestFlushPartialFailure() {
   std::puts("PASS: Flush failure after partial sink output is transactionally discarded");
 }
 
+
+void RunActivationAfterBypassCase(int bypassPackets) {
+  const auto packets = MakeEac3Packets(bypassPackets + 2);
+  DolbyPcmDecoder baseline, candidate;
+  Check(baseline.Initialize(true, 6) && candidate.Initialize(true, 6),
+        "activation continuity decoder initialization failed");
+  for (int i = 0; i < bypassPackets; ++i) {
+    std::vector<int16_t> expected, actual;
+    int expectedSamples = 0, actualSamples = 0;
+    Check(baseline.Decode(packets[i].data(), static_cast<int>(packets[i].size()),
+                          expected, expectedSamples, false) &&
+          candidate.Decode(packets[i].data(), static_cast<int>(packets[i].size()),
+                           actual, actualSamples, false),
+          "pre-activation bypass decode failed");
+    Check(expectedSamples == actualSamples && expected == actual,
+          "pre-activation bypass output differs");
+  }
+
+  SwrContext* originalResampler = candidate.m_Resampler;
+  AVChannelLayout* originalLayout = candidate.m_InputLayout;
+  const int64_t originalDelay = originalResampler
+    ? swr_get_delay(originalResampler, candidate.m_InputRate) : 0;
+  Check(originalDelay == 0, "pre-activation bypass SwrContext retains samples");
+  candidate.SetUpmixEnabled(true);
+  SurroundUpmixFilter::SetTestFailurePoint(SurroundUpmixFilter::TestFailSourceSend);
+  const int target = bypassPackets;
+  std::vector<int16_t> expected, actual;
+  int expectedSamples = 0, actualSamples = 0;
+  Check(baseline.Decode(packets[target].data(), static_cast<int>(packets[target].size()),
+                        expected, expectedSamples, false),
+        "baseline activation-boundary decode failed");
+  Check(candidate.Decode(packets[target].data(), static_cast<int>(packets[target].size()),
+                         actual, actualSamples, false),
+        "activation-boundary filter failure returned false");
+  Check(expectedSamples == actualSamples && expected == actual,
+        "bypass after activation failure is not contiguous with the baseline");
+  Check(candidate.m_Resampler == originalResampler &&
+        candidate.m_InputLayout == originalLayout &&
+        (candidate.m_Resampler ? swr_get_delay(candidate.m_Resampler,
+          candidate.m_InputRate) : 0) == originalDelay,
+        "upmix activation or failure altered the original bypass SwrContext");
+  Check(candidate.UpmixFailureCount() == 1, "activation failure did not latch FAILED");
+  candidate.SetUpmixEnabled(true);
+  Check(baseline.Decode(packets[target + 1].data(), static_cast<int>(packets[target + 1].size()),
+                        expected, expectedSamples, false) &&
+        candidate.Decode(packets[target + 1].data(), static_cast<int>(packets[target + 1].size()),
+                         actual, actualSamples, false),
+        "post-activation-failure decode failed");
+  Check(expectedSamples == actualSamples && expected == actual,
+        "post-failure bypass shadow did not preserve resampler continuity");
+  std::printf("PASS: activation after %d bypass packets leaves original SwrContext untouched\\n",
+    bypassPackets);
+}
+
+void TestOversizedBypassStaging() {
+  DolbyPcmDecoder baseline, candidate;
+  Check(baseline.Initialize(true, 6) && candidate.Initialize(true, 6),
+        "oversized staging decoder initialization failed");
+  AVChannelLayout layout = {};
+  Check(av_channel_layout_from_mask(&layout, AV_CH_LAYOUT_5POINT1_BACK) >= 0,
+        "oversized staging layout failed");
+  AVFrame* frames[2] = { av_frame_alloc(), av_frame_alloc() };
+  Check(frames[0] && frames[1], "oversized staging frame allocation failed");
+  for (int n = 0; n < 2; ++n) {
+    frames[n]->format = AV_SAMPLE_FMT_FLTP;
+    frames[n]->sample_rate = kRate;
+    frames[n]->nb_samples = 1536;
+    Check(av_channel_layout_copy(&frames[n]->ch_layout, &layout) >= 0 &&
+          av_frame_get_buffer(frames[n], 0) >= 0, "oversized staging frame buffer failed");
+    for (int ch = 0; ch < 6; ++ch) {
+      float* dst = reinterpret_cast<float*>(frames[n]->extended_data[ch]);
+      for (int i = 0; i < 1536; ++i)
+        dst[i] = static_cast<float>((n * 1536 + i + ch * 13) % 2048) / 2048.0f - 0.5f;
+    }
+  }
+  std::vector<int16_t> expected, actual;
+  Check(baseline.AppendPcm(frames[0], 1536, expected) &&
+        baseline.AppendPcm(frames[1], 1536, expected),
+        "baseline oversized packet conversion failed");
+  Check(candidate.AppendBypassStaging(frames[0], 1536),
+        "first oversized staging frame failed");
+  Check(!candidate.AppendBypassStaging(frames[1], 1536) &&
+        candidate.m_BypassStagingOverflow,
+        "2x1536 packet did not trigger bounded staging overflow");
+  candidate.MarkUpmixFailed(DolbyPcmDecoder::kFailureBypassStaging);
+  candidate.CommitStaging(candidate.m_BypassPcmStaging,
+                          candidate.m_BypassStagedSamples, actual);
+  candidate.m_BypassStagedSamples = 0;
+  Check(candidate.AppendPcm(frames[1], 1536, actual),
+        "oversized packet direct bypass tail failed");
+  Check(expected == actual, "oversized packet fallback lost or duplicated PCM");
+  Check(candidate.UpmixFailureCount() == 1,
+        "oversized packet did not latch FAILED");
+  av_frame_free(&frames[0]);
+  av_frame_free(&frames[1]);
+  av_channel_layout_uninit(&layout);
+  std::puts("PASS: 2x1536 Dolby packet over staging bound bypasses without loss or overflow");
+}
+
 void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
                     int packetsAfterFailure) {
   const int packetCount = warmupPackets + 1 + packetsAfterFailure;
@@ -340,6 +445,8 @@ void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
         "bypass output after injected failure differs from reference");
   Check(candidate.UpmixFailureCode() != 0 && candidate.UpmixFailureCount() == 1,
         "injected failure did not latch FAILED exactly once");
+  std::printf("PASS: failpoint=%d after=%d packets; bypass output byte-identical\\n",
+    failPoint, warmupPackets);
 
   candidate.SetUpmixEnabled(true);
   for (int i = failedPacket + 1; i < packetCount; ++i) {
@@ -369,6 +476,11 @@ int main() {
   av_log_set_level(AV_LOG_ERROR);
   TestPacketBounds();
   TestFlushPartialFailure();
+  TestOversizedBypassStaging();
+  RunActivationAfterBypassCase(0);
+  RunActivationAfterBypassCase(1);
+  RunActivationAfterBypassCase(10);
+  RunActivationAfterBypassCase(100);
   RunFailureCase(SurroundUpmixFilter::TestFailGraphAllocation, 0, false, 1);
   RunFailureCase(SurroundUpmixFilter::TestFailGraphInitialization, 0, false, 1);
   RunFailureCase(SurroundUpmixFilter::TestFailSourceSend, 0, false, 1);
