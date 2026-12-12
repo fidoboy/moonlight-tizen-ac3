@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <new>
 extern "C" {
 #include <libavfilter/avfilter.h>
