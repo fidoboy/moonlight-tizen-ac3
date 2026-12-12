@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <errno.h>
 
 #include "Limelight.h"
 #include "esplus_player.h"
@@ -658,6 +659,7 @@ static void test_audio_processing_route_classification(void)
 
 #ifdef MOONLIGHT_REAL_TRANSCODER
 extern void opus_eac3_transcoder_test_fail_graph_config(void);
+extern int opus_eac3_transcoder_test_graph_config_error(void);
 extern int opus_eac3_transcoder_test_last_failure_stage(void);
 
 static void run_real_upmix_graph_failure_case(int packet_samples, int activate_mid_session)
@@ -731,6 +733,7 @@ static void run_real_upmix_graph_failure_case(int packet_samples, int activate_m
         assert(__atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE) == 0);
     }
 
+    assert(opus_eac3_transcoder_test_graph_config_error() == -EINVAL);
     {
         int failure_code = 0;
         uint32_t failure_count = 0;
