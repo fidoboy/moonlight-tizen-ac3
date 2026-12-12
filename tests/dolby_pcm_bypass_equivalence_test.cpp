@@ -221,6 +221,110 @@ size_t FrameBufferBytes(const AVFrame* frame) {
 }
 
 
+
+void TestOpusSecondFrameAndSampleBound() {
+  OPUS_MULTISTREAM_CONFIGURATION config = {};
+  config.channelCount = 6;
+  config.streams = 4;
+  config.coupledStreams = 2;
+  for (int i = 0; i < 6; ++i) config.mapping[i] = static_cast<uint8_t>(i);
+  OpusDolbyTranscoder baseline, candidate;
+  Check(baseline.Initialize(&config, 6, true, true) &&
+        candidate.Initialize(&config, 6, true, true),
+        "Opus multi-frame staging initialization failed");
+
+  AVChannelLayout layout = {};
+  Check(av_channel_layout_from_mask(&layout, AV_CH_LAYOUT_5POINT1_BACK) >= 0,
+        "Opus multi-frame layout failed");
+  AVFrame* frames[2] = { av_frame_alloc(), av_frame_alloc() };
+  Check(frames[0] && frames[1], "Opus multi-frame AVFrame allocation failed");
+  for (int n = 0; n < 2; ++n) {
+    frames[n]->format = AV_SAMPLE_FMT_FLTP;
+    frames[n]->sample_rate = 48000;
+    frames[n]->nb_samples = 256;
+    Check(av_channel_layout_copy(&frames[n]->ch_layout, &layout) >= 0 &&
+          av_frame_get_buffer(frames[n], 0) >= 0,
+          "Opus multi-frame AVFrame buffer failed");
+    for (int channel = 0; channel < 6; ++channel) {
+      float* dst = reinterpret_cast<float*>(frames[n]->extended_data[channel]);
+      for (int i = 0; i < 256; ++i)
+        dst[i] = static_cast<float>(n * 256 + i + channel * 1024);
+    }
+  }
+
+  Check(candidate.CanUpmixFrame(0, 0, 256),
+        "first Opus AVFrame was rejected");
+  Check(candidate.AppendBypassFrame(frames[0]),
+        "first Opus AVFrame bypass staging failed");
+  Check(!candidate.CanUpmixFrame(1, 256, 256),
+        "second Opus AVFrame in one packet was accepted");
+  Check(candidate.AppendBypassFrame(frames[1]),
+        "second anomalous Opus AVFrame bypass staging failed");
+  candidate.MarkUpmixFailed(3);
+  Check(candidate.CommitStagedFrame(candidate.m_BypassStagingFrame,
+                                    candidate.m_BypassStagedSamples),
+        "anomalous second AVFrame bypass commit failed");
+  for (int n = 0; n < 2; ++n) {
+    Check(av_audio_fifo_write(baseline.m_AudioFifo,
+          reinterpret_cast<void**>(frames[n]->extended_data), 256) == 256,
+          "baseline multi-frame FIFO write failed");
+  }
+
+  AVFrame* expected = av_frame_alloc();
+  AVFrame* actual = av_frame_alloc();
+  Check(expected && actual, "Opus multi-frame FIFO read frame allocation failed");
+  for (AVFrame* frame : {expected, actual}) {
+    frame->format = AV_SAMPLE_FMT_FLTP;
+    frame->sample_rate = 48000;
+    frame->nb_samples = 512;
+    Check(av_channel_layout_copy(&frame->ch_layout, &layout) >= 0 &&
+          av_frame_get_buffer(frame, 0) >= 0, "Opus FIFO read frame buffer failed");
+  }
+  Check(av_audio_fifo_read(baseline.m_AudioFifo,
+        reinterpret_cast<void**>(expected->extended_data), 512) == 512 &&
+        av_audio_fifo_read(candidate.m_AudioFifo,
+        reinterpret_cast<void**>(actual->extended_data), 512) == 512,
+        "Opus multi-frame FIFO read failed");
+  for (int channel = 0; channel < 6; ++channel)
+    Check(std::memcmp(expected->extended_data[channel], actual->extended_data[channel],
+                      512 * sizeof(float)) == 0,
+          "second AVFrame anomaly reordered, duplicated, or lost bypass samples");
+  Check(candidate.GetUpmixFailureCount() == 1,
+        "second Opus AVFrame did not latch FAILED");
+
+  OpusDolbyTranscoder oversized;
+  Check(oversized.Initialize(&config, 6, true, true),
+        "Opus 5761-sample staging initialization failed");
+  AVFrame* large = av_frame_alloc();
+  Check(large != nullptr, "Opus 5761-sample frame allocation failed");
+  large->format = AV_SAMPLE_FMT_FLTP;
+  large->sample_rate = 48000;
+  large->nb_samples = 5761;
+  Check(av_channel_layout_copy(&large->ch_layout, &layout) >= 0 &&
+        av_frame_get_buffer(large, 0) >= 0, "Opus 5761-sample frame buffer failed");
+  for (int channel = 0; channel < 6; ++channel)
+    std::fill(reinterpret_cast<float*>(large->extended_data[channel]),
+      reinterpret_cast<float*>(large->extended_data[channel]) + 5761, 0.25f);
+  Check(oversized.AppendBypassFrame(large),
+        "5761-sample Opus frame did not fit the bounded bypass staging buffer");
+  Check(!oversized.CanUpmixFrame(0, 0, 5761),
+        "5761-sample Opus frame was accepted for upmix");
+  oversized.MarkUpmixFailed(3);
+  Check(oversized.CommitStagedFrame(oversized.m_BypassStagingFrame,
+                                    oversized.m_BypassStagedSamples),
+        "5761-sample Opus bypass commit failed");
+  Check(av_audio_fifo_size(oversized.m_AudioFifo) == 5761,
+        "5761-sample Opus bypass lost samples");
+
+  av_frame_free(&large);
+  av_frame_free(&expected);
+  av_frame_free(&actual);
+  av_frame_free(&frames[0]);
+  av_frame_free(&frames[1]);
+  av_channel_layout_uninit(&layout);
+  std::puts("PASS: Opus second-AVFrame anomaly and 5761-sample bound bypass intact");
+}
+
 void TestTranscoderFifoCommitPrecheck() {
   OPUS_MULTISTREAM_CONFIGURATION config = {};
   config.channelCount = 6;
@@ -881,6 +985,7 @@ int main() {
   ReportMemoryBudget("Dolby-AC3", 8, false);
   ReportMemoryBudget("Dolby-Opus", 6, true);
   ReportMemoryBudget("Dolby-Opus", 8, true);
+  TestOpusSecondFrameAndSampleBound();
   TestTranscoderFifoCommitPrecheck();
   ReportTranscoderMemoryBudget(6, false);
   ReportTranscoderMemoryBudget(8, true);
