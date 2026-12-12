@@ -604,6 +604,27 @@ void TestTwoEac3Syncframes() {
   std::puts("DEPENDENT-SUBSTREAM: not emitted by the bundled E-AC-3 encoder; not covered");
 }
 
+
+void RunRepeatedFailureLeakStress() {
+  const auto packets = MakeEac3Packets(1);
+  for (int i = 0; i < 1000; ++i) {
+    DolbyPcmDecoder decoder;
+    Check(decoder.Initialize(true, 6), "repeated-failure decoder init failed");
+    decoder.SetUpmixEnabled(true);
+    SurroundUpmixFilter::SetTestFailurePoint(
+      SurroundUpmixFilter::TestFailGraphInitialization);
+    std::vector<int16_t> pcm;
+    int samples = 0;
+    Check(decoder.Decode(packets[0].data(), static_cast<int>(packets[0].size()),
+                         pcm, samples, false),
+          "Decode returned false in repeated injected-failure stress");
+    Check(samples == 1536 && decoder.UpmixFailureCount() == 1 &&
+          decoder.UpmixFailureCode() != 0,
+          "repeated injected failure did not produce complete bypass and FAILED");
+  }
+  std::puts("PASS: 1000 fresh Dolby sessions with injected graph-init failure under ASan/LSan");
+}
+
 void TestPacketBounds() {
   DolbyPcmDecoder dolby;
   Check(dolby.Initialize(true, 6), "Dolby bounds decoder initialization failed");
@@ -866,6 +887,7 @@ int main() {
   TestEac3BlockDurations();
   TestTwoEac3Syncframes();
   TestPacketBounds();
+  RunRepeatedFailureLeakStress();
   RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailGraphAllocation, 5760, false, 1);
   RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailGraphInitialization, 5760, false, 1);
   RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailSourceSend, 5760, false, 1);
