@@ -208,6 +208,57 @@ void RunOpusTranscoderFailureCase(int failPoint, int packetSamples,
     failPoint, packetSamples, sideSurround ? 1 : 0, stressPackets);
 }
 
+
+size_t FrameBufferBytes(const AVFrame* frame) {
+  if (!frame) return 0;
+  size_t bytes = 0;
+  for (int i = 0; i < AV_NUM_DATA_POINTERS; ++i)
+    if (frame->buf[i]) bytes += frame->buf[i]->size;
+  for (int i = 0; i < frame->nb_extended_buf; ++i)
+    if (frame->extended_buf[i]) bytes += frame->extended_buf[i]->size;
+  return bytes;
+}
+
+void ReportTranscoderMemoryBudget(int channels, bool useBackSurround) {
+  OpusPacketEncoder source;
+  source.Initialize(channels, 5760);
+  const auto packet = source.Encode(0);
+  OpusDolbyTranscoder transcoder;
+  Check(transcoder.Initialize(&source.config, channels, useBackSurround, true),
+        "memory OpusDolbyTranscoder initialization failed");
+  transcoder.SetUpmixEnabled(true);
+  std::vector<std::vector<uint8_t>> encoded;
+  Check(transcoder.Transcode(packet.data(), static_cast<int>(packet.size()), encoded, false),
+        "memory OpusDolbyTranscoder upmix packet failed");
+  Check(transcoder.GetUpmixFailureCode() == 0,
+        "memory OpusDolbyTranscoder unexpectedly entered FAILED");
+
+  const size_t upmixStage = FrameBufferBytes(transcoder.m_UpmixStagingFrame);
+  const size_t bypassStage = FrameBufferBytes(transcoder.m_BypassStagingFrame);
+  const size_t silence = FrameBufferBytes(transcoder.m_UpmixFilter.m_SilenceFrame);
+  const int fifoCapacity = av_audio_fifo_size(transcoder.m_AudioFifo) +
+    av_audio_fifo_space(transcoder.m_AudioFifo);
+  const size_t fifoBytes = static_cast<size_t>(fifoCapacity) *
+    static_cast<size_t>(channels) * sizeof(float);
+  const size_t encoderFrame = FrameBufferBytes(transcoder.m_EncodeFrame);
+  const size_t wrappers = 7 * sizeof(AVFrame);
+  const int resamplerCount = (transcoder.m_Resampler != nullptr) +
+    (transcoder.m_BypassResampler != nullptr);
+  const int64_t originalDelay = transcoder.m_Resampler
+    ? swr_get_delay(transcoder.m_Resampler, 48000) : 0;
+  const int64_t shadowDelay = transcoder.m_BypassResampler
+    ? swr_get_delay(transcoder.m_BypassResampler, 48000) : 0;
+  std::printf("MEMORY OpusDolbyTranscoder ch=%d back=%d: upmix-stage=%zu bypass-stage=%zu "
+              "fifo-capacity=%d fifo-reserve=%zu silence-buffer=%zu encoder-frame=%zu "
+              "AVFrame-wrappers(7)=%zu fixed-total=%zu resampler-contexts=%d "
+              "swr-delay-original=%lld shadow=%lld samples\\n",
+    channels, useBackSurround ? 1 : 0, upmixStage, bypassStage,
+    fifoCapacity, fifoBytes, silence, encoderFrame, wrappers,
+    upmixStage + bypassStage + fifoBytes + silence + encoderFrame + wrappers,
+    resamplerCount, static_cast<long long>(originalDelay),
+    static_cast<long long>(shadowDelay));
+}
+
 void TestOpusTranscoderFlushFailure() {
   OpusPacketEncoder source;
   source.Initialize(6, 5760);
@@ -670,6 +721,8 @@ int main() {
   ReportMemoryBudget("Dolby-AC3", 8, false);
   ReportMemoryBudget("Dolby-Opus", 6, true);
   ReportMemoryBudget("Dolby-Opus", 8, true);
+  ReportTranscoderMemoryBudget(6, false);
+  ReportTranscoderMemoryBudget(8, true);
   TestPacketBounds();
   RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailGraphAllocation, 5760, false, 1);
   RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailGraphInitialization, 5760, false, 1);
