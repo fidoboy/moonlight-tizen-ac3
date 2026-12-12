@@ -613,10 +613,10 @@ namespace MoonlightWmpHost
         private static string JsonQuote(string value)
         {
             if (value == null) return "null";
-            return "\"" + value.Replace("\", "\\\")
-                .Replace("\"", "\\"")
+            return "\"" + value.Replace("\\", "\\\\")
+                .Replace("\"", "\\\"")
                 .Replace("\r", "\\r")
-                .Replace("\n", "\n") + "\"";
+                .Replace("\n", "\\n") + "\"";
         }
 
         private static void Send(Bundle message, string appId, string remotePort)
