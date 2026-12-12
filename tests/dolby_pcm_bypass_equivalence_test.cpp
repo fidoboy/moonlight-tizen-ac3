@@ -66,7 +66,7 @@ extern "C" int moonlight_test_receive_frame(AVCodecContext* context, AVFrame* fr
     uint64_t& counter = g_counterByDecoder[context];
     for (int sample = 0; sample < frame->nb_samples; ++sample) {
       for (int channel = 0; channel < 6; ++channel) {
-        const uint64_t exactInteger = counter * 8u + static_cast<uint64_t>(channel);
+        const uint64_t exactInteger = counter * 256u + static_cast<uint64_t>(channel);
         reinterpret_cast<float*>(frame->extended_data[channel])[sample] =
           static_cast<float>(exactInteger) * (1.0f / 1048576.0f);
       }
@@ -506,8 +506,18 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
           "counter is not exactly representable after bypass");
     Check(integer >= 0 && integer < (1 << 24),
           "counter exceeds exact float integer range");
-    sourceChannel = static_cast<int>(integer % 8);
-    index = static_cast<uint64_t>(integer / 8);
+    sourceChannel = static_cast<int>(integer % 256);
+    index = static_cast<uint64_t>(integer / 256);
+  };
+  auto decodeFilteredCounter = [](float value) -> uint64_t {
+    const double scaled = static_cast<double>(value) * 1048576.0;
+    const int64_t nearestIndex = static_cast<int64_t>(std::llround(scaled / 256.0));
+    const double residual = scaled - static_cast<double>(nearestIndex) * 256.0;
+    Check(std::fabs(residual) < 128.0,
+          "filtered FL signal no longer identifies a unique counter sample");
+    Check(nearestIndex >= 0 && nearestIndex < (1 << 24),
+          "filtered counter sample index is out of range");
+    return static_cast<uint64_t>(nearestIndex);
   };
 
   // Instrument validation: known counter through pure bypass and two identical references.
@@ -566,7 +576,6 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
           candidate.Initialize(&source.config, 6, false, true),
           "aligned transition initialization failed");
     resetCounter(reference); resetCounter(candidate);
-    resetCounter(reference); resetCounter(candidate);
     std::vector<CallPcm> refCalls(80), candidateCalls(80);
     std::vector<std::vector<uint8_t>> refEncoded, candidateEncoded;
     candidate.SetUpmixEnabled(true);
@@ -583,7 +592,9 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
           candidate.SetUpmixEnabled(false);
       }
       refCalls[i] = captureCall(reference, packets[i], refEncoded);
+#ifdef EXPECT_NO_STEADY_COPY
       const uint64_t stagedCallsBefore = OpusDolbyTranscoder::GetTestAppendBypassCalls();
+#endif
       candidateCalls[i] = captureCall(candidate, packets[i], candidateEncoded);
 #ifdef EXPECT_NO_STEADY_COPY
       if (i > 8)
@@ -665,10 +676,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
     uint64_t transitionLast = UINT64_MAX;
     for (int packet = 0; packet < 80; ++packet) {
       for (float value : candidateCalls[packet][0]) {
-        uint64_t index = 0; int sourceChannel = -1;
-        decodeCounter(value, index, sourceChannel);
-        Check(sourceChannel == 0,
-              "left output no longer carries the exact left-channel counter");
+        const uint64_t index = decodeFilteredCounter(value);
         if (packet == 8 && transitionFirst == UINT64_MAX) transitionFirst = index;
         if (packet == 8) transitionLast = index;
         if (index > expectedNext) {
