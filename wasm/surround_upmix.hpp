@@ -169,27 +169,31 @@ private:
     result = graph == nullptr ? AVERROR(ENOMEM) : 0;
     if (result >= 0) {
       failedStage = "create abuffer";
+      av_log(nullptr, AV_LOG_WARNING, "[SurroundUpmix] graph stage: %s\n", failedStage);
       result = avfilter_graph_create_filter(&source, avfilter_get_by_name("abuffer"),
         "upmix_input", sourceArgs, nullptr, graph);
     }
     if (result >= 0) {
       failedStage = "create pan";
+      av_log(nullptr, AV_LOG_WARNING, "[SurroundUpmix] graph stage: %s\n", failedStage);
       result = avfilter_graph_create_filter(&pan, avfilter_get_by_name("pan"),
         "upmix_extract_lr", "stereo|c0=FL|c1=FR", nullptr, graph);
     }
     if (result >= 0) {
       failedStage = "create surround";
+      av_log(nullptr, AV_LOG_WARNING, "[SurroundUpmix] graph stage: %s\n", failedStage);
       result = avfilter_graph_create_filter(&surround, avfilter_get_by_name("surround"),
         "upmix_surround", surroundArgs, nullptr, graph);
     }
     if (result >= 0) {
       failedStage = "create abuffersink";
+      av_log(nullptr, AV_LOG_WARNING, "[SurroundUpmix] graph stage: %s\n", failedStage);
       result = avfilter_graph_create_filter(&sink, avfilter_get_by_name("abuffersink"),
         "upmix_output", nullptr, nullptr, graph);
     }
-    if (result >= 0) { failedStage = "link abuffer -> pan"; result = avfilter_link(source, 0, pan, 0); }
-    if (result >= 0) { failedStage = "link pan -> surround"; result = avfilter_link(pan, 0, surround, 0); }
-    if (result >= 0) { failedStage = "link surround -> abuffersink"; result = avfilter_link(surround, 0, sink, 0); }
+    if (result >= 0) { failedStage = "link abuffer -> pan"; av_log(nullptr, AV_LOG_WARNING, "[SurroundUpmix] graph stage: %s\n", failedStage); result = avfilter_link(source, 0, pan, 0); }
+    if (result >= 0) { failedStage = "link pan -> surround"; av_log(nullptr, AV_LOG_WARNING, "[SurroundUpmix] graph stage: %s\n", failedStage); result = avfilter_link(pan, 0, surround, 0); }
+    if (result >= 0) { failedStage = "link surround -> abuffersink"; av_log(nullptr, AV_LOG_WARNING, "[SurroundUpmix] graph stage: %s\n", failedStage); result = avfilter_link(surround, 0, sink, 0); }
     if (result >= 0) {
       const enum AVSampleFormat format = AV_SAMPLE_FMT_FLTP;
       failedStage = "set abuffersink sample_formats";
