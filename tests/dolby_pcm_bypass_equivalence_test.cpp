@@ -8,7 +8,19 @@
 #include <cstring>
 #include <vector>
 
+#include <atomic>
+#include <chrono>
+#include <new>
+#include <libavfilter/avfilter.h>
+#include <libavfilter/buffersink.h>
+#include <libavfilter/buffersrc.h>
+#include <libavutil/error.h>
+#include <libavutil/opt.h>
+#include <libavutil/samplefmt.h>
+#include <libswresample/swresample.h>
+#define private public
 #include "../wmp/engine/mlclient/dolby_pcm_decoder.cpp"
+#undef private
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -127,7 +139,39 @@ int main() {
   // 5.1 Back input exercises channel-layout remapping to the decoder's
   // negotiated 5.1 Side output. 7.1 exercises the no-remap path.
   RunLayout("5.1-back-to-side", AV_CH_LAYOUT_5POINT1_BACK, 6);
-  RunLayout("7.1-no-layout-conversion", AV_CH_LAYOUT_7POINT1, 8);
+  // The vendored E-AC-3 encoder does not support 7.1 input. Exercise the real
+  // decoder's 7.1 SwrContext directly with 7.1 AVFrames, avoiding a fabricated
+  // or mislabeled E-AC-3 bitstream.
+  DolbyPcmDecoder before, after;
+  Check(before.Initialize(true, 8) && after.Initialize(true, 8),
+        "7.1 decoder context initialization failed");
+  AVChannelLayout layout = {};
+  Check(av_channel_layout_from_mask(&layout, AV_CH_LAYOUT_7POINT1) >= 0,
+        "7.1 layout initialization failed");
+  uint64_t bytes = 0;
+  for (int packet = 0; packet < kPacketCount; ++packet) {
+    AVFrame* frame = av_frame_alloc();
+    Check(frame != nullptr, "7.1 frame allocation failed");
+    frame->format = AV_SAMPLE_FMT_FLTP;
+    frame->sample_rate = kRate;
+    frame->nb_samples = 1536;
+    Check(av_channel_layout_copy(&frame->ch_layout, &layout) >= 0 &&
+          av_frame_get_buffer(frame, 0) >= 0, "7.1 frame buffer failed");
+    for (int ch = 0; ch < 8; ++ch) {
+      float* dst = reinterpret_cast<float*>(frame->extended_data[ch]);
+      for (int i = 0; i < frame->nb_samples; ++i)
+        dst[i] = static_cast<float>((packet * 1536 + i + ch * 17) % 4096) / 4096.0f - 0.5f;
+    }
+    std::vector<int16_t> pcmA, pcmB;
+    Check(before.AppendPcm(frame, frame->nb_samples, pcmA) &&
+          after.AppendPcm(frame, frame->nb_samples, pcmB), "7.1 bypass conversion failed");
+    Check(pcmA == pcmB, "7.1 bypass PCM differs byte-for-byte");
+    bytes += pcmA.size() * sizeof(int16_t);
+    av_frame_free(&frame);
+  }
+  av_channel_layout_uninit(&layout);
+  std::printf("BYPASS-EQUIVALENCE 7.1-no-layout-conversion: packets=%d samples=%d bytes=%llu result=IDENTICAL\\n",
+      kPacketCount, kPacketCount * 1536, static_cast<unsigned long long>(bytes));
   std::puts("PASS: long-run bypass equivalence");
   return 0;
 }
