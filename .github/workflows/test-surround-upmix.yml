@@ -6,6 +6,7 @@ on:
     branches:
       - feature/ffmpeg-surround-filter
       - fix/bypass-staging-sliding-window
+      - test/bypass-fifo-capacity
 
 permissions:
   contents: read
