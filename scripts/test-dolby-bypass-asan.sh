@@ -64,7 +64,7 @@ c++ "$WORK_DIR/wmp-ar-decodeplay-harness.o" "$WORK_DIR/opus-eac3-transcoder.o" \
     $(PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
       pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
     $(pkg-config --cflags --libs opus) \
-    -lm -pthread -fsanitize=address,leak
+    -lm -pthread -fsanitize=address,leak -Wl,--wrap=avfilter_graph_config
 
 ASAN_OPTIONS="detect_leaks=1:halt_on_error=1" \
 LSAN_OPTIONS="exitcode=23:report_objects=1" \
