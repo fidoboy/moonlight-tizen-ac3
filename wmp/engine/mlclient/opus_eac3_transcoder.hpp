@@ -80,6 +80,7 @@ int opus_eac3_transcoder_process(const uint8_t* data, int size, int collect_stat
     const uint8_t** packet_data, int* packet_sizes,
     int packet_capacity, int* packet_count);
 int opus_eac3_transcoder_frame_samples(void);
+int opus_eac3_transcoder_get_upmix_failure(int* failure_code, uint32_t* failure_count);
 uint32_t opus_eac3_transcoder_average_latency_us(void);
 void opus_eac3_transcoder_cleanup(void);
 #ifdef __cplusplus
