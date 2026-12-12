@@ -539,6 +539,12 @@ extern "C" int dolby_pcm_decoder_set_upmix_enabled(int enabled) {
   s_decoder->SetUpmixEnabled(enabled != 0);
   return 0;
 }
+extern "C" int dolby_pcm_decoder_get_upmix_failure(int* failureCode, uint32_t* failureCount) {
+  if (!s_decoder || !failureCode || !failureCount) return -1;
+  *failureCode = s_decoder->UpmixFailureCode();
+  *failureCount = s_decoder->UpmixFailureCount();
+  return 0;
+}
 extern "C" int dolby_pcm_decoder_process(const uint8_t* data, int size, int stats,
     const int16_t** pcm, int* samples) {
   if (!pcm || !samples || !s_decoder || !s_pcm) return -1;
