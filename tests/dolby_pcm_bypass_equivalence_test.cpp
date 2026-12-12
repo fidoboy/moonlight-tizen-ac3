@@ -2954,7 +2954,8 @@ void TestOpusFixedFifoCapacityAndToggleCycles() {
   Check(av_audio_fifo_size(transcoder.m_AudioFifo) == initialCapacity &&
         av_audio_fifo_space(transcoder.m_AudioFifo) == 0,
         "FIFO maximum occupancy did not match its initial capacity");
-  Check(av_audio_fifo_drain(transcoder.m_AudioFifo, initialCapacity) >= 0,
+  av_audio_fifo_drain(transcoder.m_AudioFifo, initialCapacity);
+  Check(av_audio_fifo_size(transcoder.m_AudioFifo) == 0,
         "failed to drain maximum-capacity FIFO test data");
   av_frame_free(&maximumFrame);
 
