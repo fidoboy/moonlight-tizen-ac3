@@ -171,6 +171,7 @@ void RunDirectSwrLayout(const char* name, uint64_t inputLayout, int channels,
   AVSHA* sha = av_sha_alloc();
   Check(sha != nullptr && av_sha_init(sha, 256) >= 0, "direct SHA-256 initialization failed");
   uint64_t bytes = 0;
+  int64_t maxSwrDelay = 0;
   for (int packet = 0; packet < kPacketCount; ++packet) {
     AVFrame* frame = av_frame_alloc();
     Check(frame != nullptr, "direct SwrContext frame allocation failed");
@@ -192,6 +193,7 @@ void RunDirectSwrLayout(const char* name, uint64_t inputLayout, int channels,
     av_sha_update(sha, reinterpret_cast<const uint8_t*>(pcmA.data()),
                   static_cast<unsigned int>(pcmA.size() * sizeof(int16_t)));
     bytes += pcmA.size() * sizeof(int16_t);
+    maxSwrDelay = std::max(maxSwrDelay, swr_get_delay(before.m_Resampler, kRate));
     av_frame_free(&frame);
   }
   av_channel_layout_uninit(&layout);
@@ -199,6 +201,7 @@ void RunDirectSwrLayout(const char* name, uint64_t inputLayout, int channels,
   av_sha_final(sha, digest);
   av_free(sha);
   CheckSha256(digest, expectedSha256);
+  std::printf("SWR-DELAY %s: max=%lld samples\\n", name, static_cast<long long>(maxSwrDelay));
   std::printf("BYPASS-EQUIVALENCE %s: packets=%d samples=%d bytes=%llu sha256=",
       name, kPacketCount, kPacketCount * 1536, static_cast<unsigned long long>(bytes));
   for (uint8_t byte : digest) std::printf("%02x", byte);
@@ -311,6 +314,15 @@ void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
           "upmix warmup decode failed");
   }
 
+  int64_t bypassDelay = candidate.m_BypassResampler
+    ? swr_get_delay(candidate.m_BypassResampler, kRate) : 0;
+  int64_t upmixDelay = candidate.m_UpmixResampler
+    ? swr_get_delay(candidate.m_UpmixResampler, kRate) : 0;
+  std::printf("SWR-DELAY failpoint=%d warmup=%d: bypass=%lld upmix=%lld samples\\n",
+    failPoint, warmupPackets, static_cast<long long>(bypassDelay),
+    static_cast<long long>(upmixDelay));
+  Check(bypassDelay == 0 && upmixDelay == 0,
+        "48-kHz bypass/upmix SwrContext unexpectedly retains samples");
   candidate.SetUpmixEnabled(!disableBeforeFailure);
   SurroundUpmixFilter::SetTestFailurePoint(failPoint);
   const int failedPacket = warmupPackets;
@@ -390,6 +402,7 @@ int main() {
   AVSHA* sha = av_sha_alloc();
   Check(sha != nullptr && av_sha_init(sha, 256) >= 0, "7.1 SHA-256 initialization failed");
   uint64_t bytes = 0;
+  int64_t maxSwrDelay = 0;
   for (int packet = 0; packet < kPacketCount; ++packet) {
     AVFrame* frame = av_frame_alloc();
     Check(frame != nullptr, "7.1 frame allocation failed");
@@ -410,12 +423,14 @@ int main() {
     av_sha_update(sha, reinterpret_cast<const uint8_t*>(pcmA.data()),
                   static_cast<unsigned int>(pcmA.size() * sizeof(int16_t)));
     bytes += pcmA.size() * sizeof(int16_t);
+    maxSwrDelay = std::max(maxSwrDelay, swr_get_delay(before.m_Resampler, kRate));
     av_frame_free(&frame);
   }
   av_channel_layout_uninit(&layout);
   uint8_t digest[32];
   av_sha_final(sha, digest);
   av_free(sha);
+  std::printf("SWR-DELAY 7.1-no-layout-conversion: max=%lld samples\\n", static_cast<long long>(maxSwrDelay));
   CheckSha256(digest, "6f702565a28fa9737e8dd8396213bb398134102f9d876ca9cf5be54911d73190");
   std::printf("BYPASS-EQUIVALENCE 7.1-no-layout-conversion: packets=%d samples=%d bytes=%llu sha256=",
       kPacketCount, kPacketCount * 1536, static_cast<unsigned long long>(bytes));
