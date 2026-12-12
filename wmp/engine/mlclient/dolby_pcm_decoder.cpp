@@ -118,8 +118,10 @@ public:
       if (!m_UpmixFilter.Flush([&](AVFrame* upmixed, int validSamples) {
             return AppendPcm(upmixed, validSamples, pcm);
           })) {
-        av_frame_unref(m_Frame);
-        return false;
+        // Flush belongs to the optional filter. Drop its remaining state and
+        // continue decoding the current frame through the ordinary path.
+        m_UpmixFilter.Cleanup();
+        ResetResampler();
       }
       AVChannelLayout input = {};
       if (m_Frame->ch_layout.nb_channels > 0) {
