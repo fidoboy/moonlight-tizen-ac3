@@ -42,7 +42,8 @@ public:
     TestFailOutputCallback = 5,
     TestFailFlushSource = 6,
     TestFailException = 7,
-    TestFailStagingBuffer = 8
+    TestFailStagingBuffer = 8,
+    TestFailFlushAfterOutput = 9
   };
   static void SetTestFailurePoint(int point, int after = 0) {
     s_TestFailAfter.store(after, std::memory_order_relaxed);
@@ -92,7 +93,14 @@ public:
           m_Source, m_SilenceFrame, AV_BUFFERSRC_FLAG_KEEP_REF);
         if (result < 0) return false;
       }
-      if (!Drain(output, realSamples)) return false;
+#ifdef MOONLIGHT_UPMIX_TESTING
+      m_TestInFlush = true;
+#endif
+      const bool drained = Drain(output, realSamples);
+#ifdef MOONLIGHT_UPMIX_TESTING
+      m_TestInFlush = false;
+#endif
+      if (!drained) return false;
     }
     Cleanup();
     return true;
@@ -280,6 +288,12 @@ private:
         av_frame_unref(frame);
         return false;
       }
+#ifdef MOONLIGHT_UPMIX_TESTING
+      if (m_TestInFlush && ShouldInjectTestFailure(TestFailFlushAfterOutput)) {
+        av_frame_unref(frame);
+        return false;
+      }
+#endif
       m_PendingSamples -= frame->nb_samples;
       if (maximumRealSamples > 0) realRemaining -= validSamples;
       av_frame_unref(frame);
@@ -301,5 +315,6 @@ private:
   inline static std::atomic<int> s_TestFailPoint{TestFailNone};
   inline static std::atomic<int> s_TestFailAfter{0};
   inline static std::atomic<int> s_TestFailCalls{0};
+  bool m_TestInFlush = false;
 #endif
 };
