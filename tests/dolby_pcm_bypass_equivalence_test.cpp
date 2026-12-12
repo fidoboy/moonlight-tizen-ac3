@@ -674,9 +674,7 @@ void RunBypassStagingLifecycleActual(int packetSamples, int packetCount,
     int outputCount = -1;
 
     const bool failedAtCallStart = failed;
-    const bool priorStagingWasUncommitted = !failedAtCallStart && index > 0;
-    const uint64_t overwrittenThisCall = priorStagingWasUncommitted
-      ? static_cast<uint64_t>(preBypass) : 0;
+    const uint64_t overwrittenThisCall = 0;
     Check(opus_eac3_transcoder_process(
       packets[static_cast<size_t>(index)].data(),
       static_cast<int>(packets[static_cast<size_t>(index)].size()),
@@ -732,15 +730,14 @@ void RunBypassStagingLifecycleActual(int packetSamples, int packetCount,
     const uint64_t packetDelta = g_nativeEncodedPackets - packetsBefore;
 
     if (!failed) {
-      // A healthy Process() call commits only upmix output. The bypass shadow
-      // remains staged and is overwritten at the next Transcode() reset.
-      Check(endBypass == packetSamples,
-            "healthy lifecycle call did not retain this packet in bypass staging");
+      Check(endBypass == s_nativeTranscoder->m_UpmixFilter.m_PendingSamples,
+            "healthy lifecycle call did not retain exactly the filter residue");
     } else if (index == totals.failureIndex) {
-      Check(endBypass == packetSamples,
-            "failure call did not retain its own bypass frame for commit");
-      Check(fifoWriteDelta >= static_cast<uint64_t>(packetSamples),
-            "failure call did not commit its current bypass frame");
+      Check(endBypass == 0,
+            "failure transition did not drain the complete bypass staging window");
+      Check(fifoWriteDelta ==
+              static_cast<uint64_t>(preBypass + packetSamples),
+            "failure call did not commit prior residue plus current packet");
     } else {
       Check(endBypass == 0,
             "post-failure direct bypass unexpectedly retained staging samples");
@@ -770,15 +767,18 @@ void RunBypassStagingLifecycleActual(int packetSamples, int packetCount,
 
   if (!failed) {
     totals.finalPending = static_cast<uint64_t>(s_nativeTranscoder->m_BypassStagedSamples);
-    totals.overwritten += totals.finalPending; // Final staging is discarded at session cleanup.
+    Check(totals.finalPending ==
+            static_cast<uint64_t>(s_nativeTranscoder->m_UpmixFilter.m_PendingSamples),
+          "control scenario final bypass window differs from filter residue");
     Check(totals.failureIndex == -1, "control scenario unexpectedly failed");
+    Check(totals.fifoWritten + totals.finalPending == totals.decoded,
+          "control scenario did not reconcile FIFO commits and retained residue");
   } else {
     Check(totals.failureIndex >= 0, "failure scenario did not trigger callback rejection");
-    Check(totals.overwritten ==
-            static_cast<uint64_t>(totals.failureIndex) * packetSamples,
-          "pre-failure overwritten staging total is incorrect");
-    Check(totals.fifoWritten == totals.decoded - totals.overwritten,
-          "failure scenario FIFO total does not reconcile with bypass loss");
+    Check(totals.overwritten == 0,
+          "sliding bypass staging unexpectedly overwrote prior samples");
+    Check(totals.fifoWritten == totals.decoded,
+          "failure scenario lost or duplicated samples during bypass recovery");
   }
 
   const uint64_t fifoPending = totals.fifoWritten - totals.fifoRead;
