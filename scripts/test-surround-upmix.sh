@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE_DIR="$ROOT/ffmpeg"
 WORK_BASE="${FFMPEG_TEST_WORK_DIR:-$ROOT}"
+PREFIX="${FFMPEG_TEST_PREFIX:-$WORK_BASE/.cache/surround-upmix-ffmpeg}"
 
 JOBS="${JOBS:-2}"
 
@@ -24,50 +25,79 @@ if [[ "$WORK_BASE" == "/" || "$WORK_BASE" == "$SOURCE_DIR" || "$WORK_BASE" == "$
     echo "Unsafe test work directory: $WORK_BASE" >&2
     exit 1
 fi
+# The install prefix is persistent and may be restored by actions/cache.
+# Never delete it: a cache miss builds into it, while a cache hit reuses it.
+mkdir -p "$PREFIX"
+PREFIX="$(cd "$PREFIX" && pwd)"
+if [[ "$PREFIX" == "/" || "$PREFIX" == "$SOURCE_DIR" || "$PREFIX" == "$SOURCE_DIR/"* ]]; then
+    echo "Unsafe FFmpeg install prefix: $PREFIX" >&2
+    exit 1
+fi
+
 WORK_DIR="$(mktemp -d "$WORK_BASE/surround-upmix-test.XXXXXX")"
 BUILD_SOURCE_DIR="$WORK_DIR/source"
-PREFIX="$WORK_DIR/install"
-mkdir -p "$BUILD_SOURCE_DIR" "$PREFIX"
-tar -C "$SOURCE_DIR" \
-    --exclude='./.git' --exclude='./build' --exclude='./install' \
-    --exclude='./build/*' --exclude='./install/*' \
-    -cf - . | tar -C "$BUILD_SOURCE_DIR" -xf -
-
-cd "$BUILD_SOURCE_DIR"
-
-./configure \
-    --prefix="$PREFIX" \
-    --target-os=linux \
-    --disable-everything \
-    --enable-swresample \
-    --enable-decoder=opus,ac3,eac3 \
-    --enable-encoder=eac3 \
-    --enable-avfilter \
-    --enable-filter=abuffer,abuffersink,aresample,pan,surround \
-    --disable-programs \
-    --disable-doc \
-    --disable-network \
-    --disable-autodetect \
-    --disable-avdevice \
-    --disable-avformat \
-    --disable-swscale \
-    --disable-muxers \
-    --disable-demuxers \
-    --disable-protocols \
-    --disable-bsfs \
-    --disable-devices \
-    --disable-x86asm \
-    --disable-debug \
-    --disable-stripping \
-    --enable-static \
-    --disable-shared \
-    --enable-pic \
-    --enable-small
-
-make -j"$JOBS"
-make install-libs install-headers
+mkdir -p "$BUILD_SOURCE_DIR"
 
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+CACHE_READY=1
+for artifact in \
+    "$PREFIX/lib/libavfilter.a" \
+    "$PREFIX/lib/libavcodec.a" \
+    "$PREFIX/lib/libavutil.a" \
+    "$PREFIX/lib/libswresample.a" \
+    "$PREFIX/include/libavfilter/avfilter.h" \
+    "$PREFIX/include/libavutil/channel_layout.h" \
+    "$PREFIX/lib/pkgconfig/libavfilter.pc" \
+    "$PREFIX/lib/pkgconfig/libavcodec.pc" \
+    "$PREFIX/lib/pkgconfig/libavutil.pc" \
+    "$PREFIX/lib/pkgconfig/libswresample.pc"; do
+    [[ -s "$artifact" ]] || CACHE_READY=0
+done
+
+if [[ "$CACHE_READY" -eq 1 ]] && pkg-config --exists libavfilter libavcodec libavutil libswresample; then
+    echo "Using cached FFmpeg 9.0.2 host build: $PREFIX"
+else
+    echo "FFmpeg host-build cache miss; compiling vendored FFmpeg 9.0.2."
+    tar -C "$SOURCE_DIR" \
+        --exclude='./.git' --exclude='./build' --exclude='./install' \
+        --exclude='./build/*' --exclude='./install/*' \
+        -cf - . | tar -C "$BUILD_SOURCE_DIR" -xf -
+
+    cd "$BUILD_SOURCE_DIR"
+
+    ./configure \
+        --prefix="$PREFIX" \
+        --target-os=linux \
+        --disable-everything \
+        --enable-swresample \
+        --enable-decoder=opus,ac3,eac3 \
+        --enable-encoder=eac3 \
+        --enable-avfilter \
+        --enable-filter=abuffer,abuffersink,aresample,pan,surround \
+        --disable-programs \
+        --disable-doc \
+        --disable-network \
+        --disable-autodetect \
+        --disable-avdevice \
+        --disable-avformat \
+        --disable-swscale \
+        --disable-muxers \
+        --disable-demuxers \
+        --disable-protocols \
+        --disable-bsfs \
+        --disable-devices \
+        --disable-x86asm \
+        --disable-debug \
+        --disable-stripping \
+        --enable-static \
+        --disable-shared \
+        --enable-pic \
+        --enable-small
+
+    make -j"$JOBS"
+    make install-libs install-headers
+fi
+
 pkg-config --exists libavfilter libavcodec libavutil libswresample || {
     echo "FFmpeg pkg-config metadata was not installed correctly." >&2
     exit 1
