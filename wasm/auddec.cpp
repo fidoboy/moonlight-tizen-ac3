@@ -265,6 +265,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
   ClLogMessage("MoonlightInstance::AudDecInit\n");
 
   g_Instance->m_SurroundUpmixEnabled.store(false, std::memory_order_release);
+  g_Instance->m_OpusSoftwareDecode.store(false, std::memory_order_release);
   AudDecSetSurroundUpmixEnabled(false);
 
   // Latch the audio backend selected for this streaming session
@@ -387,6 +388,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
     s_DolbyDecoder.SetUpmixEnabled(
       g_Instance->m_SurroundUpmixEnabled.load(std::memory_order_acquire));
     s_OpusPcmDecoderInitialized = true;
+    g_Instance->m_OpusSoftwareDecode.store(true, std::memory_order_release);
     s_DolbyPcm.clear();
     s_DolbyDecodeErrors = 0;
     ClLogMessage("Initialized FFmpeg Opus software decoder (%d channels, 48 kHz PCM)\n",
@@ -460,6 +462,8 @@ void MoonlightInstance::AudDecCleanup(void) {
   s_DolbyDecoderInitialized = false;
   s_OpusPcmDecoderInitialized = false;
   s_DolbyDecoderInitializationFailed = false;
+  if (g_Instance != nullptr)
+    g_Instance->m_OpusSoftwareDecode.store(false, std::memory_order_release);
   if (g_Instance != nullptr) {
     g_Instance->m_DolbySoftwareDecode.store(false);
   }
