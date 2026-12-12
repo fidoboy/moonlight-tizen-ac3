@@ -1,4 +1,19 @@
+#include <atomic>
+#include <cerrno>
+extern "C" {
+#include <libavfilter/avfilter.h>
+#include <libavutil/dict.h>
+#include <libavutil/error.h>
+}
+#ifdef MOONLIGHT_UPMIX_TESTING
+static std::atomic<bool> s_testFailGraphConfig{false};
+static int TestAvfilterGraphConfig(AVFilterGraph* graph, AVDictionary** options);
+#define avfilter_graph_config TestAvfilterGraphConfig
+#endif
 #include "opus_eac3_transcoder.hpp"
+#ifdef MOONLIGHT_UPMIX_TESTING
+#undef avfilter_graph_config
+#endif
 #include "surround_upmix.hpp"
 #include <new>
 
@@ -787,15 +802,11 @@ static OpusDolbyTranscoder* s_nativeTranscoder;
 static std::vector<std::vector<uint8_t>>* s_nativeEncodedPackets;
 
 #ifdef MOONLIGHT_UPMIX_TESTING
-extern "C" int __real_avfilter_graph_config(AVFilterGraph* graph, AVDictionary** options);
-
-static std::atomic<bool> s_testFailGraphConfig{false};
-
-extern "C" int __wrap_avfilter_graph_config(AVFilterGraph* graph, AVDictionary** options)
+static int TestAvfilterGraphConfig(AVFilterGraph* graph, AVDictionary** options)
 {
     if (s_testFailGraphConfig.exchange(false, std::memory_order_acq_rel))
         return AVERROR(EINVAL);
-    return __real_avfilter_graph_config(graph, options);
+    return avfilter_graph_config(graph, options);
 }
 
 extern "C" void opus_eac3_transcoder_test_fail_graph_config(void)
