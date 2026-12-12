@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - wip/2b-native-notification
+      - feature/ffmpeg-surround-filter
 
 permissions:
   contents: read
