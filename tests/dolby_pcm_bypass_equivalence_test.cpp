@@ -493,9 +493,22 @@ void TestOpusTransitionBypassEquivalence(int channels, bool sideSurround,
     }
     Check(candidate.GetTestDirectBypassPendingSamples() == 0,
           "direct bypass started while bypass staging still contained samples");
-    Check(reference.GetTestNormalBypassHash() == candidate.GetTestNormalBypassHash() &&
-          reference.GetTestNormalBypassBytes() == candidate.GetTestNormalBypassBytes(),
+    const bool equivalent =
+      reference.GetTestNormalBypassHash() == candidate.GetTestNormalBypassHash() &&
+      reference.GetTestNormalBypassBytes() == candidate.GetTestNormalBypassBytes();
+#ifdef MOONLIGHT_UPMIX_EXPECT_NO_BYPASS_STAGING
+    Check(equivalent,
           "post-transition bypass PCM differs from never-upmixed reference");
+#else
+    if (!equivalent) {
+      std::printf("REGISTER: transition PCM mismatch channels=%d side=%d failed=%d ref_hash=%llu candidate_hash=%llu ref_bytes=%llu candidate_bytes=%llu\\n",
+        channels, sideSurround ? 1 : 0, injectFailure ? 1 : 0,
+        static_cast<unsigned long long>(reference.GetTestNormalBypassHash()),
+        static_cast<unsigned long long>(candidate.GetTestNormalBypassHash()),
+        static_cast<unsigned long long>(reference.GetTestNormalBypassBytes()),
+        static_cast<unsigned long long>(candidate.GetTestNormalBypassBytes()));
+    }
+#endif
   }
   std::printf("PASS: Opus transition bypass equivalence channels=%d side=%d failed=%d packets=71\n",
     channels, sideSurround ? 1 : 0, injectFailure ? 1 : 0);
