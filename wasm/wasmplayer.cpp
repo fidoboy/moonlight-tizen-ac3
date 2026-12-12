@@ -556,6 +556,7 @@ void MoonlightInstance::AudioTrackListener::OnTrackClosed(samsung::wasm::Element
   m_Instance->m_OpusHardwareActive.store(false);
   m_Instance->m_DolbyHardwareActive.store(false);
   m_Instance->m_DolbySoftwareDecode.store(false);
+  m_Instance->m_OpusSoftwareDecode.store(false);
   m_Instance->m_AudioTrackCodec.store(kAudioTrackCodecUnknown);
   m_Instance->m_AudioTrackChannels.store(0);
   m_Instance->m_AudioTrackDecodingMode.store(0);
