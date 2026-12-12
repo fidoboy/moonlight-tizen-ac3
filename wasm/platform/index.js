@@ -8495,6 +8495,13 @@ function sendKeysMenuOption(id, keysLabel, keyCodes) {
   };
 }
 
+// The native processor resets FAILED at each new WMP session. Mirror that
+// boundary so a later session can offer the control again.
+function resetSurroundUpmixFailureState() {
+  surroundUpmixFailed = false;
+  surroundUpmixFailureReason = null;
+}
+
 // A FAILED upmix is terminal for the current native session. Keep it locally as
 // well as in the native status bit so a stale menu snapshot cannot re-enable it.
 function handleSurroundUpmixFailure(reason) {
