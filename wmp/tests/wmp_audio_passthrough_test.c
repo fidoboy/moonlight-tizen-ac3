@@ -216,6 +216,8 @@ wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
 
 static void reset_capture(void)
 {
+    /* Keep each routing scenario independent of the playback mode selected by the previous test. */
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
     memset(&g_audio_info, 0, sizeof(g_audio_info));
     memset(&g_last_packet, 0, sizeof(g_last_packet));
     g_submit_count = 0;
