@@ -479,6 +479,38 @@ void ReportMemoryBudget(const char* route, int channels, bool opus) {
 }
 
 
+
+void TestEac3BlockDurations() {
+  struct Case { int blocks; int samples; int bitrate; };
+  const Case cases[] = {
+    {1, 256, 6144000},
+    {2, 512, 2500000},
+    {3, 768, 1500000},
+    {6, 1536, 640000}
+  };
+  for (const auto& test : cases) {
+    Encoder encoder;
+    encoder.Initialize(AV_CH_LAYOUT_5POINT1_BACK, test.bitrate);
+    Check(encoder.context->frame_size == test.samples,
+          "E-AC-3 encoder did not select requested block duration");
+    const auto packets = encoder.Encode(test.blocks);
+    Check(!packets.empty(), "E-AC-3 block-duration encoder emitted no packet");
+    DolbyPcmDecoder decoder;
+    Check(decoder.Initialize(true, 6), "E-AC-3 block-duration decoder init failed");
+    for (const auto& packet : packets) {
+      std::vector<int16_t> pcm;
+      int samples = 0;
+      Check(decoder.Decode(packet.data(), static_cast<int>(packet.size()),
+                           pcm, samples, false),
+            "E-AC-3 block-duration Decode failed");
+      Check(samples == test.samples,
+            "E-AC-3 decoded sample count differs from selected block duration");
+      std::printf("EAC3-BLOCKS blocks=%d samples=%d packet-bytes=%zu decoded=%d\n",
+        test.blocks, test.samples, packet.size(), samples);
+    }
+  }
+}
+
 void TestTwoEac3Syncframes() {
   Encoder encoder;
   encoder.Initialize(AV_CH_LAYOUT_5POINT1_BACK);
@@ -794,6 +826,7 @@ int main() {
   ReportMemoryBudget("Dolby-Opus", 8, true);
   ReportTranscoderMemoryBudget(6, false);
   ReportTranscoderMemoryBudget(8, true);
+  TestEac3BlockDurations();
   TestTwoEac3Syncframes();
   TestPacketBounds();
   RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailGraphAllocation, 5760, false, 1);
