@@ -747,88 +747,21 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
     print("  Moonlight Web payload and manifest are preserved; obsolete native splash assets are absent.")
 PY
 
-  # Verify the ARM engine extracted from this exact final signed WGT.
+  # Validate the native engine from the final signed WGT.
   local engine="$signature_check/res/lib/libmlengine.so"
   local symbols="$RUNNER_TEMP/$name-engine-symbols.txt"
   local elf_header="$RUNNER_TEMP/$name-engine-elf-header.txt"
   if ! nm -D --defined-only "$engine" > "$symbols"; then
-    echo "::error::nm could not inspect libmlengine.so extracted from $output."
+    echo "::error::nm failed for libmlengine.so in $output."
     return 1
   fi
-  if ! grep -Eq '[[:space:]]ml_engine_get_surround_upmix_failure_code
-
-mkdir -p "$RUNNER_TEMP/hybrid-output"
-
-if [[ -n "${BUILD_OUTPUT_NAME:-}" ]]; then
-  # Backward-compatible single-package mode used by release-stable.
-  package_hybrid "$RUNNER_TEMP/web" MoonlightWeb "$RUNNER_TEMP/$BASE_WGT_NAME" "$RUNNER_TEMP/$BUILD_OUTPUT_NAME"
-  cp "$RUNNER_TEMP/$BUILD_OUTPUT_NAME" "$RUNNER_TEMP/hybrid-output/$BUILD_OUTPUT_NAME"
-else
-  # Build/package all shared components once, then create the two final
-  # variants. They diverge only in res/wgt/config.xml before final signing.
-  standard_name="Moonlight.wgt"
-  forcegm_name="Moonlight-ForceGM.wgt"
-  if [[ "$DOTNET_BUILD_CONFIGURATION" == "Debug" ]]; then
-    standard_name="Moonlight-Debug.wgt"
-    forcegm_name="Moonlight-Debug-ForceGM.wgt"
-  fi
-
-  forcegm_source="$RUNNER_TEMP/web-forcegm"
-  cp -a "$RUNNER_TEMP/web" "$forcegm_source"
-  add_forcegm_metadata "$forcegm_source/config.xml"
-
-  package_hybrid "$RUNNER_TEMP/web" MoonlightWeb "$RUNNER_TEMP/$BASE_WGT_NAME" "$RUNNER_TEMP/$standard_name"
-  package_hybrid "$forcegm_source" MoonlightWebForceGM "$RUNNER_TEMP/$BASE_WGT_NAME" "$RUNNER_TEMP/$forcegm_name"
-
-  # Enforce the key invariant: apart from regenerated signatures, the
-  # only differing members are the outer and embedded Web config.xml manifests.
-  python3 - "$RUNNER_TEMP/$standard_name" "$RUNNER_TEMP/$forcegm_name" <<'PY'
-import sys
-import zipfile
-
-standard_path, forcegm_path = sys.argv[1:]
-signature_files = {"author-signature.xml", "signature1.xml", "signature2.xml"}
-with zipfile.ZipFile(standard_path) as standard, zipfile.ZipFile(forcegm_path) as forcegm:
-    standard_names = set(standard.namelist())
-    forcegm_names = set(forcegm.namelist())
-    if standard_names != forcegm_names:
-        raise SystemExit("Standard and ForceGM WGTs have different archive members")
-    changed = sorted(
-        name for name in standard_names
-        if name not in signature_files and standard.read(name) != forcegm.read(name)
-    )
-    expected_changes = ["config.xml", "res/wgt/config.xml"]
-    if changed != expected_changes:
-        raise SystemExit(
-            "Standard and ForceGM WGTs must differ only in config.xml and "
-            "res/wgt/config.xml (excluding regenerated signatures); "
-            f"changed members: {changed}"
-        )
-    metadata_key = 'key="http://samsung.com/tv/metadata/use.game.mode"'
-    for member in ("config.xml", "res/wgt/config.xml"):
-        standard_config = standard.read(member).decode("utf-8")
-        forcegm_config = forcegm.read(member).decode("utf-8")
-        if metadata_key in standard_config or forcegm_config.count(metadata_key) != 1:
-            raise SystemExit(
-                f"ForceGM metadata presence is incorrect in final {member}"
-            )
-print("Standard and ForceGM WGTs verified: identical payloads except ForceGM metadata in both manifests and regenerated signatures.")
-PY
-
-  cp "$RUNNER_TEMP/$standard_name" "$RUNNER_TEMP/hybrid-output/$standard_name"
-  cp "$RUNNER_TEMP/$forcegm_name" "$RUNNER_TEMP/hybrid-output/$forcegm_name"
-fi
-
-(cd "$RUNNER_TEMP/hybrid-output" && sha256sum *.wgt > SHA256SUMS)
-
- "$symbols"; then
-    echo "::error::libmlengine.so in $output does not export ml_engine_get_surround_upmix_failure_code."
+  if ! grep -Eq 'ml_engine_get_surround_upmix_failure_code$' "$symbols"; then
+    echo "::error::Required export ml_engine_get_surround_upmix_failure_code is missing from $output."
     return 1
   fi
-  echo "PASS: nm confirms ml_engine_get_surround_upmix_failure_code in $output."
-
+  echo "PASS: required native export found in $output."
   if ! readelf -h "$engine" > "$elf_header"; then
-    echo "::error::readelf could not inspect libmlengine.so extracted from $output."
+    echo "::error::readelf failed for libmlengine.so in $output."
     return 1
   fi
   if ! grep -Eq 'Class:[[:space:]]+ELF32' "$elf_header"; then
@@ -836,10 +769,10 @@ fi
     return 1
   fi
   if ! grep -Eq 'Machine:[[:space:]]+ARM([[:space:]]|$)' "$elf_header"; then
-    echo "::error::libmlengine.so in $output is not ARM architecture."
+    echo "::error::libmlengine.so in $output is not ARM."
     return 1
   fi
-  echo "PASS: readelf confirms ELF32 / ARM for libmlengine.so in $output."
+  echo "PASS: ELF32 / ARM verified in $output."
 }
 
 mkdir -p "$RUNNER_TEMP/hybrid-output"
