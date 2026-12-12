@@ -431,6 +431,66 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
 }
 
 
+void TestNativeOpusAbiGraphInitializationFailureRecovery() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 5760);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i < 5; ++i) packets.push_back(source.Encode(i));
+
+  OpusDolbyTranscoder baseline;
+  Check(baseline.Initialize(&source.config, 6, true, true),
+        "native graph-init baseline initialization failed");
+  Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
+        "native graph-init ABI initialization failed");
+  struct CleanupNativeGraphInitTranscoder {
+    ~CleanupNativeGraphInitTranscoder() { opus_eac3_transcoder_cleanup(); }
+  } cleanup;
+  Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
+        "native graph-init ABI failed to enable upmix");
+
+  const int capacity = 8;
+  const uint8_t* outputData[capacity] = {};
+  int outputSizes[capacity] = {};
+  int outputCount = 0;
+  SurroundUpmixFilter::SetTestFailurePoint(
+    SurroundUpmixFilter::TestFailGraphInitialization);
+
+  for (size_t packetIndex = 0; packetIndex < packets.size(); ++packetIndex) {
+    std::vector<std::vector<uint8_t>> expected;
+    Check(baseline.Transcode(packets[packetIndex].data(),
+          static_cast<int>(packets[packetIndex].size()), expected, false),
+          "native graph-init baseline Transcode failed");
+    outputCount = 0;
+    Check(opus_eac3_transcoder_process(packets[packetIndex].data(),
+          static_cast<int>(packets[packetIndex].size()), 0, outputData,
+          outputSizes, capacity, &outputCount) == 0,
+          packetIndex == 0
+            ? "native ABI returned failure after graph initialization failure"
+            : "native ABI returned failure on a packet following graph-init FAILED");
+    Check(outputCount >= 0 && outputCount <= capacity,
+          "native graph-init ABI returned an invalid packet count");
+    std::vector<std::vector<uint8_t>> actual;
+    for (int i = 0; i < outputCount; ++i) {
+      Check(outputData[i] != nullptr && outputSizes[i] > 0,
+            "native graph-init ABI returned an invalid E-AC-3 packet");
+      actual.emplace_back(outputData[i], outputData[i] + outputSizes[i]);
+    }
+    Check(actual == expected,
+          "native graph-init ABI output diverged from direct bypass baseline");
+
+    int failureCode = 0;
+    uint32_t failureCount = 0;
+    Check(opus_eac3_transcoder_get_upmix_failure(&failureCode, &failureCount) == 0 &&
+          failureCode == 6 && failureCount == 1,
+          "native graph-init failure did not publish code 6 exactly once");
+    Check(opus_eac3_transcoder_frame_samples() == 1536,
+          "native graph-init failure changed the E-AC-3 encoder frame size");
+  }
+
+  std::puts("PASS: native Opus C ABI survives graph-initialization FAILED and four subsequent packets");
+}
+
+
 void RunNativeOpusShortPacketFailureScenario(int packetSamples, int packetCount) {
   OpusPacketEncoder source;
   source.Initialize(6, packetSamples);
@@ -2864,6 +2924,7 @@ int main() {
   av_log_set_level(AV_LOG_ERROR);
   TestNativeFailurePublicationAndCompletionGate();
   TestNativeOpusTranscoderAbiFailureRecovery();
+  TestNativeOpusAbiGraphInitializationFailureRecovery();
   RunNativeOpusShortPacketFailureScenario(240, 24);
   RunNativeOpusShortPacketFailureScenario(480, 12);
   TestBypassStagingLifecycle();
