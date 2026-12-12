@@ -1389,6 +1389,84 @@ void TestOpusBypassShadowFailure() {
   std::puts("PASS: EnsureBypassShadow failure latches FAILED and bypasses without Transcode false");
 }
 
+void TestOpusBypassShadowConvertFailureRecovery() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 240);
+  const auto first = source.Encode(0);
+  const auto second = source.Encode(1);
+  OpusDolbyTranscoder candidate;
+  Check(candidate.Initialize(&source.config, 6, false, true),
+        "shadow-convert recovery initialization failed");
+  candidate.SetUpmixEnabled(true);
+  std::vector<std::vector<uint8_t>> output;
+  Check(candidate.Transcode(first.data(), static_cast<int>(first.size()), output, false),
+        "shadow-convert warmup Transcode failed");
+  const int pendingBeforeFailure = candidate.m_BypassStagedSamples;
+  Check(pendingBeforeFailure > 0 &&
+        pendingBeforeFailure == candidate.m_UpmixFilter.m_PendingSamples,
+        "shadow-convert warmup did not retain a synchronized bypass window");
+  Check(candidate.m_BypassResampler != nullptr && candidate.m_Resampler != nullptr,
+        "shadow-convert test did not prepare both resampler contexts");
+
+  g_captureFifo = candidate.m_AudioFifo;
+  g_nativeFifoWrittenSamples = 0;
+  g_nativeCaptureDecoder = candidate.m_DecoderContext;
+  g_nativeDecodedSamples = 0;
+  g_failNextSwrConvertContext = candidate.m_BypassResampler;
+  g_failNextSwrConvertCount = 1;
+  const bool transcoded = candidate.Transcode(
+    second.data(), static_cast<int>(second.size()), output, false);
+  g_failNextSwrConvertContext = nullptr;
+  g_nativeCaptureDecoder = nullptr;
+  g_captureFifo = nullptr;
+  const int decodedThisCall = static_cast<int>(g_nativeDecodedSamples);
+  const uint64_t fifoWritten = g_nativeFifoWrittenSamples;
+  Check(transcoded,
+        "shadow-resampler conversion failure interrupted Transcode");
+  Check(decodedThisCall > 0 && g_failNextSwrConvertCount == 0,
+        "shadow-resampler failure was not injected into a decoded frame");
+  Check(candidate.GetUpmixFailureCode() == 2 &&
+        candidate.GetUpmixFailureCount() == 1,
+        "shadow-resampler conversion failure did not latch FAILED with reason 2");
+  Check(fifoWritten == static_cast<uint64_t>(pendingBeforeFailure + decodedThisCall),
+        "shadow-resampler failure did not commit prior residue plus current bypass");
+  Check(candidate.m_BypassStagedSamples == 0 &&
+        candidate.m_BypassResampler == nullptr &&
+        !candidate.m_BypassShadowPrepared,
+        "shadow-resampler failure left staged samples or the failed context alive");
+
+  OpusDolbyTranscoder direct;
+  Check(direct.Initialize(&source.config, 6, false, true) &&
+        direct.EnsureBypassShadow(),
+        "direct bypass shadow fallback setup failed");
+  AVFrame* frame = av_frame_alloc();
+  Check(frame != nullptr, "direct bypass shadow fallback frame allocation failed");
+  frame->format = AV_SAMPLE_FMT_FLTP;
+  frame->sample_rate = 48000;
+  frame->nb_samples = 240;
+  Check(av_channel_layout_from_mask(&frame->ch_layout, AV_CH_LAYOUT_5POINT1_BACK) >= 0 &&
+        av_frame_get_buffer(frame, 0) >= 0,
+        "direct bypass shadow fallback frame buffer failed");
+  for (int channel = 0; channel < 6; ++channel) {
+    float* samples = reinterpret_cast<float*>(frame->extended_data[channel]);
+    for (int i = 0; i < frame->nb_samples; ++i)
+      samples[i] = static_cast<float>(channel * 512 + i) * (1.0f / 4096.0f);
+  }
+  g_failNextSwrConvertContext = direct.m_BypassResampler;
+  g_failNextSwrConvertCount = 1;
+  const bool directWritten = direct.AppendNormalBypassFrame(frame);
+  g_failNextSwrConvertContext = nullptr;
+  av_frame_free(&frame);
+  Check(directWritten && g_failNextSwrConvertCount == 0,
+        "normal bypass did not retry the original resampler after shadow failure");
+  Check(direct.m_BypassResampler == nullptr && !direct.m_BypassShadowPrepared &&
+        direct.m_Resampler != nullptr &&
+        av_audio_fifo_size(direct.m_AudioFifo) == 240,
+        "normal bypass shadow fallback did not preserve the current frame");
+
+  std::puts("PASS: Opus bypass shadow conversion failure commits residue and retries original resampler");
+}
+
 void TestOpusNeverActivatedDoesNotPrepareShadow() {
   OpusPacketEncoder source;
   source.Initialize(6, 5760);
@@ -2798,6 +2876,7 @@ int main() {
   TestOpusNeverActivatedDoesNotPrepareShadow();
   TestFlushPreparesMissingShadowWithoutChangingOriginalResampler();
   TestOpusBypassShadowFailure();
+  TestOpusBypassShadowConvertFailureRecovery();
   TestOpusBypassCopyAfterDisableAndFailed();
   TestCounterInstrumentValidityAndAlignedTransitions();
 
