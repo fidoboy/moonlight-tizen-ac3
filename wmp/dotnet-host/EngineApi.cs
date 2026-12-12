@@ -404,7 +404,7 @@ namespace MoonlightWmpHost
                 resolve, "ml_engine_get_audio_processing_route");
             GetSurroundUpmixStatus = Bind<SurroundUpmixStatusFn>(
                 resolve, "ml_engine_get_surround_upmix_status");
-            GetSurroundUpmixFailureCode = Bind<SurroundUpmixFailureCodeFn>(
+            GetSurroundUpmixFailureCode = BindOptional<SurroundUpmixFailureCodeFn>(
                 resolve, "ml_engine_get_surround_upmix_failure_code");
             SetSurroundUpmixEnabled = Bind<SetSurroundUpmixEnabledFn>(
                 resolve, "ml_engine_set_surround_upmix_enabled");
