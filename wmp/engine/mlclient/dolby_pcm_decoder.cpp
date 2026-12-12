@@ -97,15 +97,23 @@ public:
         }
       }
       if (m_UpmixEnabled.load(std::memory_order_acquire)) {
+        // Keep this packet's filtered output private until the complete filter
+        // operation succeeds. A failed optional filter must not fail decoding.
+        std::vector<int16_t> upmixedPcm;
         m_UpmixFilter.SetOutputLayout(m_OutputLayout);
-        if (!m_UpmixFilter.Process(m_Frame, [&](AVFrame* upmixed, int validSamples) {
-              return AppendPcm(upmixed, validSamples, pcm);
+        if (m_UpmixFilter.Process(m_Frame, [&](AVFrame* upmixed, int validSamples) {
+              return AppendPcm(upmixed, validSamples, upmixedPcm);
             })) {
+          pcm.insert(pcm.end(), upmixedPcm.begin(), upmixedPcm.end());
           av_frame_unref(m_Frame);
-          return false;
+          continue;
         }
-        av_frame_unref(m_Frame);
-        continue;
+
+        // The original decoded frame is still owned by m_Frame (the filter
+        // source uses KEEP_REF). Discard filter state and its provisional
+        // output, reset swresample, then process this frame normally.
+        m_UpmixFilter.Cleanup();
+        ResetResampler();
       }
       if (!m_UpmixFilter.Flush([&](AVFrame* upmixed, int validSamples) {
             return AppendPcm(upmixed, validSamples, pcm);
@@ -158,6 +166,16 @@ public:
     m_TimeNs.store(0, std::memory_order_relaxed); m_Count.store(0, std::memory_order_relaxed);
   }
 private:
+  void ResetResampler() {
+    swr_free(&m_Resampler);
+    if (m_InputLayout) {
+      av_channel_layout_uninit(m_InputLayout);
+      av_freep(&m_InputLayout);
+    }
+    m_InputFormat = AV_SAMPLE_FMT_NONE;
+    m_InputRate = 0;
+  }
+
   bool AppendPcm(AVFrame* frame, int validSamples, std::vector<int16_t>& pcm) {
     AVChannelLayout input = {};
     if (av_channel_layout_copy(&input, &frame->ch_layout) < 0) return false;
