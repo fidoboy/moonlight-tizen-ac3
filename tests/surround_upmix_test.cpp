@@ -189,7 +189,7 @@ void RunCycleCharacterization(const char* layoutName) {
         Check(filter.m_Sink == nullptr, "Flush did not release the sink");
         Check(filter.m_Graph == nullptr, "Flush did not release the graph");
         std::printf("  cycle=%d pending-before-flush=%d pending-after-flush=%d "
-                    "sink-residual-frames=%d\\n",
+                    "sink-residual-frames=%d\n",
                     cycle + 1, stats.pendingBeforeFlush, stats.pendingAfterFlush,
                     stats.sinkResidualFrames - residualBeforeFlush);
 
