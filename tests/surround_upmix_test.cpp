@@ -318,6 +318,9 @@ void TestConvergence(const char* layoutName) {
 
     double hop3Dbfs = std::numeric_limits<double>::infinity();
     for (size_t hop = 0; hop < 3; ++hop) {
+        Check(fresh[hop].size() == static_cast<size_t>(kHop) &&
+              warmed[hop].size() == static_cast<size_t>(kHop),
+              "convergence test did not receive a complete 512-sample output hop");
         const double dbfs = DifferenceDbfs(fresh[hop], warmed[hop]);
         std::printf("CONVERGENCE %s hop%zu: difference=%g dBFS\n",
                     layoutName, hop + 1, dbfs);
