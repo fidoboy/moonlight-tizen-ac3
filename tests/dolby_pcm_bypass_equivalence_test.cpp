@@ -1,0 +1,133 @@
+// Long-run bypass equivalence characterization for the real DolbyPcmDecoder.
+// This is a pre-production-change reference test: both decoders start from
+// identical codec/resampler state and receive the same deterministic E-AC-3 packets.
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+#include "../wmp/engine/mlclient/dolby_pcm_decoder.cpp"
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/frame.h>
+#include <libavutil/mem.h>
+#include <libavutil/sha.h>
+}
+
+namespace {
+constexpr int kRate = 48000;
+constexpr int kPacketCount = 40;
+
+[[noreturn]] void Fail(const char* message) {
+  std::fprintf(stderr, "FAIL: %s\n", message);
+  std::exit(1);
+}
+void Check(bool ok, const char* message) { if (!ok) Fail(message); }
+
+struct Encoder {
+  AVCodecContext* context = nullptr;
+  AVFrame* frame = nullptr;
+  AVPacket* packet = nullptr;
+
+  ~Encoder() {
+    av_packet_free(&packet);
+    av_frame_free(&frame);
+    avcodec_free_context(&context);
+  }
+
+  void Initialize(uint64_t layout) {
+    const AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_EAC3);
+    Check(codec != nullptr, "E-AC-3 encoder unavailable");
+    context = avcodec_alloc_context3(codec);
+    Check(context != nullptr, "encoder context allocation failed");
+    context->sample_rate = kRate;
+    context->sample_fmt = AV_SAMPLE_FMT_FLTP;
+    context->bit_rate = 640000;
+    context->time_base = AVRational{1, kRate};
+    Check(av_channel_layout_from_mask(&context->ch_layout, layout) >= 0,
+          "encoder channel layout failed");
+    Check(avcodec_open2(context, codec, nullptr) >= 0, "E-AC-3 encoder open failed");
+
+    frame = av_frame_alloc();
+    packet = av_packet_alloc();
+    Check(frame && packet, "encoder frame/packet allocation failed");
+    frame->format = context->sample_fmt;
+    frame->sample_rate = kRate;
+    frame->nb_samples = context->frame_size;
+    Check(av_channel_layout_copy(&frame->ch_layout, &context->ch_layout) >= 0,
+          "encoder frame layout copy failed");
+    Check(av_frame_get_buffer(frame, 0) >= 0, "encoder frame buffer failed");
+  }
+
+  std::vector<std::vector<uint8_t>> Encode(int index) {
+    Check(av_frame_make_writable(frame) >= 0, "encoder frame not writable");
+    for (int ch = 0; ch < frame->ch_layout.nb_channels; ++ch) {
+      float* samples = reinterpret_cast<float*>(frame->extended_data[ch]);
+      for (int i = 0; i < frame->nb_samples; ++i) {
+        const uint32_t v = static_cast<uint32_t>((index + 1) * 2654435761u +
+          static_cast<uint32_t>(i * 2246822519u) + static_cast<uint32_t>(ch * 3266489917u));
+        samples[i] = (static_cast<float>((v >> 8) & 0xffffu) / 32768.0f - 1.0f) * 0.18f;
+      }
+    }
+    frame->pts = static_cast<int64_t>(index) * frame->nb_samples;
+    Check(avcodec_send_frame(context, frame) >= 0, "E-AC-3 send frame failed");
+    std::vector<std::vector<uint8_t>> packets;
+    while (true) {
+      const int result = avcodec_receive_packet(context, packet);
+      if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) break;
+      Check(result >= 0, "E-AC-3 receive packet failed");
+      packets.emplace_back(packet->data, packet->data + packet->size);
+      av_packet_unref(packet);
+    }
+    return packets;
+  }
+};
+
+void RunLayout(const char* name, uint64_t inputLayout, int channels) {
+  Encoder encoder;
+  encoder.Initialize(inputLayout);
+
+  DolbyPcmDecoder before;
+  DolbyPcmDecoder after;
+  Check(before.Initialize(true, channels), "baseline decoder initialization failed");
+  Check(after.Initialize(true, channels), "comparison decoder initialization failed");
+
+  uint64_t totalSamples = 0;
+  uint64_t totalBytes = 0;
+  for (int i = 0; i < kPacketCount; ++i) {
+    const auto packets = encoder.Encode(i);
+    Check(!packets.empty(), "encoder produced no packet");
+    for (const auto& packet : packets) {
+      std::vector<int16_t> pcmBefore, pcmAfter;
+      int samplesBefore = 0, samplesAfter = 0;
+      Check(before.Decode(packet.data(), static_cast<int>(packet.size()),
+                          pcmBefore, samplesBefore, false),
+            "baseline decoder rejected encoded packet");
+      Check(after.Decode(packet.data(), static_cast<int>(packet.size()),
+                         pcmAfter, samplesAfter, false),
+            "comparison decoder rejected encoded packet");
+      Check(samplesBefore == samplesAfter, "bypass sample counts differ");
+      Check(pcmBefore == pcmAfter, "bypass PCM differs byte-for-byte");
+      totalSamples += static_cast<uint64_t>(samplesBefore);
+      totalBytes += static_cast<uint64_t>(pcmBefore.size() * sizeof(int16_t));
+    }
+  }
+  std::printf("BYPASS-EQUIVALENCE %s: packets=%d samples=%llu bytes=%llu result=IDENTICAL\n",
+    name, kPacketCount, static_cast<unsigned long long>(totalSamples),
+    static_cast<unsigned long long>(totalBytes));
+}
+} // namespace
+
+int main() {
+  av_log_set_level(AV_LOG_ERROR);
+  // 5.1 Back input exercises channel-layout remapping to the decoder's
+  // negotiated 5.1 Side output. 7.1 exercises the no-remap path.
+  RunLayout("5.1-back-to-side", AV_CH_LAYOUT_5POINT1_BACK, 6);
+  RunLayout("7.1-no-layout-conversion", AV_CH_LAYOUT_7POINT1, 8);
+  std::puts("PASS: long-run bypass equivalence");
+  return 0;
+}
