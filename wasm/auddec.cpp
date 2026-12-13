@@ -1271,7 +1271,11 @@ static void* AudioControlThreadFunc(void*) {
 
 static bool StartAudioCoordinator() {
   if (s_AudioBackend != AudioBackend::Emss) return false;
-  StopAudioCoordinator();
+  if (s_AudioControlThreadStarted) {
+    StopAudioCoordinator();
+  } else {
+    s_AudioCoordinatorReady.store(false, std::memory_order_release);
+  }
   if (!s_AudioInputQueue.Reset()) {
     return false;
   }
