@@ -1433,7 +1433,9 @@ bool AudDecRequestSurroundUpmixEnabled(bool enabled, int callbackId) {
 
   // Start the coordinator lazily on the first explicit enable request. Thread
   // creation is non-blocking; this caller never joins or waits for audio work.
-  std::lock_guard<std::mutex> lifecycleLock(s_AudioCoordinatorLifecycleMutex);
+  std::unique_lock<std::mutex> lifecycleLock(
+    s_AudioCoordinatorLifecycleMutex, std::try_to_lock);
+  if (!lifecycleLock.owns_lock()) return false;
   if (!s_AudioCoordinatorReady.load(std::memory_order_acquire)) {
     if (!enabled || !StartAudioCoordinator()) {
       return false;
