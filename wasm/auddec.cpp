@@ -556,11 +556,10 @@ void MoonlightInstance::AudDecCleanup(void) {
   s_DecodeBuffer.shrink_to_fit();
 }
 
-void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLength) {
-  const int upmixCallbackId = AudDecCaptureSurroundUpmixRequest();
+static void ProcessAudioSample(char* sampleData, int sampleLength,
+  samsung::wasm::SessionId sessionId) {
   // Count compressed payload bytes for a measured incoming audio bitrate in the stats overlay.
   if (g_Instance != nullptr && sampleLength > 0 &&
-      g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
       g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
     g_Instance->m_AudioBytesReceived.fetch_add(static_cast<uint64_t>(sampleLength), std::memory_order_relaxed);
   }
@@ -608,15 +607,12 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       if (!s_DolbyDecoder.Decode(
             reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
             s_DolbyPcm, decodedSamples)) {
-        AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
         if (++s_DolbyDecodeErrors % 100 == 1) {
           ClLogMessage("FFmpeg rejected %s audio packet (%d consecutive decode errors)\n",
             codecName, s_DolbyDecodeErrors);
         }
         return;
       }
-
-      AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, true);
 
       const TimeStamp decodedDuration = FrameDuration(decodedSamples, s_sampleRate);
       samsung::wasm::ElementaryMediaPacket pcmPacket {
@@ -627,13 +623,12 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         s_DolbyPcm.size() * sizeof(int16_t),
         reinterpret_cast<unsigned char*>(s_DolbyPcm.data()),
         0, 0, 0, 1,
-        g_Instance->m_AudioSessionId.load()
+        sessionId
       };
       if (decodedSamples <= 0 || s_DolbyPcm.empty()) {
         return; // The surround filter may still be filling its DSP window.
       }
       if (!AppendAudioPacket(&g_Instance->m_AudioTrack, pcmPacket)) {
-        AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
         ClLogMessage("Append FFmpeg-decoded %s PCM packet failed\n", codecName);
         return;
       }
@@ -651,7 +646,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       static_cast<size_t>(sampleLength),
       reinterpret_cast<unsigned char*>(sampleData),
       0, 0, 0, 1,
-      g_Instance->m_AudioSessionId.load()
+      sessionId
     };
     if (!AppendAudioPacket(&g_Instance->m_AudioTrack, compressedPacket)) {
       ClLogMessage("Append %s audio packet failed\n", codecName);
@@ -686,7 +681,6 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
     if (!s_OpusDolbyTranscoder.Transcode(
           reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
           s_EncodedDolbyPackets, collectPerformanceStats)) {
-      AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
       if (++s_OpusDolbyTranscodeErrors % 100 == 1) {
         ClLogMessage("FFmpeg Opus-to-%s transcoder failed (%d consecutive errors)\n",
           kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3", s_OpusDolbyTranscodeErrors);
@@ -705,7 +699,6 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
     // EMSS receives timestamps and durations matching the encoded access units.
     const int outputFrameSamples = s_OpusDolbyTranscoder.GetOutputFrameSamples();
     if (outputFrameSamples <= 0) {
-      AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
       return;
     }
     const TimeStamp encodedFrameDuration = FrameDuration(outputFrameSamples, s_sampleRate);
@@ -727,12 +720,11 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         encodedPacket.size(),
         const_cast<unsigned char*>(encodedPacket.data()),
         0, 0, 0, 1,
-        g_Instance->m_AudioSessionId.load()
+        sessionId
       };
       if (!AppendAudioPacket(&g_Instance->m_AudioTrack, dolbyPacket)) {
         ClLogMessage("Append FFmpeg-encoded %s packet failed\n",
           kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3");
-        AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
         return;
       }
       deliveredEncodedPacket = true;
@@ -746,7 +738,6 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       s_OpusDolbyTranscodeErrors = 0;
     }
     if (deliveredEncodedPacket) {
-      AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, true);
     }
     return;
   }
@@ -766,7 +757,6 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
     if (!s_DolbyDecoder.Decode(
           reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
           s_DolbyPcm, decodedSamples)) {
-      AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
       if (++s_DolbyDecodeErrors % 100 == 1)
         ClLogMessage("FFmpeg rejected Opus packet (%d consecutive decode errors)\n",
           s_DolbyDecodeErrors);
@@ -781,14 +771,12 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       packetPts, packetPts, decodedDuration, true,
       s_DolbyPcm.size() * sizeof(int16_t),
       reinterpret_cast<unsigned char*>(s_DolbyPcm.data()),
-      0, 0, 0, 1, g_Instance->m_AudioSessionId.load()
+      0, 0, 0, 1, sessionId
     };
-    if (!g_Instance->m_AudioTrack.AppendPacket(pcmPacket)) {
-      AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
+    if (!AppendAudioPacket(&g_Instance->m_AudioTrack, pcmPacket)) {
       ClLogMessage("Append FFmpeg-decoded Opus PCM packet failed\n");
       return;
     }
-    AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, true);
     s_DolbyDecodeErrors = 0;
     s_pktPts = packetPts + decodedDuration;
     s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + decodedDuration;
@@ -830,18 +818,51 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
   // Submit compressed Opus directly when EMSS accepted the experimental Opus track.
   if (g_Instance->m_OpusPassthrough.load()) {
     AppendOpusPassthroughPacket(&g_Instance->m_AudioTrack,
-      g_Instance->m_AudioSessionId.load(),
+      sessionId,
       reinterpret_cast<unsigned char*>(sampleData), sampleLength);
   } else {
     // Preserve the existing libopus-to-PCM path as the fallback.
     DecodeAndAppendPacket(&g_Instance->m_AudioTrack,
-      g_Instance->m_AudioSessionId.load(), g_Instance->m_OpusDecoder,
+      sessionId, g_Instance->m_OpusDecoder,
       reinterpret_cast<unsigned char*>(sampleData), sampleLength
     );
   }
 
   // Update the estimated audio end time to prevent future overflow
   s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + s_frameDuration;
+}
+
+
+void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLength) {
+  if (g_Instance == nullptr) return;
+
+  uint64_t generationBefore;
+  uint64_t generationAfter;
+  samsung::wasm::SessionId sessionId;
+  do {
+    generationBefore =
+      g_Instance->m_AudioSessionGeneration.load(std::memory_order_acquire);
+    if ((generationBefore & 1u) != 0) continue;
+    sessionId = g_Instance->m_AudioSessionId.load(std::memory_order_acquire);
+    generationAfter =
+      g_Instance->m_AudioSessionGeneration.load(std::memory_order_acquire);
+  } while (generationBefore != generationAfter);
+
+  const double durationMs = s_frameDuration.count() > 0
+    ? s_frameDuration.count() * 1000.0
+    : kDolbyFrameDuration.count() * 1000.0;
+  const uint64_t durationUs = static_cast<uint64_t>(durationMs * 1000.0);
+  const auto submit = s_AudioInputQueue.Submit(
+    reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
+    durationUs, static_cast<uint64_t>(sessionId), generationAfter);
+
+  if (submit == emss_audio::AudioInputQueue::SubmitResult::Queued ||
+      submit == emss_audio::AudioInputQueue::SubmitResult::Dropped) {
+    return;
+  }
+
+  ProcessAudioSample(sampleData, sampleLength, sessionId);
+  s_AudioInputQueue.EndDirect();
 }
 
 // NOTE: The capabilities are updated before every connection in ConnectionThreadFunc, as the
