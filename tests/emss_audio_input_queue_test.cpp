@@ -5,6 +5,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdint>
+#include <future>
 #include <thread>
 #include <vector>
 
@@ -168,11 +169,64 @@ static void TestConcurrentRequestCompletionIsExactlyOnce() {
   assert(request.Exchange() == -1);
 }
 
+
+static void TestDirectIdleWaitTimesOutAndCompletes() {
+  Queue queue;
+  const std::array<uint8_t, 1> payload{{1}};
+  assert(queue.Submit(payload.data(), 1, 10000, 1, 2) ==
+         Queue::SubmitResult::Direct);
+
+  const auto timeout = queue.WaitForDirectIdleUntil(Queue::Clock::now() + 5ms);
+  assert(timeout == Queue::DirectWaitResult::TimedOut);
+
+  queue.EndDirect();
+  assert(queue.WaitForDirectIdleUntil(Queue::Clock::now() + 50ms) ==
+         Queue::DirectWaitResult::Idle);
+}
+
+static void TestDirectIdleWaitIsInterruptedByStop() {
+  Queue queue;
+  const std::array<uint8_t, 1> payload{{1}};
+  assert(queue.Submit(payload.data(), 1, 10000, 1, 2) ==
+         Queue::SubmitResult::Direct);
+
+  auto waiter = std::async(std::launch::async, [&queue] {
+    return queue.WaitForDirectIdleUntil(Queue::Clock::now() + 2s);
+  });
+  assert(waiter.wait_for(10ms) == std::future_status::timeout);
+  queue.Stop();
+  assert(waiter.wait_for(100ms) == std::future_status::ready);
+  assert(waiter.get() == Queue::DirectWaitResult::Interrupted);
+
+  queue.EndDirect();
+  queue.WaitForNoInFlight();
+}
+
+static void TestInterruptedTransitionResolvesRequestExactlyOnce() {
+  Queue queue;
+  queue.SetStarting();
+  emss_audio::RequestToken request;
+  assert(request.Begin(303));
+
+  const auto waiter = std::async(std::launch::async, [&queue] {
+    return queue.WaitForDirectIdleUntil(Queue::Clock::now() + 2s);
+  });
+  queue.Stop(true);
+  assert(waiter.get() == Queue::DirectWaitResult::Interrupted);
+
+  const int callbackId = request.Exchange();
+  assert(callbackId == 303);
+  assert(request.Exchange() == -1);
+}
+
 int main() {
   TestFifoAcrossActivationAndDrain();
   TestFullPoolNeverReusesInUseSlot();
   TestDrainTimeoutDiscardsPendingButWaitsForConsumer();
   TestFailedStopWithFullQueueAndPendingRequest();
   TestConcurrentRequestCompletionIsExactlyOnce();
+  TestDirectIdleWaitTimesOutAndCompletes();
+  TestDirectIdleWaitIsInterruptedByStop();
+  TestInterruptedTransitionResolvesRequestExactlyOnce();
   return 0;
 }
