@@ -1163,11 +1163,38 @@ static bool DrainAndDisableWorker() {
       if (afterDiscard.pendingPackets == 0 && afterDiscard.inUsePackets == 0) {
         if (TryCutAudioRouteToDirect()) {
           if (s_AudioWorkerThreadStarted) {
-          pthread_join(s_AudioWorkerThread, nullptr);
-          s_AudioWorkerThread = 0;
-          s_AudioWorkerThreadStarted = false;
-        }
+            pthread_join(s_AudioWorkerThread, nullptr);
+            s_AudioWorkerThread = 0;
+            s_AudioWorkerThreadStarted = false;
+          }
           if (!CompleteUpmixRequest(true, nullptr, true)) return false;
+          return true;
+        }
+      } else if (afterDiscard.pendingPackets == 0 &&
+                 afterDiscard.inUsePackets > 0) {
+        bool stop = false;
+        bool commandPending = false;
+        bool requested = false;
+        {
+          std::lock_guard<std::mutex> lock(s_AudioControlMutex);
+          stop = s_AudioControlStop;
+          commandPending = s_AudioCommandPending;
+          requested = s_AudioRequestedEnabled;
+          if (commandPending) s_AudioCommandPending = false;
+        }
+        if (stop) return false;
+        if (s_AudioInputQueue.Reactivate()) {
+          if (commandPending && requested) {
+            AudDecSetSurroundUpmixEnabled(true);
+            if (!CompleteUpmixRequest(true, nullptr, true)) return false;
+          } else {
+            // The worker still owns a packet after the drain deadline. Keep
+            // the processing route active and reject the disable request;
+            // never wait indefinitely for an in-use slot before answering.
+            if (!CompleteUpmixRequest(false, "audio_processing_rejected")) {
+              return false;
+            }
+          }
           return true;
         }
       }
