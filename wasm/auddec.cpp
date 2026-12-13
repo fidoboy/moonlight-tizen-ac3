@@ -339,6 +339,9 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 
   // Latch the audio backend selected for this streaming session
   s_AudioBackend = g_Instance->m_AudioBackend;
+  if (s_AudioBackend == AudioBackend::Emss && !StartAudioCoordinator()) {
+    ClLogMessage("Unable to start EMSS audio worker coordinator; surround upmix will be unavailable\n");
+  }
 
   // Skip creating the Opus decoder when the audio output is disabled, as every audio packet is discarded
   if (s_AudioBackend == AudioBackend::Disabled) {
@@ -521,7 +524,10 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 }
 
 void MoonlightInstance::AudDecCleanup(void) {
-  AudDecCompleteSurroundUpmixRequest(false);
+  if (g_Instance != nullptr) {
+    g_Instance->m_AudioSessionGeneration.fetch_add(2, std::memory_order_acq_rel);
+  }
+  StopAudioCoordinator();
   s_OpusDolbyTranscoder.Cleanup();
   s_EncodedDolbyPackets.clear();
   s_OpusDolbyTranscodeErrors = 0;
