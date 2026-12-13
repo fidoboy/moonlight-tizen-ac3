@@ -29,7 +29,27 @@ public:
   }
 
   void EndDirect() {
-    m_State.fetch_sub(1, std::memory_order_acq_rel);
+    bool becameIdle = false;
+    {
+      // Pair the state change with the wait mutex so a waiter cannot miss the
+      // transition to zero between checking the predicate and sleeping.
+      std::lock_guard<std::mutex> lock(m_DirectWaitMutex);
+      const uint64_t previous = m_State.fetch_sub(1, std::memory_order_acq_rel);
+      becameIdle = (previous & kDirectCountMask) == 1;
+    }
+    if (becameIdle) m_DirectChanged.notify_all();
+  }
+
+  void WaitForDirectIdle() {
+    std::unique_lock<std::mutex> lock(m_DirectWaitMutex);
+    m_DirectChanged.wait(lock, [this] { return DirectInFlight() == 0; });
+  }
+
+  bool WaitForDirectIdleUntil(std::chrono::steady_clock::time_point deadline) {
+    std::unique_lock<std::mutex> lock(m_DirectWaitMutex);
+    return m_DirectChanged.wait_until(lock, deadline, [this] {
+      return DirectInFlight() == 0;
+    });
   }
 
   void EnableQueueRoute() {
@@ -52,6 +72,8 @@ private:
   static constexpr uint64_t kQueueRouteBit = uint64_t{1} << 63;
   static constexpr uint64_t kDirectCountMask = ~kQueueRouteBit;
   std::atomic<uint64_t> m_State{0};
+  std::mutex m_DirectWaitMutex;
+  std::condition_variable m_DirectChanged;
 };
 
 class AudioInputQueue {
