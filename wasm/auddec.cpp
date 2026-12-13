@@ -932,15 +932,17 @@ std::string AudDecGetAudioWorkerStats() {
   return output;
 }
 
-static void CompleteUpmixRequest(bool success, const char* error) {
+static bool CompleteUpmixRequest(bool success, const char* error,
+  bool requireRunning = false) {
   int callbackId;
   bool requested;
   {
     std::lock_guard<std::mutex> lock(s_AudioControlMutex);
+    if (requireRunning && s_AudioControlStop) return false;
     callbackId = s_UpmixRequest.Exchange();
     requested = s_AudioRequestedEnabled;
   }
-  if (callbackId <= 0) return;
+  if (callbackId <= 0) return true;
 
   if (success && g_Instance != nullptr) {
     g_Instance->SetSurroundUpmixEnabled(requested);
@@ -951,6 +953,7 @@ static void CompleteUpmixRequest(bool success, const char* error) {
     PostPromiseMessageAsync(callbackId, "reject",
       error != nullptr ? error : "audio_processing_rejected");
   }
+  return true;
 }
 
 static void* AudioWorkerThreadFunc(void*) {
@@ -1020,7 +1023,7 @@ static bool DrainAndDisableWorker() {
     if (commandPending && requested) {
       if (s_AudioInputQueue.Reactivate()) {
         AudDecSetSurroundUpmixEnabled(true);
-        CompleteUpmixRequest(true, nullptr);
+        if (!CompleteUpmixRequest(true, nullptr, true)) return false;
         return true;
       }
     }
@@ -1038,7 +1041,7 @@ static bool DrainAndDisableWorker() {
           s_AudioWorkerThread = 0;
           s_AudioWorkerThreadStarted = false;
         }
-        CompleteUpmixRequest(true, nullptr);
+        if (!CompleteUpmixRequest(true, nullptr, true)) continue;
         return true;
       }
     }
