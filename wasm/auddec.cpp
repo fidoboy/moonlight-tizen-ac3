@@ -1413,7 +1413,14 @@ static void StopAudioCoordinator() {
     s_AudioControlStop = true;
     s_AudioCommandPending = false;
   }
-  s_AudioInputQueue.Stop();
+  {
+    // Close the direct gate even if upmix had already been disabled. From this
+    // point callbacks are rejected by the stopped queue, not sent into decoder
+    // resources that cleanup is about to release.
+    std::lock_guard<std::mutex> routeLock(s_AudioRouteMutex);
+    s_AudioRouteGate.EnableQueueRoute();
+    s_AudioInputQueue.Stop();
+  }
   s_AudioControlChanged.notify_all();
   if (!pthread_equal(pthread_self(), s_AudioControlThread)) {
     pthread_join(s_AudioControlThread, nullptr);
