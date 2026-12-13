@@ -556,11 +556,7 @@ void MoonlightInstance::AudDecCleanup(void) {
   if (g_Instance != nullptr) {
     g_Instance->m_AudioSessionGeneration.fetch_add(2, std::memory_order_acq_rel);
   }
-  const bool upmixCoordinatorStarted = s_AudioControlThreadStarted;
   StopAudioCoordinator();
-  if (upmixCoordinatorStarted && g_Instance != nullptr) {
-    g_Instance->SetSurroundUpmixEnabled(false);
-  }
   s_OpusDolbyTranscoder.Cleanup();
   s_EncodedDolbyPackets.clear();
   s_OpusDolbyTranscodeErrors = 0;
@@ -1423,6 +1419,9 @@ static void StopAudioCoordinator() {
     pthread_join(s_AudioControlThread, nullptr);
     s_AudioControlThread = 0;
     s_AudioControlThreadStarted = false;
+    if (g_Instance != nullptr) {
+      g_Instance->SetSurroundUpmixEnabled(false);
+    }
   }
 }
 
