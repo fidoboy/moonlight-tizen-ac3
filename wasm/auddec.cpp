@@ -362,6 +362,16 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 
   // Latch the audio backend selected for this streaming session
   s_AudioBackend = g_Instance->m_AudioBackend;
+  // Reset a queue stopped by the previous session before admitting this
+  // session's direct callbacks. The route lock excludes queued callbacks.
+  {
+    std::lock_guard<std::mutex> routeLock(s_AudioRouteMutex);
+    if (!s_AudioInputQueue.Reset()) {
+      ClLogMessage("Unable to reset the EMSS audio input route for this session\n");
+      return -1;
+    }
+    s_AudioRouteGate.DisableQueueRoute();
+  }
   // Skip creating the Opus decoder when the audio output is disabled, as every audio packet is discarded
   if (s_AudioBackend == AudioBackend::Disabled) {
     ClLogMessage("Audio output is disabled, so the audio stream will be discarded\n");
@@ -1413,7 +1423,6 @@ static void StopAudioCoordinator() {
     pthread_join(s_AudioControlThread, nullptr);
     s_AudioControlThread = 0;
     s_AudioControlThreadStarted = false;
-    s_AudioRouteGate.DisableQueueRoute();
   }
 }
 
