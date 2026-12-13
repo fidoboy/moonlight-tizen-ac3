@@ -121,10 +121,14 @@ public:
   }
 
   void EndDirect() {
-    std::lock_guard<std::mutex> lock(m_Mutex);
+    const auto waitStart = Clock::now();
+    std::unique_lock<std::mutex> lock(m_Mutex);
+    const uint64_t waitUs = ToMicroseconds(Clock::now() - waitStart);
+    m_MaximumMutexWaitUs = std::max(m_MaximumMutexWaitUs, waitUs);
     if (m_DirectInFlight > 0) {
       --m_DirectInFlight;
     }
+    lock.unlock();
     m_Changed.notify_all();
   }
 
