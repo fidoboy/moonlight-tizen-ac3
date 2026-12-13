@@ -339,6 +339,10 @@ int OpusDolbyTranscoder::GetOutputFrameSamples() const {
   return m_EncoderContext != nullptr ? m_EncoderContext->frame_size : 0;
 }
 
+int OpusDolbyTranscoder::GetOutputBitRate() const {
+  return m_EncoderContext != nullptr ? static_cast<int>(m_EncoderContext->bit_rate) : 0;
+}
+
 double OpusDolbyTranscoder::GetAverageProcessingLatencyMs() const {
   const uint64_t packetCount = m_ProcessedPackets.load(std::memory_order_relaxed);
   if (packetCount == 0) {
