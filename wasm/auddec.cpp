@@ -188,9 +188,13 @@ private:
 static AudioTimingWindow s_AudioTimingWindow;
 
 static bool ShouldCollectAudioTiming() {
-  return g_Instance != nullptr &&
+  const bool enabled = g_Instance != nullptr &&
     g_Instance->IsPerformanceStatsEnabled() &&
     s_AudioBackend == AudioBackend::Emss;
+  if (!enabled) {
+    s_AudioTimingWindow.Reset();
+  }
+  return enabled;
 }
 
 class AudioCallbackTimingScope {
@@ -201,7 +205,7 @@ public:
                       : std::chrono::steady_clock::time_point{}) {}
 
   ~AudioCallbackTimingScope() {
-    if (!m_Enabled) return;
+    if (!m_Enabled || !ShouldCollectAudioTiming()) return;
     const auto elapsed = std::chrono::steady_clock::now() - m_Start;
     s_AudioTimingWindow.RecordAudioCallback(static_cast<uint64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
