@@ -72,7 +72,9 @@ static void TestFullPoolNeverReusesInUseSlot() {
   // The consumer-owned slot remains valid while the producer evicts the
   // oldest pending slot to make room for a new packet.
   assert(inUse.data[0] == 1);
-  assert(queue.GetSnapshot().droppedPackets == 1);
+  const Queue::Snapshot fullSnapshot = queue.GetSnapshot();
+  assert(fullSnapshot.droppedPackets == 1);
+  assert(fullSnapshot.evictedPendingPackets == 1);
 
   queue.Release(inUse.slotIndex);
   Queue::Packet next;
@@ -104,6 +106,7 @@ static void TestDrainTimeoutDiscardsPendingButWaitsForConsumer() {
   assert(snapshot.pendingPackets == 0);
   assert(snapshot.inUsePackets == 1);
   assert(snapshot.droppedPackets == 1);
+  assert(snapshot.droppedDrainTimeoutPackets == 1);
   assert(!queue.CutToDirect({}));
 
   // The in-use slot cannot be reclaimed at the deadline. The route cut is
@@ -142,6 +145,7 @@ static void TestFailedStopWithFullQueueAndPendingRequest() {
   assert(snapshot.pendingPackets == 0);
   assert(snapshot.inUsePackets == 0);
   assert(snapshot.droppedPackets == 9);
+  assert(snapshot.droppedShutdownPackets == 9);
 
   Queue::Packet none;
   assert(!queue.Acquire(none));
@@ -222,10 +226,12 @@ static void TestInterruptedTransitionResolvesRequestExactlyOnce() {
 
 static void TestCoordinatorStartTimeoutStopsWorkerAndRejectsOnce() {
   Queue queue;
-  const std::array<uint8_t, 1> directPayload{{1}};
+  const std::array<uint8_t, 1> directPayload{{1}}, queuedPayload{{2}};
   assert(queue.Submit(directPayload.data(), 1, 10000, 1, 2) ==
          Queue::SubmitResult::Direct);
   queue.SetStarting();
+  assert(queue.Submit(queuedPayload.data(), 1, 10000, 1, 2) ==
+         Queue::SubmitResult::Queued);
 
   emss_audio::RequestToken request;
   assert(request.Begin(404));
@@ -248,7 +254,9 @@ static void TestCoordinatorStartTimeoutStopsWorkerAndRejectsOnce() {
   assert(request.Exchange() == -1);
 
   queue.EndDirect();
+  const Queue::Snapshot aborted = queue.GetSnapshot();
   assert(queue.GetRoute() == Queue::Route::Direct);
+  assert(aborted.droppedStartupAbortPackets == 1);
 }
 
 static void TestCoordinatorCloseInterruptsWaitAndJoinsWorker() {
@@ -288,6 +296,33 @@ static void TestCoordinatorCloseInterruptsWaitAndJoinsWorker() {
   queue.WaitForNoInFlight();
 }
 
+
+static void TestInvalidAndCapacityDropsAreClassified() {
+  Queue queue;
+  queue.SetStarting();
+  const std::array<uint8_t, 1> payload{{1}};
+  assert(queue.Submit(nullptr, 1, 10000, 1, 2) == Queue::SubmitResult::Dropped);
+  queue.Activate();
+
+  std::array<Queue::Packet, Queue::kSlotCount> inUse{};
+  for (size_t i = 0; i < Queue::kSlotCount; ++i) {
+    assert(queue.Submit(payload.data(), 1, 1000, 1, 2) ==
+           Queue::SubmitResult::Queued);
+  }
+  for (size_t i = 0; i < Queue::kSlotCount; ++i) {
+    assert(queue.Acquire(inUse[i]));
+  }
+  assert(queue.Submit(payload.data(), 1, 1000, 1, 2) ==
+         Queue::SubmitResult::Dropped);
+
+  const Queue::Snapshot snapshot = queue.GetSnapshot();
+  assert(snapshot.droppedInvalidPackets == 1);
+  assert(snapshot.droppedCapacityPackets == 1);
+  queue.Stop();
+  for (const auto& packet : inUse) queue.Release(packet.slotIndex);
+  queue.WaitForNoInFlight();
+}
+
 int main() {
   TestFifoAcrossActivationAndDrain();
   TestFullPoolNeverReusesInUseSlot();
@@ -299,5 +334,6 @@ int main() {
   TestInterruptedTransitionResolvesRequestExactlyOnce();
   TestCoordinatorStartTimeoutStopsWorkerAndRejectsOnce();
   TestCoordinatorCloseInterruptsWaitAndJoinsWorker();
+  TestInvalidAndCapacityDropsAreClassified();
   return 0;
 }
