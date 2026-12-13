@@ -343,10 +343,6 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 
   // Latch the audio backend selected for this streaming session
   s_AudioBackend = g_Instance->m_AudioBackend;
-  if (s_AudioBackend == AudioBackend::Emss && !StartAudioCoordinator()) {
-    ClLogMessage("Unable to start EMSS audio worker coordinator; surround upmix will be unavailable\n");
-  }
-
   // Skip creating the Opus decoder when the audio output is disabled, as every audio packet is discarded
   if (s_AudioBackend == AudioBackend::Disabled) {
     ClLogMessage("Audio output is disabled, so the audio stream will be discarded\n");
@@ -402,6 +398,9 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
       outputFrameSamples, outputFrameDurationMs);
     g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
     g_Instance->TryPublishPerformanceStatsLayout();
+    if (!StartAudioCoordinator()) {
+      ClLogMessage("Unable to start EMSS audio worker coordinator; surround upmix will be unavailable\n");
+    }
     return 0;
   }
 
@@ -429,6 +428,9 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
       g_Instance->m_DolbySoftwareDecode.load() ? "enabled" : "disabled");
     g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
     g_Instance->TryPublishPerformanceStatsLayout();
+    if (!StartAudioCoordinator()) {
+      ClLogMessage("Unable to start EMSS audio worker coordinator; surround upmix will be unavailable\n");
+    }
     return 0;
   }
 
@@ -524,6 +526,9 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 
   g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
   g_Instance->TryPublishPerformanceStatsLayout();
+  if (s_AudioBackend == AudioBackend::Emss && !StartAudioCoordinator()) {
+    ClLogMessage("Unable to start EMSS audio worker coordinator; surround upmix will be unavailable\n");
+  }
   return 0;
 }
 
