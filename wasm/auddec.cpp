@@ -83,6 +83,7 @@ static void ProcessAudioSample(char* sampleData, int sampleLength,
 static void AudioWorkerThreadFunc();
 static void AudioControlThreadFunc();
 static void StopAudioCoordinator();
+static bool StartAudioCoordinator();
 
 static void UpdateMaximum(std::atomic<uint64_t>& maximum, uint64_t value) {
   uint64_t previous = maximum.load(std::memory_order_relaxed);
@@ -863,6 +864,347 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
 
   ProcessAudioSample(sampleData, sampleLength, sessionId);
   s_AudioInputQueue.EndDirect();
+}
+
+
+
+static void RecordWorkerDuration(uint64_t durationUs) {
+  const uint64_t index = s_WorkerDurationSamples.fetch_add(1, std::memory_order_relaxed);
+  s_WorkerDurationHistory[index % kAudioMetricHistorySize].store(
+    durationUs, std::memory_order_relaxed);
+  UpdateMaximum(s_WorkerMaximumUs, durationUs);
+}
+
+static uint64_t GetMetricP99(
+  const std::array<std::atomic<uint64_t>, kAudioMetricHistorySize>& history,
+  uint64_t totalSamples) {
+  const size_t count = static_cast<size_t>(
+    std::min<uint64_t>(totalSamples, kAudioMetricHistorySize));
+  if (count == 0) return 0;
+
+  std::array<uint64_t, kAudioMetricHistorySize> values{};
+  const uint64_t first = totalSamples - count;
+  for (size_t i = 0; i < count; ++i) {
+    values[i] = history[(first + i) % kAudioMetricHistorySize].load(
+      std::memory_order_relaxed);
+  }
+  std::sort(values.begin(), values.begin() + count);
+  const size_t percentileIndex = (count * 99 + 99) / 100 - 1;
+  return values[percentileIndex];
+}
+
+std::string AudDecGetAudioWorkerStats() {
+  if (!s_AudioCoordinatorReady.load(std::memory_order_acquire)) return {};
+
+  const auto queue = s_AudioInputQueue.GetSnapshot();
+  const uint64_t workerSamples =
+    s_WorkerDurationSamples.load(std::memory_order_relaxed);
+  const uint64_t appendSamples =
+    s_AppendDurationSamples.load(std::memory_order_relaxed);
+  const uint64_t workerP99 = GetMetricP99(s_WorkerDurationHistory, workerSamples);
+  const uint64_t appendP99 = GetMetricP99(s_AppendDurationHistory, appendSamples);
+
+  char output[256];
+  std::snprintf(output, sizeof(output),
+    "Q avg/max %.1f/%.1f ms · drop %llu · worker max/p99 %.2f/%.2f ms · "
+    "Append max/p99/fail %.2f/%.2f ms/%llu · mutex max %llu us",
+    queue.occupancyAverageUs / 1000.0,
+    queue.occupancyMaximumUs / 1000.0,
+    static_cast<unsigned long long>(queue.droppedPackets),
+    s_WorkerMaximumUs.load(std::memory_order_relaxed) / 1000.0,
+    workerP99 / 1000.0,
+    s_AppendMaximumUs.load(std::memory_order_relaxed) / 1000.0,
+    appendP99 / 1000.0,
+    static_cast<unsigned long long>(
+      s_AppendFailures.load(std::memory_order_relaxed)),
+    static_cast<unsigned long long>(queue.maximumMutexWaitUs));
+  return output;
+}
+
+static void CompleteUpmixRequest(bool success, const char* error) {
+  int callbackId;
+  bool requested;
+  {
+    std::lock_guard<std::mutex> lock(s_AudioControlMutex);
+    callbackId = s_UpmixRequest.Exchange();
+    requested = s_AudioRequestedEnabled;
+  }
+  if (callbackId <= 0) return;
+
+  if (success && g_Instance != nullptr) {
+    g_Instance->SetSurroundUpmixEnabled(requested);
+    PostPromiseMessageAsync(callbackId, "resolve", "applied");
+  } else {
+    AudDecSetSurroundUpmixEnabled(
+      s_UpmixPreviousEnabled.load(std::memory_order_acquire));
+    PostPromiseMessageAsync(callbackId, "reject",
+      error != nullptr ? error : "audio_processing_rejected");
+  }
+}
+
+static void AudioWorkerThreadFunc() {
+  emss_audio::AudioInputQueue::Packet packet;
+  while (s_AudioInputQueue.Acquire(packet)) {
+    const auto start = std::chrono::steady_clock::now();
+    bool stale = true;
+    if (g_Instance != nullptr) {
+      const uint64_t generation =
+        g_Instance->m_AudioSessionGeneration.load(std::memory_order_acquire);
+      const auto sessionId =
+        g_Instance->m_AudioSessionId.load(std::memory_order_acquire);
+      stale = (generation != packet.generation) ||
+        ((generation & 1u) != 0) ||
+        (static_cast<uint64_t>(sessionId) != packet.sessionId);
+      if (!stale) {
+        ProcessAudioSample(reinterpret_cast<char*>(
+          const_cast<uint8_t*>(packet.data)), packet.length, sessionId);
+      }
+    }
+
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    RecordWorkerDuration(static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()));
+    s_AudioInputQueue.Release(packet.slotIndex, stale);
+    s_AudioControlChanged.notify_all();
+  }
+}
+
+static bool DrainAndDisableWorker() {
+  const auto deadline = std::chrono::steady_clock::now() +
+    std::chrono::milliseconds(500);
+  bool timedOut = false;
+
+  for (;;) {
+    bool stop = false;
+    bool commandPending = false;
+    bool requested = false;
+    {
+      std::unique_lock<std::mutex> lock(s_AudioControlMutex);
+      const auto wakeAt = timedOut
+        ? std::chrono::steady_clock::now() + std::chrono::milliseconds(5)
+        : std::min(deadline, std::chrono::steady_clock::now() +
+            std::chrono::milliseconds(5));
+      s_AudioControlChanged.wait_until(lock, wakeAt, [] {
+        return s_AudioControlStop || s_AudioCommandPending;
+      });
+      stop = s_AudioControlStop;
+      commandPending = s_AudioCommandPending;
+      requested = s_AudioRequestedEnabled;
+      if (commandPending) s_AudioCommandPending = false;
+    }
+
+    if (stop) return false;
+    if (commandPending && requested) {
+      if (s_AudioInputQueue.Reactivate()) {
+        AudDecSetSurroundUpmixEnabled(true);
+        CompleteUpmixRequest(true, nullptr);
+        return true;
+      }
+    }
+
+    const auto snapshot = s_AudioInputQueue.GetSnapshot();
+    if (snapshot.route != emss_audio::AudioInputQueue::Route::Draining) {
+      return true;
+    }
+
+    if (!timedOut && snapshot.pendingPackets == 0 &&
+        snapshot.inUsePackets == 0) {
+      if (s_AudioInputQueue.CutToDirect([] {
+            // This setter only updates the decoder/transcoder atomic flags.
+            // Keep it inside the queue mutex so no direct packet can observe
+            // the old upmix setting after the route cut.
+            AudDecSetSurroundUpmixEnabled(false);
+          })) {
+        if (s_AudioWorkerThread.joinable()) s_AudioWorkerThread.join();
+        CompleteUpmixRequest(true, nullptr);
+        return true;
+      }
+    }
+
+    if (!timedOut && std::chrono::steady_clock::now() >= deadline) {
+      s_AudioInputQueue.ExpireDrainAndDiscardPending();
+      timedOut = true;
+    }
+
+    if (timedOut) {
+      const auto afterDiscard = s_AudioInputQueue.GetSnapshot();
+      if (afterDiscard.pendingPackets == 0 && afterDiscard.inUsePackets == 0) {
+        if (s_AudioInputQueue.CutToDirect([] {
+              AudDecSetSurroundUpmixEnabled(false);
+            })) {
+          if (s_AudioWorkerThread.joinable()) s_AudioWorkerThread.join();
+          CompleteUpmixRequest(true, nullptr);
+          return true;
+        }
+      }
+    }
+  }
+}
+
+static void AudioControlThreadFunc() {
+  for (;;) {
+    bool requested = false;
+    {
+      std::unique_lock<std::mutex> lock(s_AudioControlMutex);
+      s_AudioControlChanged.wait(lock, [] {
+        return s_AudioControlStop || s_AudioCommandPending;
+      });
+      if (s_AudioControlStop) break;
+      requested = s_AudioRequestedEnabled;
+      s_AudioCommandPending = false;
+    }
+
+    const auto route = s_AudioInputQueue.GetRoute();
+    if (requested) {
+      if (route == emss_audio::AudioInputQueue::Route::Draining) {
+        if (s_AudioInputQueue.Reactivate()) {
+          AudDecSetSurroundUpmixEnabled(true);
+          CompleteUpmixRequest(true, nullptr);
+        }
+        continue;
+      }
+      if (route == emss_audio::AudioInputQueue::Route::Active) {
+        AudDecSetSurroundUpmixEnabled(true);
+        CompleteUpmixRequest(true, nullptr);
+        continue;
+      }
+      if (route != emss_audio::AudioInputQueue::Route::Direct) {
+        CompleteUpmixRequest(false, "audio_processing_rejected");
+        continue;
+      }
+
+      AudDecSetSurroundUpmixEnabled(true);
+      s_AudioInputQueue.SetStarting();
+      try {
+        s_AudioWorkerThread = std::thread(AudioWorkerThreadFunc);
+      } catch (...) {
+        s_AudioInputQueue.FailStartingAndReturnToDirect();
+        AudDecSetSurroundUpmixEnabled(false);
+        CompleteUpmixRequest(false, "audio_processing_rejected");
+        continue;
+      }
+      s_AudioInputQueue.WaitForDirectIdle();
+      s_AudioInputQueue.Activate();
+      CompleteUpmixRequest(true, nullptr);
+    } else {
+      if (route == emss_audio::AudioInputQueue::Route::Direct) {
+        AudDecSetSurroundUpmixEnabled(false);
+        CompleteUpmixRequest(true, nullptr);
+        continue;
+      }
+      if (route == emss_audio::AudioInputQueue::Route::Active) {
+        s_AudioInputQueue.BeginDraining();
+      }
+      if (s_AudioInputQueue.GetRoute() ==
+          emss_audio::AudioInputQueue::Route::Draining) {
+        DrainAndDisableWorker();
+      }
+    }
+  }
+
+  s_AudioInputQueue.Stop();
+  s_AudioInputQueue.WaitForNoInFlight();
+  if (s_AudioWorkerThread.joinable()) s_AudioWorkerThread.join();
+  AudDecSetSurroundUpmixEnabled(false);
+  CompleteUpmixRequest(false, "audio_processing_rejected");
+}
+
+static bool StartAudioCoordinator() {
+  StopAudioCoordinator();
+  if (s_AudioBackend != AudioBackend::Emss || !s_AudioInputQueue.Reset()) {
+    return false;
+  }
+
+  s_WorkerDurationSamples.store(0, std::memory_order_relaxed);
+  s_AppendDurationSamples.store(0, std::memory_order_relaxed);
+  s_WorkerMaximumUs.store(0, std::memory_order_relaxed);
+  s_AppendMaximumUs.store(0, std::memory_order_relaxed);
+  s_AppendFailures.store(0, std::memory_order_relaxed);
+  for (auto& sample : s_WorkerDurationHistory) sample.store(0, std::memory_order_relaxed);
+  for (auto& sample : s_AppendDurationHistory) sample.store(0, std::memory_order_relaxed);
+
+  {
+    std::lock_guard<std::mutex> lock(s_AudioControlMutex);
+    s_AudioControlStop = false;
+    s_AudioCommandPending = false;
+    s_AudioRequestedEnabled = false;
+    s_UpmixRequest.Exchange();
+  }
+  try {
+    s_AudioControlThread = std::thread(AudioControlThreadFunc);
+  } catch (...) {
+    return false;
+  }
+  s_AudioCoordinatorReady.store(true, std::memory_order_release);
+  return true;
+}
+
+static void StopAudioCoordinator() {
+  s_AudioCoordinatorReady.store(false, std::memory_order_release);
+  if (!s_AudioControlThread.joinable()) {
+    s_AudioInputQueue.Stop();
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(s_AudioControlMutex);
+    s_AudioControlStop = true;
+    s_AudioCommandPending = false;
+  }
+  s_AudioInputQueue.Stop();
+  s_AudioControlChanged.notify_all();
+  if (std::this_thread::get_id() != s_AudioControlThread.get_id()) {
+    s_AudioControlThread.join();
+  }
+}
+
+bool AudDecRequestSurroundUpmixEnabled(bool enabled, int callbackId) {
+  if (!s_AudioCoordinatorReady.load(std::memory_order_acquire) ||
+      callbackId <= 0) {
+    return false;
+  }
+
+  int cancelledCallbackId = -1;
+  {
+    std::lock_guard<std::mutex> lock(s_AudioControlMutex);
+    const int pendingCallbackId = s_UpmixRequest.Load();
+    if (pendingCallbackId > 0) {
+      if (!s_AudioRequestedEnabled && enabled &&
+          s_AudioInputQueue.GetRoute() ==
+            emss_audio::AudioInputQueue::Route::Draining) {
+        cancelledCallbackId = s_UpmixRequest.Exchange();
+      } else {
+        return false;
+      }
+    }
+
+    if (!s_UpmixRequest.Begin(callbackId)) {
+      return false;
+    }
+    s_UpmixPreviousEnabled.store(
+      g_Instance != nullptr && g_Instance->IsSurroundUpmixEnabled(),
+      std::memory_order_release);
+    s_AudioRequestedEnabled = enabled;
+    s_AudioCommandPending = true;
+  }
+
+  if (cancelledCallbackId > 0) {
+    PostPromiseMessageAsync(cancelledCallbackId, "reject", "cancelled");
+  }
+  s_AudioControlChanged.notify_all();
+  return true;
+}
+
+bool AudDecIsSurroundUpmixRequestPending() {
+  return s_UpmixRequest.Load() > 0;
+}
+
+bool AudDecIsAudioCoordinatorReady() {
+  return s_AudioCoordinatorReady.load(std::memory_order_acquire);
+}
+
+void AudDecCompleteSurroundUpmixRequest(bool success) {
+  CompleteUpmixRequest(success,
+    success ? nullptr : "audio_processing_rejected");
 }
 
 // NOTE: The capabilities are updated before every connection in ConnectionThreadFunc, as the
