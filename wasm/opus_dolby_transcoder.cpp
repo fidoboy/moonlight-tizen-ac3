@@ -153,11 +153,11 @@ bool OpusDolbyTranscoder::Initialize(
     return false;
   }
   m_EncoderContext->time_base = AVRational{1, 48000};
-  // Use 640 kbps for both AC-3 and E-AC-3, regardless of whether the output
-  // is stereo or 5.1. For E-AC-3 this selects six blocks per frame
-  // (1536 samples / 32 ms at 48 kHz), reducing encoder and packet-delivery
-  // frequency compared with the previous 6144 kbps / one-block configuration.
-  m_EncoderContext->bit_rate = 640000;
+  // TEMPORARY EMSS DIAGNOSTIC: keep E-AC-3 at 384 kbps for this build.
+  // At 48 kHz this remains a six-block frame (1536 samples / 32 ms).
+  // Revert this constant after the EMSS upmix performance comparison.
+  static constexpr int kDiagnosticEac3Bitrate = 384000;
+  m_EncoderContext->bit_rate = eac3 ? kDiagnosticEac3Bitrate : 640000;
   m_EncoderContext->thread_count = 1;
   if (avcodec_open2(m_EncoderContext, encoder, nullptr) < 0 ||
       m_EncoderContext->frame_size <= 0) {
