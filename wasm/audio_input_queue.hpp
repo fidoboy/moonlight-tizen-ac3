@@ -13,6 +13,47 @@
 
 namespace emss_audio {
 
+// Lock-free callback gate. The high bit selects queued processing; the low bits
+// count callbacks already admitted to the legacy direct path.
+class AudioRouteGate {
+public:
+  bool TryBeginDirect() {
+    uint64_t state = m_State.load(std::memory_order_acquire);
+    while ((state & kQueueRouteBit) == 0) {
+      if (m_State.compare_exchange_weak(state, state + 1,
+            std::memory_order_acq_rel, std::memory_order_acquire)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void EndDirect() {
+    m_State.fetch_sub(1, std::memory_order_acq_rel);
+  }
+
+  void EnableQueueRoute() {
+    m_State.fetch_or(kQueueRouteBit, std::memory_order_acq_rel);
+  }
+
+  void DisableQueueRoute() {
+    m_State.fetch_and(kDirectCountMask, std::memory_order_acq_rel);
+  }
+
+  bool IsQueueRouteEnabled() const {
+    return (m_State.load(std::memory_order_acquire) & kQueueRouteBit) != 0;
+  }
+
+  uint64_t DirectInFlight() const {
+    return m_State.load(std::memory_order_acquire) & kDirectCountMask;
+  }
+
+private:
+  static constexpr uint64_t kQueueRouteBit = uint64_t{1} << 63;
+  static constexpr uint64_t kDirectCountMask = ~kQueueRouteBit;
+  std::atomic<uint64_t> m_State{0};
+};
+
 class AudioInputQueue {
 public:
   using Clock = std::chrono::steady_clock;
