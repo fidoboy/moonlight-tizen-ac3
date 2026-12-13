@@ -984,7 +984,7 @@ static uint64_t GetMetricP99(
 }
 
 std::string AudDecGetAudioWorkerStats() {
-  if (!s_AudioCoordinatorReady.load(std::memory_order_acquire)) return {};
+  if (s_AudioBackend != AudioBackend::Emss) return {};
 
   const auto queue = s_AudioInputQueue.GetSnapshot();
   const uint64_t workerSamples =
@@ -1276,10 +1276,6 @@ static bool StartAudioCoordinator() {
   } else {
     s_AudioCoordinatorReady.store(false, std::memory_order_release);
   }
-  if (!s_AudioInputQueue.Reset()) {
-    return false;
-  }
-
   s_WorkerDurationSamples.store(0, std::memory_order_relaxed);
   s_AppendDurationSamples.store(0, std::memory_order_relaxed);
   s_WorkerMaximumUs.store(0, std::memory_order_relaxed);
@@ -1300,6 +1296,10 @@ static bool StartAudioCoordinator() {
   s_AudioNoOutputFrames.store(0, std::memory_order_relaxed);
   for (auto& sample : s_WorkerDurationHistory) sample.store(0, std::memory_order_relaxed);
   for (auto& sample : s_AppendDurationHistory) sample.store(0, std::memory_order_relaxed);
+  if (!s_AudioInputQueue.Reset()) {
+    return false;
+  }
+
 
   {
     std::lock_guard<std::mutex> lock(s_AudioControlMutex);
