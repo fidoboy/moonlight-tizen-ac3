@@ -1745,6 +1745,9 @@ void MoonlightInstance::TryPublishPerformanceStatsLayout() {
       layoutRows.push_back("audioTranscode");
     }
     layoutRows.push_back("audioFec");
+    if (m_AudioBackend == AudioBackend::Emss) {
+      layoutRows.push_back("audioWorker");
+    }
   }
   layoutRows.insert(layoutRows.end(), {
     "frameRates", "incomingBitrate", "framesMissing", "networkLatency",
@@ -2387,6 +2390,12 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
         s_AudioFecWindowStats.recoveredPackets,
         s_AudioFecWindowStats.failedBlocks,
         s_AudioFecWindowStats.outOfOrderPackets);
+    }
+    if (audioEnabled && g_Instance->m_AudioBackend == AudioBackend::Emss) {
+      const std::string workerStats = AudDecGetAudioWorkerStats();
+      if (!workerStats.empty()) {
+        append("Audio worker: %s\\n", workerStats.c_str());
+      }
     }
 
     char receivedFps[24], decodedFps[24], renderedFps[24];
