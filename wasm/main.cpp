@@ -1018,7 +1018,7 @@ void setSurroundUpmixEnabled(int enabled, int callbackId) {
     g_Instance->IsSurroundUpmixEnabled(),
     std::memory_order_release);
   g_SurroundUpmixRequested.store(active, std::memory_order_release);
-  AudDecSetSurroundUpmixEnabled(active);
+  // AudioRecv applies the requested filter state at the next packet boundary.
   g_SurroundUpmixCallbackId.store(callbackId, std::memory_order_release);
   // Cleanup may have raced the request while the sentinel was reserved.
   if (!(getSurroundUpmixStatus() & 2))
