@@ -163,7 +163,7 @@ int CountSinkResidual(SurroundUpmixFilter& filter) {
 
 void RunCycleCharacterization(const char* layoutName) {
     const uint64_t outputLayout = LayoutMask(layoutName);
-    const uint64_t inputLayout = AV_CH_LAYOUT_5POINT1;
+    const uint64_t inputLayout = AV_CH_LAYOUT_5POINT1_BACK;
     const int packetSizes[] = {240, 120, 480};
     Stats stats;
     SurroundUpmixFilter filter;
