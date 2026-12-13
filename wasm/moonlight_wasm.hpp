@@ -237,6 +237,9 @@ class MoonlightInstance {
   void SetHardwareMetricsPollingEnabled(bool enabled);
   static void* HardwareMetricsThreadFunc(void* context);
   bool IsAudioBackendEnabled() const { return m_AudioBackend != AudioBackend::Disabled; }
+  bool IsPerformanceStatsEnabled() const {
+    return m_PerformanceStatsEnabled.load(std::memory_order_relaxed);
+  }
 
   static int AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONFIGURATION opusConfig, void* context, int arFlags);
   static void AudDecCleanup(void);
