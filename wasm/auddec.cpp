@@ -92,6 +92,9 @@ static std::atomic<uint64_t> s_AudioNotStartedDrops{0};
 static std::atomic<uint64_t> s_AudioDisabledDrops{0};
 static std::atomic<uint64_t> s_AudioInvalidPackets{0};
 static std::atomic<uint64_t> s_AudioSyncDrops{0};
+static std::atomic<uint64_t> s_AudioSessionStateDrops{0};
+static std::atomic<uint64_t> s_AudioDecodeFailures{0};
+static std::atomic<uint64_t> s_AudioNoOutputFrames{0};
 
 static void* AudioWorkerThreadFunc(void* context);
 static void* AudioControlThreadFunc(void* context);
@@ -640,6 +643,7 @@ void MoonlightInstance::AudDecProcessAudioSample(char* sampleData, int sampleLen
     if (g_Instance->m_DolbySoftwareDecode.load()) {
       if (!InitializeDolbySoftwareDecoder(g_Instance->m_AudioConfig,
             g_Instance->m_DolbyChannelLayout, g_Instance->m_AudioSyncEnabled)) {
+        s_AudioDecodeFailures.fetch_add(1, std::memory_order_relaxed);
         return;
       }
 
@@ -647,6 +651,7 @@ void MoonlightInstance::AudDecProcessAudioSample(char* sampleData, int sampleLen
       if (!s_DolbyDecoder.Decode(
             reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
             s_DolbyPcm, decodedSamples)) {
+        s_AudioDecodeFailures.fetch_add(1, std::memory_order_relaxed);
         if (++s_DolbyDecodeErrors % 100 == 1) {
           ClLogMessage("FFmpeg rejected %s audio packet (%d consecutive decode errors)\n",
             codecName, s_DolbyDecodeErrors);
@@ -666,6 +671,7 @@ void MoonlightInstance::AudDecProcessAudioSample(char* sampleData, int sampleLen
         sessionId
       };
       if (decodedSamples <= 0 || s_DolbyPcm.empty()) {
+        s_AudioNoOutputFrames.fetch_add(1, std::memory_order_relaxed);
         return; // The surround filter may still be filling its DSP window.
       }
       if (!AppendAudioPacket(&g_Instance->m_AudioTrack, pcmPacket)) {
@@ -788,20 +794,27 @@ void MoonlightInstance::AudDecProcessAudioSample(char* sampleData, int sampleLen
   }
 
   if (s_OpusPcmDecoderInitialized) {
-    if (!g_Instance->m_AudioStarted || sampleData == nullptr || sampleLength <= 0) return;
+    if (!g_Instance->m_AudioStarted) {
+      s_AudioNotStartedDrops.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
     if (!s_hasFirstFrame) {
       s_firstAppend = std::chrono::steady_clock::now();
       s_hasFirstFrame = true;
     }
     const auto now = std::chrono::steady_clock::now();
     const TimeStamp ntp = now - s_firstAppend;
-    if (s_AudioSyncEnabled && ntp + kAudioBufferMargin < s_estimatedAudioEnd) return;
+    if (s_AudioSyncEnabled && ntp + kAudioBufferMargin < s_estimatedAudioEnd) {
+      s_AudioSyncDrops.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
 
     int decodedSamples = 0;
     const TimeStamp packetPts = s_pktPts;
     if (!s_DolbyDecoder.Decode(
           reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
           s_DolbyPcm, decodedSamples)) {
+      s_AudioDecodeFailures.fetch_add(1, std::memory_order_relaxed);
       if (++s_DolbyDecodeErrors % 100 == 1)
         ClLogMessage("FFmpeg rejected Opus packet (%d consecutive decode errors)\n",
           s_DolbyDecodeErrors);
@@ -809,7 +822,10 @@ void MoonlightInstance::AudDecProcessAudioSample(char* sampleData, int sampleLen
     }
     // The filter may buffer samples until its DSP window is complete. Do not
     // report success until non-empty PCM has actually been accepted by EMSS.
-    if (decodedSamples <= 0 || s_DolbyPcm.empty()) return;
+    if (decodedSamples <= 0 || s_DolbyPcm.empty()) {
+      s_AudioNoOutputFrames.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
 
     const TimeStamp decodedDuration = FrameDuration(decodedSamples, s_sampleRate);
     samsung::wasm::ElementaryMediaPacket pcmPacket {
@@ -839,6 +855,7 @@ void MoonlightInstance::AudDecProcessAudioSample(char* sampleData, int sampleLen
 
   // Check if audio playback has not started
   if (!g_Instance->m_AudioStarted) {
+    s_AudioNotStartedDrops.fetch_add(1, std::memory_order_relaxed);
     return;
   }
 
@@ -856,6 +873,7 @@ void MoonlightInstance::AudDecProcessAudioSample(char* sampleData, int sampleLen
 
   // Check if audio synchronization is enabled and if packet dropping is necessary to avoid overflow
   if (s_AudioSyncEnabled && ntp + kAudioBufferMargin < s_estimatedAudioEnd) {
+    s_AudioSyncDrops.fetch_add(1, std::memory_order_relaxed);
     ClLogMessage("Dropping audio packet to avoid overflow: PTS=%.03f NTP=%.03f\n", s_pktPts.count(), ntp.count());
     return;
   }
@@ -893,17 +911,22 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
   uint64_t generationBefore = 0;
   uint64_t generationAfter = 0;
   samsung::wasm::SessionId sessionId{};
-  for (;;) {
+  bool stableSession = false;
+  for (int attempt = 0; attempt < 3; ++attempt) {
     generationBefore = g_Instance->GetAudioSessionGeneration();
     if ((generationBefore & 1u) != 0) {
-      std::this_thread::yield();
       continue;
     }
     sessionId = g_Instance->GetAudioSessionId();
     generationAfter = g_Instance->GetAudioSessionGeneration();
-    if (generationBefore == generationAfter) {
+    if (generationBefore == generationAfter && (generationAfter & 1u) == 0) {
+      stableSession = true;
       break;
     }
+  }
+  if (!stableSession) {
+    s_AudioSessionStateDrops.fetch_add(1, std::memory_order_relaxed);
+    return;
   }
 
   const double durationMs = s_frameDuration.count() > 0
@@ -971,11 +994,12 @@ std::string AudDecGetAudioWorkerStats() {
   const uint64_t workerP99 = GetMetricP99(s_WorkerDurationHistory, workerSamples);
   const uint64_t appendP99 = GetMetricP99(s_AppendDurationHistory, appendSamples);
 
-  char output[256];
+  char output[512];
   std::snprintf(output, sizeof(output),
     "Q avg/max %.1f/%.1f ms · drop %llu · worker max/p99 %.2f/%.2f ms · "
     "Append max/p99/fail %.2f/%.2f ms/%llu · mutex max %llu us · "
-    "cb/rx/direct/queued/drop/stale/notStarted/disabled/invalid/sync %llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu",
+    "cb/rx/direct/queued/drop/stale/notStarted/disabled/invalid/sync/session/decode/noOutput "
+    "%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu",
     queue.occupancyAverageUs / 1000.0,
     queue.occupancyMaximumUs / 1000.0,
     static_cast<unsigned long long>(queue.droppedPackets),
@@ -995,7 +1019,10 @@ std::string AudDecGetAudioWorkerStats() {
     static_cast<unsigned long long>(s_AudioNotStartedDrops.load(std::memory_order_relaxed)),
     static_cast<unsigned long long>(s_AudioDisabledDrops.load(std::memory_order_relaxed)),
     static_cast<unsigned long long>(s_AudioInvalidPackets.load(std::memory_order_relaxed)),
-    static_cast<unsigned long long>(s_AudioSyncDrops.load(std::memory_order_relaxed)));
+    static_cast<unsigned long long>(s_AudioSyncDrops.load(std::memory_order_relaxed)),
+    static_cast<unsigned long long>(s_AudioSessionStateDrops.load(std::memory_order_relaxed)),
+    static_cast<unsigned long long>(s_AudioDecodeFailures.load(std::memory_order_relaxed)),
+    static_cast<unsigned long long>(s_AudioNoOutputFrames.load(std::memory_order_relaxed)));
   return output;
 }
 
@@ -1264,6 +1291,9 @@ static bool StartAudioCoordinator() {
   s_AudioDisabledDrops.store(0, std::memory_order_relaxed);
   s_AudioInvalidPackets.store(0, std::memory_order_relaxed);
   s_AudioSyncDrops.store(0, std::memory_order_relaxed);
+  s_AudioSessionStateDrops.store(0, std::memory_order_relaxed);
+  s_AudioDecodeFailures.store(0, std::memory_order_relaxed);
+  s_AudioNoOutputFrames.store(0, std::memory_order_relaxed);
   for (auto& sample : s_WorkerDurationHistory) sample.store(0, std::memory_order_relaxed);
   for (auto& sample : s_AppendDurationHistory) sample.store(0, std::memory_order_relaxed);
 
