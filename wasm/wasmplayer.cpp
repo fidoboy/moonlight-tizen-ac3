@@ -2394,7 +2394,7 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
     if (audioEnabled && g_Instance->m_AudioBackend == AudioBackend::Emss) {
       const std::string workerStats = AudDecGetAudioWorkerStats();
       if (!workerStats.empty()) {
-        append("Audio worker: %s\\n", workerStats.c_str());
+        append("Audio worker: %s\n", workerStats.c_str());
       }
     }
 
