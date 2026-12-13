@@ -5,6 +5,9 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <condition_variable>
+#include <mutex>
+#include <string>
 #include <thread>
 
 #include "audio_input_queue.hpp"
