@@ -1,0 +1,178 @@
+#include "wasm/audio_input_queue.hpp"
+
+#include <array>
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <cstdint>
+#include <thread>
+#include <vector>
+
+using Queue = emss_audio::AudioInputQueue;
+using namespace std::chrono_literals;
+
+static void TestFifoAcrossActivationAndDrain() {
+  Queue queue;
+  queue.SetStarting();
+
+  const std::array<uint8_t, 1> first{{1}}, second{{2}}, third{{3}}, direct{{4}};
+  assert(queue.Submit(first.data(), 1, 10000, 7, 2) == Queue::SubmitResult::Queued);
+  assert(queue.Submit(second.data(), 1, 10000, 7, 2) == Queue::SubmitResult::Queued);
+  queue.Activate();
+
+  Queue::Packet packet;
+  assert(queue.Acquire(packet));
+  assert(packet.data[0] == 1);
+  queue.Release(packet.slotIndex);
+
+  queue.BeginDraining();
+  assert(queue.Submit(third.data(), 1, 10000, 7, 2) == Queue::SubmitResult::Queued);
+
+  assert(queue.Acquire(packet));
+  assert(packet.data[0] == 2);
+  queue.Release(packet.slotIndex);
+  assert(queue.Acquire(packet));
+  assert(packet.data[0] == 3);
+  queue.Release(packet.slotIndex);
+
+  assert(queue.WaitForDrainUntil(Queue::Clock::now() + 50ms) ==
+         Queue::DrainWaitResult::Drained);
+  bool switched = false;
+  assert(queue.CutToDirect([&switched] { switched = true; }));
+  assert(switched);
+  assert(queue.Submit(direct.data(), 1, 10000, 7, 2) == Queue::SubmitResult::Direct);
+  queue.EndDirect();
+
+  const Queue::Snapshot snapshot = queue.GetSnapshot();
+  assert(snapshot.pendingPackets == 0);
+  assert(snapshot.inUsePackets == 0);
+  assert(snapshot.droppedPackets == 0);
+}
+
+static void TestFullPoolNeverReusesInUseSlot() {
+  Queue queue;
+  queue.SetStarting();
+  queue.Activate();
+
+  std::array<std::array<uint8_t, 1>, 11> payloads{};
+  for (size_t i = 0; i < 10; ++i) {
+    payloads[i][0] = static_cast<uint8_t>(i + 1);
+    assert(queue.Submit(payloads[i].data(), 1, 10000, 9, 4) ==
+           Queue::SubmitResult::Queued);
+  }
+
+  Queue::Packet inUse;
+  assert(queue.Acquire(inUse));
+  assert(inUse.data[0] == 1);
+
+  payloads[10][0] = 11;
+  assert(queue.Submit(payloads[10].data(), 1, 10000, 9, 4) ==
+         Queue::SubmitResult::Queued);
+  // The consumer-owned slot remains valid while the producer evicts the
+  // oldest pending slot to make room for a new packet.
+  assert(inUse.data[0] == 1);
+  assert(queue.GetSnapshot().droppedPackets == 1);
+
+  queue.Release(inUse.slotIndex);
+  Queue::Packet next;
+  assert(queue.Acquire(next));
+  assert(next.data[0] == 3);
+  queue.Release(next.slotIndex);
+  queue.Stop();
+  queue.WaitForNoInFlight();
+}
+
+static void TestDrainTimeoutDiscardsPendingButWaitsForConsumer() {
+  Queue queue;
+  queue.SetStarting();
+  queue.Activate();
+
+  const std::array<uint8_t, 1> first{{1}}, second{{2}};
+  assert(queue.Submit(first.data(), 1, 10000, 3, 8) == Queue::SubmitResult::Queued);
+  assert(queue.Submit(second.data(), 1, 10000, 3, 8) == Queue::SubmitResult::Queued);
+
+  Queue::Packet inUse;
+  assert(queue.Acquire(inUse));
+  queue.BeginDraining();
+
+  const auto drainResult = queue.WaitForDrainUntil(Queue::Clock::now() + 500ms);
+  assert(drainResult == Queue::DrainWaitResult::TimedOut);
+  queue.ExpireDrainAndDiscardPending();
+
+  Queue::Snapshot snapshot = queue.GetSnapshot();
+  assert(snapshot.pendingPackets == 0);
+  assert(snapshot.inUsePackets == 1);
+  assert(snapshot.droppedPackets == 1);
+  assert(!queue.CutToDirect({}));
+
+  // The in-use slot cannot be reclaimed at the deadline. The route cut is
+  // allowed only after the worker releases it.
+  queue.Release(inUse.slotIndex);
+  assert(queue.WaitForDrainUntil(Queue::Clock::now() + 50ms) ==
+         Queue::DrainWaitResult::Drained);
+  assert(queue.CutToDirect({}));
+}
+
+static void TestFailedStopWithFullQueueAndPendingRequest() {
+  Queue queue;
+  queue.SetStarting();
+  queue.Activate();
+
+  std::array<uint8_t, 1> payload{{1}};
+  for (int i = 0; i < 10; ++i) {
+    payload[0] = static_cast<uint8_t>(i);
+    assert(queue.Submit(payload.data(), 1, 10000, 11, 12) ==
+           Queue::SubmitResult::Queued);
+  }
+
+  Queue::Packet inUse;
+  assert(queue.Acquire(inUse));
+
+  emss_audio::RequestToken request;
+  assert(request.Begin(41));
+  queue.Stop(true);
+  assert(request.Exchange() == 41);
+  assert(request.Exchange() == -1);
+  queue.Release(inUse.slotIndex);
+  queue.WaitForNoInFlight();
+
+  const Queue::Snapshot snapshot = queue.GetSnapshot();
+  assert(snapshot.route == Queue::Route::Failed);
+  assert(snapshot.pendingPackets == 0);
+  assert(snapshot.inUsePackets == 0);
+  assert(snapshot.droppedPackets == 9);
+
+  Queue::Packet none;
+  assert(!queue.Acquire(none));
+}
+
+static void TestConcurrentRequestCompletionIsExactlyOnce() {
+  emss_audio::RequestToken request;
+  assert(request.Begin(101));
+
+  std::atomic<int> completed{0};
+  std::vector<std::thread> contenders;
+  for (int i = 0; i < 12; ++i) {
+    contenders.emplace_back([&] {
+      if (request.Exchange() == 101) {
+        completed.fetch_add(1, std::memory_order_relaxed);
+      }
+    });
+  }
+  for (auto& contender : contenders) contender.join();
+  assert(completed.load(std::memory_order_relaxed) == 1);
+  assert(request.Load() == -1);
+
+  assert(request.Begin(202));
+  assert(request.Exchange() == 202);
+  assert(request.Exchange() == -1);
+}
+
+int main() {
+  TestFifoAcrossActivationAndDrain();
+  TestFullPoolNeverReusesInUseSlot();
+  TestDrainTimeoutDiscardsPendingButWaitsForConsumer();
+  TestFailedStopWithFullQueueAndPendingRequest();
+  TestConcurrentRequestCompletionIsExactlyOnce();
+  return 0;
+}
