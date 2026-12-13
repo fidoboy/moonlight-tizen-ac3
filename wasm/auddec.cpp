@@ -1131,6 +1131,7 @@ static void* AudioControlThreadFunc(void*) {
         }
   AudDecSetSurroundUpmixEnabled(false);
   CompleteUpmixRequest(false, "audio_processing_rejected");
+  return nullptr;
 }
 
 static bool StartAudioCoordinator() {
