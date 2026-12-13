@@ -15,6 +15,7 @@ namespace emss_audio {
 
 class AudioInputQueue {
 public:
+  using Clock = std::chrono::steady_clock;
   static constexpr size_t kSlotCount = 16;
   static constexpr size_t kMaxPacketSize = 4096;
   static constexpr uint64_t kMaxQueuedDurationUs = 100000;
@@ -304,8 +305,6 @@ public:
     snapshot.route = m_Route;
     return snapshot;
   }
-
-  using Clock = std::chrono::steady_clock;
 
 private:
   enum class SlotState { Free, Pending, InUse };
