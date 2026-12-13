@@ -60,6 +60,13 @@ public:
     uint64_t occupancyAverageUs = 0;
     uint64_t occupancyMaximumUs = 0;
     uint64_t droppedPackets = 0;
+    uint64_t droppedStoppedPackets = 0;
+    uint64_t droppedInvalidPackets = 0;
+    uint64_t droppedCapacityPackets = 0;
+    uint64_t evictedPendingPackets = 0;
+    uint64_t droppedDrainTimeoutPackets = 0;
+    uint64_t droppedShutdownPackets = 0;
+    uint64_t droppedStartupAbortPackets = 0;
     uint64_t maximumMutexWaitUs = 0;
     uint64_t occupancySamples = 0;
     size_t pendingPackets = 0;
@@ -81,16 +88,16 @@ public:
       return SubmitResult::Direct;
     }
     if (m_Route == Route::Stopping || m_Route == Route::Failed) {
-      ++m_DroppedPackets;
+      RecordDropped(DropReason::Stopped);
       return SubmitResult::Dropped;
     }
     if (length < 0 || length > static_cast<int>(kMaxPacketSize) ||
         (length > 0 && data == nullptr) || durationUs > kMaxQueuedDurationUs) {
-      ++m_DroppedPackets;
+      RecordDropped(DropReason::Invalid);
       return SubmitResult::Dropped;
     }
     if (m_RejectIncoming) {
-      ++m_DroppedPackets;
+      RecordDropped(DropReason::Stopped);
       return SubmitResult::Dropped;
     }
 
@@ -99,11 +106,11 @@ public:
            m_QueuedDurationUs + durationUs > kMaxQueuedDurationUs) {
       const size_t oldestPending = FindOldestPendingSlot();
       if (oldestPending == kSlotCount) {
-        ++m_DroppedPackets;
+        RecordDropped(DropReason::Capacity);
         RecordOccupancy();
         return SubmitResult::Dropped;
       }
-      DiscardSlot(oldestPending);
+      DiscardSlot(oldestPending, DropReason::Evicted);
       freeSlot = FindFreeSlot();
     }
 
@@ -251,7 +258,7 @@ public:
     m_RejectIncoming = true;
     for (size_t i = 0; i < kSlotCount; ++i) {
       if (m_Slots[i].state == SlotState::Pending) {
-        DiscardSlot(i);
+        DiscardSlot(i, DropReason::DrainTimeout);
       }
     }
     RecordOccupancy();
@@ -286,7 +293,7 @@ public:
     m_RejectIncoming = true;
     for (size_t i = 0; i < kSlotCount; ++i) {
       if (m_Slots[i].state == SlotState::Pending) {
-        DiscardSlot(i);
+        DiscardSlot(i, DropReason::Shutdown);
       }
     }
     RecordOccupancy();
@@ -297,7 +304,9 @@ public:
     std::lock_guard<std::mutex> lock(m_Mutex);
     if (m_Route != Route::Starting) return;
     for (size_t i = 0; i < kSlotCount; ++i) {
-      if (m_Slots[i].state == SlotState::Pending) DiscardSlot(i);
+      if (m_Slots[i].state == SlotState::Pending) {
+        DiscardSlot(i, DropReason::StartupAbort);
+      }
     }
     m_RejectIncoming = false;
     m_Route = Route::Direct;
@@ -314,6 +323,13 @@ public:
     m_NextSequence = 0;
     m_QueuedDurationUs = 0;
     m_DroppedPackets = 0;
+    m_DroppedStoppedPackets = 0;
+    m_DroppedInvalidPackets = 0;
+    m_DroppedCapacityPackets = 0;
+    m_EvictedPendingPackets = 0;
+    m_DroppedDrainTimeoutPackets = 0;
+    m_DroppedShutdownPackets = 0;
+    m_DroppedStartupAbortPackets = 0;
     m_OccupancyWeightedUs = 0;
     m_OccupancyElapsedUs = 0;
     m_LastOccupancyUpdate = Clock::now();
@@ -356,6 +372,13 @@ public:
       weightedOccupancyUs / totalElapsedUs;
     snapshot.occupancyMaximumUs = m_OccupancyMaximumUs;
     snapshot.droppedPackets = m_DroppedPackets;
+    snapshot.droppedStoppedPackets = m_DroppedStoppedPackets;
+    snapshot.droppedInvalidPackets = m_DroppedInvalidPackets;
+    snapshot.droppedCapacityPackets = m_DroppedCapacityPackets;
+    snapshot.evictedPendingPackets = m_EvictedPendingPackets;
+    snapshot.droppedDrainTimeoutPackets = m_DroppedDrainTimeoutPackets;
+    snapshot.droppedShutdownPackets = m_DroppedShutdownPackets;
+    snapshot.droppedStartupAbortPackets = m_DroppedStartupAbortPackets;
     snapshot.maximumMutexWaitUs = m_MaximumMutexWaitUs;
     snapshot.occupancySamples = m_OccupancySamples;
     snapshot.pendingPackets = m_PendingPackets;
@@ -405,7 +428,30 @@ private:
     return oldest;
   }
 
-  void DiscardSlot(size_t index) {
+  enum class DropReason {
+    Stopped,
+    Invalid,
+    Capacity,
+    Evicted,
+    DrainTimeout,
+    Shutdown,
+    StartupAbort
+  };
+
+  void RecordDropped(DropReason reason) {
+    ++m_DroppedPackets;
+    switch (reason) {
+      case DropReason::Stopped: ++m_DroppedStoppedPackets; break;
+      case DropReason::Invalid: ++m_DroppedInvalidPackets; break;
+      case DropReason::Capacity: ++m_DroppedCapacityPackets; break;
+      case DropReason::Evicted: ++m_EvictedPendingPackets; break;
+      case DropReason::DrainTimeout: ++m_DroppedDrainTimeoutPackets; break;
+      case DropReason::Shutdown: ++m_DroppedShutdownPackets; break;
+      case DropReason::StartupAbort: ++m_DroppedStartupAbortPackets; break;
+    }
+  }
+
+  void DiscardSlot(size_t index, DropReason reason) {
     Slot& slot = m_Slots[index];
     if (slot.state != SlotState::Pending) {
       return;
@@ -416,7 +462,7 @@ private:
     slot.length = 0;
     slot.durationUs = 0;
     --m_PendingPackets;
-    ++m_DroppedPackets;
+    RecordDropped(reason);
   }
 
   void UpdateOccupancyTime() {
@@ -440,6 +486,13 @@ private:
   uint64_t m_NextSequence = 0;
   uint64_t m_QueuedDurationUs = 0;
   uint64_t m_DroppedPackets = 0;
+  uint64_t m_DroppedStoppedPackets = 0;
+  uint64_t m_DroppedInvalidPackets = 0;
+  uint64_t m_DroppedCapacityPackets = 0;
+  uint64_t m_EvictedPendingPackets = 0;
+  uint64_t m_DroppedDrainTimeoutPackets = 0;
+  uint64_t m_DroppedShutdownPackets = 0;
+  uint64_t m_DroppedStartupAbortPackets = 0;
   uint64_t m_OccupancyWeightedUs = 0;
   uint64_t m_OccupancyElapsedUs = 0;
   Clock::time_point m_LastOccupancyUpdate = Clock::now();
