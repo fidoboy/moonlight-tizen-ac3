@@ -70,7 +70,7 @@ def main() -> int:
     main_source = (ROOT / "wasm/main.cpp").read_text()
     setter = extract_function(main_source, "void setSurroundUpmixEnabled(")
     if "AudDecSetSurroundUpmixEnabled(" in setter:
-        raise AssertionError("UI thread still mutates the FFmpeg decoder/filter")
+        raise AssertionError("UI thread still applies the transcoder upmix flag instead of only publishing request atomics")
     for required in (
         "g_SurroundUpmixRequested.store(active, std::memory_order_release);",
         "g_SurroundUpmixCallbackId.store(callbackId, std::memory_order_release);",
