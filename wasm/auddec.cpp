@@ -68,8 +68,6 @@ static std::condition_variable s_AudioControlChanged;
 static std::mutex s_AudioRouteMutex;
 static std::mutex s_AudioCoordinatorLifecycleMutex;
 static emss_audio::AudioRouteGate s_AudioRouteGate;
-static std::mutex s_DirectCallbacksMutex;
-static std::condition_variable s_DirectCallbacksChanged;
 static pthread_t s_AudioControlThread{0};
 static pthread_t s_AudioWorkerThread{0};
 static bool s_AudioControlThreadStarted = false;
@@ -995,11 +993,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
   if (directRoute) {
     s_AudioDirectPackets.fetch_add(1, std::memory_order_relaxed);
     MoonlightInstance::AudDecProcessAudioSample(sampleData, sampleLength, sessionId);
-    {
-      std::lock_guard<std::mutex> directLock(s_DirectCallbacksMutex);
-      s_AudioRouteGate.EndDirect();
-    }
-    s_DirectCallbacksChanged.notify_all();
+    s_AudioRouteGate.EndDirect();
   }
 }
 
@@ -1305,14 +1299,8 @@ static void* AudioControlThreadFunc(void*) {
       s_AudioWorkerThreadStarted = true;
       const auto directDeadline = std::chrono::steady_clock::now() +
         std::chrono::milliseconds(500);
-      bool directIdle = false;
-      {
-        std::unique_lock<std::mutex> directLock(s_DirectCallbacksMutex);
-        directIdle = s_DirectCallbacksChanged.wait_until(
-          directLock, directDeadline, [] {
-            return s_AudioRouteGate.DirectInFlight() == 0;
-          });
-      }
+      const bool directIdle =
+        s_AudioRouteGate.WaitForDirectIdleUntil(directDeadline);
       const auto directWait = directIdle
         ? emss_audio::AudioInputQueue::DirectWaitResult::Idle
         : emss_audio::AudioInputQueue::DirectWaitResult::TimedOut;
@@ -1404,24 +1392,26 @@ static bool StartAudioCoordinator() {
 static void StopAudioCoordinator() {
   std::lock_guard<std::mutex> lifecycleLock(s_AudioCoordinatorLifecycleMutex);
   s_AudioCoordinatorReady.store(false, std::memory_order_release);
-  if (!s_AudioControlThreadStarted) {
-    return;
-  }
-  {
+
+  const bool controlThreadStarted = s_AudioControlThreadStarted;
+  if (controlThreadStarted) {
     std::lock_guard<std::mutex> lock(s_AudioControlMutex);
     s_AudioControlStop = true;
     s_AudioCommandPending = false;
   }
+
+  // Shutdown must close the direct route even when lazy initialization means
+  // no coordinator thread was ever created. Otherwise callbacks can continue
+  // entering AudDecProcessAudioSample while cleanup releases its resources.
   {
-    // Close the direct gate even if upmix had already been disabled. From this
-    // point callbacks are rejected by the stopped queue, not sent into decoder
-    // resources that cleanup is about to release.
     std::lock_guard<std::mutex> routeLock(s_AudioRouteMutex);
     s_AudioRouteGate.EnableQueueRoute();
     s_AudioInputQueue.Stop();
   }
+
   s_AudioControlChanged.notify_all();
-  if (!pthread_equal(pthread_self(), s_AudioControlThread)) {
+  if (controlThreadStarted &&
+      !pthread_equal(pthread_self(), s_AudioControlThread)) {
     pthread_join(s_AudioControlThread, nullptr);
     s_AudioControlThread = 0;
     s_AudioControlThreadStarted = false;
@@ -1429,6 +1419,11 @@ static void StopAudioCoordinator() {
       g_Instance->SetSurroundUpmixEnabled(false);
     }
   }
+
+  // This wait is required on both paths: the coordinator may never have
+  // existed, or it may have drained back to DIRECT before session cleanup.
+  // No new direct callback can enter after the route gate was closed above.
+  s_AudioRouteGate.WaitForDirectIdle();
 }
 
 bool AudDecRequestSurroundUpmixEnabled(bool enabled, int callbackId) {
