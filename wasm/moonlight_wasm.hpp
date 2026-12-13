@@ -428,6 +428,8 @@ class MoonlightInstance {
   pthread_t m_StopThread;
   int m_TerminationError{0};
   std::atomic<samsung::wasm::SessionId> m_AudioSessionId;
+  // Even values are stable session generations; odd values mark an ID update in progress.
+  std::atomic<uint64_t> m_AudioSessionGeneration{0};
   std::atomic<samsung::wasm::SessionId> m_VideoSessionId;
   MediaElementListener m_MediaElementListener;
   samsung::html::HTMLMediaElement m_MediaElement;
