@@ -247,6 +247,8 @@ class MoonlightInstance {
   static int AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONFIGURATION opusConfig, void* context, int arFlags);
   static void AudDecCleanup(void);
   static void AudDecDecodeAndPlaySample(char* sampleData, int sampleLength);
+  static void AudDecProcessAudioSample(char* sampleData, int sampleLength,
+    samsung::wasm::SessionId sessionId);
 
   MessageResult MakeCert();
 
