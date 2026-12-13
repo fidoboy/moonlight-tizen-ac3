@@ -999,7 +999,9 @@ std::string AudDecGetAudioWorkerStats() {
     "coord %d · Q avg/max %.1f/%.1f ms · drop %llu · worker max/p99 %.2f/%.2f ms · "
     "Append max/p99/fail %.2f/%.2f ms/%llu · mutex max %llu us · "
     "cb/rx/direct/queued/drop/stale/notStarted/disabled/invalid/sync/session/decode/noOutput "
-    "%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu",
+    "%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu · "
+    "qStop/invalid/capacity/evict/drain/shutdown/startup "
+    "%llu/%llu/%llu/%llu/%llu/%llu/%llu",
     s_AudioCoordinatorReady.load(std::memory_order_acquire) ? 1 : 0,
     queue.occupancyAverageUs / 1000.0,
     queue.occupancyMaximumUs / 1000.0,
@@ -1023,7 +1025,14 @@ std::string AudDecGetAudioWorkerStats() {
     static_cast<unsigned long long>(s_AudioSyncDrops.load(std::memory_order_relaxed)),
     static_cast<unsigned long long>(s_AudioSessionStateDrops.load(std::memory_order_relaxed)),
     static_cast<unsigned long long>(s_AudioDecodeFailures.load(std::memory_order_relaxed)),
-    static_cast<unsigned long long>(s_AudioNoOutputFrames.load(std::memory_order_relaxed)));
+    static_cast<unsigned long long>(s_AudioNoOutputFrames.load(std::memory_order_relaxed)),
+    static_cast<unsigned long long>(queue.droppedStoppedPackets),
+    static_cast<unsigned long long>(queue.droppedInvalidPackets),
+    static_cast<unsigned long long>(queue.droppedCapacityPackets),
+    static_cast<unsigned long long>(queue.evictedPendingPackets),
+    static_cast<unsigned long long>(queue.droppedDrainTimeoutPackets),
+    static_cast<unsigned long long>(queue.droppedShutdownPackets),
+    static_cast<unsigned long long>(queue.droppedStartupAbortPackets));
   return output;
 }
 
