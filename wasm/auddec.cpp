@@ -855,9 +855,9 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
   samsung::wasm::SessionId sessionId;
   do {
     generationBefore =
-      g_Instance->m_AudioSessionGeneration.load(std::memory_order_acquire);
+      g_Instance->GetAudioSessionGeneration();
     if ((generationBefore & 1u) != 0) continue;
-    sessionId = g_Instance->m_AudioSessionId.load(std::memory_order_acquire);
+    sessionId = g_Instance->GetAudioSessionId();
     generationAfter =
       g_Instance->m_AudioSessionGeneration.load(std::memory_order_acquire);
   } while (generationBefore != generationAfter);
