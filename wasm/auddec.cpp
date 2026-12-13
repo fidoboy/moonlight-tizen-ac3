@@ -1,6 +1,13 @@
 #include "moonlight_wasm.hpp"
 
+#include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <thread>
+
+#include "audio_input_queue.hpp"
 
 #include <emscripten.h>
 
@@ -50,6 +57,58 @@ static int s_DolbyDecodeErrors = 0;
 // Audio backend rendering the stream, latched when the audio stream is initialized so that
 // the decoding callbacks cannot observe a backend change made while a stream is running
 static AudioBackend s_AudioBackend = AudioBackend::Emss;
+
+static emss_audio::AudioInputQueue s_AudioInputQueue;
+static emss_audio::RequestToken s_UpmixRequest;
+static std::mutex s_AudioControlMutex;
+static std::condition_variable s_AudioControlChanged;
+static std::thread s_AudioControlThread;
+static std::thread s_AudioWorkerThread;
+static bool s_AudioControlStop = false;
+static bool s_AudioCommandPending = false;
+static bool s_AudioRequestedEnabled = false;
+static std::atomic<bool> s_AudioCoordinatorReady{false};
+
+static constexpr size_t kAudioMetricHistorySize = 256;
+static std::array<std::atomic<uint64_t>, kAudioMetricHistorySize> s_WorkerDurationHistory{};
+static std::array<std::atomic<uint64_t>, kAudioMetricHistorySize> s_AppendDurationHistory{};
+static std::atomic<uint64_t> s_WorkerDurationSamples{0};
+static std::atomic<uint64_t> s_AppendDurationSamples{0};
+static std::atomic<uint64_t> s_WorkerMaximumUs{0};
+static std::atomic<uint64_t> s_AppendMaximumUs{0};
+static std::atomic<uint64_t> s_AppendFailures{0};
+
+static void ProcessAudioSample(char* sampleData, int sampleLength,
+  samsung::wasm::SessionId sessionId);
+static void AudioWorkerThreadFunc();
+static void AudioControlThreadFunc();
+static void StopAudioCoordinator();
+
+static void UpdateMaximum(std::atomic<uint64_t>& maximum, uint64_t value) {
+  uint64_t previous = maximum.load(std::memory_order_relaxed);
+  while (previous < value &&
+         !maximum.compare_exchange_weak(previous, value,
+           std::memory_order_relaxed, std::memory_order_relaxed)) {}
+}
+
+static void RecordAppendDuration(uint64_t durationUs, bool accepted) {
+  const uint64_t index = s_AppendDurationSamples.fetch_add(1, std::memory_order_relaxed);
+  s_AppendDurationHistory[index % kAudioMetricHistorySize].store(
+    durationUs, std::memory_order_relaxed);
+  UpdateMaximum(s_AppendMaximumUs, durationUs);
+  if (!accepted) s_AppendFailures.fetch_add(1, std::memory_order_relaxed);
+}
+
+static bool AppendAudioPacket(samsung::wasm::ElementaryMediaTrack* track,
+  const samsung::wasm::ElementaryMediaPacket& packet) {
+  const auto start = std::chrono::steady_clock::now();
+  const bool accepted = track->AppendPacket(packet);
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  RecordAppendDuration(static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()), accepted);
+  return accepted;
+}
+
 
 void AudDecSetSurroundUpmixEnabled(bool enabled) {
   if (g_Instance == nullptr || s_AudioBackend != AudioBackend::Emss) {
@@ -176,7 +235,7 @@ static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, sa
   };
 
   // Attempt to append the packet to the audio track for rendering
-  if (track->AppendPacket(pkt)) {
+  if (AppendAudioPacket(track, pkt)) {
     // If successful, update the presentation timestamp for the next packet
     s_pktPts += s_frameDuration;
   } else {
@@ -204,7 +263,7 @@ static void AppendOpusPassthroughPacket(samsung::wasm::ElementaryMediaTrack* tra
     session_id
   };
 
-  if (track->AppendPacket(pkt)) {
+  if (AppendAudioPacket(track, pkt)) {
     s_pktPts += s_frameDuration;
     if (!s_LoggedFirstOpusPassthroughPacket) {
       MoonlightInstance::ClLogMessage("Opus passthrough: first compressed packet accepted by EMSS\n");
@@ -573,7 +632,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       if (decodedSamples <= 0 || s_DolbyPcm.empty()) {
         return; // The surround filter may still be filling its DSP window.
       }
-      if (!g_Instance->m_AudioTrack.AppendPacket(pcmPacket)) {
+      if (!AppendAudioPacket(&g_Instance->m_AudioTrack, pcmPacket)) {
         AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
         ClLogMessage("Append FFmpeg-decoded %s PCM packet failed\n", codecName);
         return;
@@ -594,7 +653,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       0, 0, 0, 1,
       g_Instance->m_AudioSessionId.load()
     };
-    if (!g_Instance->m_AudioTrack.AppendPacket(compressedPacket)) {
+    if (!AppendAudioPacket(&g_Instance->m_AudioTrack, compressedPacket)) {
       ClLogMessage("Append %s audio packet failed\n", codecName);
       return;
     }
@@ -670,7 +729,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         0, 0, 0, 1,
         g_Instance->m_AudioSessionId.load()
       };
-      if (!g_Instance->m_AudioTrack.AppendPacket(dolbyPacket)) {
+      if (!AppendAudioPacket(&g_Instance->m_AudioTrack, dolbyPacket)) {
         ClLogMessage("Append FFmpeg-encoded %s packet failed\n",
           kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3");
         AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
