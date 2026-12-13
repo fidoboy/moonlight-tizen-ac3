@@ -855,17 +855,21 @@ void MoonlightInstance::AudDecProcessAudioSample(char* sampleData, int sampleLen
 void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLength) {
   if (g_Instance == nullptr) return;
 
-  uint64_t generationBefore;
-  uint64_t generationAfter;
-  samsung::wasm::SessionId sessionId;
-  do {
-    generationBefore =
-      g_Instance->GetAudioSessionGeneration();
-    if ((generationBefore & 1u) != 0) continue;
+  uint64_t generationBefore = 0;
+  uint64_t generationAfter = 0;
+  samsung::wasm::SessionId sessionId{};
+  for (;;) {
+    generationBefore = g_Instance->GetAudioSessionGeneration();
+    if ((generationBefore & 1u) != 0) {
+      std::this_thread::yield();
+      continue;
+    }
     sessionId = g_Instance->GetAudioSessionId();
-    generationAfter =
-      g_Instance->GetAudioSessionGeneration();
-  } while (generationBefore != generationAfter);
+    generationAfter = g_Instance->GetAudioSessionGeneration();
+    if (generationBefore == generationAfter) {
+      break;
+    }
+  }
 
   const double durationMs = s_frameDuration.count() > 0
     ? s_frameDuration.count() * 1000.0
@@ -1123,7 +1127,38 @@ static void* AudioControlThreadFunc(void*) {
         continue;
       }
       s_AudioWorkerThreadStarted = true;
-      s_AudioInputQueue.WaitForDirectIdle();
+      const auto directWait = s_AudioInputQueue.WaitForDirectIdleUntil(
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(500));
+      if (directWait != emss_audio::AudioInputQueue::DirectWaitResult::Idle) {
+        bool stopping;
+        {
+          std::lock_guard<std::mutex> lock(s_AudioControlMutex);
+          stopping = s_AudioControlStop;
+        }
+        if (stopping ||
+            directWait == emss_audio::AudioInputQueue::DirectWaitResult::Interrupted) {
+          s_AudioInputQueue.Stop();
+          if (s_AudioWorkerThreadStarted) {
+            pthread_join(s_AudioWorkerThread, nullptr);
+            s_AudioWorkerThread = 0;
+            s_AudioWorkerThreadStarted = false;
+          }
+          break;
+        }
+
+        // A direct callback exceeded the transition budget. Abort startup,
+        // discard packets captured during STARTING, and restore the direct
+        // route rather than leaving the request and worker stranded.
+        s_AudioInputQueue.FailStartingAndReturnToDirect();
+        if (s_AudioWorkerThreadStarted) {
+          pthread_join(s_AudioWorkerThread, nullptr);
+          s_AudioWorkerThread = 0;
+          s_AudioWorkerThreadStarted = false;
+        }
+        AudDecSetSurroundUpmixEnabled(false);
+        CompleteUpmixRequest(false, "audio_processing_timeout");
+        continue;
+      }
       s_AudioInputQueue.Activate();
       if (!CompleteUpmixRequest(true, nullptr, true)) continue;
     } else {
@@ -1143,12 +1178,11 @@ static void* AudioControlThreadFunc(void*) {
   }
 
   s_AudioInputQueue.Stop();
-  s_AudioInputQueue.WaitForNoInFlight();
   if (s_AudioWorkerThreadStarted) {
-          pthread_join(s_AudioWorkerThread, nullptr);
-          s_AudioWorkerThread = 0;
-          s_AudioWorkerThreadStarted = false;
-        }
+    pthread_join(s_AudioWorkerThread, nullptr);
+    s_AudioWorkerThread = 0;
+    s_AudioWorkerThreadStarted = false;
+  }
   AudDecSetSurroundUpmixEnabled(false);
   CompleteUpmixRequest(false, "audio_processing_rejected");
   return nullptr;
