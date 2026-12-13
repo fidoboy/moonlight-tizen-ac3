@@ -56,6 +56,17 @@ def main() -> int:
             "EMSS direct callback body differs from 29e3f23 after removing request-boundary handling"
         )
 
+    baseline_init = extract_function(
+        baseline_auddec, "int MoonlightInstance::AudDecInit("
+    )
+    candidate_init = extract_function(
+        candidate_auddec, "int MoonlightInstance::AudDecInit("
+    )
+    if candidate_init != baseline_init:
+        raise AssertionError(
+            "AudDecInit differs from 29e3f23; dormant queue/worker initialization is forbidden"
+        )
+
     main_source = (ROOT / "wasm/main.cpp").read_text()
     setter = extract_function(main_source, "void setSurroundUpmixEnabled(")
     if "AudDecSetSurroundUpmixEnabled(" in setter:
