@@ -41,6 +41,12 @@ public:
     TimedOut
   };
 
+  enum class DirectWaitResult {
+    Idle,
+    Interrupted,
+    TimedOut
+  };
+
   struct Packet {
     size_t slotIndex = kSlotCount;
     const uint8_t* data = nullptr;
@@ -319,9 +325,19 @@ public:
     return true;
   }
 
-  void WaitForDirectIdle() {
+  DirectWaitResult WaitForDirectIdleUntil(Clock::time_point deadline) {
     std::unique_lock<std::mutex> lock(m_Mutex);
-    m_Changed.wait(lock, [this] { return m_DirectInFlight == 0; });
+    const bool completed = m_Changed.wait_until(lock, deadline, [this] {
+      return m_DirectInFlight == 0 || m_Route == Route::Stopping ||
+             m_Route == Route::Failed;
+    });
+    if (m_Route == Route::Stopping || m_Route == Route::Failed) {
+      return DirectWaitResult::Interrupted;
+    }
+    if (completed && m_DirectInFlight == 0) {
+      return DirectWaitResult::Idle;
+    }
+    return DirectWaitResult::TimedOut;
   }
 
   Route GetRoute() const {
