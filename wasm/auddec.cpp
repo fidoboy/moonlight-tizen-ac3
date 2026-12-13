@@ -499,6 +499,12 @@ void MoonlightInstance::AudDecCleanup(void) {
 
 void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLength) {
   const int upmixCallbackId = AudDecCaptureSurroundUpmixRequest();
+  // Only AudioRecv consumes the UI request. The callback ID is published last
+  // with release semantics, so a positive ID makes the requested value visible.
+  if (upmixCallbackId > 0) {
+    AudDecSetSurroundUpmixEnabled(
+      g_SurroundUpmixRequested.load(std::memory_order_acquire));
+  }
   // Count compressed payload bytes for a measured incoming audio bitrate in the stats overlay.
   if (g_Instance != nullptr && sampleLength > 0 &&
       g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
