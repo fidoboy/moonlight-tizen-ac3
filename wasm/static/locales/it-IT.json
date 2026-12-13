@@ -122,6 +122,8 @@
   "Attempting to enable this option will have no effect, as the decoder will force a fallback to standard Low Latency mode to maintain streaming stability.<br><br>": "L'attivazione di questa opzione non avrà alcun effetto: il decoder passerà alla modalità standard a bassa latenza per mantenere stabile lo streaming.<br><br>",
   "Audio": "Audio",
   "Audio backend": "Backend audio",
+  "AppendPacket (max / p99):": "AppendPacket (max / p99):",
+  "Callback audio (max / p99):": "Callback audio (max / p99):",
   "Audio bitrate:": "Bitrate audio:",
   "Audio capture device is missing. Please reinstall the audio drivers.": "Il dispositivo di acquisizione audio non è presente. Reinstalla i driver audio.",
   "Audio configuration": "Configurazione audio",
