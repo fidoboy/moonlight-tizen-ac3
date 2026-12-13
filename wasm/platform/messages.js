@@ -483,6 +483,7 @@ var performanceStatsPendingSessionInfo = null;
 var performanceStatsRevealTimer = null;
 var performanceStatsFirstRevealRequestReady = false;
 var performanceStatsOverlayElements = null;
+var performanceStatsAudioTiming = null;
 var performanceStatsOverlayCanvasWidth = null;
 var performanceStatsOverlayBackground = null;
 var performanceStatsCaptureTimingPresentationState = null;
@@ -564,6 +565,7 @@ function resetPerformanceStatsGraph() {
 function hidePerformanceStatsForStreamTermination() {
   performanceStatsOverlayTransition = 'idle';
   performanceStatsStreamTerminated = true;
+  performanceStatsAudioTiming = null;
   performanceStatsCollectionRequested = false;
   performanceStatsEnabled = false;
   performanceStatsInitialPreference = null;
@@ -983,6 +985,28 @@ function setPerformanceStatsElementDisplay(element, display) {
 function setPerformanceStatsTextNode(node, value) {
   if (node && node.nodeValue !== value) node.nodeValue = value;
 }
+function updatePerformanceStatsAudioTiming(payload) {
+  var values = String(payload || '').split('|').map(Number);
+  if (values.length !== 6 || !values.every(Number.isFinite)) return;
+  performanceStatsAudioTiming = {
+    callbackMax:values[0],callbackP99:values[1],
+    appendMax:values[2],appendP99:values[3],
+    callbackCount:values[4],appendCount:values[5]
+  };
+  var rows = performanceStatsOverlayElements &&
+    performanceStatsOverlayElements.audioTimingRows;
+  if (!rows) return;
+  function format(ns) { return (ns / 1000000).toFixed(2) + ' ms'; }
+  rows.callback.value.textContent =
+    'max ' + format(values[0]) + ' / p99 ' + format(values[1]) +
+    ' (n=' + values[4] + ')';
+  rows.append.value.textContent =
+    'max ' + format(values[2]) + ' / p99 ' + format(values[3]) +
+    ' (n=' + values[5] + ')';
+  rows.callback.row.style.display = '';
+  rows.append.row.style.display = '';
+}
+
 function createPerformanceStatsTextRow(textElement, rowId) {
   var separator = document.createElement('div');
   separator.className = 'performance-stats-separator';
@@ -1214,6 +1238,31 @@ function ensurePerformanceStatsOverlayElements() {
 
   var textElement = document.createElement('div');
   textElement.className = 'performance-stats-text';
+  var audioTimingBlock = null;
+  var audioTimingRows = null;
+  if (performanceStatsLayoutContract && performanceStatsLayoutContract.engine === 'EMSS') {
+    audioTimingBlock = document.createElement('div');
+    audioTimingBlock.className = 'performance-stats-text';
+    audioTimingBlock.style.marginTop = '4px';
+    function createAudioTimingRow(labelKey) {
+      var row = document.createElement('div');
+      row.className = 'performance-stats-row';
+      row.style.display = 'none';
+      var label = document.createElement('span');
+      label.className = 'performance-stats-label';
+      label.textContent = t(labelKey);
+      var value = document.createElement('span');
+      value.className = 'performance-stats-value';
+      row.appendChild(label);
+      row.appendChild(value);
+      audioTimingBlock.appendChild(row);
+      return {row:row,value:value};
+    }
+    audioTimingRows = {
+      callback:createAudioTimingRow('Audio callback (max / p99):'),
+      append:createAudioTimingRow('AppendPacket (max / p99):')
+    };
+  }
   var textRows = [];
   var textRowsById = Object.create(null);
   var declaredRows = performanceStatsLayoutContract && Array.isArray(performanceStatsLayoutContract.rows)
@@ -1375,6 +1424,7 @@ function ensurePerformanceStatsOverlayElements() {
   container.appendChild(slowOpusIndicator);
   container.appendChild(engineElement);
   container.appendChild(textElement);
+  if (audioTimingBlock) container.appendChild(audioTimingBlock);
   if (performanceStatsHostUsageStatsEnabled) {
     container.appendChild(captureWaiting);
     container.appendChild(captureCanvas);
@@ -1389,6 +1439,7 @@ function ensurePerformanceStatsOverlayElements() {
     ? t('Native') : activeEngine === 'EMSS' ? 'EMSS' : '');
   performanceStatsOverlayElements = {
     container:container,text:textElement,textRows:textRows,textRowsById:textRowsById,
+    audioTimingBlock:audioTimingBlock,audioTimingRows:audioTimingRows,
     captureTimingRow:captureTimingRow,captureTimingValueText:captureTimingValueText,nudgeRow:nudgeRow,canvas:canvas,hostCanvas:hostCanvas,
     captureCanvas:captureCanvas,captureWaiting:captureWaiting,
     hardwareMetrics:hardwareMetricsGauges,hardwareMetricsTitle:hardwareMetricsTitle,
@@ -1398,6 +1449,16 @@ function ensurePerformanceStatsOverlayElements() {
     slowOpusIndicator:slowOpusIndicator,pillsRow:pillsRow
   };
   renderPerformanceStatsNudgeDiagnostic();
+  if (performanceStatsAudioTiming) {
+    updatePerformanceStatsAudioTiming([
+      performanceStatsAudioTiming.callbackMax,
+      performanceStatsAudioTiming.callbackP99,
+      performanceStatsAudioTiming.appendMax,
+      performanceStatsAudioTiming.appendP99,
+      performanceStatsAudioTiming.callbackCount,
+      performanceStatsAudioTiming.appendCount
+    ].join('|'));
+  }
   if (typeof currentStreamEncryptionStatus === 'number' && currentStreamEncryptionStatus >= 0 &&
       typeof renderStreamEncryptionStatus === 'function') {
     renderStreamEncryptionStatus(currentStreamEncryptionStatus, ['performanceStatsEncryptionStatus']);
@@ -2278,6 +2339,7 @@ var performanceStatsSessionId = 0;
 var performanceStatsLayoutContract = null;
 
 function beginPerformanceStatsStream() {
+  performanceStatsAudioTiming = null;
   performanceStatsSessionSequence = performanceStatsSessionSequence >= 2147483646 ? 1 : performanceStatsSessionSequence + 1;
   performanceStatsSessionId = performanceStatsSessionSequence;
   performanceStatsLayoutContract = null;
@@ -3667,6 +3729,9 @@ function handleMessage(msg) {
           translateBackendMessage(refreshedSessionText), refreshedSessionText);
       }
     }
+  } else if (msg.indexOf('AudioTimingMsg: ') === 0) {
+    if (performanceStatsStreamTerminated) return;
+    updatePerformanceStatsAudioTiming(msg.replace('AudioTimingMsg: ', ''));
   } else if (msg.indexOf('StatMsg: ') === 0) {
     if (performanceStatsStreamTerminated || !performanceStatsCollectionRequested) return;
     var sourceStatsText = msg.replace('StatMsg: ', '');
