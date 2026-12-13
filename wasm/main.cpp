@@ -956,47 +956,18 @@ void toggleStats() {
   g_Instance->TogglePerformanceStats();
 }
 
-static std::atomic<int> g_SurroundUpmixCallbackId{-1};
-static std::atomic<bool> g_SurroundUpmixRequested{false};
-static std::atomic<bool> g_SurroundUpmixPreviousEnabled{false};
-
 int getSurroundUpmixStatus() {
   if (g_Instance == nullptr) return 0;
   const int channels = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(g_Instance->GetAudioConfiguration());
   if (channels <= 2) return 0;
   int status = 1;
-  if (g_Instance->IsDolbySoftwareDecodeEnabled() ||
-      g_Instance->IsOpusSoftwareDecodeEnabled() ||
-      g_Instance->IsOpusToDolbyTranscodeEnabled()) status |= 2;
+  if (AudDecIsAudioCoordinatorReady() &&
+      (g_Instance->IsDolbySoftwareDecodeEnabled() ||
+       g_Instance->IsOpusSoftwareDecodeEnabled() ||
+       g_Instance->IsOpusToDolbyTranscodeEnabled())) status |= 2;
   if (g_Instance->IsSurroundUpmixEnabled()) status |= 4;
-  if (g_SurroundUpmixCallbackId.load(std::memory_order_acquire) != -1) status |= 8;
+  if (AudDecIsSurroundUpmixRequestPending()) status |= 8;
   return status;
-}
-
-void AudDecCompleteSurroundUpmixRequestForPacket(int callbackId, bool success) {
-  if (callbackId <= 0) return;
-  int expected = callbackId;
-  if (!g_SurroundUpmixCallbackId.compare_exchange_strong(
-        expected, -1, std::memory_order_acq_rel)) return;
-
-  if (success && g_Instance != nullptr) {
-    const bool enabled = g_SurroundUpmixRequested.load(std::memory_order_acquire);
-    g_Instance->SetSurroundUpmixEnabled(enabled);
-    PostPromiseMessageAsync(callbackId, "resolve", "applied");
-  } else {
-    AudDecSetSurroundUpmixEnabled(
-      g_SurroundUpmixPreviousEnabled.load(std::memory_order_acquire));
-    PostPromiseMessageAsync(callbackId, "reject", "audio_processing_rejected");
-  }
-}
-
-void AudDecCompleteSurroundUpmixRequest(bool success) {
-  const int callbackId = g_SurroundUpmixCallbackId.load(std::memory_order_acquire);
-  AudDecCompleteSurroundUpmixRequestForPacket(callbackId, success);
-}
-
-int AudDecCaptureSurroundUpmixRequest() {
-  return g_SurroundUpmixCallbackId.load(std::memory_order_acquire);
 }
 
 void setSurroundUpmixEnabled(int enabled, int callbackId) {
@@ -1006,23 +977,9 @@ void setSurroundUpmixEnabled(int enabled, int callbackId) {
     return;
   }
 
-  int expected = -1;
-  if (!g_SurroundUpmixCallbackId.compare_exchange_strong(
-        expected, -2, std::memory_order_acq_rel)) {
+  if (!AudDecRequestSurroundUpmixEnabled(enabled != 0, callbackId)) {
     PostPromiseMessageAsync(callbackId, "reject", "upmix_request_pending");
-    return;
   }
-
-  const bool active = enabled != 0;
-  g_SurroundUpmixPreviousEnabled.store(
-    g_Instance->IsSurroundUpmixEnabled(),
-    std::memory_order_release);
-  g_SurroundUpmixRequested.store(active, std::memory_order_release);
-  AudDecSetSurroundUpmixEnabled(active);
-  g_SurroundUpmixCallbackId.store(callbackId, std::memory_order_release);
-  // Cleanup may have raced the request while the sentinel was reserved.
-  if (!(getSurroundUpmixStatus() & 2))
-    AudDecCompleteSurroundUpmixRequestForPacket(callbackId, false);
 }
 
 void stun(int callbackId) {
