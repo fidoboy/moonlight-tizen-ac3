@@ -151,6 +151,12 @@ class MoonlightInstance {
   bool IsSurroundUpmixEnabled() const {
     return m_SurroundUpmixEnabled.load(std::memory_order_acquire);
   }
+  samsung::wasm::SessionId GetAudioSessionId() const {
+    return m_AudioSessionId.load(std::memory_order_acquire);
+  }
+  uint64_t GetAudioSessionGeneration() const {
+    return m_AudioSessionGeneration.load(std::memory_order_acquire);
+  }
   void SetSurroundUpmixEnabled(bool enabled) {
     m_SurroundUpmixEnabled.store(enabled, std::memory_order_release);
   }
