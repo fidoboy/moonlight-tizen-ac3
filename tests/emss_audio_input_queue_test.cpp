@@ -208,7 +208,7 @@ static void TestInterruptedTransitionResolvesRequestExactlyOnce() {
   emss_audio::RequestToken request;
   assert(request.Begin(303));
 
-  const auto waiter = std::async(std::launch::async, [&queue] {
+  auto waiter = std::async(std::launch::async, [&queue] {
     return queue.WaitForDirectIdleUntil(Queue::Clock::now() + 2s);
   });
   queue.Stop(true);
