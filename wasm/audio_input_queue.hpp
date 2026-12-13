@@ -112,6 +112,7 @@ public:
     slot.sequence = ++m_NextSequence;
     slot.state = SlotState::Pending;
     ++m_PendingPackets;
+    UpdateOccupancyTime();
     m_QueuedDurationUs += durationUs;
     RecordOccupancy();
     lock.unlock();
@@ -168,6 +169,7 @@ public:
       return;
     }
     Slot& slot = m_Slots[slotIndex];
+    UpdateOccupancyTime();
     m_QueuedDurationUs -= std::min(m_QueuedDurationUs, slot.durationUs);
     slot.state = SlotState::Free;
     slot.length = 0;
@@ -302,7 +304,9 @@ public:
     m_NextSequence = 0;
     m_QueuedDurationUs = 0;
     m_DroppedPackets = 0;
-    m_OccupancySumUs = 0;
+    m_OccupancyWeightedUs = 0;
+    m_OccupancyElapsedUs = 0;
+    m_LastOccupancyUpdate = Clock::now();
     m_OccupancySamples = 0;
     m_OccupancyMaximumUs = 0;
     m_MaximumMutexWaitUs = 0;
@@ -324,8 +328,12 @@ public:
   Snapshot GetSnapshot() const {
     std::lock_guard<std::mutex> lock(m_Mutex);
     Snapshot snapshot;
-    snapshot.occupancyAverageUs = m_OccupancySamples == 0 ? 0 :
-      m_OccupancySumUs / m_OccupancySamples;
+    const uint64_t elapsedUs = ToMicroseconds(Clock::now() - m_LastOccupancyUpdate);
+    const uint64_t totalElapsedUs = m_OccupancyElapsedUs + elapsedUs;
+    const uint64_t weightedOccupancyUs = m_OccupancyWeightedUs +
+      m_QueuedDurationUs * elapsedUs;
+    snapshot.occupancyAverageUs = totalElapsedUs == 0 ? 0 :
+      weightedOccupancyUs / totalElapsedUs;
     snapshot.occupancyMaximumUs = m_OccupancyMaximumUs;
     snapshot.droppedPackets = m_DroppedPackets;
     snapshot.maximumMutexWaitUs = m_MaximumMutexWaitUs;
@@ -382,6 +390,7 @@ private:
     if (slot.state != SlotState::Pending) {
       return;
     }
+    UpdateOccupancyTime();
     m_QueuedDurationUs -= std::min(m_QueuedDurationUs, slot.durationUs);
     slot.state = SlotState::Free;
     slot.length = 0;
@@ -390,8 +399,15 @@ private:
     ++m_DroppedPackets;
   }
 
+  void UpdateOccupancyTime() {
+    const auto now = Clock::now();
+    const uint64_t elapsedUs = ToMicroseconds(now - m_LastOccupancyUpdate);
+    m_OccupancyWeightedUs += m_QueuedDurationUs * elapsedUs;
+    m_OccupancyElapsedUs += elapsedUs;
+    m_LastOccupancyUpdate = now;
+  }
+
   void RecordOccupancy() {
-    m_OccupancySumUs += m_QueuedDurationUs;
     ++m_OccupancySamples;
     m_OccupancyMaximumUs = std::max(m_OccupancyMaximumUs, m_QueuedDurationUs);
   }
@@ -404,7 +420,9 @@ private:
   uint64_t m_NextSequence = 0;
   uint64_t m_QueuedDurationUs = 0;
   uint64_t m_DroppedPackets = 0;
-  uint64_t m_OccupancySumUs = 0;
+  uint64_t m_OccupancyWeightedUs = 0;
+  uint64_t m_OccupancyElapsedUs = 0;
+  Clock::time_point m_LastOccupancyUpdate = Clock::now();
   uint64_t m_OccupancySamples = 0;
   uint64_t m_OccupancyMaximumUs = 0;
   uint64_t m_MaximumMutexWaitUs = 0;
