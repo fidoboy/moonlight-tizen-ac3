@@ -5,6 +5,7 @@ on:
   pull_request:
     branches:
       - feature/ffmpeg-surround-filter
+      - diag/upmix-input-queue
   push:
     branches:
       - feature/ffmpeg-surround-filter
