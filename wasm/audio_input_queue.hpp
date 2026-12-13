@@ -161,7 +161,7 @@ public:
     return true;
   }
 
-  void Release(size_t slotIndex) {
+  void Release(size_t slotIndex, bool discarded = false) {
     std::lock_guard<std::mutex> lock(m_Mutex);
     if (slotIndex >= kSlotCount ||
         m_Slots[slotIndex].state != SlotState::InUse) {
@@ -173,6 +173,7 @@ public:
     slot.length = 0;
     slot.durationUs = 0;
     --m_InUsePackets;
+    if (discarded) ++m_DroppedPackets;
     RecordOccupancy();
     m_Changed.notify_all();
   }
@@ -278,6 +279,36 @@ public:
     }
     RecordOccupancy();
     m_Changed.notify_all();
+  }
+
+  void FailStartingAndReturnToDirect() {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (m_Route != Route::Starting) return;
+    for (size_t i = 0; i < kSlotCount; ++i) {
+      if (m_Slots[i].state == SlotState::Pending) DiscardSlot(i);
+    }
+    m_RejectIncoming = false;
+    m_Route = Route::Direct;
+    RecordOccupancy();
+    m_Changed.notify_all();
+  }
+
+  bool Reset() {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (m_InUsePackets != 0 || m_DirectInFlight != 0) return false;
+    for (auto& slot : m_Slots) slot = Slot{};
+    m_Route = Route::Direct;
+    m_RejectIncoming = false;
+    m_NextSequence = 0;
+    m_QueuedDurationUs = 0;
+    m_DroppedPackets = 0;
+    m_OccupancySumUs = 0;
+    m_OccupancySamples = 0;
+    m_OccupancyMaximumUs = 0;
+    m_MaximumMutexWaitUs = 0;
+    m_PendingPackets = 0;
+    m_Changed.notify_all();
+    return true;
   }
 
   void WaitForDirectIdle() {
