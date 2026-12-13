@@ -553,6 +553,7 @@ void MoonlightInstance::AudioTrackListener::OnTrackClosed(samsung::wasm::Element
   ClLogMessage("AUDIO ElementaryMediaTrack::OnTrackClosed\n");
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_AudioStarted = false;
+  m_Instance->m_AudioSessionGeneration.fetch_add(2, std::memory_order_acq_rel);
   m_Instance->m_OpusHardwareActive.store(false);
   m_Instance->m_DolbyHardwareActive.store(false);
   m_Instance->m_DolbySoftwareDecode.store(false);
@@ -565,7 +566,9 @@ void MoonlightInstance::AudioTrackListener::OnTrackClosed(samsung::wasm::Element
 void MoonlightInstance::AudioTrackListener::OnSessionIdChanged(samsung::wasm::SessionId new_session_id) {
   ClLogMessage("AUDIO ElementaryMediaTrack::OnSessionIdChanged\n");
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
+  m_Instance->m_AudioSessionGeneration.fetch_add(1, std::memory_order_acq_rel);
   m_Instance->m_AudioSessionId.store(new_session_id);
+  m_Instance->m_AudioSessionGeneration.fetch_add(1, std::memory_order_release);
 }
 
 MoonlightInstance::VideoTrackListener::VideoTrackListener(
