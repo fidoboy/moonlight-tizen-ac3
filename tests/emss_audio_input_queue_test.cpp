@@ -35,6 +35,33 @@ static void TestDirectRouteGateBypassesQueueUntilEnabled() {
   assert(gate.DirectInFlight() == 0);
 }
 
+static void TestShutdownWithoutCoordinatorClosesDirectGateAndWaitsForCallbacks() {
+  emss_audio::AudioRouteGate gate;
+
+  // Model an EMSS session that never requested upmix: a callback is already
+  // executing on the direct route when cleanup begins, with no coordinator.
+  assert(gate.TryBeginDirect());
+  assert(gate.DirectInFlight() == 1);
+
+  gate.EnableQueueRoute();
+  assert(gate.IsQueueRouteEnabled());
+  assert(!gate.TryBeginDirect());
+
+  auto cleanupWait = std::async(std::launch::async, [&gate] {
+    gate.WaitForDirectIdle();
+    return true;
+  });
+  assert(cleanupWait.wait_for(10ms) == std::future_status::timeout);
+
+  // Cleanup may release decoder/transcoder resources only after this callback
+  // leaves the direct path and drops its in-flight reference.
+  gate.EndDirect();
+  assert(cleanupWait.wait_for(100ms) == std::future_status::ready);
+  assert(cleanupWait.get());
+  assert(gate.DirectInFlight() == 0);
+  assert(!gate.TryBeginDirect());
+}
+
 static void TestFifoAcrossActivationAndDrain() {
   Queue queue;
   queue.SetStarting();
@@ -390,6 +417,7 @@ static void TestExpiredDrainResolvesRequestWithWorkerSlotInUse() {
 
 int main() {
   TestDirectRouteGateBypassesQueueUntilEnabled();
+  TestShutdownWithoutCoordinatorClosesDirectGateAndWaitsForCallbacks();
   TestFifoAcrossActivationAndDrain();
   TestFullPoolNeverReusesInUseSlot();
   TestDrainTimeoutDiscardsPendingButWaitsForConsumer();
