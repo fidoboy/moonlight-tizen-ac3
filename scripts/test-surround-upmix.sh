@@ -20,6 +20,12 @@ command -v python3 >/dev/null
 
 python3 "$ROOT/tests/test_upmix_state_snapshot.py"
 
+# Fetch the immutable comparison point before source and byte-trace tests use git show.
+BASELINE_SHA="29e3f23d62ed679a5c75cddb8047060485f7837a"
+if ! git cat-file -e "${BASELINE_SHA}^{commit}" 2>/dev/null; then
+    git fetch --no-tags --depth=1 origin "$BASELINE_SHA"
+fi
+
 # Prove the disabled/direct EMSS callback is unchanged and remains owned by AudioRecv.
 python3 "$ROOT/tests/test_emss_direct_route_contract.py"
 
@@ -139,10 +145,6 @@ c++ -std=c++17 -O2 -Wall -Wextra \
 
 # Compare the exact disabled-route AppendPacket payload/timing trace with 29e3f23.
 # The same deterministic Opus fixture and FFmpeg build are used for both binaries.
-BASELINE_SHA="29e3f23d62ed679a5c75cddb8047060485f7837a"
-if ! git cat-file -e "${BASELINE_SHA}^{commit}" 2>/dev/null; then
-    git fetch --no-tags --depth=1 origin "$BASELINE_SHA"
-fi
 BASELINE_DIR="$WORK_DIR/baseline-wasm"
 mkdir -p "$BASELINE_DIR"
 for source in opus_dolby_transcoder.hpp opus_dolby_transcoder.cpp surround_upmix.hpp; do
