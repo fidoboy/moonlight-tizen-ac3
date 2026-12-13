@@ -1237,7 +1237,7 @@ static void* AudioControlThreadFunc(void*) {
           s_AudioWorkerThreadStarted = false;
         }
         AudDecSetSurroundUpmixEnabled(false);
-        CompleteUpmixRequest(false, "audio_processing_timeout");
+        CompleteUpmixRequest(false, "audio_processing_rejected");
         continue;
       }
       s_AudioInputQueue.Activate();
