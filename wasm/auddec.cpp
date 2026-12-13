@@ -123,7 +123,7 @@ static void ResetAudioMetrics() {
   s_AudioNoOutputFrames.store(0, std::memory_order_relaxed);
   for (auto& sample : s_WorkerDurationHistory) sample.store(0, std::memory_order_relaxed);
   for (auto& sample : s_AppendDurationHistory) sample.store(0, std::memory_order_relaxed);
-};
+}
 
 static void* AudioWorkerThreadFunc(void* context);
 static void* AudioControlThreadFunc(void* context);
