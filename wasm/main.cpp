@@ -965,9 +965,10 @@ int getSurroundUpmixStatus() {
   int status = 1;
   // Availability depends on the active software decode path, not on the
   // lazily-created upmix coordinator. The first enable request starts it.
-  if (g_Instance->IsDolbySoftwareDecodeEnabled() ||
-      g_Instance->IsOpusSoftwareDecodeEnabled() ||
-      g_Instance->IsOpusToDolbyTranscodeEnabled()) status |= 2;
+  if (g_Instance->m_AudioBackend == AudioBackend::Emss &&
+      (g_Instance->IsDolbySoftwareDecodeEnabled() ||
+       g_Instance->IsOpusSoftwareDecodeEnabled() ||
+       g_Instance->IsOpusToDolbyTranscodeEnabled())) status |= 2;
   if (g_Instance->IsSurroundUpmixEnabled()) status |= 4;
   if (AudDecIsSurroundUpmixRequestPending()) status |= 8;
   return status;
