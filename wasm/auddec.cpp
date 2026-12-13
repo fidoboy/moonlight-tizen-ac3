@@ -102,6 +102,29 @@ static std::atomic<uint64_t> s_AudioSessionStateDrops{0};
 static std::atomic<uint64_t> s_AudioDecodeFailures{0};
 static std::atomic<uint64_t> s_AudioNoOutputFrames{0};
 
+static void ResetAudioMetrics() {
+  s_WorkerDurationSamples.store(0, std::memory_order_relaxed);
+  s_AppendDurationSamples.store(0, std::memory_order_relaxed);
+  s_WorkerMaximumUs.store(0, std::memory_order_relaxed);
+  s_AppendMaximumUs.store(0, std::memory_order_relaxed);
+  s_AppendFailures.store(0, std::memory_order_relaxed);
+  s_AudioCallbackEntries.store(0, std::memory_order_relaxed);
+  s_AudioPacketsReceived.store(0, std::memory_order_relaxed);
+  s_AudioDirectPackets.store(0, std::memory_order_relaxed);
+  s_AudioQueuedPackets.store(0, std::memory_order_relaxed);
+  s_AudioQueueDrops.store(0, std::memory_order_relaxed);
+  s_AudioStaleSessionDrops.store(0, std::memory_order_relaxed);
+  s_AudioNotStartedDrops.store(0, std::memory_order_relaxed);
+  s_AudioDisabledDrops.store(0, std::memory_order_relaxed);
+  s_AudioInvalidPackets.store(0, std::memory_order_relaxed);
+  s_AudioSyncDrops.store(0, std::memory_order_relaxed);
+  s_AudioSessionStateDrops.store(0, std::memory_order_relaxed);
+  s_AudioDecodeFailures.store(0, std::memory_order_relaxed);
+  s_AudioNoOutputFrames.store(0, std::memory_order_relaxed);
+  for (auto& sample : s_WorkerDurationHistory) sample.store(0, std::memory_order_relaxed);
+  for (auto& sample : s_AppendDurationHistory) sample.store(0, std::memory_order_relaxed);
+};
+
 static void* AudioWorkerThreadFunc(void* context);
 static void* AudioControlThreadFunc(void* context);
 static void StopAudioCoordinator();
@@ -372,6 +395,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
     }
     s_AudioRouteGate.DisableQueueRoute();
   }
+  ResetAudioMetrics();
   // Skip creating the Opus decoder when the audio output is disabled, as every audio packet is discarded
   if (s_AudioBackend == AudioBackend::Disabled) {
     ClLogMessage("Audio output is disabled, so the audio stream will be discarded\n");
@@ -1358,31 +1382,6 @@ static void* AudioControlThreadFunc(void*) {
 static bool StartAudioCoordinator() {
   if (s_AudioBackend != AudioBackend::Emss || s_AudioControlThreadStarted) return false;
   s_AudioCoordinatorReady.store(false, std::memory_order_release);
-  s_WorkerDurationSamples.store(0, std::memory_order_relaxed);
-  s_AppendDurationSamples.store(0, std::memory_order_relaxed);
-  s_WorkerMaximumUs.store(0, std::memory_order_relaxed);
-  s_AppendMaximumUs.store(0, std::memory_order_relaxed);
-  s_AppendFailures.store(0, std::memory_order_relaxed);
-  s_AudioCallbackEntries.store(0, std::memory_order_relaxed);
-  s_AudioPacketsReceived.store(0, std::memory_order_relaxed);
-  s_AudioDirectPackets.store(0, std::memory_order_relaxed);
-  s_AudioQueuedPackets.store(0, std::memory_order_relaxed);
-  s_AudioQueueDrops.store(0, std::memory_order_relaxed);
-  s_AudioStaleSessionDrops.store(0, std::memory_order_relaxed);
-  s_AudioNotStartedDrops.store(0, std::memory_order_relaxed);
-  s_AudioDisabledDrops.store(0, std::memory_order_relaxed);
-  s_AudioInvalidPackets.store(0, std::memory_order_relaxed);
-  s_AudioSyncDrops.store(0, std::memory_order_relaxed);
-  s_AudioSessionStateDrops.store(0, std::memory_order_relaxed);
-  s_AudioDecodeFailures.store(0, std::memory_order_relaxed);
-  s_AudioNoOutputFrames.store(0, std::memory_order_relaxed);
-  for (auto& sample : s_WorkerDurationHistory) sample.store(0, std::memory_order_relaxed);
-  for (auto& sample : s_AppendDurationHistory) sample.store(0, std::memory_order_relaxed);
-  s_AudioRouteGate.DisableQueueRoute();
-  if (!s_AudioInputQueue.Reset()) {
-    return false;
-  }
-
 
   {
     std::lock_guard<std::mutex> lock(s_AudioControlMutex);
