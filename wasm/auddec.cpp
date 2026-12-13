@@ -82,6 +82,16 @@ static std::atomic<uint64_t> s_AppendDurationSamples{0};
 static std::atomic<uint64_t> s_WorkerMaximumUs{0};
 static std::atomic<uint64_t> s_AppendMaximumUs{0};
 static std::atomic<uint64_t> s_AppendFailures{0};
+static std::atomic<uint64_t> s_AudioCallbackEntries{0};
+static std::atomic<uint64_t> s_AudioPacketsReceived{0};
+static std::atomic<uint64_t> s_AudioDirectPackets{0};
+static std::atomic<uint64_t> s_AudioQueuedPackets{0};
+static std::atomic<uint64_t> s_AudioQueueDrops{0};
+static std::atomic<uint64_t> s_AudioStaleSessionDrops{0};
+static std::atomic<uint64_t> s_AudioNotStartedDrops{0};
+static std::atomic<uint64_t> s_AudioDisabledDrops{0};
+static std::atomic<uint64_t> s_AudioInvalidPackets{0};
+static std::atomic<uint64_t> s_AudioSyncDrops{0};
 
 static void* AudioWorkerThreadFunc(void* context);
 static void* AudioControlThreadFunc(void* context);
@@ -585,13 +595,23 @@ void MoonlightInstance::AudDecProcessAudioSample(char* sampleData, int sampleLen
 
   // Discard the audio packet without decoding it when the audio output is disabled
   if (s_AudioBackend == AudioBackend::Disabled) {
+    s_AudioDisabledDrops.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  if (sampleData == nullptr || sampleLength <= 0) {
+    s_AudioInvalidPackets.fetch_add(1, std::memory_order_relaxed);
     return;
   }
 
   // Negotiated AC-3/E-AC-3 frames are either submitted as compressed passthrough
   // or decoded by FFmpeg when the user explicitly selects Software.
   if (LiIsAc3AudioNegotiated() || LiIsEac3AudioNegotiated()) {
-    if (s_AudioBackend != AudioBackend::Emss || !g_Instance->m_AudioStarted) {
+    if (s_AudioBackend != AudioBackend::Emss) {
+      s_AudioDisabledDrops.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+    if (!g_Instance->m_AudioStarted) {
+      s_AudioNotStartedDrops.fetch_add(1, std::memory_order_relaxed);
       return;
     }
 
@@ -611,6 +631,7 @@ void MoonlightInstance::AudDecProcessAudioSample(char* sampleData, int sampleLen
     auto now = std::chrono::steady_clock::now();
     TimeStamp ntp = now - s_firstAppend;
     if (s_AudioSyncEnabled && ntp + kAudioBufferMargin < s_estimatedAudioEnd) {
+      s_AudioSyncDrops.fetch_add(1, std::memory_order_relaxed);
       ClLogMessage("Dropping %s packet to avoid audio overflow: PTS=%.03f NTP=%.03f\n",
         codecName, packetPts.count(), ntp.count());
       return;
@@ -679,8 +700,12 @@ void MoonlightInstance::AudDecProcessAudioSample(char* sampleData, int sampleLen
   // If native Dolby was not negotiated, keep the Dolby output requirement by
   // decoding incoming Opus and encoding AC-3/E-AC-3 locally with FFmpeg.
   if (g_Instance->m_OpusToDolbyTranscode.load()) {
-    if (s_AudioBackend != AudioBackend::Emss || !g_Instance->m_AudioStarted ||
-        sampleData == nullptr || sampleLength <= 0) {
+    if (s_AudioBackend != AudioBackend::Emss) {
+      s_AudioDisabledDrops.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+    if (!g_Instance->m_AudioStarted) {
+      s_AudioNotStartedDrops.fetch_add(1, std::memory_order_relaxed);
       return;
     }
 
@@ -691,6 +716,7 @@ void MoonlightInstance::AudDecProcessAudioSample(char* sampleData, int sampleLen
     const auto now = std::chrono::steady_clock::now();
     const TimeStamp ntp = now - s_firstAppend;
     if (s_AudioSyncEnabled && ntp + kAudioBufferMargin < s_estimatedAudioEnd) {
+      s_AudioSyncDrops.fetch_add(1, std::memory_order_relaxed);
       return;
     }
 
@@ -853,7 +879,16 @@ void MoonlightInstance::AudDecProcessAudioSample(char* sampleData, int sampleLen
 
 
 void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLength) {
-  if (g_Instance == nullptr) return;
+  s_AudioCallbackEntries.fetch_add(1, std::memory_order_relaxed);
+  if (sampleData != nullptr && sampleLength > 0) {
+    s_AudioPacketsReceived.fetch_add(1, std::memory_order_relaxed);
+  } else {
+    s_AudioInvalidPackets.fetch_add(1, std::memory_order_relaxed);
+  }
+  if (g_Instance == nullptr) {
+    s_AudioDisabledDrops.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
 
   uint64_t generationBefore = 0;
   uint64_t generationAfter = 0;
@@ -884,11 +919,16 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
     reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
     durationUs, static_cast<uint64_t>(sessionId), generationAfter);
 
-  if (submit == emss_audio::AudioInputQueue::SubmitResult::Queued ||
-      submit == emss_audio::AudioInputQueue::SubmitResult::Dropped) {
+  if (submit == emss_audio::AudioInputQueue::SubmitResult::Queued) {
+    s_AudioQueuedPackets.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  if (submit == emss_audio::AudioInputQueue::SubmitResult::Dropped) {
+    s_AudioQueueDrops.fetch_add(1, std::memory_order_relaxed);
     return;
   }
 
+  s_AudioDirectPackets.fetch_add(1, std::memory_order_relaxed);
   MoonlightInstance::AudDecProcessAudioSample(sampleData, sampleLength, sessionId);
   s_AudioInputQueue.EndDirect();
 }
@@ -934,7 +974,8 @@ std::string AudDecGetAudioWorkerStats() {
   char output[256];
   std::snprintf(output, sizeof(output),
     "Q avg/max %.1f/%.1f ms · drop %llu · worker max/p99 %.2f/%.2f ms · "
-    "Append max/p99/fail %.2f/%.2f ms/%llu · mutex max %llu us",
+    "Append max/p99/fail %.2f/%.2f ms/%llu · mutex max %llu us · "
+    "cb/rx/direct/queued/drop/stale/notStarted/disabled/invalid/sync %llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu",
     queue.occupancyAverageUs / 1000.0,
     queue.occupancyMaximumUs / 1000.0,
     static_cast<unsigned long long>(queue.droppedPackets),
@@ -944,7 +985,17 @@ std::string AudDecGetAudioWorkerStats() {
     appendP99 / 1000.0,
     static_cast<unsigned long long>(
       s_AppendFailures.load(std::memory_order_relaxed)),
-    static_cast<unsigned long long>(queue.maximumMutexWaitUs));
+    static_cast<unsigned long long>(queue.maximumMutexWaitUs),
+    static_cast<unsigned long long>(s_AudioCallbackEntries.load(std::memory_order_relaxed)),
+    static_cast<unsigned long long>(s_AudioPacketsReceived.load(std::memory_order_relaxed)),
+    static_cast<unsigned long long>(s_AudioDirectPackets.load(std::memory_order_relaxed)),
+    static_cast<unsigned long long>(s_AudioQueuedPackets.load(std::memory_order_relaxed)),
+    static_cast<unsigned long long>(s_AudioQueueDrops.load(std::memory_order_relaxed)),
+    static_cast<unsigned long long>(s_AudioStaleSessionDrops.load(std::memory_order_relaxed)),
+    static_cast<unsigned long long>(s_AudioNotStartedDrops.load(std::memory_order_relaxed)),
+    static_cast<unsigned long long>(s_AudioDisabledDrops.load(std::memory_order_relaxed)),
+    static_cast<unsigned long long>(s_AudioInvalidPackets.load(std::memory_order_relaxed)),
+    static_cast<unsigned long long>(s_AudioSyncDrops.load(std::memory_order_relaxed)));
   return output;
 }
 
@@ -985,6 +1036,9 @@ static void* AudioWorkerThreadFunc(void*) {
       stale = (generation != packet.generation) ||
         ((generation & 1u) != 0) ||
         (static_cast<uint64_t>(sessionId) != packet.sessionId);
+      if (stale) {
+        s_AudioStaleSessionDrops.fetch_add(1, std::memory_order_relaxed);
+      }
       if (!stale) {
         MoonlightInstance::AudDecProcessAudioSample(reinterpret_cast<char*>(
           const_cast<uint8_t*>(packet.data)), packet.length, sessionId);
@@ -1200,6 +1254,16 @@ static bool StartAudioCoordinator() {
   s_WorkerMaximumUs.store(0, std::memory_order_relaxed);
   s_AppendMaximumUs.store(0, std::memory_order_relaxed);
   s_AppendFailures.store(0, std::memory_order_relaxed);
+  s_AudioCallbackEntries.store(0, std::memory_order_relaxed);
+  s_AudioPacketsReceived.store(0, std::memory_order_relaxed);
+  s_AudioDirectPackets.store(0, std::memory_order_relaxed);
+  s_AudioQueuedPackets.store(0, std::memory_order_relaxed);
+  s_AudioQueueDrops.store(0, std::memory_order_relaxed);
+  s_AudioStaleSessionDrops.store(0, std::memory_order_relaxed);
+  s_AudioNotStartedDrops.store(0, std::memory_order_relaxed);
+  s_AudioDisabledDrops.store(0, std::memory_order_relaxed);
+  s_AudioInvalidPackets.store(0, std::memory_order_relaxed);
+  s_AudioSyncDrops.store(0, std::memory_order_relaxed);
   for (auto& sample : s_WorkerDurationHistory) sample.store(0, std::memory_order_relaxed);
   for (auto& sample : s_AppendDurationHistory) sample.store(0, std::memory_order_relaxed);
 
