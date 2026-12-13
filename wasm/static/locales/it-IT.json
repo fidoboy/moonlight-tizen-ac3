@@ -123,7 +123,7 @@
   "Audio": "Audio",
   "Audio backend": "Backend audio",
   "AppendPacket (max / p99):": "AppendPacket (max / p99):",
-  "Callback audio (max / p99):": "Callback audio (max / p99):",
+  "Audio callback (max / p99):": "Callback audio (max / p99):",
   "Audio bitrate:": "Bitrate audio:",
   "Audio capture device is missing. Please reinstall the audio drivers.": "Il dispositivo di acquisizione audio non è presente. Reinstalla i driver audio.",
   "Audio configuration": "Configurazione audio",
