@@ -136,3 +136,42 @@ c++ -std=c++17 -O2 -Wall -Wextra \
     -lm -pthread
 
 "$EMSS_TEST_BINARY"
+
+# Compare the exact disabled-route AppendPacket payload/timing trace with 29e3f23.
+# The same deterministic Opus fixture and FFmpeg build are used for both binaries.
+BASELINE_SHA="29e3f23d62ed679a5c75cddb8047060485f7837a"
+if ! git cat-file -e "${BASELINE_SHA}^{commit}" 2>/dev/null; then
+    git fetch --no-tags --depth=1 origin "$BASELINE_SHA"
+fi
+BASELINE_DIR="$WORK_DIR/baseline-wasm"
+mkdir -p "$BASELINE_DIR"
+for source in opus_dolby_transcoder.hpp opus_dolby_transcoder.cpp surround_upmix.hpp; do
+    git show "$BASELINE_SHA:wasm/$source" > "$BASELINE_DIR/$source"
+done
+
+TRACE_COMMON_FLAGS=(
+    -std=c++17 -O2 -Wall -Wextra
+    -I"$ROOT/moonlight-common-c/src"
+    -I"$ROOT/opus/include"
+    -I"$PREFIX/include"
+)
+TRACE_LIBS=(
+    $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample)
+    $(pkg-config --cflags --libs opus)
+    -lm -pthread
+)
+CANDIDATE_TRACE="$WORK_DIR/emss-append-trace-candidate"
+BASELINE_TRACE="$WORK_DIR/emss-append-trace-baseline"
+c++ "${TRACE_COMMON_FLAGS[@]}" -I"$ROOT/wasm" \
+    "$ROOT/tests/emss_opus_append_trace_test.cpp" \
+    "$ROOT/wasm/opus_dolby_transcoder.cpp" \
+    -o "$CANDIDATE_TRACE" "${TRACE_LIBS[@]}"
+c++ "${TRACE_COMMON_FLAGS[@]}" -I"$BASELINE_DIR" \
+    "$ROOT/tests/emss_opus_append_trace_test.cpp" \
+    "$BASELINE_DIR/opus_dolby_transcoder.cpp" \
+    -o "$BASELINE_TRACE" "${TRACE_LIBS[@]}"
+
+"$CANDIDATE_TRACE" "$WORK_DIR/candidate.trace"
+"$BASELINE_TRACE" "$WORK_DIR/baseline.trace"
+cmp "$WORK_DIR/baseline.trace" "$WORK_DIR/candidate.trace"
+echo "PASS: disabled EMSS AppendPacket payloads and PTS/durations are byte-identical to $BASELINE_SHA"
