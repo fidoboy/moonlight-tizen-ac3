@@ -67,7 +67,7 @@ static std::condition_variable s_AudioControlChanged;
 // Serialize callback routing with transitions between direct and queued processing.
 static std::mutex s_AudioRouteMutex;
 static std::mutex s_AudioCoordinatorLifecycleMutex;
-static std::atomic<uint64_t> s_DirectCallbacksInFlight{0};
+static emss_audio::AudioRouteGate s_AudioRouteGate;
 static std::mutex s_DirectCallbacksMutex;
 static std::condition_variable s_DirectCallbacksChanged;
 static pthread_t s_AudioControlThread{0};
@@ -932,16 +932,13 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
   }
 
   const uint64_t durationUs = static_cast<uint64_t>(durationMs * 1000.0);
-  bool directRoute = false;
-  {
-    // A session that has not requested upmix bypasses the queue entirely.
-    // The short route lock makes this decision atomic with STARTING/DIRECT cuts.
+  bool directRoute = s_AudioRouteGate.TryBeginDirect();
+  if (!directRoute) {
     std::lock_guard<std::mutex> routeLock(s_AudioRouteMutex);
-    if (s_AudioInputQueue.GetRoute() ==
-        emss_audio::AudioInputQueue::Route::Direct) {
-      s_DirectCallbacksInFlight.fetch_add(1, std::memory_order_acq_rel);
-      directRoute = true;
-    } else {
+    // A drain may have cut back to DIRECT while this callback waited for the
+    // route lock. Re-enter the direct gate instead of touching the queue.
+    directRoute = s_AudioRouteGate.TryBeginDirect();
+    if (!directRoute) {
       const auto submit = s_AudioInputQueue.Submit(
         reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
         durationUs, static_cast<uint64_t>(sessionId), generationAfter);
@@ -953,15 +950,21 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         s_AudioQueueDrops.fetch_add(1, std::memory_order_relaxed);
         return;
       }
-      s_DirectCallbacksInFlight.fetch_add(1, std::memory_order_acq_rel);
-      directRoute = true;
+      directRoute = s_AudioRouteGate.TryBeginDirect();
+      if (!directRoute) {
+        s_AudioQueueDrops.fetch_add(1, std::memory_order_relaxed);
+        return;
+      }
     }
   }
 
   if (directRoute) {
     s_AudioDirectPackets.fetch_add(1, std::memory_order_relaxed);
     MoonlightInstance::AudDecProcessAudioSample(sampleData, sampleLength, sessionId);
-    s_DirectCallbacksInFlight.fetch_sub(1, std::memory_order_acq_rel);
+    {
+      std::lock_guard<std::mutex> directLock(s_DirectCallbacksMutex);
+      s_AudioRouteGate.EndDirect();
+    }
     s_DirectCallbacksChanged.notify_all();
   }
 }
@@ -1108,9 +1111,11 @@ static bool TryCutAudioRouteToDirect() {
   std::lock_guard<std::mutex> controlLock(s_AudioControlMutex);
   if (s_AudioCommandPending) return false;
   std::lock_guard<std::mutex> routeLock(s_AudioRouteMutex);
-  return s_AudioInputQueue.CutToDirect([] {
+  const bool cut = s_AudioInputQueue.CutToDirect([] {
     AudDecSetSurroundUpmixEnabled(false);
   });
+  if (cut) s_AudioRouteGate.DisableQueueRoute();
+  return cut;
 }
 
 static bool DrainAndDisableWorker() {
@@ -1249,6 +1254,7 @@ static void* AudioControlThreadFunc(void*) {
       {
         std::lock_guard<std::mutex> routeLock(s_AudioRouteMutex);
         s_AudioInputQueue.SetStarting();
+        s_AudioRouteGate.EnableQueueRoute();
       }
       const int workerResult = pthread_create(
         &s_AudioWorkerThread, nullptr, AudioWorkerThreadFunc, nullptr);
@@ -1256,6 +1262,7 @@ static void* AudioControlThreadFunc(void*) {
         {
           std::lock_guard<std::mutex> routeLock(s_AudioRouteMutex);
           s_AudioInputQueue.FailStartingAndReturnToDirect();
+          s_AudioRouteGate.DisableQueueRoute();
         }
         AudDecSetSurroundUpmixEnabled(false);
         CompleteUpmixRequest(false, "audio_processing_rejected");
@@ -1269,7 +1276,7 @@ static void* AudioControlThreadFunc(void*) {
         std::unique_lock<std::mutex> directLock(s_DirectCallbacksMutex);
         directIdle = s_DirectCallbacksChanged.wait_until(
           directLock, directDeadline, [] {
-            return s_DirectCallbacksInFlight.load(std::memory_order_acquire) == 0;
+            return s_AudioRouteGate.DirectInFlight() == 0;
           });
       }
       const auto directWait = directIdle
@@ -1298,6 +1305,7 @@ static void* AudioControlThreadFunc(void*) {
         {
           std::lock_guard<std::mutex> routeLock(s_AudioRouteMutex);
           s_AudioInputQueue.FailStartingAndReturnToDirect();
+          s_AudioRouteGate.DisableQueueRoute();
         }
         if (s_AudioWorkerThreadStarted) {
           pthread_join(s_AudioWorkerThread, nullptr);
@@ -1400,6 +1408,7 @@ static void StopAudioCoordinator() {
     pthread_join(s_AudioControlThread, nullptr);
     s_AudioControlThread = 0;
     s_AudioControlThreadStarted = false;
+    s_AudioRouteGate.DisableQueueRoute();
   }
 }
 
