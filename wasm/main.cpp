@@ -261,6 +261,7 @@ void MoonlightInstance::CloseMediaSource() {
     m_EmssReadyState = EmssReadyState::kDetached;
     m_AudioStarted = false;
     m_VideoStarted = false;
+    m_AudioSessionGeneration.fetch_add(2, std::memory_order_acq_rel);
     m_AudioSessionId = 0;
     m_VideoSessionId = 0;
     m_SourceAttached = false;
@@ -305,6 +306,7 @@ void MoonlightInstance::CloseMediaSource() {
   m_EmssReadyState = EmssReadyState::kDetached;
   m_AudioStarted = false;
   m_VideoStarted = false;
+  m_AudioSessionGeneration.fetch_add(2, std::memory_order_acq_rel);
   m_AudioSessionId = 0;
   m_VideoSessionId = 0;
   m_SourceAttached = false;
