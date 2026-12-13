@@ -1060,7 +1060,7 @@ static bool DrainAndDisableWorker() {
           s_AudioWorkerThread = 0;
           s_AudioWorkerThreadStarted = false;
         }
-          CompleteUpmixRequest(true, nullptr);
+          if (!CompleteUpmixRequest(true, nullptr, true)) return false;
           return true;
         }
       }
@@ -1086,13 +1086,13 @@ static void* AudioControlThreadFunc(void*) {
       if (route == emss_audio::AudioInputQueue::Route::Draining) {
         if (s_AudioInputQueue.Reactivate()) {
           AudDecSetSurroundUpmixEnabled(true);
-          CompleteUpmixRequest(true, nullptr);
+          if (!CompleteUpmixRequest(true, nullptr, true)) continue;
         }
         continue;
       }
       if (route == emss_audio::AudioInputQueue::Route::Active) {
         AudDecSetSurroundUpmixEnabled(true);
-        CompleteUpmixRequest(true, nullptr);
+        if (!CompleteUpmixRequest(true, nullptr, true)) continue;
         continue;
       }
       if (route != emss_audio::AudioInputQueue::Route::Direct) {
@@ -1113,11 +1113,11 @@ static void* AudioControlThreadFunc(void*) {
       s_AudioWorkerThreadStarted = true;
       s_AudioInputQueue.WaitForDirectIdle();
       s_AudioInputQueue.Activate();
-      CompleteUpmixRequest(true, nullptr);
+      if (!CompleteUpmixRequest(true, nullptr, true)) continue;
     } else {
       if (route == emss_audio::AudioInputQueue::Route::Direct) {
         AudDecSetSurroundUpmixEnabled(false);
-        CompleteUpmixRequest(true, nullptr);
+        if (!CompleteUpmixRequest(true, nullptr, true)) continue;
         continue;
       }
       if (route == emss_audio::AudioInputQueue::Route::Active) {
