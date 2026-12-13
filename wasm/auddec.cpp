@@ -1,6 +1,9 @@
 #include "moonlight_wasm.hpp"
 
 #include <chrono>
+#include <algorithm>
+#include <array>
+#include <cstdio>
 
 #include <emscripten.h>
 
@@ -101,6 +104,130 @@ static int s_AudioSequence = 0;
 // Frames the Opus decoder rejected since the last time it was reported
 static int s_AudioDecodeErrors = 0;
 
+namespace {
+constexpr size_t kAudioTimingSamplesPerWindow = 512;
+
+struct AudioTimingSamples {
+  std::array<uint64_t, kAudioTimingSamplesPerWindow> values{};
+  size_t count = 0;
+};
+
+class AudioTimingWindow {
+public:
+  void Reset() {
+    m_WindowStarted = false;
+    m_AudioCallback.count = 0;
+    m_AppendPacket.count = 0;
+  }
+
+  void RecordAppendPacket(uint64_t elapsedNs) {
+    Record(m_AppendPacket, elapsedNs);
+  }
+
+  void RecordAudioCallback(uint64_t elapsedNs) {
+    const auto now = std::chrono::steady_clock::now();
+    Record(m_AudioCallback, elapsedNs, now);
+    if (!m_WindowStarted || now - m_WindowStart < std::chrono::seconds(1)) {
+      return;
+    }
+
+    uint64_t callbackMax = 0, callbackP99 = 0;
+    uint64_t appendMax = 0, appendP99 = 0;
+    Calculate(m_AudioCallback, callbackMax, callbackP99);
+    Calculate(m_AppendPacket, appendMax, appendP99);
+
+    char payload[160];
+    std::snprintf(payload, sizeof(payload), "%llu|%llu|%llu|%llu|%zu|%zu",
+      static_cast<unsigned long long>(callbackMax),
+      static_cast<unsigned long long>(callbackP99),
+      static_cast<unsigned long long>(appendMax),
+      static_cast<unsigned long long>(appendP99),
+      m_AudioCallback.count, m_AppendPacket.count);
+    PostToJsAsync(std::string("AudioTimingMsg: ") + payload);
+
+    m_AudioCallback.count = 0;
+    m_AppendPacket.count = 0;
+    m_WindowStart = now;
+  }
+
+private:
+  static void Calculate(const AudioTimingSamples& samples,
+                        uint64_t& maximum, uint64_t& p99) {
+    maximum = 0;
+    p99 = 0;
+    if (samples.count == 0) return;
+
+    auto sorted = samples.values;
+    std::sort(sorted.begin(), sorted.begin() + samples.count);
+    maximum = sorted[samples.count - 1];
+    const size_t percentileIndex = (samples.count * 99 + 99) / 100 - 1;
+    p99 = sorted[percentileIndex];
+  }
+
+  void Record(AudioTimingSamples& samples, uint64_t elapsedNs) {
+    Record(samples, elapsedNs, std::chrono::steady_clock::now());
+  }
+
+  void Record(AudioTimingSamples& samples, uint64_t elapsedNs,
+              std::chrono::steady_clock::time_point now) {
+    if (!m_WindowStarted) {
+      m_WindowStart = now;
+      m_WindowStarted = true;
+    }
+    if (samples.count < samples.values.size()) {
+      samples.values[samples.count++] = elapsedNs;
+    }
+  }
+
+  std::chrono::steady_clock::time_point m_WindowStart{};
+  bool m_WindowStarted = false;
+  AudioTimingSamples m_AudioCallback;
+  AudioTimingSamples m_AppendPacket;
+};
+
+static AudioTimingWindow s_AudioTimingWindow;
+
+static bool ShouldCollectAudioTiming() {
+  return g_Instance != nullptr &&
+    g_Instance->IsPerformanceStatsEnabled() &&
+    s_AudioBackend == AudioBackend::Emss;
+}
+
+class AudioCallbackTimingScope {
+public:
+  explicit AudioCallbackTimingScope(bool enabled)
+    : m_Enabled(enabled),
+      m_Start(enabled ? std::chrono::steady_clock::now()
+                      : std::chrono::steady_clock::time_point{}) {}
+
+  ~AudioCallbackTimingScope() {
+    if (!m_Enabled) return;
+    const auto elapsed = std::chrono::steady_clock::now() - m_Start;
+    s_AudioTimingWindow.RecordAudioCallback(static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
+  }
+
+private:
+  bool m_Enabled;
+  std::chrono::steady_clock::time_point m_Start;
+};
+
+static bool AppendPacketWithTiming(
+  samsung::wasm::ElementaryMediaTrack* track,
+  const samsung::wasm::ElementaryMediaPacket& packet) {
+  if (!ShouldCollectAudioTiming()) {
+    return static_cast<bool>(track->AppendPacket(packet));
+  }
+
+  const auto start = std::chrono::steady_clock::now();
+  const bool accepted = static_cast<bool>(track->AppendPacket(packet));
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  s_AudioTimingWindow.RecordAppendPacket(static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
+  return accepted;
+}
+} // namespace
+
 static inline TimeStamp FrameDuration(double samplesPerFrame, double sampleRate) {
   // Calculate the duration of a frame based on the number of samples per frame and the sample rate
   return TimeStamp(samplesPerFrame / sampleRate);
@@ -176,7 +303,7 @@ static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, sa
   };
 
   // Attempt to append the packet to the audio track for rendering
-  if (track->AppendPacket(pkt)) {
+  if (AppendPacketWithTiming(track, pkt)) {
     // If successful, update the presentation timestamp for the next packet
     s_pktPts += s_frameDuration;
   } else {
@@ -271,6 +398,7 @@ static void DecodeAndScheduleFrame(OpusMSDecoder* decoder, const unsigned char* 
 
 int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONFIGURATION opusConfig, void* context, int arFlags) {
   int rc;
+  s_AudioTimingWindow.Reset();
 
   ClLogMessage("MoonlightInstance::AudDecInit\n");
 
@@ -461,6 +589,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 }
 
 void MoonlightInstance::AudDecCleanup(void) {
+  s_AudioTimingWindow.Reset();
   AudDecCompleteSurroundUpmixRequest(false);
   s_OpusDolbyTranscoder.Cleanup();
   s_EncodedDolbyPackets.clear();
@@ -498,6 +627,7 @@ void MoonlightInstance::AudDecCleanup(void) {
 }
 
 void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLength) {
+  AudioCallbackTimingScope audioTiming(ShouldCollectAudioTiming());
   const int upmixCallbackId = AudDecCaptureSurroundUpmixRequest();
   // Count compressed payload bytes for a measured incoming audio bitrate in the stats overlay.
   if (g_Instance != nullptr && sampleLength > 0 &&
@@ -573,7 +703,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       if (decodedSamples <= 0 || s_DolbyPcm.empty()) {
         return; // The surround filter may still be filling its DSP window.
       }
-      if (!g_Instance->m_AudioTrack.AppendPacket(pcmPacket)) {
+      if (!AppendPacketWithTiming(&g_Instance->m_AudioTrack, pcmPacket)) {
         AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
         ClLogMessage("Append FFmpeg-decoded %s PCM packet failed\n", codecName);
         return;
@@ -594,7 +724,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       0, 0, 0, 1,
       g_Instance->m_AudioSessionId.load()
     };
-    if (!g_Instance->m_AudioTrack.AppendPacket(compressedPacket)) {
+    if (!AppendPacketWithTiming(&g_Instance->m_AudioTrack, compressedPacket)) {
       ClLogMessage("Append %s audio packet failed\n", codecName);
       return;
     }
@@ -670,7 +800,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         0, 0, 0, 1,
         g_Instance->m_AudioSessionId.load()
       };
-      if (!g_Instance->m_AudioTrack.AppendPacket(dolbyPacket)) {
+      if (!AppendPacketWithTiming(&g_Instance->m_AudioTrack, dolbyPacket)) {
         ClLogMessage("Append FFmpeg-encoded %s packet failed\n",
           kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3");
         AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
