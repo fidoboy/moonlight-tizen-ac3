@@ -72,6 +72,7 @@ static bool s_AudioControlStop = false;
 static bool s_AudioCommandPending = false;
 static bool s_AudioRequestedEnabled = false;
 static std::atomic<bool> s_AudioCoordinatorReady{false};
+static std::atomic<bool> s_UpmixPreviousEnabled{false};
 
 static constexpr size_t kAudioMetricHistorySize = 256;
 static std::array<std::atomic<uint64_t>, kAudioMetricHistorySize> s_WorkerDurationHistory{};
@@ -105,7 +106,8 @@ static void RecordAppendDuration(uint64_t durationUs, bool accepted) {
 static bool AppendAudioPacket(samsung::wasm::ElementaryMediaTrack* track,
   const samsung::wasm::ElementaryMediaPacket& packet) {
   const auto start = std::chrono::steady_clock::now();
-  const bool accepted = track->AppendPacket(packet);
+  const auto appendResult = track->AppendPacket(packet);
+  const bool accepted = static_cast<bool>(appendResult);
   const auto elapsed = std::chrono::steady_clock::now() - start;
   RecordAppendDuration(static_cast<uint64_t>(
     std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()), accepted);
