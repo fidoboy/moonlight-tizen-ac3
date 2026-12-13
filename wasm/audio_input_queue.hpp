@@ -1,0 +1,408 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <mutex>
+
+namespace emss_audio {
+
+class AudioInputQueue {
+public:
+  static constexpr size_t kSlotCount = 16;
+  static constexpr size_t kMaxPacketSize = 4096;
+  static constexpr uint64_t kMaxQueuedDurationUs = 100000;
+
+  enum class Route {
+    Direct,
+    Starting,
+    Active,
+    Draining,
+    Stopping,
+    Failed
+  };
+
+  enum class SubmitResult {
+    Direct,
+    Queued,
+    Dropped
+  };
+
+  enum class DrainWaitResult {
+    Drained,
+    Interrupted,
+    TimedOut
+  };
+
+  struct Packet {
+    size_t slotIndex = kSlotCount;
+    const uint8_t* data = nullptr;
+    int length = 0;
+    uint64_t durationUs = 0;
+    uint64_t sessionId = 0;
+    uint64_t generation = 0;
+  };
+
+  struct Snapshot {
+    uint64_t occupancyAverageUs = 0;
+    uint64_t occupancyMaximumUs = 0;
+    uint64_t droppedPackets = 0;
+    uint64_t maximumMutexWaitUs = 0;
+    uint64_t occupancySamples = 0;
+    size_t pendingPackets = 0;
+    size_t inUsePackets = 0;
+    uint64_t queuedDurationUs = 0;
+    Route route = Route::Direct;
+  };
+
+  SubmitResult Submit(const uint8_t* data, int length, uint64_t durationUs,
+                      uint64_t sessionId, uint64_t generation) {
+    const auto waitStart = Clock::now();
+    std::unique_lock<std::mutex> lock(m_Mutex);
+    const auto lockAcquired = Clock::now();
+    const uint64_t waitUs = ToMicroseconds(lockAcquired - waitStart);
+    m_MaximumMutexWaitUs = std::max(m_MaximumMutexWaitUs, waitUs);
+
+    if (m_Route == Route::Direct) {
+      ++m_DirectInFlight;
+      return SubmitResult::Direct;
+    }
+    if (m_Route == Route::Stopping || m_Route == Route::Failed) {
+      ++m_DroppedPackets;
+      return SubmitResult::Dropped;
+    }
+    if (length < 0 || length > static_cast<int>(kMaxPacketSize) ||
+        (length > 0 && data == nullptr) || durationUs > kMaxQueuedDurationUs) {
+      ++m_DroppedPackets;
+      return SubmitResult::Dropped;
+    }
+    if (m_RejectIncoming) {
+      ++m_DroppedPackets;
+      return SubmitResult::Dropped;
+    }
+
+    size_t freeSlot = FindFreeSlot();
+    while (freeSlot == kSlotCount ||
+           m_QueuedDurationUs + durationUs > kMaxQueuedDurationUs) {
+      const size_t oldestPending = FindOldestPendingSlot();
+      if (oldestPending == kSlotCount) {
+        ++m_DroppedPackets;
+        RecordOccupancy();
+        return SubmitResult::Dropped;
+      }
+      DiscardSlot(oldestPending);
+      freeSlot = FindFreeSlot();
+    }
+
+    Slot& slot = m_Slots[freeSlot];
+    if (length > 0) {
+      std::memcpy(slot.data.data(), data, static_cast<size_t>(length));
+    }
+    slot.length = length;
+    slot.durationUs = durationUs;
+    slot.sessionId = sessionId;
+    slot.generation = generation;
+    slot.sequence = ++m_NextSequence;
+    slot.state = SlotState::Pending;
+    ++m_PendingPackets;
+    m_QueuedDurationUs += durationUs;
+    RecordOccupancy();
+    lock.unlock();
+    m_Changed.notify_all();
+    return SubmitResult::Queued;
+  }
+
+  void EndDirect() {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (m_DirectInFlight > 0) {
+      --m_DirectInFlight;
+    }
+    m_Changed.notify_all();
+  }
+
+  bool Acquire(Packet& packet) {
+    std::unique_lock<std::mutex> lock(m_Mutex);
+    m_Changed.wait(lock, [this] {
+      return (m_Route == Route::Active || m_Route == Route::Draining) &&
+             m_PendingPackets > 0 ||
+             m_Route == Route::Direct ||
+             m_Route == Route::Stopping ||
+             m_Route == Route::Failed;
+    });
+
+    if (m_Route == Route::Direct || m_Route == Route::Stopping ||
+        m_Route == Route::Failed) {
+      return false;
+    }
+
+    const size_t index = FindOldestPendingSlot();
+    if (index == kSlotCount) {
+      return false;
+    }
+
+    Slot& slot = m_Slots[index];
+    slot.state = SlotState::InUse;
+    --m_PendingPackets;
+    ++m_InUsePackets;
+    packet.slotIndex = index;
+    packet.data = slot.data.data();
+    packet.length = slot.length;
+    packet.durationUs = slot.durationUs;
+    packet.sessionId = slot.sessionId;
+    packet.generation = slot.generation;
+    RecordOccupancy();
+    return true;
+  }
+
+  void Release(size_t slotIndex) {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (slotIndex >= kSlotCount ||
+        m_Slots[slotIndex].state != SlotState::InUse) {
+      return;
+    }
+    Slot& slot = m_Slots[slotIndex];
+    m_QueuedDurationUs -= std::min(m_QueuedDurationUs, slot.durationUs);
+    slot.state = SlotState::Free;
+    slot.length = 0;
+    slot.durationUs = 0;
+    --m_InUsePackets;
+    RecordOccupancy();
+    m_Changed.notify_all();
+  }
+
+  void SetStarting() {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (m_Route == Route::Direct) {
+      m_RejectIncoming = false;
+      m_Route = Route::Starting;
+    }
+    m_Changed.notify_all();
+  }
+
+  void Activate() {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (m_Route == Route::Starting || m_Route == Route::Draining) {
+      m_RejectIncoming = false;
+      m_Route = Route::Active;
+    }
+    m_Changed.notify_all();
+  }
+
+  void BeginDraining() {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (m_Route == Route::Active) {
+      m_RejectIncoming = false;
+      m_Route = Route::Draining;
+    }
+    m_Changed.notify_all();
+  }
+
+  bool Reactivate() {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (m_Route != Route::Draining) {
+      return false;
+    }
+    m_RejectIncoming = false;
+    m_Route = Route::Active;
+    m_Changed.notify_all();
+    return true;
+  }
+
+  DrainWaitResult WaitForDrainUntil(Clock::time_point deadline) {
+    std::unique_lock<std::mutex> lock(m_Mutex);
+    const bool completed = m_Changed.wait_until(lock, deadline, [this] {
+      return m_Route != Route::Draining ||
+             (m_PendingPackets == 0 && m_InUsePackets == 0);
+    });
+    if (m_Route != Route::Draining) {
+      return DrainWaitResult::Interrupted;
+    }
+    if (completed && m_PendingPackets == 0 && m_InUsePackets == 0) {
+      return DrainWaitResult::Drained;
+    }
+    return DrainWaitResult::TimedOut;
+  }
+
+  void ExpireDrainAndDiscardPending() {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (m_Route != Route::Draining) {
+      return;
+    }
+    m_RejectIncoming = true;
+    for (size_t i = 0; i < kSlotCount; ++i) {
+      if (m_Slots[i].state == SlotState::Pending) {
+        DiscardSlot(i);
+      }
+    }
+    RecordOccupancy();
+    m_Changed.notify_all();
+  }
+
+  void WaitForNoInFlight() {
+    std::unique_lock<std::mutex> lock(m_Mutex);
+    m_Changed.wait(lock, [this] {
+      return m_InUsePackets == 0 && m_DirectInFlight == 0;
+    });
+  }
+
+  bool CutToDirect(const std::function<void()>& beforeRouteSwitch) {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (m_Route != Route::Draining || m_PendingPackets != 0 ||
+        m_InUsePackets != 0 || m_DirectInFlight != 0) {
+      return false;
+    }
+    if (beforeRouteSwitch) {
+      beforeRouteSwitch();
+    }
+    m_RejectIncoming = false;
+    m_Route = Route::Direct;
+    m_Changed.notify_all();
+    return true;
+  }
+
+  void Stop(bool failed = false) {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_Route = failed ? Route::Failed : Route::Stopping;
+    m_RejectIncoming = true;
+    for (size_t i = 0; i < kSlotCount; ++i) {
+      if (m_Slots[i].state == SlotState::Pending) {
+        DiscardSlot(i);
+      }
+    }
+    RecordOccupancy();
+    m_Changed.notify_all();
+  }
+
+  void WaitForDirectIdle() {
+    std::unique_lock<std::mutex> lock(m_Mutex);
+    m_Changed.wait(lock, [this] { return m_DirectInFlight == 0; });
+  }
+
+  Route GetRoute() const {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return m_Route;
+  }
+
+  Snapshot GetSnapshot() const {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    Snapshot snapshot;
+    snapshot.occupancyAverageUs = m_OccupancySamples == 0 ? 0 :
+      m_OccupancySumUs / m_OccupancySamples;
+    snapshot.occupancyMaximumUs = m_OccupancyMaximumUs;
+    snapshot.droppedPackets = m_DroppedPackets;
+    snapshot.maximumMutexWaitUs = m_MaximumMutexWaitUs;
+    snapshot.occupancySamples = m_OccupancySamples;
+    snapshot.pendingPackets = m_PendingPackets;
+    snapshot.inUsePackets = m_InUsePackets;
+    snapshot.queuedDurationUs = m_QueuedDurationUs;
+    snapshot.route = m_Route;
+    return snapshot;
+  }
+
+  using Clock = std::chrono::steady_clock;
+
+private:
+  enum class SlotState { Free, Pending, InUse };
+
+  struct Slot {
+    std::array<uint8_t, kMaxPacketSize> data{};
+    int length = 0;
+    uint64_t durationUs = 0;
+    uint64_t sessionId = 0;
+    uint64_t generation = 0;
+    uint64_t sequence = 0;
+    SlotState state = SlotState::Free;
+  };
+
+  static uint64_t ToMicroseconds(Clock::duration duration) {
+    return static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::microseconds>(duration).count());
+  }
+
+  size_t FindFreeSlot() const {
+    for (size_t i = 0; i < kSlotCount; ++i) {
+      if (m_Slots[i].state == SlotState::Free) {
+        return i;
+      }
+    }
+    return kSlotCount;
+  }
+
+  size_t FindOldestPendingSlot() const {
+    size_t oldest = kSlotCount;
+    uint64_t oldestSequence = UINT64_MAX;
+    for (size_t i = 0; i < kSlotCount; ++i) {
+      if (m_Slots[i].state == SlotState::Pending &&
+          m_Slots[i].sequence < oldestSequence) {
+        oldest = i;
+        oldestSequence = m_Slots[i].sequence;
+      }
+    }
+    return oldest;
+  }
+
+  void DiscardSlot(size_t index) {
+    Slot& slot = m_Slots[index];
+    if (slot.state != SlotState::Pending) {
+      return;
+    }
+    m_QueuedDurationUs -= std::min(m_QueuedDurationUs, slot.durationUs);
+    slot.state = SlotState::Free;
+    slot.length = 0;
+    slot.durationUs = 0;
+    --m_PendingPackets;
+    ++m_DroppedPackets;
+  }
+
+  void RecordOccupancy() {
+    m_OccupancySumUs += m_QueuedDurationUs;
+    ++m_OccupancySamples;
+    m_OccupancyMaximumUs = std::max(m_OccupancyMaximumUs, m_QueuedDurationUs);
+  }
+
+  mutable std::mutex m_Mutex;
+  std::condition_variable m_Changed;
+  std::array<Slot, kSlotCount> m_Slots{};
+  Route m_Route = Route::Direct;
+  bool m_RejectIncoming = false;
+  uint64_t m_NextSequence = 0;
+  uint64_t m_QueuedDurationUs = 0;
+  uint64_t m_DroppedPackets = 0;
+  uint64_t m_OccupancySumUs = 0;
+  uint64_t m_OccupancySamples = 0;
+  uint64_t m_OccupancyMaximumUs = 0;
+  uint64_t m_MaximumMutexWaitUs = 0;
+  size_t m_PendingPackets = 0;
+  size_t m_InUsePackets = 0;
+  size_t m_DirectInFlight = 0;
+};
+
+class RequestToken {
+public:
+  bool Begin(int callbackId) {
+    if (callbackId <= 0) {
+      return false;
+    }
+    int expected = -1;
+    return m_CallbackId.compare_exchange_strong(
+      expected, callbackId, std::memory_order_acq_rel);
+  }
+
+  int Exchange() {
+    return m_CallbackId.exchange(-1, std::memory_order_acq_rel);
+  }
+
+  int Load() const {
+    return m_CallbackId.load(std::memory_order_acquire);
+  }
+
+private:
+  std::atomic<int> m_CallbackId{-1};
+};
+
+} // namespace emss_audio
