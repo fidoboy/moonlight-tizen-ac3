@@ -64,6 +64,12 @@ static emss_audio::AudioInputQueue s_AudioInputQueue;
 static emss_audio::RequestToken s_UpmixRequest;
 static std::mutex s_AudioControlMutex;
 static std::condition_variable s_AudioControlChanged;
+// Serialize callback routing with transitions between direct and queued processing.
+static std::mutex s_AudioRouteMutex;
+static std::mutex s_AudioCoordinatorLifecycleMutex;
+static std::atomic<uint64_t> s_DirectCallbacksInFlight{0};
+static std::mutex s_DirectCallbacksMutex;
+static std::condition_variable s_DirectCallbacksChanged;
 static pthread_t s_AudioControlThread{0};
 static pthread_t s_AudioWorkerThread{0};
 static bool s_AudioControlThreadStarted = false;
@@ -411,9 +417,6 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
       outputFrameSamples, outputFrameDurationMs);
     g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
     g_Instance->TryPublishPerformanceStatsLayout();
-    if (s_AudioBackend == AudioBackend::Emss && !StartAudioCoordinator()) {
-      ClLogMessage("Unable to start EMSS audio worker coordinator; surround upmix will be unavailable\n");
-    }
     return 0;
   }
 
@@ -441,9 +444,6 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
       g_Instance->m_DolbySoftwareDecode.load() ? "enabled" : "disabled");
     g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
     g_Instance->TryPublishPerformanceStatsLayout();
-    if (s_AudioBackend == AudioBackend::Emss && !StartAudioCoordinator()) {
-      ClLogMessage("Unable to start EMSS audio worker coordinator; surround upmix will be unavailable\n");
-    }
     return 0;
   }
 
@@ -539,9 +539,6 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 
   g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
   g_Instance->TryPublishPerformanceStatsLayout();
-  if (s_AudioBackend == AudioBackend::Emss && !StartAudioCoordinator()) {
-    ClLogMessage("Unable to start EMSS audio worker coordinator; surround upmix will be unavailable\n");
-  }
   return 0;
 }
 
@@ -550,9 +547,6 @@ void MoonlightInstance::AudDecCleanup(void) {
     g_Instance->m_AudioSessionGeneration.fetch_add(2, std::memory_order_acq_rel);
   }
   StopAudioCoordinator();
-  if (g_Instance != nullptr) {
-    g_Instance->SetSurroundUpmixEnabled(false);
-  }
   s_OpusDolbyTranscoder.Cleanup();
   s_EncodedDolbyPackets.clear();
   s_OpusDolbyTranscodeErrors = 0;
@@ -938,22 +932,38 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
   }
 
   const uint64_t durationUs = static_cast<uint64_t>(durationMs * 1000.0);
-  const auto submit = s_AudioInputQueue.Submit(
-    reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
-    durationUs, static_cast<uint64_t>(sessionId), generationAfter);
-
-  if (submit == emss_audio::AudioInputQueue::SubmitResult::Queued) {
-    s_AudioQueuedPackets.fetch_add(1, std::memory_order_relaxed);
-    return;
+  bool directRoute = false;
+  {
+    // A session that has not requested upmix bypasses the queue entirely.
+    // The short route lock makes this decision atomic with STARTING/DIRECT cuts.
+    std::lock_guard<std::mutex> routeLock(s_AudioRouteMutex);
+    if (s_AudioInputQueue.GetRoute() ==
+        emss_audio::AudioInputQueue::Route::Direct) {
+      s_DirectCallbacksInFlight.fetch_add(1, std::memory_order_acq_rel);
+      directRoute = true;
+    } else {
+      const auto submit = s_AudioInputQueue.Submit(
+        reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
+        durationUs, static_cast<uint64_t>(sessionId), generationAfter);
+      if (submit == emss_audio::AudioInputQueue::SubmitResult::Queued) {
+        s_AudioQueuedPackets.fetch_add(1, std::memory_order_relaxed);
+        return;
+      }
+      if (submit == emss_audio::AudioInputQueue::SubmitResult::Dropped) {
+        s_AudioQueueDrops.fetch_add(1, std::memory_order_relaxed);
+        return;
+      }
+      s_DirectCallbacksInFlight.fetch_add(1, std::memory_order_acq_rel);
+      directRoute = true;
+    }
   }
-  if (submit == emss_audio::AudioInputQueue::SubmitResult::Dropped) {
-    s_AudioQueueDrops.fetch_add(1, std::memory_order_relaxed);
-    return;
-  }
 
-  s_AudioDirectPackets.fetch_add(1, std::memory_order_relaxed);
-  MoonlightInstance::AudDecProcessAudioSample(sampleData, sampleLength, sessionId);
-  s_AudioInputQueue.EndDirect();
+  if (directRoute) {
+    s_AudioDirectPackets.fetch_add(1, std::memory_order_relaxed);
+    MoonlightInstance::AudDecProcessAudioSample(sampleData, sampleLength, sessionId);
+    s_DirectCallbacksInFlight.fetch_sub(1, std::memory_order_acq_rel);
+    s_DirectCallbacksChanged.notify_all();
+  }
 }
 
 
@@ -1097,6 +1107,7 @@ static bool TryCutAudioRouteToDirect() {
   // after the drain check but before DIRECT becomes visible.
   std::lock_guard<std::mutex> controlLock(s_AudioControlMutex);
   if (s_AudioCommandPending) return false;
+  std::lock_guard<std::mutex> routeLock(s_AudioRouteMutex);
   return s_AudioInputQueue.CutToDirect([] {
     AudDecSetSurroundUpmixEnabled(false);
   });
@@ -1235,18 +1246,35 @@ static void* AudioControlThreadFunc(void*) {
       }
 
       AudDecSetSurroundUpmixEnabled(true);
-      s_AudioInputQueue.SetStarting();
+      {
+        std::lock_guard<std::mutex> routeLock(s_AudioRouteMutex);
+        s_AudioInputQueue.SetStarting();
+      }
       const int workerResult = pthread_create(
         &s_AudioWorkerThread, nullptr, AudioWorkerThreadFunc, nullptr);
       if (workerResult != 0) {
-        s_AudioInputQueue.FailStartingAndReturnToDirect();
+        {
+          std::lock_guard<std::mutex> routeLock(s_AudioRouteMutex);
+          s_AudioInputQueue.FailStartingAndReturnToDirect();
+        }
         AudDecSetSurroundUpmixEnabled(false);
         CompleteUpmixRequest(false, "audio_processing_rejected");
         continue;
       }
       s_AudioWorkerThreadStarted = true;
-      const auto directWait = s_AudioInputQueue.WaitForDirectIdleUntil(
-        std::chrono::steady_clock::now() + std::chrono::milliseconds(500));
+      const auto directDeadline = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(500);
+      bool directIdle = false;
+      {
+        std::unique_lock<std::mutex> directLock(s_DirectCallbacksMutex);
+        directIdle = s_DirectCallbacksChanged.wait_until(
+          directLock, directDeadline, [] {
+            return s_DirectCallbacksInFlight.load(std::memory_order_acquire) == 0;
+          });
+      }
+      const auto directWait = directIdle
+        ? emss_audio::AudioInputQueue::DirectWaitResult::Idle
+        : emss_audio::AudioInputQueue::DirectWaitResult::TimedOut;
       if (directWait != emss_audio::AudioInputQueue::DirectWaitResult::Idle) {
         bool stopping;
         {
@@ -1267,7 +1295,10 @@ static void* AudioControlThreadFunc(void*) {
         // A direct callback exceeded the transition budget. Abort startup,
         // discard packets captured during STARTING, and restore the direct
         // route rather than leaving the request and worker stranded.
-        s_AudioInputQueue.FailStartingAndReturnToDirect();
+        {
+          std::lock_guard<std::mutex> routeLock(s_AudioRouteMutex);
+          s_AudioInputQueue.FailStartingAndReturnToDirect();
+        }
         if (s_AudioWorkerThreadStarted) {
           pthread_join(s_AudioWorkerThread, nullptr);
           s_AudioWorkerThread = 0;
@@ -1307,12 +1338,8 @@ static void* AudioControlThreadFunc(void*) {
 }
 
 static bool StartAudioCoordinator() {
-  if (s_AudioBackend != AudioBackend::Emss) return false;
-  if (s_AudioControlThreadStarted) {
-    StopAudioCoordinator();
-  } else {
-    s_AudioCoordinatorReady.store(false, std::memory_order_release);
-  }
+  if (s_AudioBackend != AudioBackend::Emss || s_AudioControlThreadStarted) return false;
+  s_AudioCoordinatorReady.store(false, std::memory_order_release);
   s_WorkerDurationSamples.store(0, std::memory_order_relaxed);
   s_AppendDurationSamples.store(0, std::memory_order_relaxed);
   s_WorkerMaximumUs.store(0, std::memory_order_relaxed);
@@ -1357,9 +1384,9 @@ static bool StartAudioCoordinator() {
 }
 
 static void StopAudioCoordinator() {
+  std::lock_guard<std::mutex> lifecycleLock(s_AudioCoordinatorLifecycleMutex);
   s_AudioCoordinatorReady.store(false, std::memory_order_release);
   if (!s_AudioControlThreadStarted) {
-    s_AudioInputQueue.Stop();
     return;
   }
   {
@@ -1377,9 +1404,17 @@ static void StopAudioCoordinator() {
 }
 
 bool AudDecRequestSurroundUpmixEnabled(bool enabled, int callbackId) {
-  if (!s_AudioCoordinatorReady.load(std::memory_order_acquire) ||
-      callbackId <= 0) {
+  if (callbackId <= 0 || s_AudioBackend != AudioBackend::Emss) {
     return false;
+  }
+
+  // Start the coordinator lazily on the first explicit enable request. Thread
+  // creation is non-blocking; this caller never joins or waits for audio work.
+  std::lock_guard<std::mutex> lifecycleLock(s_AudioCoordinatorLifecycleMutex);
+  if (!s_AudioCoordinatorReady.load(std::memory_order_acquire)) {
+    if (!enabled || !StartAudioCoordinator()) {
+      return false;
+    }
   }
 
   int cancelledCallbackId = -1;
