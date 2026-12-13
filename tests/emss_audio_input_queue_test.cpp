@@ -323,6 +323,48 @@ static void TestInvalidAndCapacityDropsAreClassified() {
   queue.WaitForNoInFlight();
 }
 
+
+static void TestExpiredDrainResolvesRequestWithWorkerSlotInUse() {
+  Queue queue;
+  queue.SetStarting();
+  queue.Activate();
+
+  const std::array<uint8_t, 1> first{{1}}, next{{2}};
+  assert(queue.Submit(first.data(), 1, 10000, 1, 2) ==
+         Queue::SubmitResult::Queued);
+  Queue::Packet inUse;
+  assert(queue.Acquire(inUse));
+  queue.BeginDraining();
+
+  emss_audio::RequestToken request;
+  assert(request.Begin(606));
+  assert(queue.WaitForDrainUntil(Queue::Clock::now() + 5ms) ==
+         Queue::DrainWaitResult::TimedOut);
+  queue.ExpireDrainAndDiscardPending();
+
+  const Queue::Snapshot expired = queue.GetSnapshot();
+  assert(expired.pendingPackets == 0);
+  assert(expired.inUsePackets == 1);
+  assert(expired.droppedDrainTimeoutPackets == 0);
+  assert(queue.Reactivate());
+  assert(queue.GetRoute() == Queue::Route::Active);
+
+  // The disable transition is rejected exactly once without waiting for the
+  // worker-owned slot; the active route can continue accepting packets.
+  assert(request.Exchange() == 606);
+  assert(request.Exchange() == -1);
+  assert(queue.Submit(next.data(), 1, 10000, 1, 2) ==
+         Queue::SubmitResult::Queued);
+
+  queue.Release(inUse.slotIndex);
+  Queue::Packet queued;
+  assert(queue.Acquire(queued));
+  assert(queued.data[0] == 2);
+  queue.Release(queued.slotIndex);
+  queue.Stop();
+  queue.WaitForNoInFlight();
+}
+
 int main() {
   TestFifoAcrossActivationAndDrain();
   TestFullPoolNeverReusesInUseSlot();
@@ -335,5 +377,6 @@ int main() {
   TestCoordinatorStartTimeoutStopsWorkerAndRejectsOnce();
   TestCoordinatorCloseInterruptsWaitAndJoinsWorker();
   TestInvalidAndCapacityDropsAreClassified();
+  TestExpiredDrainResolvesRequestWithWorkerSlotInUse();
   return 0;
 }
