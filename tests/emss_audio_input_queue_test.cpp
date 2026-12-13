@@ -12,6 +12,25 @@
 using Queue = emss_audio::AudioInputQueue;
 using namespace std::chrono_literals;
 
+static void TestDirectRouteGateBypassesQueueUntilEnabled() {
+  emss_audio::AudioRouteGate gate;
+  assert(gate.TryBeginDirect());
+  assert(gate.DirectInFlight() == 1);
+  assert(!gate.IsQueueRouteEnabled());
+
+  gate.EnableQueueRoute();
+  assert(gate.IsQueueRouteEnabled());
+  assert(!gate.TryBeginDirect());
+  gate.EndDirect();
+  assert(gate.DirectInFlight() == 0);
+
+  gate.DisableQueueRoute();
+  assert(!gate.IsQueueRouteEnabled());
+  assert(gate.TryBeginDirect());
+  gate.EndDirect();
+  assert(gate.DirectInFlight() == 0);
+}
+
 static void TestFifoAcrossActivationAndDrain() {
   Queue queue;
   queue.SetStarting();
@@ -366,6 +385,7 @@ static void TestExpiredDrainResolvesRequestWithWorkerSlotInUse() {
 }
 
 int main() {
+  TestDirectRouteGateBypassesQueueUntilEnabled();
   TestFifoAcrossActivationAndDrain();
   TestFullPoolNeverReusesInUseSlot();
   TestDrainTimeoutDiscardsPendingButWaitsForConsumer();
