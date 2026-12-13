@@ -532,6 +532,9 @@ void MoonlightInstance::AudDecCleanup(void) {
     g_Instance->m_AudioSessionGeneration.fetch_add(2, std::memory_order_acq_rel);
   }
   StopAudioCoordinator();
+  if (g_Instance != nullptr) {
+    g_Instance->SetSurroundUpmixEnabled(false);
+  }
   s_OpusDolbyTranscoder.Cleanup();
   s_EncodedDolbyPackets.clear();
   s_OpusDolbyTranscodeErrors = 0;
