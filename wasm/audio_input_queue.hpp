@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -128,8 +129,8 @@ public:
   bool Acquire(Packet& packet) {
     std::unique_lock<std::mutex> lock(m_Mutex);
     m_Changed.wait(lock, [this] {
-      return (m_Route == Route::Active || m_Route == Route::Draining) &&
-             m_PendingPackets > 0 ||
+      return ((m_Route == Route::Active || m_Route == Route::Draining) &&
+             m_PendingPackets > 0) ||
              m_Route == Route::Direct ||
              m_Route == Route::Stopping ||
              m_Route == Route::Failed;
