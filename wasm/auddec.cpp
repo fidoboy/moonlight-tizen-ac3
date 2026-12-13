@@ -398,7 +398,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
       outputFrameSamples, outputFrameDurationMs);
     g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
     g_Instance->TryPublishPerformanceStatsLayout();
-    if (!StartAudioCoordinator()) {
+    if (s_AudioBackend == AudioBackend::Emss && !StartAudioCoordinator()) {
       ClLogMessage("Unable to start EMSS audio worker coordinator; surround upmix will be unavailable\n");
     }
     return 0;
@@ -428,7 +428,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
       g_Instance->m_DolbySoftwareDecode.load() ? "enabled" : "disabled");
     g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
     g_Instance->TryPublishPerformanceStatsLayout();
-    if (!StartAudioCoordinator()) {
+    if (s_AudioBackend == AudioBackend::Emss && !StartAudioCoordinator()) {
       ClLogMessage("Unable to start EMSS audio worker coordinator; surround upmix will be unavailable\n");
     }
     return 0;
@@ -870,6 +870,11 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
   const double durationMs = s_frameDuration.count() > 0
     ? s_frameDuration.count() * 1000.0
     : kDolbyFrameDuration.count() * 1000.0;
+  if (s_AudioBackend != AudioBackend::Emss) {
+    MoonlightInstance::AudDecProcessAudioSample(sampleData, sampleLength, sessionId);
+    return;
+  }
+
   const uint64_t durationUs = static_cast<uint64_t>(durationMs * 1000.0);
   const auto submit = s_AudioInputQueue.Submit(
     reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
@@ -1150,8 +1155,9 @@ static void* AudioControlThreadFunc(void*) {
 }
 
 static bool StartAudioCoordinator() {
+  if (s_AudioBackend != AudioBackend::Emss) return false;
   StopAudioCoordinator();
-  if (s_AudioBackend != AudioBackend::Emss || !s_AudioInputQueue.Reset()) {
+  if (!s_AudioInputQueue.Reset()) {
     return false;
   }
 
