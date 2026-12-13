@@ -219,6 +219,75 @@ static void TestInterruptedTransitionResolvesRequestExactlyOnce() {
   assert(request.Exchange() == -1);
 }
 
+
+static void TestCoordinatorStartTimeoutStopsWorkerAndRejectsOnce() {
+  Queue queue;
+  const std::array<uint8_t, 1> directPayload{{1}};
+  assert(queue.Submit(directPayload.data(), 1, 10000, 1, 2) ==
+         Queue::SubmitResult::Direct);
+  queue.SetStarting();
+
+  emss_audio::RequestToken request;
+  assert(request.Begin(404));
+  std::atomic<int> workerExits{0};
+  std::thread worker([&] {
+    Queue::Packet packet;
+    while (queue.Acquire(packet)) {
+      queue.Release(packet.slotIndex);
+    }
+    workerExits.fetch_add(1, std::memory_order_relaxed);
+  });
+
+  const auto waitResult =
+    queue.WaitForDirectIdleUntil(Queue::Clock::now() + 5ms);
+  assert(waitResult == Queue::DirectWaitResult::TimedOut);
+  queue.FailStartingAndReturnToDirect();
+  worker.join();
+  assert(workerExits.load(std::memory_order_relaxed) == 1);
+  assert(request.Exchange() == 404);
+  assert(request.Exchange() == -1);
+
+  queue.EndDirect();
+  assert(queue.GetRoute() == Queue::Route::Direct);
+}
+
+static void TestCoordinatorCloseInterruptsWaitAndJoinsWorker() {
+  Queue queue;
+  const std::array<uint8_t, 1> directPayload{{1}};
+  assert(queue.Submit(directPayload.data(), 1, 10000, 1, 2) ==
+         Queue::SubmitResult::Direct);
+  queue.SetStarting();
+
+  emss_audio::RequestToken request;
+  assert(request.Begin(505));
+  std::atomic<int> workerExits{0};
+  std::thread worker([&] {
+    Queue::Packet packet;
+    while (queue.Acquire(packet)) {
+      queue.Release(packet.slotIndex);
+    }
+    workerExits.fetch_add(1, std::memory_order_relaxed);
+  });
+
+  auto controlWait = std::async(std::launch::async, [&queue] {
+    return queue.WaitForDirectIdleUntil(Queue::Clock::now() + 2s);
+  });
+  assert(controlWait.wait_for(10ms) == std::future_status::timeout);
+
+  queue.Stop();
+  assert(controlWait.wait_for(100ms) == std::future_status::ready);
+  assert(controlWait.get() == Queue::DirectWaitResult::Interrupted);
+  worker.join();
+  assert(workerExits.load(std::memory_order_relaxed) == 1);
+  assert(request.Exchange() == 505);
+  assert(request.Exchange() == -1);
+
+  // The coordinator must not wait for an external direct callback to release
+  // its in-flight reference before its own worker/control threads can exit.
+  queue.EndDirect();
+  queue.WaitForNoInFlight();
+}
+
 int main() {
   TestFifoAcrossActivationAndDrain();
   TestFullPoolNeverReusesInUseSlot();
@@ -228,5 +297,7 @@ int main() {
   TestDirectIdleWaitTimesOutAndCompletes();
   TestDirectIdleWaitIsInterruptedByStop();
   TestInterruptedTransitionResolvesRequestExactlyOnce();
+  TestCoordinatorStartTimeoutStopsWorkerAndRejectsOnce();
+  TestCoordinatorCloseInterruptsWaitAndJoinsWorker();
   return 0;
 }
