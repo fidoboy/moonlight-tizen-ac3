@@ -41,6 +41,17 @@ WORK_DIR="$(mktemp -d "$WORK_BASE/surround-upmix-test.XXXXXX")"
 BUILD_SOURCE_DIR="$WORK_DIR/source"
 mkdir -p "$BUILD_SOURCE_DIR"
 
+# Exercise the exact queue primitive used by the EMSS audio callback under
+# AddressSanitizer and UndefinedBehaviorSanitizer. ThreadSanitizer is not enabled.
+QUEUE_TEST_BINARY="$WORK_DIR/emss_audio_input_queue_test"
+c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread \
+    -fsanitize=address,undefined -fno-omit-frame-pointer \
+    -I"$ROOT" \
+    "$ROOT/tests/emss_audio_input_queue_test.cpp" \
+    -o "$QUEUE_TEST_BINARY"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+    "$QUEUE_TEST_BINARY"
+
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 CACHE_READY=1
 for artifact in \
