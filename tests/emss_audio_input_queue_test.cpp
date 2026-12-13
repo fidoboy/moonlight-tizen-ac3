@@ -14,19 +14,23 @@ using namespace std::chrono_literals;
 
 static void TestDirectRouteGateBypassesQueueUntilEnabled() {
   emss_audio::AudioRouteGate gate;
-  assert(gate.TryBeginDirect());
+  int queueSubmitCalls = 0;
+  if (!gate.TryBeginDirect()) ++queueSubmitCalls;
+  assert(queueSubmitCalls == 0);
   assert(gate.DirectInFlight() == 1);
   assert(!gate.IsQueueRouteEnabled());
 
   gate.EnableQueueRoute();
   assert(gate.IsQueueRouteEnabled());
   assert(!gate.TryBeginDirect());
-  gate.EndDirect();
-  assert(gate.DirectInFlight() == 0);
 
+  // Aborting STARTING reopens the direct route without losing the callback
+  // that was already admitted before the route cut.
   gate.DisableQueueRoute();
   assert(!gate.IsQueueRouteEnabled());
+  assert(gate.DirectInFlight() == 1);
   assert(gate.TryBeginDirect());
+  gate.EndDirect();
   gate.EndDirect();
   assert(gate.DirectInFlight() == 0);
 }
