@@ -1745,7 +1745,7 @@ void MoonlightInstance::TryPublishPerformanceStatsLayout() {
       layoutRows.push_back("audioTranscode");
     }
     layoutRows.push_back("audioFec");
-    if (m_AudioBackend == AudioBackend::Emss) {
+    if (audioEnabled && m_AudioBackend == AudioBackend::Emss) {
       layoutRows.push_back("audioWorker");
     }
   }
