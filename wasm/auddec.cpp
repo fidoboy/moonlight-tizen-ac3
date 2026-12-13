@@ -331,7 +331,7 @@ static void AppendOpusPassthroughPacket(samsung::wasm::ElementaryMediaTrack* tra
     session_id
   };
 
-  if (track->AppendPacket(pkt)) {
+  if (AppendPacketWithTiming(track, pkt)) {
     s_pktPts += s_frameDuration;
     if (!s_LoggedFirstOpusPassthroughPacket) {
       MoonlightInstance::ClLogMessage("Opus passthrough: first compressed packet accepted by EMSS\n");
@@ -854,7 +854,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       reinterpret_cast<unsigned char*>(s_DolbyPcm.data()),
       0, 0, 0, 1, g_Instance->m_AudioSessionId.load()
     };
-    if (!g_Instance->m_AudioTrack.AppendPacket(pcmPacket)) {
+    if (!AppendPacketWithTiming(&g_Instance->m_AudioTrack, pcmPacket)) {
       AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
       ClLogMessage("Append FFmpeg-decoded Opus PCM packet failed\n");
       return;
