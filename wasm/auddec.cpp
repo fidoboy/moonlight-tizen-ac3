@@ -82,8 +82,6 @@ static std::atomic<uint64_t> s_WorkerMaximumUs{0};
 static std::atomic<uint64_t> s_AppendMaximumUs{0};
 static std::atomic<uint64_t> s_AppendFailures{0};
 
-static void ProcessAudioSample(char* sampleData, int sampleLength,
-  samsung::wasm::SessionId sessionId);
 static void* AudioWorkerThreadFunc(void* context);
 static void* AudioControlThreadFunc(void* context);
 static void StopAudioCoordinator();
@@ -570,7 +568,7 @@ void MoonlightInstance::AudDecCleanup(void) {
   s_DecodeBuffer.shrink_to_fit();
 }
 
-static void ProcessAudioSample(char* sampleData, int sampleLength,
+void MoonlightInstance::AudDecProcessAudioSample(char* sampleData, int sampleLength,
   samsung::wasm::SessionId sessionId) {
   // Count compressed payload bytes for a measured incoming audio bitrate in the stats overlay.
   if (g_Instance != nullptr && sampleLength > 0 &&
@@ -875,7 +873,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
     return;
   }
 
-  ProcessAudioSample(sampleData, sampleLength, sessionId);
+  MoonlightInstance::AudDecProcessAudioSample(sampleData, sampleLength, sessionId);
   s_AudioInputQueue.EndDirect();
 }
 
@@ -969,7 +967,7 @@ static void* AudioWorkerThreadFunc(void*) {
         ((generation & 1u) != 0) ||
         (static_cast<uint64_t>(sessionId) != packet.sessionId);
       if (!stale) {
-        ProcessAudioSample(reinterpret_cast<char*>(
+        MoonlightInstance::AudDecProcessAudioSample(reinterpret_cast<char*>(
           const_cast<uint8_t*>(packet.data)), packet.length, sessionId);
       }
     }
