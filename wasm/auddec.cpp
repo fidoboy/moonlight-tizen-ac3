@@ -996,10 +996,11 @@ std::string AudDecGetAudioWorkerStats() {
 
   char output[512];
   std::snprintf(output, sizeof(output),
-    "Q avg/max %.1f/%.1f ms · drop %llu · worker max/p99 %.2f/%.2f ms · "
+    "coord %d · Q avg/max %.1f/%.1f ms · drop %llu · worker max/p99 %.2f/%.2f ms · "
     "Append max/p99/fail %.2f/%.2f ms/%llu · mutex max %llu us · "
     "cb/rx/direct/queued/drop/stale/notStarted/disabled/invalid/sync/session/decode/noOutput "
     "%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu",
+    s_AudioCoordinatorReady.load(std::memory_order_acquire) ? 1 : 0,
     queue.occupancyAverageUs / 1000.0,
     queue.occupancyMaximumUs / 1000.0,
     static_cast<unsigned long long>(queue.droppedPackets),
