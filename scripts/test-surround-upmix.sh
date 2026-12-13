@@ -20,6 +20,9 @@ command -v python3 >/dev/null
 
 python3 "$ROOT/tests/test_upmix_state_snapshot.py"
 
+# Prove the disabled/direct EMSS callback is unchanged and remains owned by AudioRecv.
+python3 "$ROOT/tests/test_emss_direct_route_contract.py"
+
 # Use a unique disposable directory. Never recursively delete caller-provided
 # paths: WORK_BASE is only a parent for this run, not a directory to clean.
 mkdir -p "$WORK_BASE"
