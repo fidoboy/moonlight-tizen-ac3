@@ -27,6 +27,7 @@ public:
   void Cleanup();
   double GetAverageProcessingLatencyMs() const;
   int GetOutputFrameSamples() const;
+  int GetOutputBitRate() const;
 
 private:
   bool DrainEncoder(std::vector<std::vector<uint8_t>>& encodedPackets);
