@@ -981,6 +981,17 @@ static void* AudioWorkerThreadFunc(void*) {
   return nullptr;
 }
 
+static bool TryCutAudioRouteToDirect() {
+  // Request submission takes locks in this same order. Holding the control
+  // mutex across the route cut prevents a reactivation from being accepted
+  // after the drain check but before DIRECT becomes visible.
+  std::lock_guard<std::mutex> controlLock(s_AudioControlMutex);
+  if (s_AudioCommandPending) return false;
+  return s_AudioInputQueue.CutToDirect([] {
+    AudDecSetSurroundUpmixEnabled(false);
+  });
+}
+
 static bool DrainAndDisableWorker() {
   const auto deadline = std::chrono::steady_clock::now() +
     std::chrono::milliseconds(500);
@@ -1021,12 +1032,7 @@ static bool DrainAndDisableWorker() {
 
     if (!timedOut && snapshot.pendingPackets == 0 &&
         snapshot.inUsePackets == 0) {
-      if (s_AudioInputQueue.CutToDirect([] {
-            // This setter only updates the decoder/transcoder atomic flags.
-            // Keep it inside the queue mutex so no direct packet can observe
-            // the old upmix setting after the route cut.
-            AudDecSetSurroundUpmixEnabled(false);
-          })) {
+      if (TryCutAudioRouteToDirect()) {
         if (s_AudioWorkerThreadStarted) {
           pthread_join(s_AudioWorkerThread, nullptr);
           s_AudioWorkerThread = 0;
@@ -1045,9 +1051,7 @@ static bool DrainAndDisableWorker() {
     if (timedOut) {
       const auto afterDiscard = s_AudioInputQueue.GetSnapshot();
       if (afterDiscard.pendingPackets == 0 && afterDiscard.inUsePackets == 0) {
-        if (s_AudioInputQueue.CutToDirect([] {
-              AudDecSetSurroundUpmixEnabled(false);
-            })) {
+        if (TryCutAudioRouteToDirect()) {
           if (s_AudioWorkerThreadStarted) {
           pthread_join(s_AudioWorkerThread, nullptr);
           s_AudioWorkerThread = 0;
