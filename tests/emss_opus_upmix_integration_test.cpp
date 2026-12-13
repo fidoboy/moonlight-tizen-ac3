@@ -110,8 +110,8 @@ std::vector<std::vector<uint8_t>> RunDolbyTranscode(
   OpusDolbyTranscoder transcoder;
   Check(transcoder.Initialize(&fixture.config, 6, false, true),
     "initialize EMSS Opus-to-E-AC-3 5.1 transcoder");
-  Check(transcoder.GetOutputFrameSamples() > 0,
-    "E-AC-3 encoder did not expose a frame size");
+  Check(transcoder.GetOutputFrameSamples() == 1536,
+    "384 kbps E-AC-3 encoder frame size must remain 1536 samples");
   transcoder.SetUpmixEnabled(upmixEnabled);
 
   std::vector<std::vector<uint8_t>> encoded;
