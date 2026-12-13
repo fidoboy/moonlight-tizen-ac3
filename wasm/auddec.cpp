@@ -8,7 +8,6 @@
 #include <condition_variable>
 #include <mutex>
 #include <string>
-#include <thread>
 
 #include "audio_input_queue.hpp"
 
@@ -65,8 +64,10 @@ static emss_audio::AudioInputQueue s_AudioInputQueue;
 static emss_audio::RequestToken s_UpmixRequest;
 static std::mutex s_AudioControlMutex;
 static std::condition_variable s_AudioControlChanged;
-static std::thread s_AudioControlThread;
-static std::thread s_AudioWorkerThread;
+static pthread_t s_AudioControlThread{0};
+static pthread_t s_AudioWorkerThread{0};
+static bool s_AudioControlThreadStarted = false;
+static bool s_AudioWorkerThreadStarted = false;
 static bool s_AudioControlStop = false;
 static bool s_AudioCommandPending = false;
 static bool s_AudioRequestedEnabled = false;
@@ -83,8 +84,8 @@ static std::atomic<uint64_t> s_AppendFailures{0};
 
 static void ProcessAudioSample(char* sampleData, int sampleLength,
   samsung::wasm::SessionId sessionId);
-static void AudioWorkerThreadFunc();
-static void AudioControlThreadFunc();
+static void* AudioWorkerThreadFunc(void* context);
+static void* AudioControlThreadFunc(void* context);
 static void StopAudioCoordinator();
 static bool StartAudioCoordinator();
 
@@ -951,7 +952,7 @@ static void CompleteUpmixRequest(bool success, const char* error) {
   }
 }
 
-static void AudioWorkerThreadFunc() {
+static void* AudioWorkerThreadFunc(void*) {
   emss_audio::AudioInputQueue::Packet packet;
   while (s_AudioInputQueue.Acquire(packet)) {
     const auto start = std::chrono::steady_clock::now();
@@ -976,6 +977,7 @@ static void AudioWorkerThreadFunc() {
     s_AudioInputQueue.Release(packet.slotIndex, stale);
     s_AudioControlChanged.notify_all();
   }
+  return nullptr;
 }
 
 static bool DrainAndDisableWorker() {
@@ -1024,7 +1026,11 @@ static bool DrainAndDisableWorker() {
             // the old upmix setting after the route cut.
             AudDecSetSurroundUpmixEnabled(false);
           })) {
-        if (s_AudioWorkerThread.joinable()) s_AudioWorkerThread.join();
+        if (s_AudioWorkerThreadStarted) {
+          pthread_join(s_AudioWorkerThread, nullptr);
+          s_AudioWorkerThread = 0;
+          s_AudioWorkerThreadStarted = false;
+        }
         CompleteUpmixRequest(true, nullptr);
         return true;
       }
@@ -1041,7 +1047,11 @@ static bool DrainAndDisableWorker() {
         if (s_AudioInputQueue.CutToDirect([] {
               AudDecSetSurroundUpmixEnabled(false);
             })) {
-          if (s_AudioWorkerThread.joinable()) s_AudioWorkerThread.join();
+          if (s_AudioWorkerThreadStarted) {
+          pthread_join(s_AudioWorkerThread, nullptr);
+          s_AudioWorkerThread = 0;
+          s_AudioWorkerThreadStarted = false;
+        }
           CompleteUpmixRequest(true, nullptr);
           return true;
         }
@@ -1050,7 +1060,7 @@ static bool DrainAndDisableWorker() {
   }
 }
 
-static void AudioControlThreadFunc() {
+static void* AudioControlThreadFunc(void*) {
   for (;;) {
     bool requested = false;
     {
@@ -1084,14 +1094,15 @@ static void AudioControlThreadFunc() {
 
       AudDecSetSurroundUpmixEnabled(true);
       s_AudioInputQueue.SetStarting();
-      try {
-        s_AudioWorkerThread = std::thread(AudioWorkerThreadFunc);
-      } catch (...) {
+      const int workerResult = pthread_create(
+        &s_AudioWorkerThread, nullptr, AudioWorkerThreadFunc, nullptr);
+      if (workerResult != 0) {
         s_AudioInputQueue.FailStartingAndReturnToDirect();
         AudDecSetSurroundUpmixEnabled(false);
         CompleteUpmixRequest(false, "audio_processing_rejected");
         continue;
       }
+      s_AudioWorkerThreadStarted = true;
       s_AudioInputQueue.WaitForDirectIdle();
       s_AudioInputQueue.Activate();
       CompleteUpmixRequest(true, nullptr);
@@ -1113,7 +1124,11 @@ static void AudioControlThreadFunc() {
 
   s_AudioInputQueue.Stop();
   s_AudioInputQueue.WaitForNoInFlight();
-  if (s_AudioWorkerThread.joinable()) s_AudioWorkerThread.join();
+  if (s_AudioWorkerThreadStarted) {
+          pthread_join(s_AudioWorkerThread, nullptr);
+          s_AudioWorkerThread = 0;
+          s_AudioWorkerThreadStarted = false;
+        }
   AudDecSetSurroundUpmixEnabled(false);
   CompleteUpmixRequest(false, "audio_processing_rejected");
 }
@@ -1139,18 +1154,20 @@ static bool StartAudioCoordinator() {
     s_AudioRequestedEnabled = false;
     s_UpmixRequest.Exchange();
   }
-  try {
-    s_AudioControlThread = std::thread(AudioControlThreadFunc);
-  } catch (...) {
+  const int controlResult = pthread_create(
+    &s_AudioControlThread, nullptr, AudioControlThreadFunc, nullptr);
+  if (controlResult != 0) {
+    s_AudioControlThread = 0;
     return false;
   }
+  s_AudioControlThreadStarted = true;
   s_AudioCoordinatorReady.store(true, std::memory_order_release);
   return true;
 }
 
 static void StopAudioCoordinator() {
   s_AudioCoordinatorReady.store(false, std::memory_order_release);
-  if (!s_AudioControlThread.joinable()) {
+  if (!s_AudioControlThreadStarted) {
     s_AudioInputQueue.Stop();
     return;
   }
@@ -1161,8 +1178,10 @@ static void StopAudioCoordinator() {
   }
   s_AudioInputQueue.Stop();
   s_AudioControlChanged.notify_all();
-  if (std::this_thread::get_id() != s_AudioControlThread.get_id()) {
-    s_AudioControlThread.join();
+  if (!pthread_equal(pthread_self(), s_AudioControlThread)) {
+    pthread_join(s_AudioControlThread, nullptr);
+    s_AudioControlThread = 0;
+    s_AudioControlThreadStarted = false;
   }
 }
 
