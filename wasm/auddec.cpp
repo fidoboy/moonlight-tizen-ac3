@@ -857,7 +857,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
     if ((generationBefore & 1u) != 0) continue;
     sessionId = g_Instance->GetAudioSessionId();
     generationAfter =
-      g_Instance->m_AudioSessionGeneration.load(std::memory_order_acquire);
+      g_Instance->GetAudioSessionGeneration();
   } while (generationBefore != generationAfter);
 
   const double durationMs = s_frameDuration.count() > 0
@@ -960,9 +960,9 @@ static void* AudioWorkerThreadFunc(void*) {
     bool stale = true;
     if (g_Instance != nullptr) {
       const uint64_t generation =
-        g_Instance->m_AudioSessionGeneration.load(std::memory_order_acquire);
+        g_Instance->GetAudioSessionGeneration();
       const auto sessionId =
-        g_Instance->m_AudioSessionId.load(std::memory_order_acquire);
+        g_Instance->GetAudioSessionId();
       stale = (generation != packet.generation) ||
         ((generation & 1u) != 0) ||
         (static_cast<uint64_t>(sessionId) != packet.sessionId);
