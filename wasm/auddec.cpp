@@ -1203,6 +1203,10 @@ bool AudDecRequestSurroundUpmixEnabled(bool enabled, int callbackId) {
   int cancelledCallbackId = -1;
   {
     std::lock_guard<std::mutex> lock(s_AudioControlMutex);
+    if (s_AudioControlStop ||
+        !s_AudioCoordinatorReady.load(std::memory_order_acquire)) {
+      return false;
+    }
     const int pendingCallbackId = s_UpmixRequest.Load();
     if (pendingCallbackId > 0) {
       if (!s_AudioRequestedEnabled && enabled &&
