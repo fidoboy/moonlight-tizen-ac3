@@ -490,7 +490,6 @@ MoonlightInstance::SourceListener::SourceListener(
 
 void MoonlightInstance::SourceListener::OnSourceOpen() {
   if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
-  if (!m_Instance->IsEmssPacketAdmissionOpen()) return;
   ClLogMessage("EMSS::OnOpen\n");
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_EmssReadyState = EmssReadyState::kOpen;
@@ -502,7 +501,6 @@ void MoonlightInstance::SourceListener::OnSourceOpen() {
 
 void MoonlightInstance::SourceListener::OnSourceOpenPending() {
   if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
-  if (!m_Instance->IsEmssPacketAdmissionOpen()) return;
   ClLogMessage("EMSS::OnOpenPending\n");
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_EmssReadyState = EmssReadyState::kOpenPending;
