@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include <chrono>
+
 #include <pairing.h>
 #include <iostream>
 
