@@ -824,7 +824,9 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
     m_ConnectionThread = 0;
     MarkEmssStopRequested();
     OnConnectionStopped(static_cast<uint32_t>(-1));
-    return MessageResult::Reject();
+    // The teardown worker publishes the terminal error through the normal
+    // streamTerminated path; do not also reject the start request.
+    return MessageResult::Resolve();
   }
   return MessageResult::Resolve();
 }
