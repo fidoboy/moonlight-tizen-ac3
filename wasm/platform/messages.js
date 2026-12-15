@@ -2666,6 +2666,9 @@ function handleMessage(msg) {
         case -204:
           directClosingMessage = streamVideoTrackNotSupportedMessage || t('An error occurred while creating the video track for streaming.');
           break;
+        case -205:
+          directClosingMessage = t('The TV media player closed the media source unexpectedly.');
+          break;
         case -300:
           directClosingMessage = t('The TV media player reported an error.');
           break;
@@ -2864,6 +2867,9 @@ function handleMessage(msg) {
           break;
         case -204:
           transitionStatusMessage = streamVideoTrackNotSupportedMessage || t('An error occurred while creating the video track for streaming.');
+          break;
+        case -205:
+          transitionStatusMessage = t('The TV media player closed the media source unexpectedly.');
           break;
         case -300:
           transitionStatusMessage = t('The TV media player reported an error.');
