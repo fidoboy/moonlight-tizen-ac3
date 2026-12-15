@@ -1149,6 +1149,7 @@ int MoonlightInstance::StartupEmssVideoTrack(
   }
 
   ClLogMessage("Inb4 source open\n");
+  g_Instance->m_SourceClosed.store(false, std::memory_order_release);
   g_Instance->m_EmssOpenRequested.store(true, std::memory_order_release);
   g_Instance->m_Source->Open([](EmssOperationResult){});
   if (!g_Instance->WaitFor(&g_Instance->m_EmssStateChanged, [] {
