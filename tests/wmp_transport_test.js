@@ -64,7 +64,7 @@ assert.ok(!emssStopHandler.includes('MSG_STREAM_TERMINATED') &&
 assert.ok(!emssStopHandler.includes('StopPerformanceStatsThread') &&
   !emssStopHandler.includes('UnlockMouse') &&
   emssStopWorker.includes('StopPerformanceStatsThread') &&
-  emssStopWorker.includes('unlockMouseOnMainThread') &&
+  emssStopWorker.includes('MoonlightInstance::UnlockMouseOnMainThread') &&
   emssStopWorker.includes('emscripten_sync_run_in_main_runtime_thread(') &&
   emssStopWorker.includes('EM_FUNC_SIG_V') &&
   emssMain.includes('m_LimelightCleanupPending.store(true') &&
