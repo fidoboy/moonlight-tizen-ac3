@@ -348,13 +348,9 @@ void MoonlightInstance::CloseMediaSource() {
   while (!sourceAlreadyClosedOrDetached) {
     {
       std::unique_lock<std::mutex> lock(m_Mutex);
-      // Open/seek state transitions are asynchronous. Do not request Close
-      // while the SDK is still processing another source-state transition.
-      m_SourceClosedCV.wait(lock, [this] {
-        return !m_EmssStateChangeInProgress.load(std::memory_order_acquire) ||
-          m_SourceClosed.load(std::memory_order_acquire);
-      });
-
+      // Request Close immediately. If EMSS rejects it because an Open/seek/playback
+      // transition is in progress, the timed retry below will try again without
+      // waiting indefinitely for a state callback that may never arrive.
       sourceAlreadyClosedOrDetached =
         m_EmssReadyState == EmssReadyState::kDetached ||
         (m_EmssReadyState == EmssReadyState::kClosed &&
