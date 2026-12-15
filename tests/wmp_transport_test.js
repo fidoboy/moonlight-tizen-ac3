@@ -109,9 +109,12 @@ assert.ok(emssSourceClosed.includes('m_SourceClosed.store(true') &&
 
 assert.ok(emssCloseSource.includes('m_EmssStateChangeInProgress.load') &&
   emssCloseSource.includes('sourceAlreadyClosedOrDetached') &&
-  emssCloseSource.includes('closeRequest.operation_result') &&
+  emssCloseSource.includes('kOpenInProgress') &&
+  emssCloseSource.includes('kPlaybackStateChangeInProgress') &&
+  emssCloseSource.includes('kCloseInProgress') &&
+  emssCloseSource.includes('wait_for(lock, std::chrono::milliseconds(100))') &&
   emssPlayer.includes('m_EmssStateChangeInProgress.store(true'),
-  'EMSS teardown must wait for asynchronous Open/seek transitions before requesting Close and handle immediate Close rejection');
+  'EMSS teardown must wait for asynchronous Open/seek transitions and retry Close only after documented in-progress states');
 
 assert.ok(emssSourceClosed.includes('m_EmssOpenRequested.load') &&
   emssSourceClosed.includes('sourceWasOpeningOrOpen') &&
