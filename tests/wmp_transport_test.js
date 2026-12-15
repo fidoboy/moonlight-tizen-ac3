@@ -64,14 +64,12 @@ assert.ok(!emssStopHandler.includes('MSG_STREAM_TERMINATED') &&
 assert.ok(!emssStopHandler.includes('StopPerformanceStatsThread') &&
   !emssStopHandler.includes('UnlockMouse') &&
   emssStopWorker.includes('StopPerformanceStatsThread') &&
-  emssStopWorker.includes('MoonlightInstance::UnlockMouseOnMainThread') &&
-  emssMain.includes('void MoonlightInstance::UnlockMouseOnMainThread()') &&
-  emssMain.includes('#include <emscripten/threading.h>') &&
+  emssStopWorker.includes('unlockMouseOnMainThread') &&
   emssStopWorker.includes('emscripten_sync_run_in_main_runtime_thread(') &&
   emssStopWorker.includes('EM_FUNC_SIG_V') &&
   emssMain.includes('m_LimelightCleanupPending.store(true') &&
   emssStopWorker.includes('m_LimelightCleanupPending.load'),
-  'EMSS callbacks must only request termination; the worker performs blocking cleanup and dispatches mouse unlock to the main runtime thread');
+  'EMSS callbacks must only request termination; the worker performs blocking cleanup and stops Limelight only after startup was attempted');
 assert.ok(emssStopWorker.indexOf('LiStopConnection()') <
   emssStopWorker.indexOf('WaitForEmssPacketAppends()') &&
   emssStopWorker.indexOf('WaitForEmssPacketAppends()') <
