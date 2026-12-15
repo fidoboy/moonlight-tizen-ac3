@@ -384,9 +384,9 @@ void MoonlightInstance::CloseMediaSource() {
     }
   }
 
-  // Require both independent completion signals: the source must actually
-  // reach ReadyState::kClosed, and the Close operation callback must finish.
-  // Never turn a timeout into successful teardown; remain in closing state.
+  // Require the source to be inactive and the Close operation to have
+  // completed (or to have been unnecessary because it was already closed or
+  // detached). Never turn a timeout into successful teardown.
   std::unique_lock<std::mutex> lock(m_Mutex);
   m_SourceClosedCV.wait(lock, [this] {
     return m_SourceClosed.load(std::memory_order_acquire) &&
