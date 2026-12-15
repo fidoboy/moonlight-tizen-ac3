@@ -66,23 +66,24 @@ assert.ok(!emssStopHandler.includes('MSG_STREAM_TERMINATED') &&
 assert.ok(!emssStopHandler.includes('StopPerformanceStatsThread') &&
   !emssStopHandler.includes('UnlockMouse') &&
   emssStopWorker.includes('StopPerformanceStatsThread') &&
-  emssStopWorker.includes('MoonlightInstance::UnlockMouseOnMainThread') &&
-  emssStopWorker.includes('emscripten_sync_run_in_main_runtime_thread(') &&
-  emssStopWorker.includes('EM_FUNC_SIG_V') &&
+  !emssStopWorker.includes('UnlockMouseOnMainThread') &&
+  !emssStopWorker.includes('emscripten_sync_run_in_main_runtime_thread(') &&
   emssMain.includes('m_LimelightCleanupPending.store(true') &&
   emssStopWorker.includes('m_LimelightCleanupPending.load'),
-  'EMSS callbacks must only request termination; the worker performs blocking cleanup and stops Limelight only after startup was attempted');
+  'EMSS callbacks must only request termination; the worker performs blocking cleanup and conditionally stops an attempted Limelight connection');
 assert.ok(emssStopWorker.includes('LiStopConnection()') &&
   !emssStopWorker.includes('WaitForEmssPacketAppends()') &&
   emssStopWorker.indexOf('LiStopConnection()') <
+    emssStopWorker.indexOf('CloseMediaSource()') &&
+  emssStopWorker.indexOf('CloseMediaSource()') <
+    emssStopWorker.indexOf('MSG_STREAM_TERMINATED') &&
+  emssStopWorker.indexOf('MSG_STREAM_TERMINATED') <
     emssStopWorker.indexOf('DisableAndDrainPerformanceStatsCallbacks()') &&
   emssStopWorker.indexOf('DisableAndDrainPerformanceStatsCallbacks()') <
     emssStopWorker.indexOf('StopPerformanceStatsThread()') &&
-  emssStopWorker.indexOf('StopHardwareMetricsThread()') <
-    emssStopWorker.indexOf('CloseMediaSource()') &&
-  emssStopWorker.indexOf('CloseMediaSource()') <
-    emssStopWorker.indexOf('MSG_STREAM_TERMINATED'),
-  'EMSS terminal notification must follow Limelight shutdown, auxiliary worker cleanup, and media-source teardown without an append-drain barrier');
+  emssStopWorker.indexOf('StopPerformanceStatsThread()') <
+    emssStopWorker.indexOf('StopHardwareMetricsThread()'),
+  'the functional teardown order must stop Limelight, close EMSS and notify JavaScript before draining auxiliary workers, without an append-drain barrier');
 
 const emssConnectionTerminated = fs.readFileSync(path.join(__dirname, '../wasm/connectionlistener.cpp'), 'utf8');
 assert.ok(!emssConnectionTerminated.includes('LiStopConnection()') &&
