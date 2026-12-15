@@ -485,10 +485,11 @@ static void UpdateAudioFecWindowStats(void) {
 }
 
 MoonlightInstance::SourceListener::SourceListener(
-  MoonlightInstance* instance
-) : m_Instance(instance) {}
+  MoonlightInstance* instance, uint64_t generation
+) : m_Instance(instance), m_Generation(generation) {}
 
 void MoonlightInstance::SourceListener::OnSourceOpen() {
+  if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
   ClLogMessage("EMSS::OnOpen\n");
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_EmssReadyState = EmssReadyState::kOpen;
@@ -496,6 +497,7 @@ void MoonlightInstance::SourceListener::OnSourceOpen() {
 }
 
 void MoonlightInstance::SourceListener::OnSourceOpenPending() {
+  if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
   ClLogMessage("EMSS::OnOpenPending\n");
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_EmssReadyState = EmssReadyState::kOpenPending;
@@ -503,19 +505,24 @@ void MoonlightInstance::SourceListener::OnSourceOpenPending() {
 }
 
 void MoonlightInstance::SourceListener::OnSourceClosed() {
+  if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
   ClLogMessage("EMSS::OnClosed\n");
-  std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
-  m_Instance->m_EmssReadyState = EmssReadyState::kClosed;
-  m_Instance->m_SourceClosed.store(true, std::memory_order_release);
-  m_Instance->m_SourceClosedCV.notify_all();
-  m_Instance->m_EmssStateChanged.notify_all();
+  {
+    std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
+    m_Instance->m_EmssReadyState = EmssReadyState::kClosed;
+    m_Instance->m_SourceClosed.store(true, std::memory_order_release);
+    m_Instance->m_SourceClosedCV.notify_all();
+    m_Instance->m_EmssStateChanged.notify_all();
+  }
+  m_Instance->HandleEmssSourceClosed();
 }
 
 MoonlightInstance::AudioTrackListener::AudioTrackListener(
-  MoonlightInstance* instance
-) : m_Instance(instance) {}
+  MoonlightInstance* instance, uint64_t generation
+) : m_Instance(instance), m_Generation(generation) {}
 
 void MoonlightInstance::AudioTrackListener::OnTrackOpen() {
+  if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
   ClLogMessage("AUDIO ElementaryMediaTrack::OnTrackOpen\n");
   const auto activeMode = m_Instance->m_AudioTrack.GetActiveDecodingMode();
   const int activeDecodingMode = !activeMode ? 0 :
@@ -550,6 +557,7 @@ void MoonlightInstance::AudioTrackListener::OnTrackOpen() {
 }
 
 void MoonlightInstance::AudioTrackListener::OnTrackClosed(EmssTrackCloseReason reason) {
+  if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
   const char* reasonName = "unknown";
   switch (reason) {
     case EmssTrackCloseReason::kSourceClosed: reasonName = "source-closed"; break;
@@ -563,6 +571,7 @@ void MoonlightInstance::AudioTrackListener::OnTrackClosed(EmssTrackCloseReason r
   }
   ClLogMessage("AUDIO ElementaryMediaTrack::OnTrackClosed (reason=%s, value=%d)\n",
     reasonName, static_cast<int>(reason));
+  if (reason == EmssTrackCloseReason::kSourceClosed) m_Instance->HandleEmssSourceClosed();
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_AudioStarted = false;
   m_Instance->m_OpusHardwareActive.store(false);
@@ -575,16 +584,18 @@ void MoonlightInstance::AudioTrackListener::OnTrackClosed(EmssTrackCloseReason r
 }
 
 void MoonlightInstance::AudioTrackListener::OnSessionIdChanged(samsung::wasm::SessionId new_session_id) {
+  if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
   ClLogMessage("AUDIO ElementaryMediaTrack::OnSessionIdChanged\n");
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_AudioSessionId.store(new_session_id);
 }
 
 MoonlightInstance::VideoTrackListener::VideoTrackListener(
-  MoonlightInstance* instance
-) : m_Instance(instance) {}
+  MoonlightInstance* instance, uint64_t generation
+) : m_Instance(instance), m_Generation(generation) {}
 
 void MoonlightInstance::VideoTrackListener::OnTrackOpen() {
+  if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
   ClLogMessage("VIDEO ElementaryMediaTrack::OnTrackOpen\n");
   {
     std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
@@ -603,6 +614,7 @@ void MoonlightInstance::VideoTrackListener::OnTrackOpen() {
 }
 
 void MoonlightInstance::VideoTrackListener::OnTrackClosed(EmssTrackCloseReason reason) {
+  if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
   const char* reasonName = "unknown";
   switch (reason) {
     case EmssTrackCloseReason::kSourceClosed: reasonName = "source-closed"; break;
@@ -616,6 +628,7 @@ void MoonlightInstance::VideoTrackListener::OnTrackClosed(EmssTrackCloseReason r
   }
   ClLogMessage("VIDEO ElementaryMediaTrack::OnTrackClosed (reason=%s, value=%d)\n",
     reasonName, static_cast<int>(reason));
+  if (reason == EmssTrackCloseReason::kSourceClosed) m_Instance->HandleEmssSourceClosed();
   {
     std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
     m_Instance->m_VideoStarted = false;
@@ -626,16 +639,18 @@ void MoonlightInstance::VideoTrackListener::OnTrackClosed(EmssTrackCloseReason r
 }
 
 MoonlightInstance::MediaElementListener::MediaElementListener(
-  MoonlightInstance* instance
-) : m_Instance(instance) {}
+  MoonlightInstance* instance, uint64_t generation
+) : m_Instance(instance), m_Generation(generation) {}
 
 void MoonlightInstance::MediaElementListener::OnCanPlay() {
+  if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
   ClLogMessage("HTMLMediaElement::OnCanPlay\n");
 }
 
 void MoonlightInstance::MediaElementListener::OnError(
   samsung::html::MediaError errorCode, const char* errorMessage
 ) {
+  if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
   const int numericErrorCode = static_cast<int>(errorCode);
   const std::string detail = errorMessage ? errorMessage : "";
   // Detaching the already-closed EMSS source clears the persistent media element.
@@ -654,6 +669,7 @@ void MoonlightInstance::MediaElementListener::OnError(
 }
 
 void MoonlightInstance::VideoTrackListener::OnSessionIdChanged(samsung::wasm::SessionId new_session_id) {
+  if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
   ClLogMessage("VIDEO ElementaryMediaTrack::OnSessionIdChanged\n");
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_VideoSessionId.store(new_session_id);
@@ -985,7 +1001,7 @@ int MoonlightInstance::StartupEmssVideoTrack(
               instance->m_VideoTrackAddResult = static_cast<int>(result);
               if (result == EmssOperationResult::kSuccess) {
                 instance->m_VideoTrack = std::move(track);
-                instance->m_VideoTrack.SetListener(&instance->m_VideoTrackListener);
+                instance->m_VideoTrack.SetListener(instance->m_VideoTrackListener.get());
               }
               instance->m_VideoTrackAddCompleted = true;
             }
@@ -1019,7 +1035,7 @@ int MoonlightInstance::StartupEmssVideoTrack(
         return 1;
       }
       g_Instance->m_VideoTrack = std::move(*result);
-      g_Instance->m_VideoTrack.SetListener(&g_Instance->m_VideoTrackListener);
+      g_Instance->m_VideoTrack.SetListener(g_Instance->m_VideoTrackListener.get());
       return 0;
     };
 
@@ -1267,7 +1283,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
               instance->m_AudioTrackAddResult = static_cast<int>(result);
               if (result == EmssOperationResult::kSuccess) {
                 instance->m_AudioTrack = std::move(track);
-                instance->m_AudioTrack.SetListener(&instance->m_AudioTrackListener);
+                instance->m_AudioTrack.SetListener(instance->m_AudioTrackListener.get());
               }
               instance->m_AudioTrackAddCompleted = true;
             }
@@ -1313,7 +1329,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
           return ERROR_AUDIO_TRACK_ADD_FAILED;
         }
         g_Instance->m_AudioTrack = std::move(*result);
-        g_Instance->m_AudioTrack.SetListener(&g_Instance->m_AudioTrackListener);
+        g_Instance->m_AudioTrack.SetListener(g_Instance->m_AudioTrackListener.get());
       }
       return 0;
     };
@@ -1834,7 +1850,7 @@ void MoonlightInstance::DisableAndDrainPerformanceStatsCallbacks() {
 }
 
 int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
-  // Check if video playback has not started
+  if (!g_Instance->IsEmssPacketAdmissionOpen()) return DR_OK;
   if (!g_Instance->m_VideoStarted) {
     return DR_OK;
   }
@@ -2139,6 +2155,11 @@ int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
     beforeRender = LiGetMillis();
   }
 
+  if (!g_Instance->TryBeginEmssPacketAppend()) return DR_OK;
+  struct EmssVideoAppendGuard {
+    MoonlightInstance* instance;
+    ~EmssVideoAppendGuard() { instance->EndEmssPacketAppend(); }
+  } emssVideoAppendGuard{g_Instance};
   if (g_Instance->m_VideoTrack.AppendPacket(pkt)) {
     // Increment packet timestamp for next frame.
     s_pktPts += s_frameDuration;
