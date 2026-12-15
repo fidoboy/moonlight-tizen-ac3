@@ -495,7 +495,9 @@ void MoonlightInstance::SourceListener::OnSourceOpen() {
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_EmssReadyState = EmssReadyState::kOpen;
   m_Instance->m_SourceClosed.store(false, std::memory_order_release);
+  m_Instance->m_EmssStateChangeInProgress.store(false, std::memory_order_release);
   m_Instance->m_EmssStateChanged.notify_all();
+  m_Instance->m_SourceClosedCV.notify_all();
 }
 
 void MoonlightInstance::SourceListener::OnSourceOpenPending() {
@@ -505,6 +507,7 @@ void MoonlightInstance::SourceListener::OnSourceOpenPending() {
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_EmssReadyState = EmssReadyState::kOpenPending;
   m_Instance->m_SourceClosed.store(false, std::memory_order_release);
+  m_Instance->m_EmssStateChangeInProgress.store(true, std::memory_order_release);
   m_Instance->m_EmssStateChanged.notify_all();
 }
 
@@ -519,6 +522,7 @@ void MoonlightInstance::SourceListener::OnSourceClosed() {
       m_Instance->m_EmssReadyState == EmssReadyState::kOpen;
     m_Instance->m_EmssReadyState = EmssReadyState::kClosed;
     m_Instance->m_SourceClosed.store(true, std::memory_order_release);
+    m_Instance->m_EmssStateChangeInProgress.store(false, std::memory_order_release);
     m_Instance->m_SourceClosedCV.notify_all();
     m_Instance->m_EmssStateChanged.notify_all();
   }
@@ -1151,7 +1155,33 @@ int MoonlightInstance::StartupEmssVideoTrack(
   ClLogMessage("Inb4 source open\n");
   g_Instance->m_SourceClosed.store(false, std::memory_order_release);
   g_Instance->m_EmssOpenRequested.store(true, std::memory_order_release);
-  g_Instance->m_Source->Open([](EmssOperationResult){});
+  g_Instance->m_EmssStateChangeInProgress.store(true, std::memory_order_release);
+  const auto openRequest = g_Instance->m_Source->Open([](EmssOperationResult result) {
+    std::unique_lock<std::mutex> lock(g_Instance->m_Mutex);
+    g_Instance->m_EmssStateChangeInProgress.store(false, std::memory_order_release);
+    if (result == EmssOperationResult::kSuccess) {
+      if (!g_Instance->m_SourceClosed.load(std::memory_order_acquire)) {
+        g_Instance->m_EmssReadyState = EmssReadyState::kOpen;
+      }
+    } else {
+      g_Instance->m_EmssReadyState = EmssReadyState::kClosed;
+      g_Instance->m_SourceClosed.store(true, std::memory_order_release);
+    }
+    g_Instance->m_EmssStateChanged.notify_all();
+    g_Instance->m_SourceClosedCV.notify_all();
+  });
+  if (!openRequest) {
+    std::unique_lock<std::mutex> lock(g_Instance->m_Mutex);
+    g_Instance->m_EmssOpenRequested.store(false, std::memory_order_release);
+    g_Instance->m_EmssStateChangeInProgress.store(false, std::memory_order_release);
+    g_Instance->m_EmssReadyState = EmssReadyState::kClosed;
+    g_Instance->m_SourceClosed.store(true, std::memory_order_release);
+    g_Instance->m_EmssStateChanged.notify_all();
+    g_Instance->m_SourceClosedCV.notify_all();
+    ClLogMessage("EMSS::Open request rejected result=%d\n",
+      static_cast<int>(openRequest.operation_result));
+    return MediaSetupWaitFailed("open request");
+  }
   if (!g_Instance->WaitFor(&g_Instance->m_EmssStateChanged, [] {
     return g_Instance->m_EmssReadyState == EmssReadyState::kOpenPending ||
            g_Instance->m_EmssReadyState == EmssReadyState::kOpen;
