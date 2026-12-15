@@ -106,6 +106,11 @@ const emssSourceClosed = emssPlayer.slice(
 assert.ok(emssSourceClosed.includes('m_SourceClosed.store(true') &&
   emssSourceClosed.includes('m_SourceClosedCV.notify_all()'),
   'only the actual EMSS OnSourceClosed state callback may release the teardown barrier');
+
+assert.ok(emssSourceClosed.includes('m_EmssOpenRequested.load') &&
+  emssSourceClosed.includes('sourceWasOpeningOrOpen') &&
+  emssPlayer.includes('m_EmssOpenRequested.store(true'),
+  'the initial detached-to-closed attachment transition must not be mistaken for an unexpected post-Open source closure');
 const emssConnectionThread = emssMain.slice(
   emssMain.indexOf('void* MoonlightInstance::ConnectionThreadFunc'),
   emssMain.indexOf('static void HexStringToBytes')
