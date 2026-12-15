@@ -300,6 +300,15 @@ void MoonlightInstance::HandleEmssSourceClosed() {
     if (m_EmssAdmissionState.compare_exchange_weak(state, updated,
           std::memory_order_acq_rel, std::memory_order_acquire)) break;
   }
+  {
+    std::unique_lock<std::mutex> lock(m_Mutex);
+    m_EmssReadyState = EmssReadyState::kClosed;
+    m_SourceClosed.store(true, std::memory_order_release);
+    m_EmssStateChangeInProgress.store(false, std::memory_order_release);
+    m_SourceClosedCV.notify_all();
+    m_EmssStateChanged.notify_all();
+  }
+
   if (newlySpontaneous) {
     ClLogMessage("EMSS source closed without a preceding Moonlight stop request\n");
     OnConnectionStopped(ERROR_EMSS_SOURCE_CLOSED);
