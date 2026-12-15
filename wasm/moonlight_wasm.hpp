@@ -485,6 +485,7 @@ class MoonlightInstance {
   std::unique_ptr<VideoTrackListener> m_VideoTrackListener;
   std::atomic<uint64_t> m_EmssSessionGeneration{0};
   std::atomic<bool> m_EmssOpenRequested{false};
+  std::atomic<bool> m_EmssStateChangeInProgress{false};
   samsung::html::HTMLMediaElement m_MediaElement;
   std::unique_ptr<samsung::wasm::ElementaryMediaStreamSource> m_Source;
   samsung::wasm::ElementaryMediaTrack m_AudioTrack;
