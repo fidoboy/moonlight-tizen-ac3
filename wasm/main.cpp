@@ -332,24 +332,17 @@ void MoonlightInstance::CloseMediaSource() {
     return;
   }
 
-  const auto currentReadyState = m_Source->GetReadyState();
-  bool sourceAlreadyClosedOrDetached = currentReadyState &&
-    (*currentReadyState == EmssReadyState::kClosed ||
-     *currentReadyState == EmssReadyState::kDetached);
-  if (!currentReadyState) {
-    std::unique_lock<std::mutex> lock(m_Mutex);
-    sourceAlreadyClosedOrDetached =
-      m_EmssReadyState == EmssReadyState::kClosed ||
-      m_EmssReadyState == EmssReadyState::kDetached;
-  }
-
+  bool sourceAlreadyClosedOrDetached = false;
   {
     std::unique_lock<std::mutex> lock(m_Mutex);
-    m_SourceClosed.store(sourceAlreadyClosedOrDetached, std::memory_order_release);
+    sourceAlreadyClosedOrDetached =
+      m_EmssReadyState == EmssReadyState::kDetached ||
+      (m_EmssReadyState == EmssReadyState::kClosed &&
+       m_SourceClosed.load(std::memory_order_acquire));
     m_SourceCloseCallbackCompleted.store(sourceAlreadyClosedOrDetached,
       std::memory_order_release);
-    if (sourceAlreadyClosedOrDetached) {
-      m_EmssReadyState = currentReadyState ? *currentReadyState : m_EmssReadyState;
+    if (m_EmssReadyState == EmssReadyState::kDetached) {
+      m_SourceClosed.store(true, std::memory_order_release);
     }
   }
 
@@ -362,24 +355,14 @@ void MoonlightInstance::CloseMediaSource() {
     });
 
     if (!closeRequest) {
-      const auto stateAfterRejectedClose = m_Source->GetReadyState();
-      if (stateAfterRejectedClose &&
-          (*stateAfterRejectedClose == EmssReadyState::kClosed ||
-           *stateAfterRejectedClose == EmssReadyState::kDetached)) {
-        std::unique_lock<std::mutex> lock(m_Mutex);
-        m_EmssReadyState = *stateAfterRejectedClose;
-        m_SourceClosed.store(true, std::memory_order_release);
-        m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
-        m_SourceClosedCV.notify_all();
-      } else if (closeRequest.operation_result ==
+      if (closeRequest.operation_result ==
           samsung::wasm::OperationResult::kCloseInProgress) {
         std::unique_lock<std::mutex> lock(m_Mutex);
         m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
         m_SourceClosedCV.notify_all();
       } else {
-        ClLogMessage("EMSS::Close request rejected result=%d state_result=%d\n",
-          static_cast<int>(closeRequest.operation_result),
-          static_cast<int>(stateAfterRejectedClose.operation_result));
+        ClLogMessage("EMSS::Close request rejected result=%d\n",
+          static_cast<int>(closeRequest.operation_result));
       }
     }
   }
