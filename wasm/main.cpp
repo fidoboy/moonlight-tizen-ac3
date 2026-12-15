@@ -59,19 +59,17 @@ MoonlightInstance::MoonlightInstance()
     m_VideoStarted(false),
     m_AudioSessionId(0),
     m_VideoSessionId(0),
-    m_MediaElementListener(this),
     m_MediaElement("wasm_module"),
     m_Source(nullptr),
-    m_SourceListener(this),
-    m_AudioTrackListener(this),
-    m_VideoTrackListener(this),
     m_AudioTrack(),
     m_VideoTrack(),
     m_ConnectionCancelled(false),
     m_StopThread(0),
     m_SourceClosed(false),
     m_SourceAttached(false) {
-      m_MediaElement.SetListener(&m_MediaElementListener);
+      m_MediaElementListener = std::make_unique<MediaElementListener>(
+        this, m_EmssSessionGeneration.load(std::memory_order_relaxed));
+      m_MediaElement.SetListener(m_MediaElementListener.get());
       m_Dispatcher.start();
     }
 
@@ -173,7 +171,11 @@ std::string MoonlightInstance::GetNegotiatedAudioInfo() const {
 }
 
 void MoonlightInstance::OnConnectionStopped(uint32_t error) {
-  // Stop overlay-only collection before the connection teardown worker begins.
+  MarkEmssStopRequested();
+  bool expected = false;
+  if (!m_TerminationHandlingStarted.compare_exchange_strong(
+        expected, true, std::memory_order_acq_rel)) return;
+
   {
     std::lock_guard<std::mutex> dispatchLock(m_PerformanceStatsDispatchMutex);
     std::lock_guard<std::mutex> stateLock(m_PerformanceStatsMutex);
@@ -184,41 +186,35 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error) {
   DisableAndDrainPerformanceStatsCallbacks();
   LiSetPerformanceStatsEnabled(false);
   StopPerformanceStatsThread();
-
-  // Not running anymore
   m_Running = false;
-
-  // Unlock the mouse
   UnlockMouse();
 
-  // Stop pending WebGL frame callbacks before the EMSS track is torn down.
-
-  // The teardown worker owns the terminal notification. The UI must not
-  // leave the streaming view until LiStopConnection and EMSS destruction finish.
-  m_TerminationError = static_cast<int>(error);
-  const int stopThreadResult = pthread_create(&m_StopThread, NULL,
-    MoonlightInstance::StopThreadFunc, NULL);
-  if (stopThreadResult != 0) {
-    ClLogMessage("FATAL: could not start stream teardown worker (pthread_create=%d); "
-      "keeping the session in closing state\n", stopThreadResult);
+  const uint64_t state = m_EmssAdmissionState.load(std::memory_order_acquire);
+  m_TerminationError = (state & kEmssSpontaneousClose)
+    ? ERROR_EMSS_SOURCE_CLOSED : static_cast<int>(error);
+  {
+    std::lock_guard<std::mutex> lock(m_TerminationMutex);
+    m_TerminationRequested = true;
   }
+  m_TerminationChanged.notify_all();
 }
 
 void MoonlightInstance::StopConnection() {
+  MarkEmssStopRequested();
   CancelPendingSetup();
-
-  // We'll need to call the listener ourselves since our connection terminated
-  // callback won't be invoked for a manually requested termination.
   OnConnectionStopped(0);
 }
 
 void* MoonlightInstance::StopThreadFunc(void* context) {
-  // We must join the connection thread first, because LiStopConnection must
-  // not be invoked during LiStartConnection. Startup can fail before that
-  // worker is created, so never pass a null pthread handle to pthread_join.
-  if (g_Instance->m_ConnectionThread != 0) {
-    pthread_join(g_Instance->m_ConnectionThread, NULL);
-    g_Instance->m_ConnectionThread = 0;
+  MoonlightInstance* me = static_cast<MoonlightInstance*>(context);
+  {
+    std::unique_lock<std::mutex> lock(me->m_TerminationMutex);
+    me->m_TerminationChanged.wait(lock, [me] { return me->m_TerminationRequested; });
+    me->m_TerminationChanged.wait(lock, [me] { return me->m_ConnectionThreadLaunchResolved; });
+  }
+  if (me->m_ConnectionThread != 0) {
+    pthread_join(me->m_ConnectionThread, NULL);
+    me->m_ConnectionThread = 0;
   }
 
   // Force raise all modifier keys to avoid leaving them down after disconnecting
@@ -229,21 +225,75 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
   LiSendKeyboardEvent(0xA4, KEY_ACTION_UP, 0);
   LiSendKeyboardEvent(0xA5, KEY_ACTION_UP, 0);
 
-  g_Instance->m_Running = false;
-
-  // The input thread only starts after successful connection establishment.
-  if (g_Instance->m_InputThread != 0) {
-    pthread_join(g_Instance->m_InputThread, NULL);
-    g_Instance->m_InputThread = 0;
+  me->m_Running = false;
+  if (me->m_InputThread != 0) {
+    pthread_join(me->m_InputThread, NULL);
+    me->m_InputThread = 0;
   }
-
+  me->SetHardwareMetricsPollingEnabled(false);
+  me->StopHardwareMetricsThread();
   LiStopConnection();
-  g_Instance->CloseMediaSource();
-
-  // Both the connection pipeline and EMSS source are now fully torn down.
+  me->WaitForEmssPacketAppends();
+  me->CloseMediaSource();
   PostToJs(std::string(MSG_STREAM_TERMINATED) +
-    std::to_string(g_Instance->m_TerminationError));
+    std::to_string(me->m_TerminationError));
   return NULL;
+}
+
+bool MoonlightInstance::IsEmssPacketAdmissionOpen() const {
+  return (m_EmssAdmissionState.load(std::memory_order_acquire) & kEmssAdmissionClosed) == 0;
+}
+
+bool MoonlightInstance::TryBeginEmssPacketAppend() {
+  uint64_t state = m_EmssAdmissionState.load(std::memory_order_acquire);
+  for (;;) {
+    if (state & kEmssAdmissionClosed) return false;
+    if ((state & kEmssAppendCountMask) == kEmssAppendCountMask) return false;
+    if (m_EmssAdmissionState.compare_exchange_weak(state, state + 1,
+          std::memory_order_acq_rel, std::memory_order_acquire)) return true;
+  }
+}
+
+void MoonlightInstance::EndEmssPacketAppend() {
+  const uint64_t previous = m_EmssAdmissionState.fetch_sub(1, std::memory_order_acq_rel);
+  if ((previous & kEmssAppendCountMask) == 1) {
+    std::lock_guard<std::mutex> lock(m_EmssAppendDrainMutex);
+    m_EmssAppendDrained.notify_all();
+  }
+}
+
+void MoonlightInstance::MarkEmssStopRequested() {
+  uint64_t state = m_EmssAdmissionState.load(std::memory_order_acquire);
+  while (!m_EmssAdmissionState.compare_exchange_weak(state,
+      state | kEmssAdmissionClosed | kEmssStopRequested,
+      std::memory_order_acq_rel, std::memory_order_acquire)) {}
+}
+
+void MoonlightInstance::HandleEmssSourceClosed() {
+  uint64_t state = m_EmssAdmissionState.load(std::memory_order_acquire);
+  uint64_t updated = 0;
+  bool newlySpontaneous = false;
+  for (;;) {
+    newlySpontaneous = false;
+    updated = state | kEmssAdmissionClosed;
+    if ((state & kEmssStopRequested) == 0) {
+      updated |= kEmssSpontaneousClose;
+      newlySpontaneous = (state & kEmssSpontaneousClose) == 0;
+    }
+    if (m_EmssAdmissionState.compare_exchange_weak(state, updated,
+          std::memory_order_acq_rel, std::memory_order_acquire)) break;
+  }
+  if (newlySpontaneous) {
+    ClLogMessage("EMSS source closed without a preceding Moonlight stop request\n");
+    OnConnectionStopped(ERROR_EMSS_SOURCE_CLOSED);
+  }
+}
+
+void MoonlightInstance::WaitForEmssPacketAppends() {
+  std::unique_lock<std::mutex> lock(m_EmssAppendDrainMutex);
+  m_EmssAppendDrained.wait(lock, [this] {
+    return (m_EmssAdmissionState.load(std::memory_order_acquire) & kEmssAppendCountMask) == 0;
+  });
 }
 
 void MoonlightInstance::CancelPendingSetup() {
@@ -399,35 +449,17 @@ void* MoonlightInstance::ConnectionThreadFunc(void* context) {
     &MoonlightInstance::s_DrCallbacks, &MoonlightInstance::s_ArCallbacks, NULL, 0, NULL, 0,
     me->m_AudioBackend != AudioBackend::Disabled);
   if (err != 0) {
-    {
-      std::lock_guard<std::mutex> dispatchLock(me->m_PerformanceStatsDispatchMutex);
-      std::lock_guard<std::mutex> stateLock(me->m_PerformanceStatsMutex);
-      me->m_PerformanceStatsEnabled.store(false, std::memory_order_relaxed);
-      me->m_PerformanceStatsGeneration.fetch_add(1, std::memory_order_relaxed);
-      me->m_PerformanceStatsSnapshotPending = false;
-    }
-    me->DisableAndDrainPerformanceStatsCallbacks();
-    LiSetPerformanceStatsEnabled(false);
-    me->StopPerformanceStatsThread();
-
-    // A user/host stop already owns teardown through StopThreadFunc, which
-    // is waiting for this connection thread to return. Do not close EMSS twice
-    // or publish an early terminal event from this thread.
-    if (!me->m_ConnectionCancelled) {
-      // No connection-stop callback is guaranteed when LiStartConnectionEx fails
-      // before the session becomes active, so release the idle metrics worker here.
-      me->SetHardwareMetricsPollingEnabled(false);
-      me->StopHardwareMetricsThread();
-      // A failed setup can leave an allocated or attached EMSS source.
-      me->CloseMediaSource();
-      PostToJs(std::string(MSG_STREAM_TERMINATED) + std::to_string(err));
-    }
+    me->MarkEmssStopRequested();
+    emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VI, onConnectionStopped, err);
     return NULL;
   }
 
-  // Set running state before starting connection-specific threads
+  if (me->m_TerminationHandlingStarted.load(std::memory_order_acquire)) return NULL;
   me->m_Running = true;
-
+  if (me->m_TerminationHandlingStarted.load(std::memory_order_acquire)) {
+    me->m_Running = false;
+    return NULL;
+  }
   pthread_create(&me->m_InputThread, NULL, MoonlightInstance::InputThreadFunc, me);
 
   return NULL;
@@ -664,12 +696,49 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   const EmssRenderingMode selectedRenderingMode = EmssRenderingMode::kMediaElement;
   PostToJs("Selecting the rendering mode to: RENDERING_MODE_MEDIA_ELEMENT");
 
+  {
+    std::lock_guard<std::mutex> lock(m_TerminationMutex);
+    m_TerminationRequested = false;
+    m_ConnectionThreadLaunchResolved = false;
+  }
+  m_TerminationHandlingStarted.store(false, std::memory_order_release);
+  m_TerminationError = 0;
+  m_EmssAdmissionState.store(kEmssAdmissionClosed, std::memory_order_release);
+  m_ConnectionThread = 0;
+  const int stopThreadResult = pthread_create(
+    &m_StopThread, NULL, MoonlightInstance::StopThreadFunc, this);
+  if (stopThreadResult != 0) {
+    m_StopThread = 0;
+    SetHardwareMetricsPollingEnabled(false);
+    StopHardwareMetricsThread();
+    ClLogMessage("Unable to start the teardown worker (pthread_create=%d)\n", stopThreadResult);
+    return MessageResult::Reject();
+  }
+
+  const uint64_t sessionGeneration =
+    m_EmssSessionGeneration.fetch_add(1, std::memory_order_acq_rel) + 1;
+  if (m_MediaElementListener)
+    m_RetiredMediaElementListeners.emplace_back(std::move(m_MediaElementListener));
+  if (m_SourceListener)
+    m_RetiredSourceListeners.emplace_back(std::move(m_SourceListener));
+  if (m_AudioTrackListener)
+    m_RetiredAudioTrackListeners.emplace_back(std::move(m_AudioTrackListener));
+  if (m_VideoTrackListener)
+    m_RetiredVideoTrackListeners.emplace_back(std::move(m_VideoTrackListener));
+  m_MediaElementListener = std::make_unique<MediaElementListener>(this, sessionGeneration);
+  m_SourceListener = std::make_unique<SourceListener>(this, sessionGeneration);
+  m_AudioTrackListener = std::make_unique<AudioTrackListener>(this, sessionGeneration);
+  m_VideoTrackListener = std::make_unique<VideoTrackListener>(this, sessionGeneration);
+  m_MediaElement.SetListener(m_MediaElementListener.get());
+
   m_Source = std::make_unique<samsung::wasm::ElementaryMediaStreamSource>(
     selectedLatencyMode,
     selectedRenderingMode
   );
   // Set the source listener to the media source
-  m_Source->SetListener(&m_SourceListener);
+  m_Source->SetListener(m_SourceListener.get());
+  if (!m_TerminationHandlingStarted.load(std::memory_order_acquire))
+    m_EmssAdmissionState.store(0, std::memory_order_release);
 
   // Store the parameters from the start message
   m_Host = host;
@@ -706,17 +775,28 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   LiSetPerformanceStatsEnabled(false);
   PostToJs(std::string("StatsStateMsg: ") + (performanceStats ? "1" : "0"));
 
-  // MediaElement requires no WebGL surface initialization. Start the connection now.
-  const int connectionThreadResult = pthread_create(
-    &m_ConnectionThread, NULL, MoonlightInstance::ConnectionThreadFunc, this);
-  if (connectionThreadResult != 0) {
-    SetHardwareMetricsPollingEnabled(false);
-    StopHardwareMetricsThread();
-    ClLogMessage("Unable to start the connection worker (pthread_create=%d)\n",
-      connectionThreadResult);
-    return MessageResult::Reject();
+  if (m_TerminationHandlingStarted.load(std::memory_order_acquire)) {
+    {
+      std::lock_guard<std::mutex> lock(m_TerminationMutex);
+      m_ConnectionThreadLaunchResolved = true;
+    }
+    m_TerminationChanged.notify_all();
+    return MessageResult::Resolve();
   }
 
+  const int connectionThreadResult = pthread_create(
+    &m_ConnectionThread, NULL, MoonlightInstance::ConnectionThreadFunc, this);
+  {
+    std::lock_guard<std::mutex> lock(m_TerminationMutex);
+    m_ConnectionThreadLaunchResolved = true;
+  }
+  m_TerminationChanged.notify_all();
+  if (connectionThreadResult != 0) {
+    m_ConnectionThread = 0;
+    MarkEmssStopRequested();
+    OnConnectionStopped(static_cast<uint32_t>(-1));
+    return MessageResult::Reject();
+  }
   return MessageResult::Resolve();
 }
 
