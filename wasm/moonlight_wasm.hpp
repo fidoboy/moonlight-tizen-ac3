@@ -201,6 +201,7 @@ class MoonlightInstance {
   void OnConnectionStopped(uint32_t error);
   void OnConnectionStarted(uint32_t error);
   void StopConnection();
+  static void UnlockMouseOnMainThread();
   void CancelPendingSetup();
   void CloseMediaSource();
   bool IsEmssPacketAdmissionOpen() const;
