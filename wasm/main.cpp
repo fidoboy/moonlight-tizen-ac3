@@ -335,6 +335,13 @@ void MoonlightInstance::CloseMediaSource() {
   bool sourceAlreadyClosedOrDetached = false;
   {
     std::unique_lock<std::mutex> lock(m_Mutex);
+    // Open/seek state transitions are asynchronous. Do not request Close while
+    // the SDK still reports a state transition in progress.
+    m_SourceClosedCV.wait(lock, [this] {
+      return !m_EmssStateChangeInProgress.load(std::memory_order_acquire) ||
+        m_SourceClosed.load(std::memory_order_acquire);
+    });
+
     sourceAlreadyClosedOrDetached =
       m_EmssReadyState == EmssReadyState::kDetached ||
       (m_EmssReadyState == EmssReadyState::kClosed &&
@@ -343,6 +350,8 @@ void MoonlightInstance::CloseMediaSource() {
       std::memory_order_release);
     if (m_EmssReadyState == EmssReadyState::kDetached) {
       m_SourceClosed.store(true, std::memory_order_release);
+    } else if (!sourceAlreadyClosedOrDetached) {
+      m_EmssStateChangeInProgress.store(true, std::memory_order_release);
     }
   }
 
@@ -350,20 +359,24 @@ void MoonlightInstance::CloseMediaSource() {
     const auto closeRequest = m_Source->Close([](samsung::wasm::OperationResult err) {
       ClLogMessage("EMSS::Close callback result=%d\n", static_cast<int>(err));
       std::unique_lock<std::mutex> lock(g_Instance->m_Mutex);
+      g_Instance->m_EmssStateChangeInProgress.store(false, std::memory_order_release);
       g_Instance->m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
       g_Instance->m_SourceClosedCV.notify_all();
     });
 
     if (!closeRequest) {
-      if (closeRequest.operation_result ==
-          samsung::wasm::OperationResult::kCloseInProgress) {
+      {
         std::unique_lock<std::mutex> lock(m_Mutex);
         m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
+        if (closeRequest.operation_result !=
+              samsung::wasm::OperationResult::kCloseInProgress ||
+            m_SourceClosed.load(std::memory_order_acquire)) {
+          m_EmssStateChangeInProgress.store(false, std::memory_order_release);
+        }
         m_SourceClosedCV.notify_all();
-      } else {
-        ClLogMessage("EMSS::Close request rejected result=%d\n",
-          static_cast<int>(closeRequest.operation_result));
       }
+      ClLogMessage("EMSS::Close request rejected result=%d\n",
+        static_cast<int>(closeRequest.operation_result));
     }
   }
 
