@@ -333,29 +333,30 @@ void MoonlightInstance::CloseMediaSource() {
   }
 
   bool sourceAlreadyClosedOrDetached = false;
-  {
-    std::unique_lock<std::mutex> lock(m_Mutex);
-    // Open/seek state transitions are asynchronous. Do not request Close while
-    // the SDK still reports a state transition in progress.
-    m_SourceClosedCV.wait(lock, [this] {
-      return !m_EmssStateChangeInProgress.load(std::memory_order_acquire) ||
-        m_SourceClosed.load(std::memory_order_acquire);
-    });
+  while (!sourceAlreadyClosedOrDetached) {
+    {
+      std::unique_lock<std::mutex> lock(m_Mutex);
+      // Open/seek state transitions are asynchronous. Do not request Close
+      // while the SDK is still processing another source-state transition.
+      m_SourceClosedCV.wait(lock, [this] {
+        return !m_EmssStateChangeInProgress.load(std::memory_order_acquire) ||
+          m_SourceClosed.load(std::memory_order_acquire);
+      });
 
-    sourceAlreadyClosedOrDetached =
-      m_EmssReadyState == EmssReadyState::kDetached ||
-      (m_EmssReadyState == EmssReadyState::kClosed &&
-       m_SourceClosed.load(std::memory_order_acquire));
-    m_SourceCloseCallbackCompleted.store(sourceAlreadyClosedOrDetached,
-      std::memory_order_release);
-    if (m_EmssReadyState == EmssReadyState::kDetached) {
-      m_SourceClosed.store(true, std::memory_order_release);
-    } else if (!sourceAlreadyClosedOrDetached) {
+      sourceAlreadyClosedOrDetached =
+        m_EmssReadyState == EmssReadyState::kDetached ||
+        (m_EmssReadyState == EmssReadyState::kClosed &&
+         m_SourceClosed.load(std::memory_order_acquire));
+      if (sourceAlreadyClosedOrDetached) {
+        m_SourceClosed.store(true, std::memory_order_release);
+        m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
+        break;
+      }
+
       m_EmssStateChangeInProgress.store(true, std::memory_order_release);
+      m_SourceCloseCallbackCompleted.store(false, std::memory_order_release);
     }
-  }
 
-  if (!sourceAlreadyClosedOrDetached) {
     const auto closeRequest = m_Source->Close([](samsung::wasm::OperationResult err) {
       ClLogMessage("EMSS::Close callback result=%d\n", static_cast<int>(err));
       std::unique_lock<std::mutex> lock(g_Instance->m_Mutex);
@@ -364,20 +365,57 @@ void MoonlightInstance::CloseMediaSource() {
       g_Instance->m_SourceClosedCV.notify_all();
     });
 
-    if (!closeRequest) {
-      {
-        std::unique_lock<std::mutex> lock(m_Mutex);
-        m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
-        if (closeRequest.operation_result !=
-              samsung::wasm::OperationResult::kCloseInProgress ||
-            m_SourceClosed.load(std::memory_order_acquire)) {
-          m_EmssStateChangeInProgress.store(false, std::memory_order_release);
-        }
-        m_SourceClosedCV.notify_all();
-      }
-      ClLogMessage("EMSS::Close request rejected result=%d\n",
-        static_cast<int>(closeRequest.operation_result));
+    if (closeRequest) {
+      break;
     }
+
+    const auto operationResult = closeRequest.operation_result;
+    {
+      std::unique_lock<std::mutex> lock(m_Mutex);
+      if (m_SourceClosed.load(std::memory_order_acquire)) {
+        sourceAlreadyClosedOrDetached = true;
+        m_EmssStateChangeInProgress.store(false, std::memory_order_release);
+        m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
+      } else if (operationResult == samsung::wasm::OperationResult::kCloseInProgress) {
+        // A close transition is already running; its OnSourceClosed event is
+        // the completion signal even though this request has no callback.
+        m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
+      } else if (operationResult == samsung::wasm::OperationResult::kSourceNotAttached) {
+        m_EmssReadyState = EmssReadyState::kDetached;
+        m_SourceClosed.store(true, std::memory_order_release);
+        m_EmssStateChangeInProgress.store(false, std::memory_order_release);
+        m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
+        sourceAlreadyClosedOrDetached = true;
+      } else if (operationResult == samsung::wasm::OperationResult::kOpenInProgress ||
+                 operationResult == samsung::wasm::OperationResult::kPlaybackStateChangeInProgress ||
+                 operationResult == samsung::wasm::OperationResult::kAlreadyInProgress) {
+        // The rejected request did not start a Close operation. Retry after the
+        // in-progress Open/seek/playback transition has had time to complete.
+        m_EmssStateChangeInProgress.store(false, std::memory_order_release);
+        m_SourceCloseCallbackCompleted.store(false, std::memory_order_release);
+      } else {
+        m_EmssStateChangeInProgress.store(false, std::memory_order_release);
+        m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
+      }
+      m_SourceClosedCV.notify_all();
+    }
+
+    if (sourceAlreadyClosedOrDetached ||
+        operationResult == samsung::wasm::OperationResult::kCloseInProgress) {
+      break;
+    }
+
+    if (operationResult == samsung::wasm::OperationResult::kOpenInProgress ||
+        operationResult == samsung::wasm::OperationResult::kPlaybackStateChangeInProgress ||
+        operationResult == samsung::wasm::OperationResult::kAlreadyInProgress) {
+      std::unique_lock<std::mutex> lock(m_Mutex);
+      m_SourceClosedCV.wait_for(lock, std::chrono::milliseconds(100));
+      continue;
+    }
+
+    ClLogMessage("EMSS::Close request rejected result=%d\n",
+      static_cast<int>(operationResult));
+    break;
   }
 
   // Require the source to be inactive and the Close operation to have
