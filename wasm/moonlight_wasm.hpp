@@ -462,7 +462,7 @@ class MoonlightInstance {
   bool m_TerminationRequested{false};
   bool m_ConnectionThreadLaunchResolved{false};
   std::atomic<bool> m_TerminationHandlingStarted{false};
-  std::atomic<bool> m_LimelightStartAttempted{false};
+  std::atomic<bool> m_LimelightCleanupPending{false};
   static constexpr uint64_t kEmssAdmissionClosed = uint64_t(1) << 63;
   static constexpr uint64_t kEmssStopRequested = uint64_t(1) << 62;
   static constexpr uint64_t kEmssSpontaneousClose = uint64_t(1) << 61;
