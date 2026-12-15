@@ -48,6 +48,7 @@ enum {
 #define PULSE_QUEUE_MAX_DURATION_NS 500000000ull
 
 static pulseaudio_api_t s_api;
+static audio_out_h s_output;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t s_cond = PTHREAD_COND_INITIALIZER;
 static pthread_t s_worker;
