@@ -332,25 +332,57 @@ void MoonlightInstance::CloseMediaSource() {
     return;
   }
 
-  {
+  const auto currentReadyState = m_Source->GetReadyState();
+  bool sourceAlreadyClosedOrDetached = currentReadyState &&
+    (*currentReadyState == EmssReadyState::kClosed ||
+     *currentReadyState == EmssReadyState::kDetached);
+  if (!currentReadyState) {
     std::unique_lock<std::mutex> lock(m_Mutex);
-    // A media-source error may have closed EMSS before the connection teardown
-    // starts. Preserve that already-observed state instead of waiting for a
-    // second OnSourceClosed event that cannot occur.
-    m_SourceClosed = (m_EmssReadyState == EmssReadyState::kClosed);
-    m_SourceCloseCallbackCompleted = false;
+    sourceAlreadyClosedOrDetached =
+      m_EmssReadyState == EmssReadyState::kClosed ||
+      m_EmssReadyState == EmssReadyState::kDetached;
   }
 
-  m_Source->Close([](samsung::wasm::OperationResult err) {
-    g_Instance->m_AudioTrack = samsung::wasm::ElementaryMediaTrack();
-    g_Instance->m_VideoTrack = samsung::wasm::ElementaryMediaTrack();
+  {
+    std::unique_lock<std::mutex> lock(m_Mutex);
+    m_SourceClosed.store(sourceAlreadyClosedOrDetached, std::memory_order_release);
+    m_SourceCloseCallbackCompleted.store(sourceAlreadyClosedOrDetached,
+      std::memory_order_release);
+    if (sourceAlreadyClosedOrDetached) {
+      m_EmssReadyState = currentReadyState ? *currentReadyState : m_EmssReadyState;
+    }
+  }
 
-    // The operation callback alone is not proof that the source reached
-    // ReadyState::kClosed. SourceListener::OnSourceClosed owns that barrier.
-    std::unique_lock<std::mutex> lock(g_Instance->m_Mutex);
-    g_Instance->m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
-    g_Instance->m_SourceClosedCV.notify_all();
-  });
+  if (!sourceAlreadyClosedOrDetached) {
+    const auto closeRequest = m_Source->Close([](samsung::wasm::OperationResult err) {
+      ClLogMessage("EMSS::Close callback result=%d\n", static_cast<int>(err));
+      std::unique_lock<std::mutex> lock(g_Instance->m_Mutex);
+      g_Instance->m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
+      g_Instance->m_SourceClosedCV.notify_all();
+    });
+
+    if (!closeRequest) {
+      const auto stateAfterRejectedClose = m_Source->GetReadyState();
+      if (stateAfterRejectedClose &&
+          (*stateAfterRejectedClose == EmssReadyState::kClosed ||
+           *stateAfterRejectedClose == EmssReadyState::kDetached)) {
+        std::unique_lock<std::mutex> lock(m_Mutex);
+        m_EmssReadyState = *stateAfterRejectedClose;
+        m_SourceClosed.store(true, std::memory_order_release);
+        m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
+        m_SourceClosedCV.notify_all();
+      } else if (closeRequest.operation_result ==
+          samsung::wasm::OperationResult::kCloseInProgress) {
+        std::unique_lock<std::mutex> lock(m_Mutex);
+        m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
+        m_SourceClosedCV.notify_all();
+      } else {
+        ClLogMessage("EMSS::Close request rejected result=%d state_result=%d\n",
+          static_cast<int>(closeRequest.operation_result),
+          static_cast<int>(stateAfterRejectedClose.operation_result));
+      }
+    }
+  }
 
   // Require both independent completion signals: the source must actually
   // reach ReadyState::kClosed, and the Close operation callback must finish.
@@ -361,6 +393,10 @@ void MoonlightInstance::CloseMediaSource() {
       m_SourceCloseCallbackCompleted.load(std::memory_order_acquire);
   });
   lock.unlock();
+
+  // Release track handles only after source shutdown has been observed.
+  m_AudioTrack = samsung::wasm::ElementaryMediaTrack();
+  m_VideoTrack = samsung::wasm::ElementaryMediaTrack();
 
   // Detach before releasing the C++ source object.
   m_MediaElement.SetSrc(nullptr);
