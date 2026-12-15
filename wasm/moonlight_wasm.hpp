@@ -203,6 +203,7 @@ class MoonlightInstance {
   void StopConnection();
   void CancelPendingSetup();
   void CloseMediaSource();
+  static void RequestEmssSourceCloseOnMainThread();
   bool IsEmssPacketAdmissionOpen() const;
   bool TryBeginEmssPacketAppend();
   void EndEmssPacketAppend();
@@ -492,6 +493,7 @@ class MoonlightInstance {
   samsung::wasm::ElementaryMediaTrack m_VideoTrack;
   std::atomic<bool> m_SourceClosed;
   std::atomic<bool> m_SourceCloseCallbackCompleted{false};
+  std::atomic<int> m_EmssCloseRequestResult{static_cast<int>(samsung::wasm::OperationResult::kFailed)};
   std::condition_variable m_SourceClosedCV;
   std::atomic<bool> m_SourceAttached;
 };
