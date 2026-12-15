@@ -176,6 +176,9 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error) {
   if (!m_TerminationHandlingStarted.compare_exchange_strong(
         expected, true, std::memory_order_acq_rel)) return;
 
+  // Also release bootstrap/setup waits when EMSS closes spontaneously.
+  CancelPendingSetup();
+
   {
     std::lock_guard<std::mutex> dispatchLock(m_PerformanceStatsDispatchMutex);
     std::lock_guard<std::mutex> stateLock(m_PerformanceStatsMutex);
