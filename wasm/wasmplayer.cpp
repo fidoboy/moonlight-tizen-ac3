@@ -1166,6 +1166,9 @@ int MoonlightInstance::StartupEmssVideoTrack(
     } else {
       g_Instance->m_EmssReadyState = EmssReadyState::kClosed;
       g_Instance->m_SourceClosed.store(true, std::memory_order_release);
+      g_Instance->m_ConnectionCancelled.store(true, std::memory_order_release);
+      g_Instance->m_EmssAudioStateChanged.notify_all();
+      g_Instance->m_EmssVideoStateChanged.notify_all();
     }
     g_Instance->m_EmssStateChanged.notify_all();
     g_Instance->m_SourceClosedCV.notify_all();
