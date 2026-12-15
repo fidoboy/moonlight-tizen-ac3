@@ -91,14 +91,14 @@ assert.ok(emssMain.includes('MarkEmssStopRequested()') &&
   emssPlayer.includes('m_EmssSessionGeneration'),
   'EMSS source closure must close shared audio/video admission and ignore callbacks from retired source generations');
 assert.ok(emssCloseSource.includes('m_SourceClosedCV.wait(') &&
-  !emssCloseSource.includes('wait_for(') &&
+  emssCloseSource.includes('wait_for(lock, std::chrono::milliseconds(100))') &&
   emssCloseSource.includes('m_MediaElement.SetSrc(nullptr)') &&
   emssCloseSource.includes('m_Source.reset()') &&
   emssCloseSource.includes('m_SourceCloseCallbackCompleted.load') &&
   emssCloseSource.includes('m_SourceClosed.load') &&
   emssCloseSource.includes('m_EmssReadyState == EmssReadyState::kClosed') &&
   !emssCloseSource.includes('m_SourceClosed = true'),
-  'EMSS teardown must wait for close completion, detach the source, and destroy it without timeout success');
+  'EMSS teardown must wait for close completion, use timed retries only for in-progress SDK state changes, detach the source, and never turn a timeout into success');
 const emssSourceClosed = emssPlayer.slice(
   emssPlayer.indexOf('void MoonlightInstance::SourceListener::OnSourceClosed'),
   emssPlayer.indexOf('MoonlightInstance::AudioTrackListener::AudioTrackListener')
