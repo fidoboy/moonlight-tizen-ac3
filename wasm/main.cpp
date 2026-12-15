@@ -349,6 +349,7 @@ void MoonlightInstance::CloseMediaSource() {
          m_SourceClosed.load(std::memory_order_acquire));
       if (sourceAlreadyClosedOrDetached) {
         m_SourceClosed.store(true, std::memory_order_release);
+        m_EmssStateChangeInProgress.store(false, std::memory_order_release);
         m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
         break;
       }
