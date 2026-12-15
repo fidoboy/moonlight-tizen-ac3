@@ -214,16 +214,8 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
     me->m_TerminationChanged.wait(lock, [me] { return me->m_ConnectionThreadLaunchResolved; });
   }
 
-  {
-    std::lock_guard<std::mutex> dispatchLock(me->m_PerformanceStatsDispatchMutex);
-    std::lock_guard<std::mutex> stateLock(me->m_PerformanceStatsMutex);
-    me->m_PerformanceStatsEnabled.store(false, std::memory_order_relaxed);
-    me->m_PerformanceStatsGeneration.fetch_add(1, std::memory_order_relaxed);
-    me->m_PerformanceStatsSnapshotPending = false;
-  }
-  me->DisableAndDrainPerformanceStatsCallbacks();
-  LiSetPerformanceStatsEnabled(false);
-  me->StopPerformanceStatsThread();
+  // Preserve the established teardown order: stop the connection worker,
+  // then the input worker, then the Limelight pipeline, and finally EMSS.
   emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_V, MoonlightInstance::UnlockMouseOnMainThread);
 
   if (me->m_ConnectionThread != 0) {
@@ -246,12 +238,26 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
     pthread_join(me->m_InputThread, NULL);
     me->m_InputThread = 0;
   }
-  me->SetHardwareMetricsPollingEnabled(false);
-  me->StopHardwareMetricsThread();
+
   if (me->m_LimelightCleanupPending.load(std::memory_order_acquire)) {
     LiStopConnection();
   }
-  me->WaitForEmssPacketAppends();
+
+  // LiStopConnection has joined the packet-producing workers. Drain and stop
+  // auxiliary statistics/metrics workers only after the media pipeline stops.
+  {
+    std::lock_guard<std::mutex> dispatchLock(me->m_PerformanceStatsDispatchMutex);
+    std::lock_guard<std::mutex> stateLock(me->m_PerformanceStatsMutex);
+    me->m_PerformanceStatsEnabled.store(false, std::memory_order_relaxed);
+    me->m_PerformanceStatsGeneration.fetch_add(1, std::memory_order_relaxed);
+    me->m_PerformanceStatsSnapshotPending = false;
+  }
+  me->DisableAndDrainPerformanceStatsCallbacks();
+  LiSetPerformanceStatsEnabled(false);
+  me->StopPerformanceStatsThread();
+  me->SetHardwareMetricsPollingEnabled(false);
+  me->StopHardwareMetricsThread();
+
   me->CloseMediaSource();
   PostToJs(std::string(MSG_STREAM_TERMINATED) +
     std::to_string(me->m_TerminationError));
