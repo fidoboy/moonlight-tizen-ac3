@@ -60,6 +60,14 @@ const emssCloseSource = emssMain.slice(
 assert.ok(!emssStopHandler.includes('MSG_STREAM_TERMINATED') &&
   emssStopHandler.includes('m_TerminationError'),
   'EMSS must not notify the UI from the stop-request callback');
+
+assert.ok(!emssStopHandler.includes('StopPerformanceStatsThread') &&
+  !emssStopHandler.includes('UnlockMouse') &&
+  emssStopWorker.includes('StopPerformanceStatsThread') &&
+  emssStopWorker.includes('unlockMouseOnMainThread') &&
+  emssMain.includes('m_LimelightStartAttempted.store(true') &&
+  emssStopWorker.includes('m_LimelightStartAttempted.load'),
+  'EMSS callbacks must only request termination; the worker performs blocking cleanup and stops Limelight only after startup was attempted');
 assert.ok(emssStopWorker.indexOf('LiStopConnection()') <
   emssStopWorker.indexOf('WaitForEmssPacketAppends()') &&
   emssStopWorker.indexOf('WaitForEmssPacketAppends()') <
