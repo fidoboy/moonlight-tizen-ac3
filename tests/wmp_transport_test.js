@@ -70,13 +70,17 @@ assert.ok(!emssStopHandler.includes('StopPerformanceStatsThread') &&
   emssMain.includes('m_LimelightCleanupPending.store(true') &&
   emssStopWorker.includes('m_LimelightCleanupPending.load'),
   'EMSS callbacks must only request termination; the worker performs blocking cleanup and stops Limelight only after startup was attempted');
-assert.ok(emssStopWorker.indexOf('LiStopConnection()') <
-  emssStopWorker.indexOf('WaitForEmssPacketAppends()') &&
-  emssStopWorker.indexOf('WaitForEmssPacketAppends()') <
-  emssStopWorker.indexOf('CloseMediaSource()') &&
+assert.ok(emssStopWorker.includes('LiStopConnection()') &&
+  !emssStopWorker.includes('WaitForEmssPacketAppends()') &&
+  emssStopWorker.indexOf('LiStopConnection()') <
+    emssStopWorker.indexOf('DisableAndDrainPerformanceStatsCallbacks()') &&
+  emssStopWorker.indexOf('DisableAndDrainPerformanceStatsCallbacks()') <
+    emssStopWorker.indexOf('StopPerformanceStatsThread()') &&
+  emssStopWorker.indexOf('StopHardwareMetricsThread()') <
+    emssStopWorker.indexOf('CloseMediaSource()') &&
   emssStopWorker.indexOf('CloseMediaSource()') <
-  emssStopWorker.indexOf('MSG_STREAM_TERMINATED'),
-  'EMSS terminal notification must follow Limelight shutdown, append drain, and media-source teardown');
+    emssStopWorker.indexOf('MSG_STREAM_TERMINATED'),
+  'EMSS terminal notification must follow Limelight shutdown, auxiliary worker cleanup, and media-source teardown without an append-drain barrier');
 
 const emssConnectionTerminated = fs.readFileSync(path.join(__dirname, '../wasm/connectionlistener.cpp'), 'utf8');
 assert.ok(!emssConnectionTerminated.includes('LiStopConnection()') &&
