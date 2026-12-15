@@ -1156,14 +1156,21 @@ int MoonlightInstance::StartupEmssVideoTrack(
   g_Instance->m_EmssStateChangeInProgress.store(true, std::memory_order_release);
   const auto openRequest = g_Instance->m_Source->Open([](EmssOperationResult result) {
     std::unique_lock<std::mutex> lock(g_Instance->m_Mutex);
-    g_Instance->m_EmssStateChangeInProgress.store(false, std::memory_order_release);
     if (result == EmssOperationResult::kSuccess) {
-      if (!g_Instance->m_SourceClosed.load(std::memory_order_acquire)) {
+      if (g_Instance->m_SourceClosed.load(std::memory_order_acquire)) {
+        g_Instance->m_EmssStateChangeInProgress.store(false, std::memory_order_release);
+      } else if (g_Instance->m_EmssReadyState == EmssReadyState::kOpenPending) {
+        // The Open request completed, but the pipeline is still completing a
+        // source-state transition (or a seek). Wait for OnSourceOpen/Closed.
+        g_Instance->m_EmssStateChangeInProgress.store(true, std::memory_order_release);
+      } else {
         g_Instance->m_EmssReadyState = EmssReadyState::kOpen;
+        g_Instance->m_EmssStateChangeInProgress.store(false, std::memory_order_release);
       }
     } else {
       g_Instance->m_EmssReadyState = EmssReadyState::kClosed;
       g_Instance->m_SourceClosed.store(true, std::memory_order_release);
+      g_Instance->m_EmssStateChangeInProgress.store(false, std::memory_order_release);
       g_Instance->m_ConnectionCancelled.store(true, std::memory_order_release);
       g_Instance->m_EmssAudioStateChanged.notify_all();
       g_Instance->m_EmssVideoStateChanged.notify_all();
