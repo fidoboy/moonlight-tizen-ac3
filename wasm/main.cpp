@@ -473,6 +473,9 @@ void* MoonlightInstance::ConnectionThreadFunc(void* context) {
     &MoonlightInstance::s_DrCallbacks, &MoonlightInstance::s_ArCallbacks, NULL, 0, NULL, 0,
     me->m_AudioBackend != AudioBackend::Disabled);
   if (err != 0) {
+    // LiStartConnectionEx performs its own LiStopConnection() cleanup on
+    // every staged failure; a direct pre-stage return has nothing to stop.
+    me->m_LimelightStartAttempted.store(false, std::memory_order_release);
     me->MarkEmssStopRequested();
     emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VI, onConnectionStopped, err);
     return NULL;
