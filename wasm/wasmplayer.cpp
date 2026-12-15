@@ -490,6 +490,7 @@ MoonlightInstance::SourceListener::SourceListener(
 
 void MoonlightInstance::SourceListener::OnSourceOpen() {
   if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
+  if (!m_Instance->IsEmssPacketAdmissionOpen()) return;
   ClLogMessage("EMSS::OnOpen\n");
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_EmssReadyState = EmssReadyState::kOpen;
@@ -499,6 +500,7 @@ void MoonlightInstance::SourceListener::OnSourceOpen() {
 
 void MoonlightInstance::SourceListener::OnSourceOpenPending() {
   if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
+  if (!m_Instance->IsEmssPacketAdmissionOpen()) return;
   ClLogMessage("EMSS::OnOpenPending\n");
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_EmssReadyState = EmssReadyState::kOpenPending;
@@ -536,6 +538,7 @@ MoonlightInstance::AudioTrackListener::AudioTrackListener(
 
 void MoonlightInstance::AudioTrackListener::OnTrackOpen() {
   if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
+  if (!m_Instance->IsEmssPacketAdmissionOpen()) return;
   ClLogMessage("AUDIO ElementaryMediaTrack::OnTrackOpen\n");
   const auto activeMode = m_Instance->m_AudioTrack.GetActiveDecodingMode();
   const int activeDecodingMode = !activeMode ? 0 :
@@ -598,6 +601,7 @@ void MoonlightInstance::AudioTrackListener::OnTrackClosed(EmssTrackCloseReason r
 
 void MoonlightInstance::AudioTrackListener::OnSessionIdChanged(samsung::wasm::SessionId new_session_id) {
   if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
+  if (!m_Instance->IsEmssPacketAdmissionOpen()) return;
   ClLogMessage("AUDIO ElementaryMediaTrack::OnSessionIdChanged\n");
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_AudioSessionId.store(new_session_id);
@@ -609,6 +613,7 @@ MoonlightInstance::VideoTrackListener::VideoTrackListener(
 
 void MoonlightInstance::VideoTrackListener::OnTrackOpen() {
   if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
+  if (!m_Instance->IsEmssPacketAdmissionOpen()) return;
   ClLogMessage("VIDEO ElementaryMediaTrack::OnTrackOpen\n");
   {
     std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
@@ -657,6 +662,7 @@ MoonlightInstance::MediaElementListener::MediaElementListener(
 
 void MoonlightInstance::MediaElementListener::OnCanPlay() {
   if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
+  if (!m_Instance->IsEmssPacketAdmissionOpen()) return;
   ClLogMessage("HTMLMediaElement::OnCanPlay\n");
 }
 
@@ -664,6 +670,7 @@ void MoonlightInstance::MediaElementListener::OnError(
   samsung::html::MediaError errorCode, const char* errorMessage
 ) {
   if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
+  if (!m_Instance->IsEmssPacketAdmissionOpen()) return;
   const int numericErrorCode = static_cast<int>(errorCode);
   const std::string detail = errorMessage ? errorMessage : "";
   // Detaching the already-closed EMSS source clears the persistent media element.
@@ -683,6 +690,7 @@ void MoonlightInstance::MediaElementListener::OnError(
 
 void MoonlightInstance::VideoTrackListener::OnSessionIdChanged(samsung::wasm::SessionId new_session_id) {
   if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
+  if (!m_Instance->IsEmssPacketAdmissionOpen()) return;
   ClLogMessage("VIDEO ElementaryMediaTrack::OnSessionIdChanged\n");
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_VideoSessionId.store(new_session_id);
