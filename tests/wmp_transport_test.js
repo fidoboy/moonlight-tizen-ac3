@@ -105,7 +105,12 @@ const emssSourceClosed = emssPlayer.slice(
 );
 assert.ok(emssSourceClosed.includes('m_SourceClosed.store(true') &&
   emssSourceClosed.includes('m_SourceClosedCV.notify_all()'),
-  'only the actual EMSS OnSourceClosed state callback may release the teardown barrier');
+  'EMSS OnSourceClosed must publish the closed state and wake teardown waiters');
+
+assert.ok(emssCloseSource.includes('GetReadyState()') &&
+  emssCloseSource.includes('sourceAlreadyClosedOrDetached') &&
+  emssCloseSource.includes('closeRequest.operation_result'),
+  'EMSS teardown must recognize an already-closed/detached source and handle an immediate Close request rejection');
 
 assert.ok(emssSourceClosed.includes('m_EmssOpenRequested.load') &&
   emssSourceClosed.includes('sourceWasOpeningOrOpen') &&
