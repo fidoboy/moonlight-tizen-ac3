@@ -228,7 +228,7 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
     me->m_ConnectionThread = 0;
   }
 
-  if (me->m_LimelightStartAttempted.load(std::memory_order_acquire)) {
+  if (me->m_LimelightCleanupPending.load(std::memory_order_acquire)) {
     // Force raise all modifier keys before stopping an initialized connection.
     LiSendKeyboardEvent(0xA0, KEY_ACTION_UP, 0);
     LiSendKeyboardEvent(0xA1, KEY_ACTION_UP, 0);
@@ -245,7 +245,7 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
   }
   me->SetHardwareMetricsPollingEnabled(false);
   me->StopHardwareMetricsThread();
-  if (me->m_LimelightStartAttempted.load(std::memory_order_acquire)) {
+  if (me->m_LimelightCleanupPending.load(std::memory_order_acquire)) {
     LiStopConnection();
   }
   me->WaitForEmssPacketAppends();
@@ -463,9 +463,9 @@ void* MoonlightInstance::ConnectionThreadFunc(void* context) {
   if (me->m_TerminationHandlingStarted.load(std::memory_order_acquire)) {
     return NULL;
   }
-  me->m_LimelightStartAttempted.store(true, std::memory_order_release);
+  me->m_LimelightCleanupPending.store(true, std::memory_order_release);
   if (me->m_TerminationHandlingStarted.load(std::memory_order_acquire)) {
-    me->m_LimelightStartAttempted.store(false, std::memory_order_release);
+    me->m_LimelightCleanupPending.store(false, std::memory_order_release);
     return NULL;
   }
 
@@ -475,7 +475,7 @@ void* MoonlightInstance::ConnectionThreadFunc(void* context) {
   if (err != 0) {
     // LiStartConnectionEx performs its own LiStopConnection() cleanup on
     // every staged failure; a direct pre-stage return has nothing to stop.
-    me->m_LimelightStartAttempted.store(false, std::memory_order_release);
+    me->m_LimelightCleanupPending.store(false, std::memory_order_release);
     me->MarkEmssStopRequested();
     emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VI, onConnectionStopped, err);
     return NULL;
@@ -732,7 +732,7 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   m_TerminationError = 0;
   m_EmssAdmissionState.store(kEmssAdmissionClosed, std::memory_order_release);
   m_EmssOpenRequested.store(false, std::memory_order_release);
-  m_LimelightStartAttempted.store(false, std::memory_order_release);
+  m_LimelightCleanupPending.store(false, std::memory_order_release);
   m_ConnectionThread = 0;
   const int stopThreadResult = pthread_create(
     &m_StopThread, NULL, MoonlightInstance::StopThreadFunc, this);
