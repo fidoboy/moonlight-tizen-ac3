@@ -38,10 +38,12 @@ const emssStopHandler = emssMain.slice(
   emssMain.indexOf('void MoonlightInstance::OnConnectionStopped'),
   emssMain.indexOf('void MoonlightInstance::StopConnection')
 );
-const emssStopWorker = emssMain.slice(
-  emssMain.indexOf('void* MoonlightInstance::StopThreadFunc'),
-  emssMain.indexOf('void MoonlightInstance::CloseMediaSource')
+const emssStopWorkerStart = emssMain.indexOf('void* MoonlightInstance::StopThreadFunc');
+const emssStopWorkerEnd = emssMain.indexOf(
+  '\n}\n\nbool MoonlightInstance::IsEmssPacketAdmissionOpen()',
+  emssStopWorkerStart
 );
+const emssStopWorker = emssMain.slice(emssStopWorkerStart, emssStopWorkerEnd + 2);
 
 const emssStopWorkerThreadJoin = emssStopWorker.slice(
   emssStopWorker.indexOf('if (me->m_ConnectionThread != 0)'),
