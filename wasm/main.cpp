@@ -16,7 +16,6 @@ extern "C" int NegotiatedVideoFormat;
 
 #include <emscripten.h>
 #include <emscripten/html5.h>
-#include <emscripten/threading.h>
 
 
 #include <openssl/evp.h>
@@ -205,6 +204,12 @@ void MoonlightInstance::StopConnection() {
   OnConnectionStopped(0);
 }
 
+static void unlockMouseOnMainThread() {
+  if (g_Instance) {
+    g_Instance->UnlockMouse();
+  }
+}
+
 void* MoonlightInstance::StopThreadFunc(void* context) {
   MoonlightInstance* me = static_cast<MoonlightInstance*>(context);
   {
@@ -223,6 +228,7 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
   me->DisableAndDrainPerformanceStatsCallbacks();
   LiSetPerformanceStatsEnabled(false);
   me->StopPerformanceStatsThread();
+  emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_V, unlockMouseOnMainThread);
 
   if (me->m_ConnectionThread != 0) {
     pthread_join(me->m_ConnectionThread, NULL);
