@@ -10,6 +10,7 @@
 #include <pthread.h>
 #include <future>
 #include <string>
+#include <vector>
 
 #include <Limelight.h>
 #include <opus_multistream.h>
@@ -122,6 +123,7 @@ constexpr const char* kCanvasName = "#wasm_module";
 #define ERROR_AUDIO_TRACK_ADD_FAILED -203
 // EMSS failed to create a video track without identifying an unsupported format.
 #define ERROR_VIDEO_TRACK_ADD_FAILED -204
+#define ERROR_EMSS_SOURCE_CLOSED -205
 // EMSS explicitly rejected the selected audio-track configuration as unsupported.
 #define ERROR_AUDIO_TRACK_NOT_SUPPORTED -202
 
@@ -196,11 +198,17 @@ class MoonlightInstance {
   void MouseLockLost();
   void DidLockMouse(int32_t result);
 
-  void OnConnectionStopped(uint32_t unused);
+  void OnConnectionStopped(uint32_t error);
   void OnConnectionStarted(uint32_t error);
   void StopConnection();
   void CancelPendingSetup();
   void CloseMediaSource();
+  bool IsEmssPacketAdmissionOpen() const;
+  bool TryBeginEmssPacketAppend();
+  void EndEmssPacketAppend();
+  void MarkEmssStopRequested();
+  void HandleEmssSourceClosed();
+  void WaitForEmssPacketAppends();
 
   static uint32_t ProfilerGetPackedMillis();
   static uint64_t ProfilerGetMillis();
@@ -270,42 +278,46 @@ class MoonlightInstance {
   class SourceListener
     : public samsung::wasm::ElementaryMediaStreamSourceListener {
   public:
-    SourceListener(MoonlightInstance* instance);
+    SourceListener(MoonlightInstance* instance, uint64_t generation);
     void OnSourceOpen() override;
     void OnSourceOpenPending() override;
     void OnSourceClosed() override;
   private:
     MoonlightInstance* m_Instance;
+    uint64_t m_Generation;
   };
   class AudioTrackListener
     : public samsung::wasm::ElementaryMediaTrackListener {
   public:
-    AudioTrackListener(MoonlightInstance* instance);
+    AudioTrackListener(MoonlightInstance* instance, uint64_t generation);
     void OnTrackOpen() override;
     void OnTrackClosed(EmssTrackCloseReason reason) override;
     void OnSessionIdChanged(samsung::wasm::SessionId new_session_id) override;
   private:
     MoonlightInstance* m_Instance;
+    uint64_t m_Generation;
   };
   class VideoTrackListener
     : public samsung::wasm::ElementaryMediaTrackListener {
   public:
-    VideoTrackListener(MoonlightInstance* instance);
+    VideoTrackListener(MoonlightInstance* instance, uint64_t generation);
     void OnTrackOpen() override;
     void OnTrackClosed(EmssTrackCloseReason) override;
     void OnSessionIdChanged(samsung::wasm::SessionId new_session_id) override;
   private:
     MoonlightInstance* m_Instance;
+    uint64_t m_Generation;
   };
 
   class MediaElementListener
     : public samsung::html::HTMLMediaElementListener {
   public:
-    MediaElementListener(MoonlightInstance* instance);
+    MediaElementListener(MoonlightInstance* instance, uint64_t generation);
     void OnError(samsung::html::MediaError error_code, const char* error_msg) override;
     void OnCanPlay() override;
   private:
     MoonlightInstance* m_Instance;
+    uint64_t m_Generation;
   };
 
   bool WaitFor(std::condition_variable* variable, std::function<bool()> condition, std::chrono::milliseconds timeout);
@@ -391,7 +403,7 @@ class MoonlightInstance {
   std::condition_variable m_PerformanceStatsChanged;
 
   STREAM_CONFIGURATION m_StreamConfig;
-  bool m_Running;
+  std::atomic<bool> m_Running{false};
 
   // A startup failure can request teardown before the connection worker exists.
   pthread_t m_ConnectionThread{0};
@@ -443,16 +455,36 @@ class MoonlightInstance {
   std::atomic<bool> m_VideoBootstrapThreadStarted{false};
   pthread_t m_VideoBootstrapThread{0};
   std::atomic<bool> m_ConnectionCancelled;
-  pthread_t m_StopThread;
+  pthread_t m_StopThread{0};
   int m_TerminationError{0};
+  std::mutex m_TerminationMutex;
+  std::condition_variable m_TerminationChanged;
+  bool m_TerminationRequested{false};
+  bool m_ConnectionThreadLaunchResolved{false};
+  std::atomic<bool> m_TerminationHandlingStarted{false};
+  static constexpr uint64_t kEmssAdmissionClosed = uint64_t(1) << 63;
+  static constexpr uint64_t kEmssStopRequested = uint64_t(1) << 62;
+  static constexpr uint64_t kEmssSpontaneousClose = uint64_t(1) << 61;
+  static constexpr uint64_t kEmssAppendCountMask = kEmssSpontaneousClose - 1;
+  std::atomic<uint64_t> m_EmssAdmissionState{kEmssAdmissionClosed};
+  std::mutex m_EmssAppendDrainMutex;
+  std::condition_variable m_EmssAppendDrained;
   std::atomic<samsung::wasm::SessionId> m_AudioSessionId;
   std::atomic<samsung::wasm::SessionId> m_VideoSessionId;
-  MediaElementListener m_MediaElementListener;
+  // Listener objects are non-owning SDK callbacks. Retain every generation
+  // until application shutdown because Samsung does not document callback-queue
+  // quiescence after Close() completion.
+  std::vector<std::unique_ptr<MediaElementListener>> m_RetiredMediaElementListeners;
+  std::vector<std::unique_ptr<SourceListener>> m_RetiredSourceListeners;
+  std::vector<std::unique_ptr<AudioTrackListener>> m_RetiredAudioTrackListeners;
+  std::vector<std::unique_ptr<VideoTrackListener>> m_RetiredVideoTrackListeners;
+  std::unique_ptr<MediaElementListener> m_MediaElementListener;
+  std::unique_ptr<SourceListener> m_SourceListener;
+  std::unique_ptr<AudioTrackListener> m_AudioTrackListener;
+  std::unique_ptr<VideoTrackListener> m_VideoTrackListener;
+  std::atomic<uint64_t> m_EmssSessionGeneration{0};
   samsung::html::HTMLMediaElement m_MediaElement;
   std::unique_ptr<samsung::wasm::ElementaryMediaStreamSource> m_Source;
-  SourceListener m_SourceListener;
-  AudioTrackListener m_AudioTrackListener;
-  VideoTrackListener m_VideoTrackListener;
   samsung::wasm::ElementaryMediaTrack m_AudioTrack;
   samsung::wasm::ElementaryMediaTrack m_VideoTrack;
   std::atomic<bool> m_SourceClosed;
