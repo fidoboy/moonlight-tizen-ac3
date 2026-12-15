@@ -217,13 +217,15 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
     me->m_ConnectionThread = 0;
   }
 
-  // Force raise all modifier keys to avoid leaving them down after disconnecting
-  LiSendKeyboardEvent(0xA0, KEY_ACTION_UP, 0);
-  LiSendKeyboardEvent(0xA1, KEY_ACTION_UP, 0);
-  LiSendKeyboardEvent(0xA2, KEY_ACTION_UP, 0);
-  LiSendKeyboardEvent(0xA3, KEY_ACTION_UP, 0);
-  LiSendKeyboardEvent(0xA4, KEY_ACTION_UP, 0);
-  LiSendKeyboardEvent(0xA5, KEY_ACTION_UP, 0);
+  if (me->m_LimelightStartAttempted.load(std::memory_order_acquire)) {
+    // Force raise all modifier keys before stopping an initialized connection.
+    LiSendKeyboardEvent(0xA0, KEY_ACTION_UP, 0);
+    LiSendKeyboardEvent(0xA1, KEY_ACTION_UP, 0);
+    LiSendKeyboardEvent(0xA2, KEY_ACTION_UP, 0);
+    LiSendKeyboardEvent(0xA3, KEY_ACTION_UP, 0);
+    LiSendKeyboardEvent(0xA4, KEY_ACTION_UP, 0);
+    LiSendKeyboardEvent(0xA5, KEY_ACTION_UP, 0);
+  }
 
   me->m_Running = false;
   if (me->m_InputThread != 0) {
@@ -232,7 +234,9 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
   }
   me->SetHardwareMetricsPollingEnabled(false);
   me->StopHardwareMetricsThread();
-  LiStopConnection();
+  if (me->m_LimelightStartAttempted.load(std::memory_order_acquire)) {
+    LiStopConnection();
+  }
   me->WaitForEmssPacketAppends();
   me->CloseMediaSource();
   PostToJs(std::string(MSG_STREAM_TERMINATED) +
@@ -443,6 +447,15 @@ void* MoonlightInstance::ConnectionThreadFunc(void* context) {
       PostToJs("Advertising optional AC-3/E-AC-3 input support via EMSS");
     }
     PostToJs("Selecting the audio renderer capabilities to: CAPABILITY_DIRECT_SUBMIT");
+  }
+
+  if (me->m_TerminationHandlingStarted.load(std::memory_order_acquire)) {
+    return NULL;
+  }
+  me->m_LimelightStartAttempted.store(true, std::memory_order_release);
+  if (me->m_TerminationHandlingStarted.load(std::memory_order_acquire)) {
+    me->m_LimelightStartAttempted.store(false, std::memory_order_release);
+    return NULL;
   }
 
   err = LiStartConnectionEx(&serverInfo, &me->m_StreamConfig, &MoonlightInstance::s_ClCallbacks,
@@ -704,6 +717,7 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   m_TerminationHandlingStarted.store(false, std::memory_order_release);
   m_TerminationError = 0;
   m_EmssAdmissionState.store(kEmssAdmissionClosed, std::memory_order_release);
+  m_LimelightStartAttempted.store(false, std::memory_order_release);
   m_ConnectionThread = 0;
   const int stopThreadResult = pthread_create(
     &m_StopThread, NULL, MoonlightInstance::StopThreadFunc, this);
