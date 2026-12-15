@@ -44,13 +44,15 @@ const emssStopWorker = emssMain.slice(
 );
 
 const emssStopWorkerThreadJoin = emssStopWorker.slice(
-  emssStopWorker.indexOf('// We must join the connection thread first'),
+  emssStopWorker.indexOf('if (me->m_ConnectionThread != 0)'),
   emssStopWorker.indexOf('// Force raise all modifier keys')
 );
-assert.ok(emssStopWorkerThreadJoin.includes('if (g_Instance->m_ConnectionThread != 0)') &&
-  emssStopWorkerThreadJoin.includes('pthread_join(g_Instance->m_ConnectionThread, NULL)') &&
-  emssStopWorkerThreadJoin.includes('g_Instance->m_ConnectionThread = 0'),
-  'EMSS startup teardown must skip pthread_join when no connection worker was created');
+assert.ok(emssStopWorkerThreadJoin.includes('if (me->m_ConnectionThread != 0)') &&
+  emssStopWorkerThreadJoin.includes('pthread_join(me->m_ConnectionThread, NULL)') &&
+  emssStopWorkerThreadJoin.includes('me->m_ConnectionThread = 0') &&
+  emssStopWorker.includes('m_TerminationChanged.wait') &&
+  emssStopWorker.includes('m_ConnectionThreadLaunchResolved'),
+  'the pre-started EMSS teardown worker must wait for connection startup resolution and safely join an optional connection worker');
 const emssCloseSource = emssMain.slice(
   emssMain.indexOf('void MoonlightInstance::CloseMediaSource'),
   emssMain.indexOf('void* MoonlightInstance::InputThreadFunc')
@@ -59,10 +61,27 @@ assert.ok(!emssStopHandler.includes('MSG_STREAM_TERMINATED') &&
   emssStopHandler.includes('m_TerminationError'),
   'EMSS must not notify the UI from the stop-request callback');
 assert.ok(emssStopWorker.indexOf('LiStopConnection()') <
+  emssStopWorker.indexOf('WaitForEmssPacketAppends()') &&
+  emssStopWorker.indexOf('WaitForEmssPacketAppends()') <
   emssStopWorker.indexOf('CloseMediaSource()') &&
   emssStopWorker.indexOf('CloseMediaSource()') <
   emssStopWorker.indexOf('MSG_STREAM_TERMINATED'),
-  'EMSS terminal notification must follow connection and media-source teardown');
+  'EMSS terminal notification must follow Limelight shutdown, append drain, and media-source teardown');
+
+const emssConnectionTerminated = fs.readFileSync(path.join(__dirname, '../wasm/connectionlistener.cpp'), 'utf8');
+assert.ok(!emssConnectionTerminated.includes('LiStopConnection()') &&
+  emssStopWorker.includes('LiStopConnection()'),
+  'the teardown worker must be the only Moonlight caller of LiStopConnection');
+
+assert.ok(emssMain.includes('MarkEmssStopRequested()') &&
+  emssMain.includes('HandleEmssSourceClosed()') &&
+  emssMain.includes('kEmssSpontaneousClose') &&
+  emssMain.includes('TryBeginEmssPacketAppend()') &&
+  emssMain.includes('WaitForEmssPacketAppends()') &&
+  emssPlayer.includes('TryBeginEmssPacketAppend()') &&
+  emssPlayer.includes('HandleEmssSourceClosed()') &&
+  emssPlayer.includes('m_EmssSessionGeneration'),
+  'EMSS source closure must close shared audio/video admission and ignore callbacks from retired source generations');
 assert.ok(emssCloseSource.includes('m_SourceClosedCV.wait(') &&
   !emssCloseSource.includes('wait_for(') &&
   emssCloseSource.includes('m_MediaElement.SetSrc(nullptr)') &&
@@ -85,13 +104,13 @@ const emssConnectionThread = emssMain.slice(
 );
 const emssStartupFailure = emssConnectionThread.slice(
   emssConnectionThread.indexOf('if (err != 0) {'),
-  emssConnectionThread.indexOf('// Set running state before starting connection-specific threads')
+  emssConnectionThread.indexOf('if (me->m_TerminationHandlingStarted')
 );
-assert.ok(emssStartupFailure.includes('if (!me->m_ConnectionCancelled)') &&
-  emssStartupFailure.indexOf('me->CloseMediaSource()') <
-    emssStartupFailure.indexOf('MSG_STREAM_TERMINATED') &&
-  !emssStartupFailure.includes('std::to_string(me->m_ConnectionCancelled ? 0 : err)'),
-  'failed setup must close EMSS before notification, while cancellation leaves teardown to the stop worker');
+assert.ok(emssStartupFailure.includes('me->MarkEmssStopRequested()') &&
+  emssStartupFailure.includes('onConnectionStopped') &&
+  !emssStartupFailure.includes('me->CloseMediaSource()') &&
+  !emssStartupFailure.includes('MSG_STREAM_TERMINATED'),
+  'failed setup must converge on the single-owner teardown worker instead of closing EMSS on the connection thread');
 
 assert.ok(/typedef int \(\*avoc_set_cloud_game_mode_fn\)\(int onoff\)/.test(engineAvoc) &&
   engineAvoc.includes('s_set_cloud_game_mode(enabled)') &&
