@@ -389,9 +389,8 @@ void MoonlightInstance::CloseMediaSource() {
       } else if (operationResult == samsung::wasm::OperationResult::kOpenInProgress ||
                  operationResult == samsung::wasm::OperationResult::kPlaybackStateChangeInProgress ||
                  operationResult == samsung::wasm::OperationResult::kAlreadyInProgress) {
-        // The rejected request did not start a Close operation. Retry after the
-        // in-progress Open/seek/playback transition has had time to complete.
-        m_EmssStateChangeInProgress.store(false, std::memory_order_release);
+        // The rejected request did not start a Close operation. Keep the state
+        // transition marked while its listener callback may still be pending.
         m_SourceCloseCallbackCompleted.store(false, std::memory_order_release);
       } else {
         m_EmssStateChangeInProgress.store(false, std::memory_order_release);
@@ -410,6 +409,15 @@ void MoonlightInstance::CloseMediaSource() {
         operationResult == samsung::wasm::OperationResult::kAlreadyInProgress) {
       std::unique_lock<std::mutex> lock(m_Mutex);
       m_SourceClosedCV.wait_for(lock, std::chrono::milliseconds(100));
+      if (m_SourceClosed.load(std::memory_order_acquire)) {
+        sourceAlreadyClosedOrDetached = true;
+        m_EmssStateChangeInProgress.store(false, std::memory_order_release);
+        m_SourceCloseCallbackCompleted.store(true, std::memory_order_release);
+      } else if (m_EmssReadyState != EmssReadyState::kOpenPending) {
+        // No source-state callback has reported OpenPending, or the transition
+        // has completed. Retry rather than waiting indefinitely for an event.
+        m_EmssStateChangeInProgress.store(false, std::memory_order_release);
+      }
       continue;
     }
 
