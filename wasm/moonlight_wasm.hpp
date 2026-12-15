@@ -330,7 +330,6 @@ class MoonlightInstance {
 
   void LockMouse();
   void UnlockMouse();
-  static void UnlockMouseOnMainThread();
 
   static CONNECTION_LISTENER_CALLBACKS s_ClCallbacks;
   static DECODER_RENDERER_CALLBACKS s_DrCallbacks;
