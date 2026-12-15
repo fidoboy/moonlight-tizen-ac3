@@ -107,10 +107,11 @@ assert.ok(emssSourceClosed.includes('m_SourceClosed.store(true') &&
   emssSourceClosed.includes('m_SourceClosedCV.notify_all()'),
   'EMSS OnSourceClosed must publish the closed state and wake teardown waiters');
 
-assert.ok(emssCloseSource.includes('GetReadyState()') &&
+assert.ok(emssCloseSource.includes('m_EmssStateChangeInProgress.load') &&
   emssCloseSource.includes('sourceAlreadyClosedOrDetached') &&
-  emssCloseSource.includes('closeRequest.operation_result'),
-  'EMSS teardown must recognize an already-closed/detached source and handle an immediate Close request rejection');
+  emssCloseSource.includes('closeRequest.operation_result') &&
+  emssPlayer.includes('m_EmssStateChangeInProgress.store(true'),
+  'EMSS teardown must wait for asynchronous Open/seek transitions before requesting Close and handle immediate Close rejection');
 
 assert.ok(emssSourceClosed.includes('m_EmssOpenRequested.load') &&
   emssSourceClosed.includes('sourceWasOpeningOrOpen') &&
