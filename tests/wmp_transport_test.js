@@ -122,11 +122,12 @@ const emssStartupFailureEnd = emssConnectionThread.indexOf(
 const emssStartupFailure = emssConnectionThread.slice(
   emssStartupFailureStart, emssStartupFailureEnd
 );
-assert.ok(emssStartupFailure.includes('me->MarkEmssStopRequested()') &&
+assert.ok(emssStartupFailure.includes('me->m_LimelightCleanupPending.store(false') &&
+  emssStartupFailure.includes('me->MarkEmssStopRequested()') &&
   emssStartupFailure.includes('onConnectionStopped') &&
   !emssStartupFailure.includes('me->CloseMediaSource()') &&
   !emssStartupFailure.includes('MSG_STREAM_TERMINATED'),
-  'failed setup must converge on the single-owner teardown worker instead of closing EMSS on the connection thread');
+  'failed setup must rely on LiStartConnectionEx internal cleanup and converge on the EMSS teardown worker without closing EMSS on the connection thread');
 
 assert.ok(/typedef int \(\*avoc_set_cloud_game_mode_fn\)\(int onoff\)/.test(engineAvoc) &&
   engineAvoc.includes('s_set_cloud_game_mode(enabled)') &&
