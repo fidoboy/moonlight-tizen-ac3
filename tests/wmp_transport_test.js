@@ -102,9 +102,12 @@ const emssConnectionThread = emssMain.slice(
   emssMain.indexOf('void* MoonlightInstance::ConnectionThreadFunc'),
   emssMain.indexOf('static void HexStringToBytes')
 );
+const emssStartupFailureStart = emssConnectionThread.indexOf('if (err != 0) {');
+const emssStartupFailureEnd = emssConnectionThread.indexOf(
+  'if (me->m_TerminationHandlingStarted', emssStartupFailureStart
+);
 const emssStartupFailure = emssConnectionThread.slice(
-  emssConnectionThread.indexOf('if (err != 0) {'),
-  emssConnectionThread.indexOf('if (me->m_TerminationHandlingStarted')
+  emssStartupFailureStart, emssStartupFailureEnd
 );
 assert.ok(emssStartupFailure.includes('me->MarkEmssStopRequested()') &&
   emssStartupFailure.includes('onConnectionStopped') &&
