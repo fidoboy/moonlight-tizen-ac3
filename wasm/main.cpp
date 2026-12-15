@@ -179,18 +179,7 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error) {
   // Also release bootstrap/setup waits when EMSS closes spontaneously.
   CancelPendingSetup();
 
-  {
-    std::lock_guard<std::mutex> dispatchLock(m_PerformanceStatsDispatchMutex);
-    std::lock_guard<std::mutex> stateLock(m_PerformanceStatsMutex);
-    m_PerformanceStatsEnabled.store(false, std::memory_order_relaxed);
-    m_PerformanceStatsGeneration.fetch_add(1, std::memory_order_relaxed);
-    m_PerformanceStatsSnapshotPending = false;
-  }
-  DisableAndDrainPerformanceStatsCallbacks();
-  LiSetPerformanceStatsEnabled(false);
-  StopPerformanceStatsThread();
   m_Running = false;
-  UnlockMouse();
 
   const uint64_t state = m_EmssAdmissionState.load(std::memory_order_acquire);
   m_TerminationError = (state & kEmssSpontaneousClose)
@@ -208,6 +197,12 @@ void MoonlightInstance::StopConnection() {
   OnConnectionStopped(0);
 }
 
+static void unlockMouseOnMainThread() {
+  if (g_Instance) {
+    g_Instance->UnlockMouse();
+  }
+}
+
 void* MoonlightInstance::StopThreadFunc(void* context) {
   MoonlightInstance* me = static_cast<MoonlightInstance*>(context);
   {
@@ -215,6 +210,19 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
     me->m_TerminationChanged.wait(lock, [me] { return me->m_TerminationRequested; });
     me->m_TerminationChanged.wait(lock, [me] { return me->m_ConnectionThreadLaunchResolved; });
   }
+
+  {
+    std::lock_guard<std::mutex> dispatchLock(me->m_PerformanceStatsDispatchMutex);
+    std::lock_guard<std::mutex> stateLock(me->m_PerformanceStatsMutex);
+    me->m_PerformanceStatsEnabled.store(false, std::memory_order_relaxed);
+    me->m_PerformanceStatsGeneration.fetch_add(1, std::memory_order_relaxed);
+    me->m_PerformanceStatsSnapshotPending = false;
+  }
+  me->DisableAndDrainPerformanceStatsCallbacks();
+  LiSetPerformanceStatsEnabled(false);
+  me->StopPerformanceStatsThread();
+  emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_V, unlockMouseOnMainThread);
+
   if (me->m_ConnectionThread != 0) {
     pthread_join(me->m_ConnectionThread, NULL);
     me->m_ConnectionThread = 0;
