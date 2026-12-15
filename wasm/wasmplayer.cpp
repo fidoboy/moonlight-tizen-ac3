@@ -493,6 +493,7 @@ void MoonlightInstance::SourceListener::OnSourceOpen() {
   ClLogMessage("EMSS::OnOpen\n");
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_EmssReadyState = EmssReadyState::kOpen;
+  m_Instance->m_SourceClosed.store(false, std::memory_order_release);
   m_Instance->m_EmssStateChanged.notify_all();
 }
 
@@ -501,20 +502,32 @@ void MoonlightInstance::SourceListener::OnSourceOpenPending() {
   ClLogMessage("EMSS::OnOpenPending\n");
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_EmssReadyState = EmssReadyState::kOpenPending;
+  m_Instance->m_SourceClosed.store(false, std::memory_order_release);
   m_Instance->m_EmssStateChanged.notify_all();
 }
 
 void MoonlightInstance::SourceListener::OnSourceClosed() {
   if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
   ClLogMessage("EMSS::OnClosed\n");
+  bool sourceWasOpeningOrOpen = false;
   {
     std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
+    sourceWasOpeningOrOpen =
+      m_Instance->m_EmssReadyState == EmssReadyState::kOpenPending ||
+      m_Instance->m_EmssReadyState == EmssReadyState::kOpen;
     m_Instance->m_EmssReadyState = EmssReadyState::kClosed;
     m_Instance->m_SourceClosed.store(true, std::memory_order_release);
     m_Instance->m_SourceClosedCV.notify_all();
     m_Instance->m_EmssStateChanged.notify_all();
   }
-  m_Instance->HandleEmssSourceClosed();
+
+  // SetSrc() also produces the initial detached -> closed transition. That is
+  // setup, not a spontaneous shutdown. Only a close after Open() was requested
+  // (or after the source had entered an opening/open state) is terminal.
+  if (sourceWasOpeningOrOpen ||
+      m_Instance->m_EmssOpenRequested.load(std::memory_order_acquire)) {
+    m_Instance->HandleEmssSourceClosed();
+  }
 }
 
 MoonlightInstance::AudioTrackListener::AudioTrackListener(
@@ -1129,6 +1142,7 @@ int MoonlightInstance::StartupEmssVideoTrack(
   }
 
   ClLogMessage("Inb4 source open\n");
+  g_Instance->m_EmssOpenRequested.store(true, std::memory_order_release);
   g_Instance->m_Source->Open([](EmssOperationResult){});
   if (!g_Instance->WaitFor(&g_Instance->m_EmssStateChanged, [] {
     return g_Instance->m_EmssReadyState == EmssReadyState::kOpenPending ||
