@@ -178,11 +178,6 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error) {
   if (!m_TerminationHandlingStarted.compare_exchange_strong(
         expected, true, std::memory_order_acq_rel)) return;
 
-  // OnConnectionStopped is marshalled to the main thread by every termination
-  // entry point. Release pointer lock here rather than synchronously proxying
-  // from the teardown worker, which can stall the main runtime.
-  UnlockMouse();
-
   // Also release bootstrap/setup waits when EMSS closes spontaneously.
   CancelPendingSetup();
 
