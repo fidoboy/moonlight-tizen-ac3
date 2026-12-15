@@ -128,8 +128,12 @@ private:
 static bool AppendMeasuredAudioPacket(
   samsung::wasm::ElementaryMediaTrack* track,
   const samsung::wasm::ElementaryMediaPacket& packet) {
-  const bool measure = g_Instance != nullptr &&
-    g_Instance->ShouldMeasureEmssAudioTiming();
+  if (g_Instance == nullptr || !g_Instance->TryBeginEmssPacketAppend()) return false;
+  struct EmssAudioAppendGuard {
+    MoonlightInstance* instance;
+    ~EmssAudioAppendGuard() { instance->EndEmssPacketAppend(); }
+  } emssAudioAppendGuard{g_Instance};
+  const bool measure = g_Instance->ShouldMeasureEmssAudioTiming();
   const auto start = measure ? std::chrono::steady_clock::now()
     : std::chrono::steady_clock::time_point{};
   const bool accepted = track != nullptr && track->AppendPacket(packet);
@@ -545,6 +549,9 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
     g_Instance->m_AudioBytesReceived.fetch_add(static_cast<uint64_t>(sampleLength), std::memory_order_relaxed);
   }
+
+  if (s_AudioBackend == AudioBackend::Emss &&
+      (g_Instance == nullptr || !g_Instance->IsEmssPacketAdmissionOpen())) return;
 
   // Discard the audio packet without decoding it when the audio output is disabled
   if (s_AudioBackend == AudioBackend::Disabled) {
