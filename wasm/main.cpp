@@ -214,10 +214,7 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
     me->m_TerminationChanged.wait(lock, [me] { return me->m_ConnectionThreadLaunchResolved; });
   }
 
-  // Preserve the established teardown order: stop the connection worker,
-  // then the input worker, then the Limelight pipeline, and finally EMSS.
-  emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_V, MoonlightInstance::UnlockMouseOnMainThread);
-
+  // The connection worker must finish before LiStopConnection is called.
   if (me->m_ConnectionThread != 0) {
     pthread_join(me->m_ConnectionThread, NULL);
     me->m_ConnectionThread = 0;
@@ -243,8 +240,15 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
     LiStopConnection();
   }
 
-  // LiStopConnection has joined the packet-producing workers. Drain and stop
-  // auxiliary statistics/metrics workers only after the media pipeline stops.
+  // Restore the functional teardown path: close EMSS immediately after
+  // stopping the Limelight connection, then notify JavaScript.
+  me->CloseMediaSource();
+  PostToJs(std::string(MSG_STREAM_TERMINATED) +
+    std::to_string(me->m_TerminationError));
+
+  // Auxiliary workers are not part of the media teardown path. Stop them
+  // after publishing session termination; StartStream joins this worker
+  // before beginning another session.
   {
     std::lock_guard<std::mutex> dispatchLock(me->m_PerformanceStatsDispatchMutex);
     std::lock_guard<std::mutex> stateLock(me->m_PerformanceStatsMutex);
@@ -258,9 +262,6 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
   me->SetHardwareMetricsPollingEnabled(false);
   me->StopHardwareMetricsThread();
 
-  me->CloseMediaSource();
-  PostToJs(std::string(MSG_STREAM_TERMINATED) +
-    std::to_string(me->m_TerminationError));
   return NULL;
 }
 
