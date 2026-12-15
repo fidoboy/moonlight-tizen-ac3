@@ -63,7 +63,8 @@ static uint64_t videoPtsOriginCaptured;
 static uint64_t videoPtsOriginMatched;
 static uint64_t videoPtsOriginStale;
 static uint64_t videoPtsOriginDroppedFull;
-static volatile uint64_t videoPtsOriginDroppedContention;
+// 32-bit on purpose: 64-bit atomics crash WebAssembly compilation on Tizen 5.5 ARM.
+static volatile uint32_t videoPtsOriginDroppedContention;
 
 static void videoPtsOriginRecordLocked(uint32_t frameNumber,
                                        uint32_t rtpTimestamp,

@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "atomic64.hpp"
+
 struct AVCodecContext;
 struct AVFrame;
 struct AVPacket;
@@ -40,6 +42,6 @@ private:
   uint64_t m_ChannelLayout = 0;
   int m_Channels = 0;
   int64_t m_NextEncoderPts = 0;
-  std::atomic<uint64_t> m_ProcessingTimeNs{0};
-  std::atomic<uint64_t> m_ProcessedPackets{0};
+  Atomic64<uint64_t> m_ProcessingTimeNs{0};
+  Atomic64<uint64_t> m_ProcessedPackets{0};
 };

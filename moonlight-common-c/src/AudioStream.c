@@ -1,4 +1,5 @@
 #include "Limelight-internal.h"
+#include "SplitAtomic64.h"
 
 static SOCKET rtpSocket = INVALID_SOCKET;
 
@@ -28,7 +29,9 @@ static uint64_t firstReceiveTime;
 
 typedef struct _AUDIO_TIMING_RX_RECORD {
     uint32_t sequence;
-    uint64_t mono_us;
+    // 32-bit halves: no i64 atomics on Tizen 5.5 ARM. The sequence check in
+    // logAudioTimingSubmit() discards a value torn by a concurrent store.
+    SPLIT_ATOMIC_U64 mono_us;
 } AUDIO_TIMING_RX_RECORD;
 
 static AUDIO_TIMING_RX_RECORD audioTimingRxHistory[AUDIO_TIMING_RX_HISTORY_SIZE];
@@ -44,7 +47,9 @@ static void recordAudioTimingReceive(PRTP_PACKET rtp) {
     monoUs = PltGetMicroseconds();
     AUDIO_TIMING_RX_RECORD* record =
         &audioTimingRxHistory[rtp->sequenceNumber % AUDIO_TIMING_RX_HISTORY_SIZE];
-    __atomic_store_n(&record->mono_us, monoUs, __ATOMIC_RELAXED);
+    // Invalidate the slot while its timestamp halves are rewritten.
+    __atomic_store_n(&record->sequence, (uint32_t)rtp->sequenceNumber ^ 0x80000000u, __ATOMIC_SEQ_CST);
+    splitAtomicStoreU64(&record->mono_us, monoUs);
     __atomic_store_n(&record->sequence, (uint32_t)rtp->sequenceNumber, __ATOMIC_RELEASE);
 
     sample = __atomic_add_fetch(&audioTimingRxLogCount, 1, __ATOMIC_RELAXED);
@@ -64,7 +69,10 @@ static void logAudioTimingSubmit(PRTP_PACKET rtp) {
         &audioTimingRxHistory[rtp->sequenceNumber % AUDIO_TIMING_RX_HISTORY_SIZE];
 
     if (__atomic_load_n(&record->sequence, __ATOMIC_ACQUIRE) == (uint32_t)rtp->sequenceNumber) {
-        receiveMonoUs = __atomic_load_n(&record->mono_us, __ATOMIC_RELAXED);
+        receiveMonoUs = splitAtomicLoadU64(&record->mono_us);
+        if (__atomic_load_n(&record->sequence, __ATOMIC_SEQ_CST) != (uint32_t)rtp->sequenceNumber) {
+            receiveMonoUs = 0;
+        }
     }
 
     sample = __atomic_add_fetch(&audioTimingSubmitLogCount, 1, __ATOMIC_RELAXED);
