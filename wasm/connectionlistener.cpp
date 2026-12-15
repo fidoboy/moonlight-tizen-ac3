@@ -33,9 +33,7 @@ void MoonlightInstance::ClConnectionStarted(void) {
 void onStopStreamRequested();
 
 void MoonlightInstance::ClConnectionTerminated(int errorCode) {
-  // A graceful host termination is the same user action as selecting Stop Stream
-  // or pressing the stop shortcut. Reuse that exact path so teardown ordering,
-  // media cleanup, and the UI notification are identical.
+  g_Instance->MarkEmssStopRequested();
   if (errorCode == ML_ERROR_GRACEFUL_TERMINATION) {
     emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_V, onStopStreamRequested);
     return;
@@ -45,12 +43,8 @@ void MoonlightInstance::ClConnectionTerminated(int errorCode) {
   // pipeline. Wake those waits so LiStartConnection returns before the stop thread joins it.
   g_Instance->CancelPendingSetup();
 
-  // LiStopConnection must not run while LiStartConnection is active; the stop thread
-  // handles teardown after startup returns.
-  if (g_Instance->m_Running) {
-    LiStopConnection();
-  }
-
+  // The pre-started teardown worker joins LiStartConnectionEx and is the sole
+  // owner of LiStopConnection. Never call it from this detached callback thread.
   emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VI, onConnectionStopped, errorCode);
 }
 
