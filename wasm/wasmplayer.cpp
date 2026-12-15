@@ -670,7 +670,6 @@ void MoonlightInstance::MediaElementListener::OnError(
   samsung::html::MediaError errorCode, const char* errorMessage
 ) {
   if (m_Instance->m_EmssSessionGeneration.load(std::memory_order_acquire) != m_Generation) return;
-  if (!m_Instance->IsEmssPacketAdmissionOpen()) return;
   const int numericErrorCode = static_cast<int>(errorCode);
   const std::string detail = errorMessage ? errorMessage : "";
   // Detaching the already-closed EMSS source clears the persistent media element.
