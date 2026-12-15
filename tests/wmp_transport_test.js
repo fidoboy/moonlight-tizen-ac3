@@ -109,14 +109,18 @@ assert.ok(emssSourceClosed.includes('m_SourceClosed.store(true') &&
   emssSourceClosed.includes('m_SourceClosedCV.notify_all()'),
   'EMSS OnSourceClosed must publish the closed state and wake teardown waiters');
 
-assert.ok(emssCloseSource.includes('m_EmssStateChangeInProgress.load') &&
+assert.ok(!emssCloseSource.includes('m_EmssStateChangeInProgress.load') &&
+  emssCloseSource.indexOf('m_Source->Close(') <
+    emssCloseSource.lastIndexOf('m_SourceClosedCV.wait(') &&
+  emssCloseSource.indexOf('m_SourceClosedCV.wait(') ===
+    emssCloseSource.lastIndexOf('m_SourceClosedCV.wait(') &&
   emssCloseSource.includes('sourceAlreadyClosedOrDetached') &&
   emssCloseSource.includes('kOpenInProgress') &&
   emssCloseSource.includes('kPlaybackStateChangeInProgress') &&
   emssCloseSource.includes('kCloseInProgress') &&
   emssCloseSource.includes('wait_for(lock, std::chrono::milliseconds(100))') &&
   emssPlayer.includes('m_EmssStateChangeInProgress.store(true'),
-  'EMSS teardown must wait for asynchronous Open/seek transitions and retry Close only after documented in-progress states');
+  'EMSS teardown must request Close without a transition-state gate, retry transient SDK rejections, and retain the final source-closed barrier');
 
 assert.ok(emssSourceClosed.includes('m_EmssOpenRequested.load') &&
   emssSourceClosed.includes('sourceWasOpeningOrOpen') &&
