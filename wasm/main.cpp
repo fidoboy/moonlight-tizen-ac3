@@ -728,6 +728,7 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   m_TerminationHandlingStarted.store(false, std::memory_order_release);
   m_TerminationError = 0;
   m_EmssAdmissionState.store(kEmssAdmissionClosed, std::memory_order_release);
+  m_EmssOpenRequested.store(false, std::memory_order_release);
   m_LimelightStartAttempted.store(false, std::memory_order_release);
   m_ConnectionThread = 0;
   const int stopThreadResult = pthread_create(
