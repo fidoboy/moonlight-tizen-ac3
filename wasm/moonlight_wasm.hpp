@@ -13,6 +13,7 @@
 #include <Limelight.h>
 #include <opus_multistream.h>
 
+#include "atomic64.hpp"
 #include "lib.hpp"
 
 #include "samsung/wasm/elementary_media_stream_source.h"
@@ -304,8 +305,8 @@ class MoonlightInstance {
   std::string m_AudioPlaybackMode {"EMSS_OPUS_HARDWARE"};
   int m_AudioConfig;
   std::string m_DolbyChannelLayout {"Back"};
-  std::atomic<uint64_t> m_AudioBytesReceived {0};
-  std::atomic<uint64_t> m_AudioBytesOutput {0};
+  Atomic64<uint64_t> m_AudioBytesReceived {0};
+  Atomic64<uint64_t> m_AudioBytesOutput {0};
   bool m_AudioSyncEnabled;
   int m_AudioJitterMs;
   bool m_PlayHostAudioEnabled;
@@ -384,7 +385,7 @@ class MoonlightInstance {
   // 0=unknown, 1=hardware, 2=software; populated from the active EMSS track.
   std::atomic<int> m_AudioTrackDecodingMode{0};
   std::atomic<bool> m_OpusToDolbyTranscode{false};
-  std::atomic<double> m_OpusDolbyTranscodeLatencyMs{0.0};
+  Atomic64<double> m_OpusDolbyTranscodeLatencyMs{0.0};
   std::atomic<bool> m_VideoStarted;
   std::atomic<bool> m_VideoBootstrapCancelled{false};
   std::atomic<bool> m_VideoBootstrapThreadStarted{false};
