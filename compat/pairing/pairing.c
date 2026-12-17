@@ -126,16 +126,16 @@ static int parse_app_version_quad(const char* version, int quad[4]) {
     return 1;
 }
 
-static int pairing_http_request(const char* phase, const char* url, const char* ppk,
+static int pairing_http_request(const char* url, const char* ppk,
                                 PHTTP_DATA data, HTTP_REQUEST_CONTEXT* context,
                                 int timeout_ms) {
     int ret;
-    pairing_debug_log("phase=%s request begin scheme=%s pinned=%d timeout_ms=%d",
-                      phase, strncmp(url, "https://", 8) == 0 ? "https" : "http",
+    pairing_debug_log("request begin scheme=%s pinned=%d timeout_ms=%d",
+                      strncmp(url, "https://", 8) == 0 ? "https" : "http",
                       ppk != NULL, timeout_ms);
     ret = http_request_with_context(url, ppk, data, context, timeout_ms);
-    pairing_debug_log("phase=%s request end result=%d response_bytes=%zu",
-                      phase, ret, data != NULL ? data->size : 0);
+    pairing_debug_log("request end result=%d response_bytes=%zu",
+                      ret, data != NULL ? data->size : 0);
     return ret;
 }
 
@@ -155,7 +155,8 @@ static void pairing_unpair_with_context(const char* address, unsigned short http
     if (length > 0 && (size_t)length < sizeof(url)) {
         /* Cleanup is best-effort, but must not inherit the canceled state. */
         http_request_context_reset(context);
-        (void)pairing_http_request("cleanup-unpair", url, NULL, data, context, 5000);
+        pairing_debug_log("phase=cleanup-unpair request");
+        (void)pairing_http_request(url, NULL, data, context, 5000);
     }
     http_free_data(data);
 }
@@ -697,10 +698,11 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
 
     pairing_started = true;
     phase = "getservercert";
+    pairing_debug_log("phase=%s", phase);
     snprintf(url, sizeof(url),
         "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&phrase=getservercert&salt=%s&clientcert=%s",
         host_for_url, sanitizedHttpPort, g_UniqueId, salt_hex, g_CertHex);
-    if ((ret = pairing_http_request("getservercert", url, NULL, data, request_context, 0)) != GS_OK)
+    if ((ret = pairing_http_request(url, NULL, data, request_context, 0)) != GS_OK)
         goto cleanup;
 
     if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
@@ -743,10 +745,11 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     bytes_to_hex(challenge_enc, challenge_hex, sizeof(challenge_enc));
 
     phase = "clientchallenge";
+    pairing_debug_log("phase=%s", phase);
     snprintf(url, sizeof(url),
         "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&clientchallenge=%s",
         host_for_url, sanitizedHttpPort, g_UniqueId, challenge_hex);
-    if ((ret = pairing_http_request("clientchallenge", url, NULL, data, request_context, 5000)) != GS_OK)
+    if ((ret = pairing_http_request(url, NULL, data, request_context, 5000)) != GS_OK)
         goto cleanup;
 
     if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
@@ -825,10 +828,11 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     bytes_to_hex(challenge_response_hash_enc, challenge_response_hex, sizeof(challenge_response_hash_enc));
 
     phase = "serverchallengeresp";
+    pairing_debug_log("phase=%s", phase);
     snprintf(url, sizeof(url),
         "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&serverchallengeresp=%s",
         host_for_url, sanitizedHttpPort, g_UniqueId, challenge_response_hex);
-    if ((ret = pairing_http_request("serverchallengeresp", url, NULL, data, request_context, 5000)) != GS_OK)
+    if ((ret = pairing_http_request(url, NULL, data, request_context, 5000)) != GS_OK)
         goto cleanup;
 
     if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
@@ -940,10 +944,11 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
                  sizeof(client_secret_data) + signature_len);
 
     phase = "clientpairingsecret";
+    pairing_debug_log("phase=%s", phase);
     snprintf(url, sizeof(url),
         "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&clientpairingsecret=%s",
         host_for_url, sanitizedHttpPort, g_UniqueId, client_pairing_secret_hex);
-    if ((ret = pairing_http_request("clientpairingsecret", url, NULL, data, request_context, 5000)) != GS_OK)
+    if ((ret = pairing_http_request(url, NULL, data, request_context, 5000)) != GS_OK)
         goto cleanup;
 
     if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
@@ -966,6 +971,7 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
      * mutual-TLS confirmation. Only the key derivation/hash differs by generation. */
     {
         phase = "pairchallenge HTTPS";
+        pairing_debug_log("phase=%s", phase);
         int url_length = snprintf(url, sizeof(url),
             "https://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&phrase=pairchallenge",
             host_for_url, server_info->https_port, g_UniqueId);
@@ -973,7 +979,7 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
             ret = GS_INVALID;
             goto cleanup;
         }
-        if ((ret = pairing_http_request("pairchallenge-https", url, temporary_ppk_string, data,
+        if ((ret = pairing_http_request(url, temporary_ppk_string, data,
                                         request_context, 5000)) != GS_OK)
             goto cleanup;
         if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
