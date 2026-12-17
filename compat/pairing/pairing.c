@@ -36,6 +36,20 @@
 #include <openssl/x509.h>
 #include <openssl/pem.h>
 #include <openssl/err.h>
+#include <stdarg.h>
+#if defined(MOONLIGHT_DEBUG_MODE) && MOONLIGHT_DEBUG_MODE
+#include <emscripten.h>
+static void pairing_debug_log(const char* format, ...) {
+    char message[1024];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(message, sizeof(message), format, args);
+    va_end(args);
+    emscripten_log(EM_LOG_CONSOLE, "[pairing] %s", message);
+}
+#else
+#define pairing_debug_log(...) ((void)0)
+#endif
 
 const char* gs_error;
 
@@ -112,10 +126,17 @@ static int parse_app_version_quad(const char* version, int quad[4]) {
     return 1;
 }
 
-static int pairing_http_request(const char* url, const char* ppk,
+static int pairing_http_request(const char* phase, const char* url, const char* ppk,
                                 PHTTP_DATA data, HTTP_REQUEST_CONTEXT* context,
                                 int timeout_ms) {
-    return http_request_with_context(url, ppk, data, context, timeout_ms);
+    int ret;
+    pairing_debug_log("phase=%s request begin scheme=%s pinned=%d timeout_ms=%d",
+                      phase, strncmp(url, "https://", 8) == 0 ? "https" : "http",
+                      ppk != NULL, timeout_ms);
+    ret = http_request_with_context(url, ppk, data, context, timeout_ms);
+    pairing_debug_log("phase=%s request end result=%d response_bytes=%zu",
+                      phase, ret, data != NULL ? data->size : 0);
+    return ret;
 }
 
 static void pairing_unpair_with_context(const char* address, unsigned short httpPort,
@@ -134,7 +155,7 @@ static void pairing_unpair_with_context(const char* address, unsigned short http
     if (length > 0 && (size_t)length < sizeof(url)) {
         /* Cleanup is best-effort, but must not inherit the canceled state. */
         http_request_context_reset(context);
-        (void)pairing_http_request(url, NULL, data, context, 5000);
+        (void)pairing_http_request("cleanup-unpair", url, NULL, data, context, 5000);
     }
     http_free_data(data);
 }
@@ -568,6 +589,7 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     HTTP_REQUEST_CONTEXT* request_context = NULL;
     char* temporary_ppk_string = NULL;
     bool pairing_started = false;
+    const char* phase = "argument validation";
     int serverMajorVersion;
     int parsedVersion[4] = { 0 };
     int hash_length;
@@ -646,6 +668,7 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     if (strlen(pin) != 4)
         return GS_INVALID;
 
+    phase = "create request context";
     request_context = http_request_context_create();
     if (request_context == NULL)
         return GS_OUT_OF_MEMORY;
@@ -673,10 +696,11 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     bytes_to_hex(salt_data, salt_hex, sizeof(salt_data));
 
     pairing_started = true;
+    phase = "getservercert";
     snprintf(url, sizeof(url),
         "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&phrase=getservercert&salt=%s&clientcert=%s",
         host_for_url, sanitizedHttpPort, g_UniqueId, salt_hex, g_CertHex);
-    if ((ret = pairing_http_request(url, NULL, data, request_context, 0)) != GS_OK)
+    if ((ret = pairing_http_request("getservercert", url, NULL, data, request_context, 0)) != GS_OK)
         goto cleanup;
 
     if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
@@ -718,10 +742,11 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     AES_encrypt(challenge_data, challenge_enc, &enc_key);
     bytes_to_hex(challenge_enc, challenge_hex, sizeof(challenge_enc));
 
+    phase = "clientchallenge";
     snprintf(url, sizeof(url),
         "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&clientchallenge=%s",
         host_for_url, sanitizedHttpPort, g_UniqueId, challenge_hex);
-    if ((ret = pairing_http_request(url, NULL, data, request_context, 5000)) != GS_OK)
+    if ((ret = pairing_http_request("clientchallenge", url, NULL, data, request_context, 5000)) != GS_OK)
         goto cleanup;
 
     if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
@@ -733,6 +758,7 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     free(result);
     result = NULL;
 
+    phase = "verify client challenge response";
     if ((ret = xml_search(data->memory, data->size, "challengeresponse", &result)) != GS_OK)
         goto cleanup;
     ret = hex_decode(result, PAIRING_DATA_MAX_SIZE, &challenge_response_enc, &challenge_response_len);
@@ -798,10 +824,11 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
         AES_encrypt(challenge_response_hash + i, challenge_response_hash_enc + i, &enc_key);
     bytes_to_hex(challenge_response_hash_enc, challenge_response_hex, sizeof(challenge_response_hash_enc));
 
+    phase = "serverchallengeresp";
     snprintf(url, sizeof(url),
         "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&serverchallengeresp=%s",
         host_for_url, sanitizedHttpPort, g_UniqueId, challenge_response_hex);
-    if ((ret = pairing_http_request(url, NULL, data, request_context, 5000)) != GS_OK)
+    if ((ret = pairing_http_request("serverchallengeresp", url, NULL, data, request_context, 5000)) != GS_OK)
         goto cleanup;
 
     if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
@@ -813,6 +840,7 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     free(result);
     result = NULL;
 
+    phase = "verify pairing secret";
     if ((ret = xml_search(data->memory, data->size, "pairingsecret", &result)) != GS_OK)
         goto cleanup;
     ret = hex_decode(result, PAIRING_DATA_MAX_SIZE, &pairing_secret, &pairing_secret_len);
@@ -911,10 +939,11 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     bytes_to_hex(client_pairing_secret, client_pairing_secret_hex,
                  sizeof(client_secret_data) + signature_len);
 
+    phase = "clientpairingsecret";
     snprintf(url, sizeof(url),
         "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&clientpairingsecret=%s",
         host_for_url, sanitizedHttpPort, g_UniqueId, client_pairing_secret_hex);
-    if ((ret = pairing_http_request(url, NULL, data, request_context, 5000)) != GS_OK)
+    if ((ret = pairing_http_request("clientpairingsecret", url, NULL, data, request_context, 5000)) != GS_OK)
         goto cleanup;
 
     if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
@@ -926,6 +955,7 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     free(result);
     result = NULL;
 
+    phase = "derive pinned public key";
     temporary_ppk_string = x509_to_curl_ppk_string(server_cert);
     if (temporary_ppk_string == NULL) {
         ret = GS_FAILED;
@@ -935,6 +965,7 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     /* Both legacy and modern key-exchange variants require the final pinned
      * mutual-TLS confirmation. Only the key derivation/hash differs by generation. */
     {
+        phase = "pairchallenge HTTPS";
         int url_length = snprintf(url, sizeof(url),
             "https://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&phrase=pairchallenge",
             host_for_url, server_info->https_port, g_UniqueId);
@@ -942,7 +973,7 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
             ret = GS_INVALID;
             goto cleanup;
         }
-        if ((ret = pairing_http_request(url, temporary_ppk_string, data,
+        if ((ret = pairing_http_request("pairchallenge-https", url, temporary_ppk_string, data,
                                         request_context, 5000)) != GS_OK)
             goto cleanup;
         if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
@@ -960,8 +991,11 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     ret = GS_OK;
 
 cleanup:
-    if (ret != GS_OK && pairing_started && request_context != NULL)
+    pairing_debug_log("end result=%d phase=%s pairing_started=%d", ret, phase, pairing_started);
+    if (ret != GS_OK && pairing_started && request_context != NULL) {
+        pairing_debug_log("cleanup: attempting unpair after phase=%s result=%d", phase, ret);
         pairing_unpair_with_context(address, sanitizedHttpPort, request_context);
+    }
 
     free(result);
     free(temporary_ppk_string);
