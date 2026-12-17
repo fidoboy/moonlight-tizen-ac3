@@ -26,20 +26,6 @@
 #include <stdint.h>
 #include <curl/curl.h>
 #include <pthread.h>
-#include <stdarg.h>
-#if defined(MOONLIGHT_DEBUG_MODE) && MOONLIGHT_DEBUG_MODE
-#include <emscripten.h>
-static void pairing_http_debug_log(const char* format, ...) {
-  char message[1024];
-  va_list args;
-  va_start(args, format);
-  vsnprintf(message, sizeof(message), format, args);
-  va_end(args);
-  emscripten_log(EM_LOG_CONSOLE, "[pairing-http] %s", message);
-}
-#else
-#define pairing_http_debug_log(...) ((void)0)
-#endif
 
 #define HTTP_MAX_RESPONSE_SIZE (16 * 1024 * 1024)
 
@@ -181,7 +167,6 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   char* resolve_string = NULL;
   struct curl_slist *resolve_list = NULL;
   char curl_error_buffer[CURL_ERROR_SIZE] = {0};
-  const int is_pairing_request = strstr(url, "/pair?") != NULL || strstr(url, "/unpair?") != NULL;
 
   if (context == NULL) {
     ml_http_reset_cancel();
@@ -290,14 +275,7 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
     data->size = 0;
   }
 
-  if (is_pairing_request) {
-    pairing_http_debug_log("request begin scheme=%s pinned=%d timeout_ms=%d context=%d",
-                           strncmp(url, "https://", 8) == 0 ? "https" : "http",
-                           ppkstr != NULL, timeout_ms, context != NULL);
-  }
   CURLcode res = curl_easy_perform(curl);
-  long http_status = 0;
-  (void)curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_status);
 
   if (res == CURLE_SSL_PINNEDPUBKEYNOTMATCH) {
     ret = GS_CERT_MISMATCH;
@@ -307,18 +285,6 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
     ret = GS_OUT_OF_MEMORY;
   } else {
     ret = GS_OK;
-  }
-
-  if (is_pairing_request) {
-    if (res != CURLE_OK) {
-      const char* detail = curl_error_buffer[0] != '\0'
-          ? curl_error_buffer : curl_easy_strerror(res);
-      pairing_http_debug_log("request failed curl=%d (%s) http_status=%ld detail=%s",
-                             (int)res, curl_easy_strerror(res), http_status, detail);
-    } else {
-      pairing_http_debug_log("request complete curl=%d http_status=%ld response_bytes=%zu",
-                             (int)res, http_status, data->size);
-    }
   }
 
 cleanup:
