@@ -1,5 +1,6 @@
 name: Experimental WASM build without pthreads
 # PR-trigger branch: behavior is identical to the base workflow.
+# Synchronize event ensures the pull_request check is requested after PR creation.
 
 on:
   pull_request:
