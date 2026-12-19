@@ -1,6 +1,13 @@
 name: Experimental WASM build without pthreads
 
 on:
+  pull_request:
+    branches:
+      - dual-wasm-probe-loader
+    types:
+      - opened
+      - synchronize
+      - reopened
   workflow_dispatch:
 
 permissions:
