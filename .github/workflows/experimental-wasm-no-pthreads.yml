@@ -1,0 +1,121 @@
+name: Experimental WASM build without pthreads
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  build-no-pthreads:
+    name: Build and inspect single-threaded WASM
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+
+      - name: Install WebAssembly inspection tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y wabt
+          wasm-objdump --version
+
+      - name: Log in to GitHub Container Registry
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build Moonlight WASM without pthreads
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/moonlight-home" "$RUNNER_TEMP/moonlight-web"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          docker pull "$image"
+
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -v "$RUNNER_TEMP:/runner-temp" \
+            -w /workspace \
+            -e HOME=/runner-temp/moonlight-home \
+            -e EM_CACHE=/runner-temp/moonlight-home/.emscripten_cache \
+            -e EMSDK=/opt/emscripten-release-bundle/emsdk \
+            -e FFMPEG_ROOT=/runner-temp/ffmpeg-install \
+            -e FFMPEG_WORK_DIR=/runner-temp/ffmpeg-build \
+            "$image" bash -lc '
+              set -euo pipefail
+
+              # Keep this experiment isolated: remove pthread flags only from
+              # the checked-out CMake file, and restore it even on build failure.
+              cmake_backup="$(mktemp)"
+              cp CMakeLists.txt "$cmake_backup"
+              restore_cmake() {
+                cp "$cmake_backup" CMakeLists.txt
+                rm -f "$cmake_backup"
+              }
+              trap restore_cmake EXIT
+
+              sed -i \
+                -e "s/-pthread//g" \
+                -e "/-s USE_PTHREADS=1/d" \
+                -e "/-s PTHREAD_POOL_SIZE=8/d" \
+                CMakeLists.txt
+
+              if grep -nE -- "-pthread|USE_PTHREADS|PTHREAD_POOL_SIZE" CMakeLists.txt; then
+                echo "Pthread compiler/linker flags remain in the experimental CMake configuration." >&2
+                exit 1
+              fi
+
+              emcc --version
+              em++ --version
+              bash scripts/build-moonlight-web.sh /runner-temp/moonlight-web
+
+              wasm=/runner-temp/moonlight-web/web/moonlight-wasm.wasm
+              test -s "$wasm"
+              mkdir -p /runner-temp/moonlight-wasm-inspection
+              cp "$wasm" /runner-temp/moonlight-wasm-inspection/
+              cp /runner-temp/moonlight-web/web/moonlight-wasm.js /runner-temp/moonlight-wasm-inspection/
+              if [ -s /runner-temp/moonlight-web/web/moonlight-wasm.worker.js ]; then
+                cp /runner-temp/moonlight-web/web/moonlight-wasm.worker.js /runner-temp/moonlight-wasm-inspection/
+              fi
+            '
+
+      - name: Disassemble and reject 64-bit atomic instructions
+        shell: bash
+        run: |
+          set -euo pipefail
+          wasm="$RUNNER_TEMP/moonlight-wasm-inspection/moonlight-wasm.wasm"
+          disassembly="$RUNNER_TEMP/moonlight-wasm-inspection/moonlight-wasm.disassembly.txt"
+          metadata="$RUNNER_TEMP/moonlight-wasm-inspection/moonlight-wasm.sections.txt"
+          test -s "$wasm"
+
+          wasm-objdump -x "$wasm" | tee "$metadata"
+          wasm-objdump -d "$wasm" | tee "$disassembly"
+
+          if grep -En 'i64\.atomic\.' "$disassembly"; then
+            echo "::error::The experimental WASM still contains 64-bit atomic instructions."
+            exit 1
+          fi
+
+          echo "PASS: no decoded i64.atomic.* instructions were found in moonlight-wasm.wasm."
+          echo "This check is specific to 64-bit atomic opcodes; it does not claim that the module is otherwise free of all thread-related features."
+
+      - name: Upload experimental WASM and inspection output
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: moonlight-wasm-no-pthreads
+          path: |
+            ${{ runner.temp }}/moonlight-wasm-inspection/
+          if-no-files-found: warn
+          retention-days: 14
