@@ -1,4 +1,5 @@
 name: Experimental WASM build without pthreads
+# PR-trigger branch: behavior is identical to the base workflow.
 
 on:
   pull_request:
