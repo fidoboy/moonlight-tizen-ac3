@@ -85,8 +85,7 @@ jobs:
                 exit 1
               fi
 
-              emcc --version
-              em++ --version
+              # build-moonlight-web.sh activates EMSDK and validates emcc/em++.
               bash scripts/build-moonlight-web.sh /runner-temp/moonlight-web
 
               wasm=/runner-temp/moonlight-web/web/moonlight-wasm.wasm
