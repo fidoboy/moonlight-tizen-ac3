@@ -4,10 +4,35 @@ using System.Globalization;
 using System.Diagnostics;
 using System.Threading;
 using Tizen.Applications;
+#if TIZEN50_LEGACY
+using HostApplication = Tizen.Applications.CoreUIApplication;
+#else
+using HostApplication = Tizen.Applications.ServiceApplication;
+#endif
 
 namespace MoonlightWmpHost
 {
-    internal sealed class App : ServiceApplication
+    // Both host variants use the same protocol and trusted message ports.
+    // The separate legacy TPK has its own application IDs.
+    internal static class HostPlatform
+    {
+        internal const string WebAppId = "MoonLightS.MoonlightWasm";
+#if TIZEN50_LEGACY
+        internal const string WmpAppId = "org.fidoboy.moonlight.host.WmpService";
+        internal const string SupervisorAppId = "org.fidoboy.moonlight.host.WmpSupervisor";
+        internal const string ApplicationKind = "CoreUIApplication";
+        internal const string ApplicationStarted = "core_ui_application_started";
+        internal const string ApplicationTermination = "core_ui_application_termination_callback";
+#else
+        internal const string WmpAppId = "MoonLightS.WmpService";
+        internal const string SupervisorAppId = "MoonLightS.WmpSupervisor";
+        internal const string ApplicationKind = "ServiceApplication";
+        internal const string ApplicationStarted = "service_application_started";
+        internal const string ApplicationTermination = "service_application_termination_callback";
+#endif
+    }
+
+    internal sealed class App : HostApplication
     {
         private static EngineApi _engine;
         private static App _instance;
@@ -141,8 +166,8 @@ namespace MoonlightWmpHost
         {
             base.OnCreate();
             string applicationId = Application.Current.ApplicationInfo.ApplicationId;
-            _isSupervisorProcess = applicationId == "MoonLightS.WmpSupervisor";
-            Lifecycle("on_create_enter", "service_application_started appId=" + applicationId);
+            _isSupervisorProcess = applicationId == HostPlatform.SupervisorAppId;
+            Lifecycle("on_create_enter", HostPlatform.ApplicationStarted + " appId=" + applicationId);
 
             if (_isSupervisorProcess)
             {
@@ -219,7 +244,7 @@ namespace MoonlightWmpHost
 
         protected override void OnTerminate()
         {
-            Lifecycle("on_terminate_enter", "service_application_termination_callback");
+            Lifecycle("on_terminate_enter", HostPlatform.ApplicationTermination);
             try
             {
                 if (_isSupervisorProcess)
@@ -272,11 +297,11 @@ namespace MoonlightWmpHost
             };
 
             _instance = new App();
-            Lifecycle("run_enter", "ServiceApplication.Run");
+            Lifecycle("run_enter", HostPlatform.ApplicationKind + ".Run");
             try
             {
                 _instance.Run(args);
-                Lifecycle("run_returned", "ServiceApplication.Run returned normally");
+                Lifecycle("run_returned", HostPlatform.ApplicationKind + ".Run returned normally");
             }
             catch (Exception ex)
             {

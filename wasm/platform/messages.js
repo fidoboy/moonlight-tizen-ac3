@@ -190,6 +190,11 @@ const SyncFunctions = {
     window._esplusActiveAudioInputCodec = null;
     window._esplusAudioProcessingRoute = null;
     window._esplusAudioQuality = null;
+    if (window.MOONLIGHT_NATIVE_ONLY && activeStreamingEngine !== 'ESPLUSPLAYER') {
+      pendingStreamApiMessage = 'This device requires the native ESPlusPlayer streaming engine.';
+      handleMessage('streamTerminated: -1');
+      return {type: 'resolve', ret: null};
+    }
     if (!activeStreamingEngine) {
       pendingStreamApiMessage = 'Could not determine the selected streaming engine. Select EMSS or ESPlusPlayer and try again.';
       handleMessage('streamTerminated: -1');
@@ -238,6 +243,7 @@ const SyncFunctions = {
       }
       return {type: 'resolve', ret: null};
     }
+    if (window.MOONLIGHT_NATIVE_ONLY) return {type: 'resolve', ret: null};
     return Module.stopStream(...args);
   },
   // no parameters
@@ -2365,8 +2371,91 @@ function translateBackendMessage(text) {
 var _httpLock = Promise.resolve();
 // The pairing request waiting in the JS queue, if any, so that canceling can keep it from starting
 var _queuedPairing = null;
+var nativeHttpRequestInProgress = false;
+
+function nativeHttpPayload(response) {
+  var payload = response && response.payload ? response.payload : {};
+  if (!response || response.status !== 'ok') {
+    throw typeof payload.code === 'number' ? payload.code : -1;
+  }
+  return payload;
+}
+
+// Native-only packages reuse the existing WMP network service for the Hosts
+// and Apps interfaces. Keep its HTTP requests and PIN pairing serialized just
+// as the WASM bridge does, and never send an unsupported operation to Module.
+function sendNativeOnlyMessage(method, params) {
+  var transport = window.ESPlusPlayerTransport;
+  if (method === 'STUN') {
+    console.warn('[native HTTP] STUN external address discovery is unavailable in native-only mode.');
+    return Promise.resolve(null);
+  }
+  if (method === 'cancelRequest') {
+    if (_queuedPairing) _queuedPairing.canceled = true;
+    if (!nativeHttpRequestInProgress) return Promise.resolve(null);
+    return transport.cancelRequest().then(nativeHttpPayload).then(function() {
+      return null;
+    }, function(error) {
+      console.warn('[native HTTP] Could not cancel the active request:', error);
+      return null;
+    });
+  }
+  if (method !== 'openUrl' && method !== 'pair') {
+    return Promise.reject(new Error(method + ' is unavailable in native-only mode.'));
+  }
+  if (!transport || typeof transport[method] !== 'function') {
+    return Promise.reject(new Error('The native HTTP service is unavailable.'));
+  }
+
+  var pairing = method === 'pair' ? { canceled: false } : null;
+  if (pairing) _queuedPairing = pairing;
+  var request = _httpLock.catch(function() {}).then(function() {
+    if (pairing && pairing.canceled) throw -1;
+    return ensureNativeOnlyHttpReady().then(function() {
+      if (_queuedPairing === pairing) _queuedPairing = null;
+      if (pairing && pairing.canceled) throw -1;
+
+      nativeHttpRequestInProgress = true;
+      var result = method === 'pair'
+        ? transport.pair(Number(params[0]), params[1], Number(params[2]), String(params[3]))
+        : transport.openUrl(params[0], params[1]);
+      return result.then(nativeHttpPayload).then(function(payload) {
+        if (method === 'pair') {
+          if (typeof payload.serverCertPem !== 'string' || !payload.serverCertPem) throw -1;
+          return payload.serverCertPem;
+        }
+        if (typeof payload.dataBase64 !== 'string') throw -1;
+        if (params[2]) return _base64ToArrayBuffer(payload.dataBase64);
+        var binary = window.atob(payload.dataBase64);
+        try {
+          return decodeURIComponent(escape(binary));
+        } catch (error) {
+          return binary;
+        }
+      }).then(function(result) {
+        nativeHttpRequestInProgress = false;
+        return result;
+      }, function(error) {
+        nativeHttpRequestInProgress = false;
+        throw error;
+      });
+    });
+  });
+  request = request.then(function(value) {
+    return value;
+  }, function(error) {
+    if (_queuedPairing === pairing) _queuedPairing = null;
+    throw error;
+  });
+  _httpLock = request;
+  return request;
+}
 
 var sendMessage = function(method, params) {
+  if (window.MOONLIGHT_NATIVE_ONLY && method !== 'startRequest' &&
+      method !== 'stopRequest' && method !== 'toggleStats') {
+    return sendNativeOnlyMessage(method, params);
+  }
   if (SyncFunctions[method]) {
     if (method === 'startRequest') {
       // A new session has not crossed the startup success boundary yet.
@@ -3238,9 +3327,10 @@ function handleMessage(msg) {
             return window.ESPlusPlayerTransport.waitForTermination(5000);
           }, 6000);
         }).then(function() {
-          // Native WMP is now gone. All subsequent host refresh and Apps-grid
-          // work belongs to the Web UI and must use its existing WASM transport.
+          // Native WMP is now gone. Modern Web UI refreshes return to WASM;
+          // native-only startup must reinitialize HTTP with the saved identity.
           if (api) api._useNativeWmpStreamHttp = false;
+          if (window.MOONLIGHT_NATIVE_ONLY) invalidateNativeOnlyHttp();
         });
       }
 

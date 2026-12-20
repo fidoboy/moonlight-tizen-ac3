@@ -7,20 +7,20 @@ using Tizen.Applications.Messages;
 
 namespace MoonlightWmpHost
 {
-    // Runs as a separate Tizen ServiceApplication process, using the same
+    // Runs as a separate Tizen application process, using the same
     // signed host assembly but a distinct application ID. It supervises the
     // WMP startup deadline and process lifetime independently.
     internal static class WmpSupervisor
     {
-        private const string SupervisorAppId = "MoonLightS.WmpSupervisor";
-        private const string WmpAppId = "MoonLightS.WmpService";
-        private const string WebAppId = "MoonLightS.MoonlightWasm";
+        private const string SupervisorAppId = HostPlatform.SupervisorAppId;
+        private const string WmpAppId = HostPlatform.WmpAppId;
+        private const string WebAppId = HostPlatform.WebAppId;
         private const string ControlPortName = "MoonlightWmpSupervisorControl";
         private const string ReplyPortName = "MoonlightWmpReply";
         private const string Protocol = "moonlight-wmp-supervisor/1";
 
         private static readonly object Gate = new object();
-        private static ServiceApplication _application;
+        private static Application _application;
         private static MessagePort _port;
         private static bool _expectedExit;
         private static bool _terminationObserved;
@@ -37,7 +37,7 @@ namespace MoonlightWmpHost
                 " detail=" + (detail ?? String.Empty));
         }
 
-        internal static void Start(ServiceApplication application)
+        internal static void Start(Application application)
         {
             lock (Gate)
             {
@@ -72,8 +72,19 @@ namespace MoonlightWmpHost
         {
             try
             {
-                if (e == null || e.Remote == null || e.Remote.Trusted != true ||
-                    e.Remote.AppId != WmpAppId)
+                if (e == null || e.Remote == null || e.Remote.Trusted != true)
+                {
+                    Log.Error("WMP_SUPERVISOR rejected untrusted or unexpected control sender");
+                    return;
+                }
+
+                string senderAppId = e.Remote.AppId;
+#if TIZEN50_LEGACY
+                bool expectedSender = senderAppId == WmpAppId || senderAppId == WebAppId;
+#else
+                bool expectedSender = senderAppId == WmpAppId;
+#endif
+                if (!expectedSender)
                 {
                     Log.Error("WMP_SUPERVISOR rejected untrusted or unexpected control sender");
                     return;
@@ -89,6 +100,28 @@ namespace MoonlightWmpHost
                     Log.Error("WMP_SUPERVISOR rejected invalid control protocol");
                     return;
                 }
+
+#if TIZEN50_LEGACY
+                if (senderAppId == WebAppId && command == "shutdown")
+                {
+                    Application application;
+                    lock (Gate)
+                    {
+                        if (!_started) return;
+                        _expectedExit = true;
+                        CancelStartupWatchdogLocked();
+                        application = _application;
+                    }
+                    LogLifecycle("web_app_shutdown_received", null);
+                    if (application != null) application.Exit();
+                    return;
+                }
+                if (senderAppId != WmpAppId)
+                {
+                    Log.Error("WMP_SUPERVISOR rejected unexpected control sender");
+                    return;
+                }
+#endif
 
                 if (command == "expect_exit")
                 {
@@ -298,7 +331,7 @@ namespace MoonlightWmpHost
                 Thread.Sleep(250);
                 try
                 {
-                    ServiceApplication app;
+                    Application app;
                     lock (Gate) app = _application;
                     if (app != null) app.Exit();
                 }

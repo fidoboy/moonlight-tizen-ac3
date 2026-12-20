@@ -17,9 +17,9 @@ namespace MoonlightWmpHost
     internal static class HostProtocol
     {
         private const string Protocol = "moonlight-wmp/1";
-        private const string WebAppId = "MoonLightS.MoonlightWasm";
+        private const string WebAppId = HostPlatform.WebAppId;
         private const string ControlPortName = "MoonlightWmpControl";
-        private const string SupervisorAppId = "MoonLightS.WmpSupervisor";
+        private const string SupervisorAppId = HostPlatform.SupervisorAppId;
         private const string SupervisorControlPortName = "MoonlightWmpSupervisorControl";
         private const int StartupTimeoutSeconds = 15;
 

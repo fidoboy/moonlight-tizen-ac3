@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>tizen40</TargetFramework>
+    <AssemblyName>MoonlightHost</AssemblyName>
+    <RootNamespace>MoonlightWmpHost</RootNamespace>
+    <DefineConstants>$(DefineConstants);TIZEN50_LEGACY</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>$(NoWarn);CS0649</NoWarn>
+    <HostSourceDir Condition="'$(HostSourceDir)' == ''">../dotnet-host</HostSourceDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Tizen.NET" Version="4.0.1.14164"><ExcludeAssets>Runtime</ExcludeAssets></PackageReference>
+    <PackageReference Include="Tizen.NET.Sdk" Version="1.1.9" />
+    <PackageReference Include="Tizen.NET.TV" Version="4.4.0.1341"><ExcludeAssets>Runtime</ExcludeAssets></PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="$(HostSourceDir)/*.cs" Link="%(Filename)%(Extension)" />
+    <None Include="lib/libmlengine.so">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>res/lib/libmlengine.so</Link>
+    </None>
+  </ItemGroup>
+</Project>

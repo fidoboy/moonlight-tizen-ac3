@@ -79,6 +79,48 @@ def choose(candidates: list[Path]) -> Path:
     return sorted(candidates, key=lambda p: (len(str(p)), str(p)))[0]
 
 
+def dynamic_symbols(readelf: str, path: Path):
+    result = run_readelf(readelf, "--dyn-syms", "--wide", str(path))
+    if result.returncode:
+        raise RuntimeError(f"Cannot read dynamic symbols in {path}: {result.stderr.strip()}")
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) < 8 or not fields[0].rstrip(":").isdigit():
+            continue
+        bind, visibility, section, name = fields[4:8]
+        if bind not in {"GLOBAL", "WEAK", "UNIQUE"}:
+            continue
+        if visibility not in {"DEFAULT", "PROTECTED"}:
+            continue
+        yield name, bind, section
+
+
+def audit_root_symbols(readelf: str, roots: list[Path], dependency_paths: list[Path]):
+    # Only exports from the verified DT_NEEDED closure may satisfy imports.
+    # A versioned import requires the exact version; an unversioned import
+    # may use the default version of an exported symbol.
+    exports: set[str] = set()
+    for path in dependency_paths:
+        for name, _, section in dynamic_symbols(readelf, path):
+            if section == "UND":
+                continue
+            exports.add(name.replace("@@", "@"))
+            if "@@" in name:
+                exports.add(name.split("@@", 1)[0])
+    unresolved: list[str] = []
+    weak_unresolved: list[str] = []
+    checked = 0
+    for root in roots:
+        for name, bind, section in dynamic_symbols(readelf, root):
+            if section != "UND":
+                continue
+            checked += 1
+            if name.replace("@@", "@") not in exports:
+                target = weak_unresolved if bind == "WEAK" else unresolved
+                target.append(f"{root.name}: {name}")
+    return checked, sorted(set(unresolved)), sorted(set(weak_unresolved))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--readelf", default="readelf")
@@ -88,6 +130,10 @@ def main() -> int:
     parser.add_argument(
         "--system-soname", action="append", default=[],
         help="DT_NEEDED SONAME supplied by the target Tizen firmware, not bundled with the app",
+    )
+    parser.add_argument(
+        "--verify-root-symbols", action="store_true",
+        help="Verify root imports (including symbol versions) against the resolved ELF closure",
     )
     args = parser.parse_args()
 
@@ -182,6 +228,23 @@ def main() -> int:
     else:
         lines.append("  none")
 
+    unresolved_symbols = []
+    if args.verify_root_symbols:
+        checked, unresolved_symbols, weak_symbols = audit_root_symbols(
+            args.readelf, roots, [Path(key) for key in records]
+        )
+        lines.extend([
+            "", "Root dynamic symbol audit:",
+            f"  Imports checked: {checked}",
+            f"  Unresolved strong imports: {len(unresolved_symbols)}",
+            *[f"    {item}" for item in unresolved_symbols],
+            f"  Unresolved optional weak imports: {len(weak_symbols)}",
+            *[f"    {item}" for item in weak_symbols],
+        ])
+        print(f"Root imports checked: {checked}")
+        print(f"Unresolved strong imports: {len(unresolved_symbols)}")
+        print(f"Unresolved optional weak imports: {len(weak_symbols)}")
+
     lines.extend(["", "ELF symbol-version information:", ""])
     for record in sorted(records.values(), key=lambda item: item["path"]):
         lines.append(f"--- {record['path']} ---")
@@ -199,6 +262,10 @@ def main() -> int:
         print(f"PLATFORM: {soname}")
         for requester in sorted(set(system_external[soname])):
             print(f"  required by: {requester}")
+    if unresolved_symbols:
+        for symbol in unresolved_symbols:
+            print(f"UNRESOLVED SYMBOL: {symbol}")
+        return 1
     if missing:
         for soname in sorted(missing):
             print(f"UNRESOLVED: {soname}")

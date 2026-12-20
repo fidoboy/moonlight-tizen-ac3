@@ -178,6 +178,8 @@ function initializeStartupDeviceInfo() {
     console.warn('%c[index.js, startup]', 'color: gray;', 'Could not read Tizen platform version:', error);
   }
 
+  common.configureNativeOnlyStartup(platformVer);
+
   // Detect PMS only after the splash. Keep the read-only memory getters
   // independent from the optional over-limit notification callback.
   try {
@@ -383,6 +385,7 @@ function cleanupWmpAfterStartupFailure() {
   }
   var host = window.api;
   if (host) host._useNativeWmpStreamHttp = false;
+  if (window.MOONLIGHT_NATIVE_ONLY) invalidateNativeOnlyHttp();
   return transport.abortPreparedStartup();
 }
 
@@ -421,7 +424,7 @@ function quitRemoteAppAfterStartupFailure() {
 }
 
 function shutdownAmbilightForStreamIfEnabled(context) {
-  if (!window.moonlightAmbilight ||
+  if (window.MOONLIGHT_TIZEN50 === true || !window.moonlightAmbilight ||
       typeof window.moonlightAmbilight.shutdown !== 'function' ||
       typeof window.moonlightAmbilight.isActive !== 'function' ||
       !window.moonlightAmbilight.isActive()) return Promise.resolve(false);
@@ -432,7 +435,7 @@ function shutdownAmbilightForStreamIfEnabled(context) {
 }
 
 window.stopAmbilightForStreamIfEnabled = function(context) {
-  if (!window.moonlightAmbilight ||
+  if (window.MOONLIGHT_TIZEN50 === true || !window.moonlightAmbilight ||
       typeof window.moonlightAmbilight.stop !== 'function' ||
       typeof window.moonlightAmbilight.isActive !== 'function' ||
       !window.moonlightAmbilight.isActive()) return Promise.resolve(false);
@@ -1632,10 +1635,16 @@ function startDeferredNormalStartup() {
       loadUserData().then(function() {
         isStartupUserDataReady = true;
         tryStartPendingNormalSmartHubLaunch();
-        if (typeof window.startNormalStartupWasm === 'function') {
-          window.startNormalStartupWasm();
+        if (window.MOONLIGHT_NATIVE_ONLY) {
+          console.info('[startup] Native-only startup: legacy Tizen or WebAssembly preflight failure.');
+          loadHTTPCerts();
+        } else if (typeof window.startNormalStartupWasm === 'function') {
+          if (!window.startNormalStartupWasm()) {
+            snackbarLogPersistent(t('Moonlight could not initialize the streaming interface.'));
+          }
         } else {
           console.error('%c[index.js, startDeferredNormalStartup]', 'color: red;', 'Deferred WebAssembly startup hook is unavailable.');
+          snackbarLogPersistent(t('Moonlight could not initialize the streaming interface.'));
         }
 
         // Recover a request that was already present before the listener was attached.
@@ -5538,16 +5547,18 @@ function restartApplication() {
   var cleanupTasks = [];
 
   var ambilight = window.moonlightAmbilight;
-  if (ambilight && typeof ambilight.shutdown === 'function') {
-    cleanupTasks.push(Promise.resolve().then(function() {
-      // shutdown() also checks for and terminates an orphaned process even when
-      // this page instance did not start it and its local active flag is false.
-      return ambilight.shutdown();
-    }).catch(function(error) {
-      console.warn('[ambilight] Could not fully stop the service before restart:', error);
-    }));
-  } else {
-    console.warn('[ambilight] Shutdown API is unavailable during application restart.');
+  if (window.MOONLIGHT_TIZEN50 !== true) {
+    if (ambilight && typeof ambilight.shutdown === 'function') {
+      cleanupTasks.push(Promise.resolve().then(function() {
+        // shutdown() also checks for and terminates an orphaned process even when
+        // this page instance did not start it and its local active flag is false.
+        return ambilight.shutdown();
+      }).catch(function(error) {
+        console.warn('[ambilight] Could not fully stop the service before restart:', error);
+      }));
+    } else {
+      console.warn('[ambilight] Shutdown API is unavailable during application restart.');
+    }
   }
 
   var wmp = window.ESPlusPlayerTransport;
@@ -5667,9 +5678,26 @@ function exitApplication() {
     }
   };
 
-  // Ambilight shutdown is best-effort; it must not block application exit.
-  var exitTimeout = window.setTimeout(exit, 2500);
-  shutdownAmbilightForStreamIfEnabled('application exit').then(function() {
+  // A native-only UI also uses the WMP service outside a streaming session.
+  // Clean up the idle service when leaving the normal interface.
+  var nativeIdleCleanup = Promise.resolve();
+  if (window.MOONLIGHT_NATIVE_ONLY && !_directSmartHubLaunch &&
+      !isInGame && !window._streamConnectionEstablished &&
+      !window._streamTerminationRecoveryInProgress && window.ESPlusPlayerTransport &&
+      typeof window.ESPlusPlayerTransport.abortPreparedStartup === 'function') {
+    nativeOnlyExiting = true;
+    var pendingHttpInitialization = nativeOnlyHttpInitialization;
+    invalidateNativeOnlyHttp();
+    nativeIdleCleanup = Promise.resolve(pendingHttpInitialization).catch(function() {}).then(function() {
+      return window.ESPlusPlayerTransport.abortPreparedStartup();
+    }).catch(function(error) {
+      console.warn('[esplusplayer] Idle native service cleanup failed:', error);
+    });
+  }
+
+  // Optional service shutdown is bounded so it cannot strand application exit.
+  var exitTimeout = window.setTimeout(exit, window.MOONLIGHT_NATIVE_ONLY ? 15000 : 2500);
+  Promise.all([nativeIdleCleanup, shutdownAmbilightForStreamIfEnabled('application exit')]).then(function() {
     window.clearTimeout(exitTimeout);
     exit();
   }).catch(function(error) {
@@ -7876,6 +7904,7 @@ function startGame(host, appID, appDetails, startupContext) {
       return Promise.resolve();
     }
     nativeServicePrepared = false;
+    if (window.MOONLIGHT_NATIVE_ONLY) invalidateNativeOnlyHttp();
     return window.ESPlusPlayerTransport.abortPreparedStartup().catch(function(cleanupError) {
       console.error('[esplusplayer] Could not clean up WMP after host negotiation failure:', cleanupError);
     });
@@ -7900,17 +7929,22 @@ function startGame(host, appID, appDetails, startupContext) {
       if (!transport || typeof transport.prepare !== 'function') {
         throw new Error('ESPlusPlayer native service preparation is unavailable.');
       }
-      await withOperationTimeout(
-        transport.prepare(),
-        STREAM_OPERATION_TIMEOUTS.streamConnection,
-        'Native service preparation'
-      );
-      nativeServicePrepared = true;
-      await withOperationTimeout(
-        initializeESPlusNativeHttp(),
-        STREAM_OPERATION_TIMEOUTS.streamConnection,
-        'Native HTTP credential initialization'
-      );
+      if (window.MOONLIGHT_NATIVE_ONLY) {
+        await ensureNativeOnlyHttpReady();
+        nativeServicePrepared = true;
+      } else {
+        await withOperationTimeout(
+          transport.prepare(),
+          STREAM_OPERATION_TIMEOUTS.streamConnection,
+          'Native service preparation'
+        );
+        nativeServicePrepared = true;
+        await withOperationTimeout(
+          initializeESPlusNativeHttp(),
+          STREAM_OPERATION_TIMEOUTS.streamConnection,
+          'Native HTTP credential initialization'
+        );
+      }
       if (!isStreamStartupCurrent(startupGeneration)) {
         await abortPreparedNativeService();
         return null;
@@ -8211,17 +8245,22 @@ function startGame(host, appID, appDetails, startupContext) {
           if (!nativeTransport || typeof nativeTransport.prepare !== 'function') {
             throw new Error('ESPlusPlayer native service preparation is unavailable.');
           }
-          await withOperationTimeout(
-            nativeTransport.prepare(),
-            STREAM_OPERATION_TIMEOUTS.streamConnection,
-            'Native service preparation'
-          );
-          nativeServicePrepared = true;
-          await withOperationTimeout(
-            initializeESPlusNativeHttp(),
-            STREAM_OPERATION_TIMEOUTS.streamConnection,
-            'Native HTTP credential initialization'
-          );
+          if (window.MOONLIGHT_NATIVE_ONLY) {
+            await ensureNativeOnlyHttpReady();
+            nativeServicePrepared = true;
+          } else {
+            await withOperationTimeout(
+              nativeTransport.prepare(),
+              STREAM_OPERATION_TIMEOUTS.streamConnection,
+              'Native service preparation'
+            );
+            nativeServicePrepared = true;
+            await withOperationTimeout(
+              initializeESPlusNativeHttp(),
+              STREAM_OPERATION_TIMEOUTS.streamConnection,
+              'Native HTTP credential initialization'
+            );
+          }
           if (!isStreamStartupCurrent(startupGeneration)) {
             await abortPreparedNativeService();
             return;
@@ -9389,9 +9428,21 @@ function updateFramePacingSettingAvailability(engine) {
   updateLegacyModeSettingAvailability(selectedEngine);
 }
 
+function getEffectiveStreamingEngine(value) {
+  if (window.MOONLIGHT_NATIVE_ONLY) return 'ESPLUSPLAYER';
+  return value === 'ESPLUSPLAYER' || value === 'WMP' ? 'ESPLUSPLAYER' : 'EMSS';
+}
+
+function getEffectiveNativeAudioMode(value) {
+  if (!window.MOONLIGHT_NATIVE_ONLY) return value;
+  return ['WMP_DIRECT', 'WMP_MOONLIGHT_PCM', 'WMP_PULSEAUDIO', 'DISABLED'].indexOf(value) !== -1
+    ? value : 'WMP_DIRECT';
+}
+
 function saveStreamingEngine() {
   var chosenEngine = $(this).data('value');
   if (chosenEngine !== 'EMSS' && chosenEngine !== 'ESPLUSPLAYER') return;
+  if (window.MOONLIGHT_NATIVE_ONLY && chosenEngine === 'EMSS') return;
   var chosenLabel = $(this).text();
   readStreamingSettingsSnapshot().then(function(snapshot) {
     configSummarySnapshot = snapshot;
@@ -9810,7 +9861,7 @@ function updateAmbilightAvailability(supported) {
 function checkAmbilightPlatformCompatibility() {
   if (ambilightInitializationPromise) return ambilightInitializationPromise;
 
-  if (!window.moonlightAmbilight ||
+  if (window.MOONLIGHT_TIZEN50 === true || !window.moonlightAmbilight ||
       typeof window.moonlightAmbilight.checkPlatformCompatibility !== 'function') {
     updateAmbilightAvailability(false);
     ambilightInitializationPromise = Promise.resolve(false);
@@ -9875,6 +9926,7 @@ function saveAmbilightWledIp() {
 
 // Start only after both the connection and negotiated video profile are ready.
 window.startAmbilightForStreamIfEnabled = function() {
+  if (window.MOONLIGHT_TIZEN50 === true) return;
   var profile = window._ambilightColorProfile;
   if (window._ambilightStreamStartRequested === true ||
       window._streamStartupFailureHandled === true ||
@@ -10968,8 +11020,7 @@ function refreshAudioPlaybackModeAvailability() {
 function updateAudioPlaybackModeMenuAvailability() {
   var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   if (!preferences) return;
-  var engineValue = preferences.streamingEngine;
-  var engine = engineValue === 'WMP' ? 'ESPLUSPLAYER' : String(engineValue || 'EMSS');
+  var engine = getEffectiveStreamingEngine(preferences.streamingEngine);
   // Do not infer EMSS support during startup. Capabilities are queried only
   // when the user enters Audio settings.
   if (engine !== 'ESPLUSPLAYER' && !audioPlaybackCapabilitiesLoaded) return;
@@ -11495,8 +11546,13 @@ function restoreDefaultsSettingsValues() {
   applyUiViewportPreference(UI_VIEWPORT_DEFAULT);
   storeData('uiViewport', UI_VIEWPORT_DEFAULT, null);
 
-  $('#selectStreamingEngine').text('EMSS').attr('data-value', 'EMSS').data('value', 'EMSS');
-  storeData('streamingEngine', 'EMSS', null);
+  var defaultEngine = getEffectiveStreamingEngine('EMSS');
+  var defaultEngineLabel = $('.streamingEngineMenu li').filter(function() {
+    return $(this).data('value') === defaultEngine;
+  }).first().text();
+  $('#selectStreamingEngine').text(defaultEngineLabel)
+    .attr('data-value', defaultEngine).data('value', defaultEngine);
+  storeData('streamingEngine', defaultEngine, null);
 
   const defaultResolution = '1280:720';
   $('#selectResolution').text('1280 x 720 (720p)').attr('data-value', defaultResolution).data('value', defaultResolution);
@@ -11596,7 +11652,7 @@ function restoreDefaultsSettingsValues() {
   const defaultAc3AudioMode = false;
   document.querySelector('#ac3AudioModeBtn').MaterialSwitch.off();
   storeData('ac3AudioMode', defaultAc3AudioMode, null);
-  const defaultAudioPlaybackMode = 'EMSS_OPUS_HARDWARE';
+  const defaultAudioPlaybackMode = getEffectiveNativeAudioMode('EMSS_OPUS_HARDWARE');
   setAudioSelectorValue('#selectAudioBackend', '.audioBackendMenu', defaultAudioPlaybackMode);
   storeData('audioPlaybackMode', defaultAudioPlaybackMode, null);
   updateAc3AudioModeUI(false);
@@ -12261,11 +12317,14 @@ function applyPersistedPreferenceToSnapshot(key, value) {
   if (!configSummarySnapshot || !configSummarySnapshot.preferences) return;
   var preferences = configSummarySnapshot.preferences;
   preferences[key] = value;
-  var engine = preferences.streamingEngine === 'WMP' ? 'ESPLUSPLAYER' : preferences.streamingEngine;
-  if (engine !== 'EMSS' && engine !== 'ESPLUSPLAYER') engine = 'EMSS';
+  var engine = getEffectiveStreamingEngine(preferences.streamingEngine);
   var ac3Enabled = preferences.ac3AudioMode === true ||
     preferences.ac3AudioMode === 'true' || preferences.ac3AudioMode === 1;
-  var mode = preferences.audioPlaybackMode || 'EMSS_OPUS_HARDWARE';
+  var mode = getEffectiveNativeAudioMode(preferences.audioPlaybackMode || 'EMSS_OPUS_HARDWARE');
+  if (window.MOONLIGHT_NATIVE_ONLY) {
+    preferences.streamingEngine = engine;
+    preferences.audioPlaybackMode = mode;
+  }
   configSummarySnapshot.audioPlaybackMode = mode;
   configSummarySnapshot.audioBackend = mode === 'DISABLED' ? 'Disabled' :
     (engine === 'ESPLUSPLAYER' ? 'ESPLUSPLAYER' :
@@ -12378,8 +12437,8 @@ function readStreamingSettingsSnapshot() {
       resolution = defaults.resolution;
       resolutionParts = resolution.split(':');
     }
-    var engine = values.streamingEngine === 'WMP' ? 'ESPLUSPLAYER' : values.streamingEngine;
-    if (engine !== 'EMSS' && engine !== 'ESPLUSPLAYER') engine = 'EMSS';
+    var engine = getEffectiveStreamingEngine(values.streamingEngine);
+    if (window.MOONLIGHT_NATIVE_ONLY) values.streamingEngine = engine;
     var ac3Enabled = boolValue(values.ac3AudioMode, false);
     var mode = values.audioPlaybackMode;
     if (stored.audioPlaybackMode == null) {
@@ -12392,6 +12451,8 @@ function readStreamingSettingsSnapshot() {
       values.audioPlaybackMode = mode;
       storeData('audioPlaybackMode', mode, null);
     }
+    mode = getEffectiveNativeAudioMode(mode);
+    if (window.MOONLIGHT_NATIVE_ONLY) values.audioPlaybackMode = mode;
     var backend = mode === 'DISABLED' ? 'Disabled' :
       (engine === 'ESPLUSPLAYER' ? 'ESPLUSPLAYER' :
         (mode === 'WEBAUDIO' ? 'WebAudio' : 'EMSS'));
@@ -12507,9 +12568,12 @@ function loadUserDataCb() {
   });
 
   getData('streamingEngine', function(previousValue) {
-    var engine = previousValue && previousValue.streamingEngine;
-    if (engine === 'WMP') engine = 'ESPLUSPLAYER';
-    if (engine !== 'EMSS' && engine !== 'ESPLUSPLAYER') engine = 'EMSS';
+    var engine = getEffectiveStreamingEngine(previousValue && previousValue.streamingEngine);
+    if (window.MOONLIGHT_NATIVE_ONLY) {
+      $('.streamingEngineMenu li').filter(function() {
+        return $(this).data('value') === 'EMSS';
+      }).hide().attr('aria-hidden', 'true');
+    }
     var option = $('.streamingEngineMenu li').filter(function() {
       return $(this).data('value') === engine;
     }).first();
@@ -13078,6 +13142,39 @@ function initializeESPlusNativeHttp() {
   });
 }
 
+var nativeOnlyHttpInitialization = null;
+var nativeOnlyExiting = false;
+
+function invalidateNativeOnlyHttp() {
+  nativeOnlyHttpInitialization = null;
+}
+
+function ensureNativeOnlyHttpReady() {
+  if (nativeOnlyExiting) return Promise.reject(new Error('Moonlight is exiting.'));
+  if (_directSmartHubLaunch && isStartupHttpReady) return Promise.resolve(pairingCert);
+  if (nativeOnlyHttpInitialization) return nativeOnlyHttpInitialization;
+
+  var transport = window.ESPlusPlayerTransport;
+  if (!myUniqueid || !transport || typeof transport.prepare !== 'function') {
+    return Promise.reject(new Error('Native HTTP service or client identity is unavailable.'));
+  }
+
+  var initialization = Promise.resolve().then(function() {
+    return withOperationTimeout(transport.prepare(),
+      STREAM_OPERATION_TIMEOUTS.streamConnection, 'Native service preparation');
+  }).then(function() {
+    return initializeESPlusNativeHttp();
+  }).then(function(cert) {
+    isStartupHttpReady = true;
+    return cert;
+  }).catch(function(error) {
+    if (nativeOnlyHttpInitialization === initialization) invalidateNativeOnlyHttp();
+    throw error;
+  });
+  nativeOnlyHttpInitialization = initialization;
+  return initialization;
+}
+
 function loadHTTPCerts() {
   console.log('%c[index.js, loadHTTPCerts]', 'color: green;', 'Loading stored HTTP certificates...');
   openIndexDB(loadHTTPCertsCb);
@@ -13111,7 +13208,7 @@ function loadHTTPCertsCb() {
     : undefined;
   getData('cert', function(savedCert) {
     if (_directSmartHubLaunch && _directSmartHubLaunchFailed) return;
-    if (savedCert.cert != null) { // We have a saved cert
+    if (savedCert && savedCert.cert != null) { // We have a saved cert
       pairingCert = savedCert.cert;
     }
 
@@ -13231,6 +13328,15 @@ function loadHTTPCertsCb() {
           directSmartHubLaunchFailure(directCredentialStage === 'http'
             ? t('Moonlight could not initialize its streaming connection.')
             : t('Moonlight could not initialize its streaming credentials.'));
+        });
+      } else if (window.MOONLIGHT_NATIVE_ONLY) {
+        ensureNativeOnlyHttpReady().then(function() {
+          isStartupHttpReady = true;
+          maybeRestoreUiAfterStartup();
+          tryStartPendingNormalSmartHubLaunch();
+        }).catch(function(error) {
+          console.error('[startup] Native HTTP initialization failed:', error);
+          snackbarLogPersistent(t('Moonlight could not initialize its streaming credentials or HTTP connection.'));
         });
       } else {
         if (!pairingCert) { // We couldn't load a cert. Let's attempt to generate a new one.
@@ -13456,7 +13562,7 @@ function isNormalSmartHubLaunchReady() {
     isStartupPreferencesReady &&
     isStartupUserDataReady &&
     mainUiListenersAttached &&
-    _wasmModuleDidLoad &&
+    (_wasmModuleDidLoad || window.MOONLIGHT_NATIVE_ONLY) &&
     isStartupHttpReady &&
     isHostsLoaded &&
     isStartupHostsLoaded;
@@ -13642,6 +13748,7 @@ var lastSuccessfulSmartHubPreviewAt = 0;
 // Read the persisted timestamp before launching the background service so
 // skipped updates never wake it.
 function updatePreviewData(force) {
+  if (window.MOONLIGHT_TIZEN50 === true) return;
   if (smartHubPreviewIntervalCheckPending) {
     console.log('%c[index.js, updatePreviewData]', 'color: gray;', 'Smart Hub Preview interval check is already pending; skipping duplicate request.');
     return;
@@ -13714,6 +13821,7 @@ function getSmartHubPreviewSignature(sections) {
 }
 
 function publishPreviewDataAfterInterval(force) {
+  if (window.MOONLIGHT_TIZEN50 === true) return;
   var replyReceived = false;
   var replyTimedOut = false;
   var replyTimeout = null;
@@ -14082,7 +14190,9 @@ function maybeStartDirectSmartHubLaunch() {
         if (_directSmartHubNativeLaunch === true) {
           startDirectSmartHubHttpInitialization();
         } else if (typeof window.startDirectSmartHubWasm === 'function') {
-          window.startDirectSmartHubWasm();
+          if (!window.startDirectSmartHubWasm()) {
+            directSmartHubLaunchFailure(t('Moonlight could not initialize the streaming interface.'));
+          }
         } else {
           directSmartHubLaunchFailure(t('Moonlight could not initialize the streaming interface.'));
         }

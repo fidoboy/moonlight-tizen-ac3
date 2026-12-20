@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Download Tizen sources, headers and toolchain for a native Moonlight client
-# on a Samsung TV with Tizen 5.5+ ARMv7l baseline (GCC 6.2 cross-toolchain, softfp).
+# on a Samsung TV with an ARMv7l baseline (GCC 6.2 cross-toolchain, softfp).
 #
 # Usage: fetch-tizen-sources.sh [output-dir]   (default: ./tizen-deps)
+# WMP_TIZEN_VERSION=5.0 selects the native-engine-only Tizen 5.0 base SDK.
+# The default 5.5 path also fetches the framework and reference sources.
 # Needs: curl, unzip, and bsdtar (libarchive-tools) or rpm2cpio + cpio.
 #
 # Result:
 #   <out>/src/      reference sources (esplusplayer, trackrenderer, capi-media-*)
-#   <out>/sysroot/  Tizen 5.5 armv7l headers + libs to compile against
+#   <out>/sysroot/  Target Tizen armv7l headers + libs to compile against
 #   <out>/toolchain Tizen cross-arm-gcc-6.2 (same GCC major as the TV firmware)
 #   <out>/rpm/      downloaded packages (kept for re-extraction)
 #
@@ -17,7 +19,23 @@
 set -euo pipefail
 
 OUT=$(realpath -m "${1:-./tizen-deps}")
+TIZEN_VERSION=${WMP_TIZEN_VERSION:-5.5}
+case "$TIZEN_VERSION" in
+  5.0|5.5) ;;
+  *) echo "WMP_TIZEN_VERSION must be 5.0 or 5.5." >&2; exit 2 ;;
+esac
+if [[ -e "$OUT/tizen-version" ]]; then
+  if [[ "$(cat "$OUT/tizen-version")" != "$TIZEN_VERSION" ]]; then
+    echo "Tizen SDK version mismatch at $OUT; use a separate directory." >&2
+    exit 2
+  fi
+elif [[ "$TIZEN_VERSION" == 5.0 &&
+       ( -e "$OUT/sysroot" || -e "$OUT/toolchain" ) ]]; then
+  echo "Cannot identify the existing SDK version at $OUT; use a fresh directory for Tizen 5.0." >&2
+  exit 2
+fi
 SNAP=https://download.tizen.org/snapshots/TIZEN
+T50_BASE=$SNAP/Tizen-5.0/Tizen-5.0-Base/latest/repos/standard
 T55_BASE=$SNAP/Tizen-5.5/Tizen-5.5-Base/latest/repos/standard
 T55_UNI=$SNAP/Tizen-5.5/Tizen-5.5-Unified/latest/repos/standard
 T65_UNI=$SNAP/Tizen-6.5/Tizen-6.5-Unified/latest/repos/standard
@@ -25,6 +43,7 @@ SDK=https://download.tizen.org/sdk/tizenstudio/official/binary
 TOOLCHAIN_ZIP=cross-arm-gcc-6.2_0.2.2_ubuntu-64.zip
 
 mkdir -p "$OUT"/{rpm,src,sysroot}
+printf '%s\n' "$TIZEN_VERSION" > "$OUT/tizen-version"
 declare -A LISTING
 
 # Newest file in a directory listing whose name matches "<name>-<digit>...<suffix>".
@@ -50,6 +69,37 @@ unrpm() { # rpm destdir
   else (cd "$2" && rpm2cpio "$1" | cpio -idm --quiet); fi
 }
 
+fetch_toolchain() {
+  echo "== Cross toolchain (GCC 6.2)"
+  if [[ ! -d $OUT/toolchain ]]; then
+    [[ -s "$OUT/rpm/$TOOLCHAIN_ZIP" ]] || curl -fsS --retry 3 -o "$OUT/rpm/$TOOLCHAIN_ZIP" "$SDK/$TOOLCHAIN_ZIP"
+    unzip -q "$OUT/rpm/$TOOLCHAIN_ZIP" -d "$OUT/toolchain"
+  fi
+}
+BASE_PKGS="glibc glibc-devel libgcc libstdc++ libstdc++-devel"
+if [[ "$TIZEN_VERSION" == 5.0 ]]; then
+  echo "== Tizen 5.0 armv7l base SDK (native engine)"
+  for p in $BASE_PKGS; do
+    r=$(fetch "$T50_BASE/packages/armv7l" "$p" '\.armv7l\.rpm')
+    [[ -n "$r" ]] || { echo "Missing Tizen 5.0 package: $p" >&2; exit 1; }
+    unrpm "$r" "$OUT/sysroot"
+  done
+  r=$(fetch "$T50_BASE/packages/noarch" linux-glibc-devel '\.noarch\.rpm')
+  [[ -n "$r" ]] || { echo "Missing Tizen 5.0 package: linux-glibc-devel" >&2; exit 1; }
+  unrpm "$r" "$OUT/sysroot"
+  [[ -e "$OUT/sysroot/usr/include/asm" ]] || ln -s asm-arm "$OUT/sysroot/usr/include/asm"
+  fetch_toolchain
+  for f in usr/include/stdio.h lib/libc.so.6 usr/lib/libstdc++.so.6; do
+    [[ -e "$OUT/sysroot/$f" ]] || { echo "Missing Tizen 5.0 sysroot/$f" >&2; exit 1; }
+  done
+  gcc_bin=$(find "$OUT/toolchain" -name arm-linux-gnueabi-gcc -type f -perm -u+x -print -quit)
+  [[ -n "$gcc_bin" ]] || { echo "Missing cross GCC in $OUT/toolchain" >&2; exit 1; }
+  echo "Sysroot: $OUT/sysroot"
+  echo "Compiler: $gcc_bin"
+  echo "ESPlus and other TV-specific libraries are resolved by the engine at runtime."
+  exit 0
+fi
+
 echo "== Reference sources"
 for spec in "$T65_UNI/source esplusplayer" "$T65_UNI/source libtrackrenderer" \
             "$T55_UNI/source capi-media-player" "$T55_UNI/source capi-media-tool"; do
@@ -61,7 +111,6 @@ for spec in "$T65_UNI/source esplusplayer" "$T65_UNI/source libtrackrenderer" \
 done
 
 echo "== Tizen 5.5 armv7l sysroot"
-BASE_PKGS="glibc glibc-devel libgcc libstdc++ libstdc++-devel"
 # Runtime libraries required by the native ServiceApp and its engine. Ecore,
 # EFL and Wayland are deliberately excluded: the engine sources do not use
 # them, and linking Ecore would pull in an unrelated EFL/OpenSSL dependency tree.
@@ -248,12 +297,8 @@ fi
   find "$OUT/sysroot" \( -type f -o -type l \) -name 'libmessage-port.so*' -print | sort
 } | tee -a "$MESSAGE_PORT_AUDIT"
 
-echo "== Cross toolchain (GCC 6.2)"
-if [[ ! -d $OUT/toolchain ]]; then
-  curl -fsS --retry 3 -o "$OUT/rpm/$TOOLCHAIN_ZIP" "$SDK/$TOOLCHAIN_ZIP"
-  unzip -q "$OUT/rpm/$TOOLCHAIN_ZIP" -d "$OUT/toolchain"
-fi
-gcc_bin=$(find "$OUT/toolchain" -name '*-gcc' -type f -perm -u+x | head -1)
+fetch_toolchain
+gcc_bin=$(find "$OUT/toolchain" -name '*-gcc' -type f -perm -u+x -print -quit)
 
 # Self-check: the pieces the native client needs must be present.
 missing=0

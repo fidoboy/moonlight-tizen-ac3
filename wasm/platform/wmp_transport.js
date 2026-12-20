@@ -10,8 +10,9 @@
 
   // Keep the legacy service application ID, MessagePort names, and protocol stable
   // so an app update can continue using the already-registered native service.
-  var SERVICE_APP_ID = 'MoonLightS.WmpService';
-  var SUPERVISOR_APP_ID = 'MoonLightS.WmpSupervisor';
+  var legacyTizen50 = global.MOONLIGHT_TIZEN50 === true;
+  var SERVICE_APP_ID = legacyTizen50 ? 'org.fidoboy.moonlight.host.WmpService' : 'MoonLightS.WmpService';
+  var SUPERVISOR_APP_ID = legacyTizen50 ? 'org.fidoboy.moonlight.host.WmpSupervisor' : 'MoonLightS.WmpSupervisor';
   var SUPERVISOR_CONTROL_PORT = 'MoonlightWmpSupervisorControl';
   var CONTROL_PORT = 'MoonlightWmpControl';
   var REPLY_PORT = 'MoonlightWmpReply';
@@ -155,6 +156,78 @@
     });
   }
 
+  // Public TV certificates cannot terminate other applications through
+  // appmanager.kill. The standalone legacy host accepts trusted stop/release
+  // requests and exits after its worker and native HTTP operations finish.
+  function stopLegacyApplication(applicationId) {
+    var supervisor = applicationId === SUPERVISOR_APP_ID;
+    return Promise.resolve().then(function() {
+      var port = tizen.messageport.requestTrustedRemoteMessagePort(
+        applicationId, supervisor ? SUPERVISOR_CONTROL_PORT : CONTROL_PORT);
+      if (!port || port.isTrusted !== true) throw makeError('legacy control port is not trusted');
+      var replyPort = tizen.messageport.requestTrustedLocalMessagePort('MoonlightWmpLegacyStop');
+      if (!replyPort) throw makeError('legacy shutdown reply port is unavailable');
+      if (supervisor) {
+        port.sendMessage([
+          {key: 'protocol', value: 'moonlight-wmp-supervisor/1'},
+          {key: 'command', value: 'shutdown'}
+        ], replyPort);
+        return;
+      }
+
+      function send(command, timeoutMs) {
+        return new Promise(function(resolve, reject) {
+          var id = String(++nextRequestId);
+          var listener;
+          var settled = false;
+          var timeout = global.setTimeout(function() {
+            finish(makeError(command + ' response timed out during legacy shutdown'));
+          }, timeoutMs);
+          function finish(error) {
+            if (settled) return;
+            settled = true;
+            global.clearTimeout(timeout);
+            if (listener !== undefined) {
+              try { replyPort.removeMessagePortListener(listener); }
+              catch (cleanupError) {
+                if (!error) error = cleanupError;
+              }
+            }
+            if (error) reject(error);
+            else resolve();
+          }
+          try {
+            listener = replyPort.addMessagePortListener(function(items, sender) {
+              if (!sender || sender.isTrusted !== true || sender.appId !== applicationId) return;
+              var message = readMessage(items);
+              if (message.protocol !== PROTOCOL || message.type !== 'response' || message.id !== id) return;
+              finish(message.status === 'ok' ? null : makeError(command + ' failed during legacy shutdown'));
+            });
+            port.sendMessage([
+              {key: 'protocol', value: PROTOCOL},
+              {key: 'id', value: id},
+              {key: 'command', value: command},
+              {key: 'payload', value: '{}'}
+            ], replyPort);
+          } catch (error) {
+            finish(error);
+          }
+        });
+      }
+      return send('stop_session', SERVICE_LIFECYCLE_CALLBACK_TIMEOUT_MS).then(function() {
+        return send('release_session', 60000);
+      });
+    }).catch(function(error) {
+      // A host can exit before its final reply; only accept that race when
+      // Tizen confirms that the process has actually disappeared.
+      return getRunningServiceContexts(applicationId).then(function(contexts) {
+        if (contexts.length !== 0) throw error;
+      });
+    }).then(function() {
+      return waitForServiceStopped(applicationId, 0);
+    });
+  }
+
   function stopExistingApplication(applicationId, label) {
     return getRunningServiceContexts(applicationId).then(function(contexts) {
       if (contexts.length === 0) {
@@ -163,6 +236,7 @@
         });
         return true;
       }
+      if (legacyTizen50) return stopLegacyApplication(applicationId);
       if (!tizen.application || typeof tizen.application.kill !== 'function') {
         throw makeError('Tizen application termination is unavailable; cannot guarantee a clean service start');
       }

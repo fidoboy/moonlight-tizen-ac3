@@ -20,12 +20,29 @@ var common = (function() {
       typeof WebAssembly.validate === 'function';
   }
 
+  function requiresNativeEngine(platformVersion) {
+    var version = parseFloat(platformVersion);
+    return window.MOONLIGHT_TIZEN50 === true ||
+      (isFinite(version) && version < 5.5) ||
+      !checkWasmCompatibility();
+  }
+
+  // Explicit legacy packages and incomplete WebAssembly runtimes can select
+  // the native backend even before the deferred Tizen device query.
+  configureNativeOnlyStartup(null);
+
+  function configureNativeOnlyStartup(platformVersion) {
+    window.WASM_COMPATIBILITY_FAILED = !checkWasmCompatibility();
+    window.MOONLIGHT_NATIVE_ONLY = requiresNativeEngine(platformVersion);
+    return window.MOONLIGHT_NATIVE_ONLY;
+  }
+
   function createWASMModule() {
-    if (wasmModuleStarted) return;
+    if (wasmModuleStarted) return true;
     if (!checkWasmCompatibility()) {
       window.WASM_COMPATIBILITY_FAILED = true;
       console.warn('[common.js, createWASMModule] WASM startup blocked: WebAssembly is unavailable or incomplete.');
-      return;
+      return false;
     }
     // SDL2's Emscripten backend obtains its WebGL target from Module.canvas.
     // The HTML element exists before either normal or direct-launch startup can
@@ -34,7 +51,7 @@ var common = (function() {
     const canvas = document.getElementById('canvas');
     if (!canvas || typeof canvas.getContext !== 'function') {
       console.error('[common.js, createWASMModule] Cannot start WASM: the SDL/WebGL canvas is missing.');
-      return;
+      return false;
     }
 
     wasmModuleStarted = true;
@@ -60,6 +77,7 @@ var common = (function() {
     const script = document.createElement('script');
     document.body.appendChild(script);
     script.src = "moonlight-wasm.js";
+    return true;
   }
 
   /**
@@ -167,7 +185,7 @@ var common = (function() {
       // Native WMP must not install WASM callbacks or load the module.
       window.startDirectSmartHubWasm = function() {
         attachWasmMessageBridge();
-        createWASMModule();
+        return createWASMModule();
       };
     } else {
       // Normal startup waits until the localized UI has been displayed for 500 ms.
@@ -199,6 +217,7 @@ var common = (function() {
 
   // The symbols to export.
   return {
+    configureNativeOnlyStartup: configureNativeOnlyStartup,
     attachDefaultListeners: attachDefaultListeners,
     domContentLoaded: domContentLoaded,
     updateStatus: updateStatus
