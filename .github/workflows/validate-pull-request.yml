@@ -34,6 +34,8 @@ jobs:
           node tests/navigation_menu_focus_test.js
           node tests/navigation_restore_focus_test.js
           node tests/wmp_transport_test.js
+          node tests/native_only_startup_test.js
+          node tests/wmp_tizen50_transport_test.js
 
       - name: Verify release/debug JavaScript instrumentation minification
         shell: bash

@@ -464,7 +464,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/nuget/packages
-          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v5-Release-${{ hashFiles('wmp/dotnet-host/*.csproj', 'ambilight-service/*.csproj') }}
+          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v5-Release-${{ hashFiles('wmp/dotnet-host/*.csproj', 'wmp/legacy-host/*.csproj', 'ambilight-service/*.csproj') }}
           restore-keys: |
             tizen-nuget-${{ runner.os }}-tizen-6.1-v5-Release-
             tizen-nuget-${{ runner.os }}-tizen-6.1-v5-
@@ -474,6 +474,7 @@ jobs:
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          legacy_tpk=""
           for variant in standard forcegm; do
             temp_dir="$RUNNER_TEMP/release-$variant"
             mkdir -p "$temp_dir"
@@ -495,7 +496,17 @@ jobs:
               -e BUILD_OUTPUT_NAME="$output_name" \
               -e BASE_WGT_NAME="$base_wgt" \
               -e DOTNET_BUILD_CONFIGURATION=Release \
+              -e WMP_LEGACY_TPK="$legacy_tpk" \
               "$image" bash /workspace/scripts/package-hybrid-wgt.sh
+            if [[ "$variant" == "standard" ]]; then
+              # Reuse the exact legacy component in the ForceGM variant.
+              mapfile -t legacy_packages < <(find "$temp_dir/wmp-legacy-host" -maxdepth 1 -type f -name '*.tpk')
+              if (( ${#legacy_packages[@]} != 1 )); then
+                echo "::error::Expected exactly one shared legacy WMP component."
+                exit 1
+              fi
+              legacy_tpk="/runner-temp/release-standard/wmp-legacy-host/$(basename "${legacy_packages[0]}")"
+            fi
           done
 
       - name: Save Tizen .NET NuGet packages
@@ -503,7 +514,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/nuget/packages
-          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v5-Release-${{ hashFiles('wmp/dotnet-host/*.csproj', 'ambilight-service/*.csproj') }}
+          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v5-Release-${{ hashFiles('wmp/dotnet-host/*.csproj', 'wmp/legacy-host/*.csproj', 'ambilight-service/*.csproj') }}
 
       - name: Show packaging diagnostics on failure
         if: failure()

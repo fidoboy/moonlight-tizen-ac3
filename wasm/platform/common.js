@@ -20,25 +20,43 @@ var common = (function() {
       typeof WebAssembly.validate === 'function';
   }
 
-  function requiresNativeEngine(platformVersion) {
-    var version = parseFloat(platformVersion);
-    return window.MOONLIGHT_TIZEN50 === true ||
-      (isFinite(version) && version < 5.5) ||
-      !checkWasmCompatibility();
+  function detectPlatformVersion() {
+    try {
+      if (window.tizen && window.tizen.systeminfo &&
+          typeof window.tizen.systeminfo.getCapability === 'function') {
+        var version = window.tizen.systeminfo.getCapability('http://tizen.org/feature/platform.version');
+        if (isFinite(parseFloat(version))) return String(version);
+      }
+    } catch (error) {
+      // Older WebViews can still expose the platform in their user agent.
+    }
+    var userAgent = window.navigator && window.navigator.userAgent || '';
+    var match = userAgent.match(/\bTizen[\s/]+(\d+(?:\.\d+)*)/i);
+    return match ? match[1] : null;
   }
 
-  // Explicit legacy packages and incomplete WebAssembly runtimes can select
-  // the native backend even before the deferred Tizen device query.
-  configureNativeOnlyStartup(null);
-
   function configureNativeOnlyStartup(platformVersion) {
+    if (!isFinite(parseFloat(platformVersion))) {
+      platformVersion = window.MOONLIGHT_PLATFORM_VERSION || detectPlatformVersion();
+    }
+    var version = parseFloat(platformVersion);
+    window.MOONLIGHT_PLATFORM_VERSION = isFinite(version) ? String(platformVersion) : null;
+    // Host selection and WASM support are separate concerns: Tizen 5.5 can
+    // still use EMSS, but its native WMP requests use the legacy host.
+    window.MOONLIGHT_LEGACY_HOST = isFinite(version) && version < 6;
     window.WASM_COMPATIBILITY_FAILED = !checkWasmCompatibility();
-    window.MOONLIGHT_NATIVE_ONLY = requiresNativeEngine(platformVersion);
+    window.MOONLIGHT_NATIVE_ONLY = (isFinite(version) && version < 5.5) ||
+      window.WASM_COMPATIBILITY_FAILED;
     return window.MOONLIGHT_NATIVE_ONLY;
   }
 
+  // Select the platform before wmp_transport.js and index.js are evaluated,
+  // including direct Smart Hub launches which omit deferred device queries.
+  configureNativeOnlyStartup();
+
   function createWASMModule() {
     if (wasmModuleStarted) return true;
+    if (window.MOONLIGHT_NATIVE_ONLY) return false;
     if (!checkWasmCompatibility()) {
       window.WASM_COMPATIBILITY_FAILED = true;
       console.warn('[common.js, createWASMModule] WASM startup blocked: WebAssembly is unavailable or incomplete.');

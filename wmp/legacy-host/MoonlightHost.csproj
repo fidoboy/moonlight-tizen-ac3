@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>tizen40</TargetFramework>
-    <AssemblyName>MoonlightHost</AssemblyName>
+    <AssemblyName>MoonlightHostLegacy</AssemblyName>
     <RootNamespace>MoonlightWmpHost</RootNamespace>
     <DefineConstants>$(DefineConstants);TIZEN50_LEGACY</DefineConstants>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
@@ -18,9 +18,13 @@
 
   <ItemGroup>
     <Compile Include="$(HostSourceDir)/*.cs" Link="%(Filename)%(Extension)" />
-    <None Include="lib/libmlengine.so">
+    <None Include="$(LegacyEnginePath)" Condition="'$(LegacyEnginePath)' != ''">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>res/lib/libmlengine.so</Link>
+      <Link>res/lib/libmlengine_legacy.so</Link>
+      <TargetPath>res/lib/libmlengine_legacy.so</TargetPath>
     </None>
   </ItemGroup>
+  <Target Name="CheckLegacyEnginePath" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(LegacyEnginePath)')" Text="LegacyEnginePath must point to the Tizen 5.0 ARM engine." />
+  </Target>
 </Project>

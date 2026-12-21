@@ -12,9 +12,13 @@ import urllib.parse
 import zipfile
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 WEB_PREFIX = "res/wgt/"
+LEGACY_APP_IDS = {"MoonLightS.WmpServiceLegacy", "MoonLightS.WmpSupervisorLegacy"}
+LEGACY_PAYLOAD = {
+    "bin/MoonlightHostLegacy.dll", "bin/res/lib/libmlengine_legacy.so", "shared/res/WmpLegacy.png",
+}
 SIGNATURE_FILES = {
     "tizen-manifest.xml", "author-signature.xml",
     "signature1.xml", "signature2.xml",
@@ -235,22 +239,28 @@ def audit_outer_package(files, label):
     require("config.xml" in files, f"{label}: missing outer config.xml")
     root, references, profiles = xml_references(files["config.xml"], "outer config.xml")
     available = set(files)
+    web_available = {name[len(WEB_PREFIX):] for name in available if name.startswith(WEB_PREFIX)}
     for value, source in references:
-        resolve_reference(value, "config.xml", available, f"{label} {source}")
+        # Tizen Core normally leaves outer config paths relative to res/wgt.
+        assets = available if value.startswith(WEB_PREFIX) else web_available
+        resolve_reference(value, "config.xml", assets, f"{label} {source}")
 
-    contents = [value for value, source in references if source.endswith("content@src")]
-    icons = [value for value, source in references if source.endswith("icon@src")]
+    def web_path(path):
+        return path[len(WEB_PREFIX):] if path.startswith(WEB_PREFIX) else path
+
+    contents = [web_path(value) for value, source in references if source.endswith("content@src")]
+    icons = [web_path(value) for value, source in references if source.endswith("icon@src")]
     app_control_sources = [
-        node.get("name") for node in root.iter()
+        web_path(node.get("name")) for node in root.iter()
         if node.tag.split("}")[-1] == "src" and node.get("name")
     ]
     require(
-        "res/wgt/index.html" in contents and "res/wgt/service/service.js" in contents,
+        "index.html" in contents and "service/service.js" in contents,
         f"{label}: outer config must point to res/wgt/index.html and res/wgt/service/service.js",
     )
-    require("res/wgt/icon.png" in icons,
+    require("icon.png" in icons,
             f"{label}: outer app icon must point to res/wgt/icon.png")
-    require("res/wgt/index.html" in app_control_sources,
+    require("index.html" in app_control_sources,
             f"{label}: outer AppControl entry must point to res/wgt/index.html")
     # The hybrid package intentionally has no native splash videos or
     # generated static splash images.
@@ -277,14 +287,10 @@ def audit_outer_package(files, label):
     )
     return len(references)
 
-def audit_wmp_elf(archive, label):
-    """Verify the final packaged WMP executable and engine are ARM and linked correctly."""
+def audit_wmp_elf(archive, label, legacy):
+    """Verify the managed host's packaged native engines are ARM and load ESPlus late."""
     with tempfile.TemporaryDirectory(prefix="moonlight-wmp-audit-") as temporary:
         root = Path(temporary)
-        service = root / "wmp-service"
-        engine = root / "libmlengine.so"
-        service.write_bytes(archive.read("bin/wmp-service"))
-        engine.write_bytes(archive.read("lib/libmlengine.so"))
 
         def readelf(*arguments):
             try:
@@ -298,34 +304,65 @@ def audit_wmp_elf(archive, label):
                 raise AuditError(f"{label}: readelf failed: {exc}") from exc
             return result.stdout
 
-        for name, binary in (("WMP service", service), ("WMP engine", engine)):
+        engines = ["res/lib/libmlengine.so"]
+        if legacy:
+            engines.append("bin/res/lib/libmlengine_legacy.so")
+        for name in engines:
+            binary = root / PurePosixPath(name).name
+            binary.write_bytes(archive.read(name))
             header = readelf("-h", str(binary))
             require(
                 any(line.lstrip().startswith("Machine:") and "ARM" in line
                     for line in header.splitlines()),
                 f"{label}: {name} is not an ARM ELF binary",
             )
+            require("ELF32" in header, f"{label}: {name} must be ARM32")
+            require(
+                not re.search(r"NEEDED.*libesplusplayer", readelf("-d", str(binary))),
+                f"{label}: {name} must load ESPlus from TV firmware, not DT_NEEDED",
+            )
 
-        service_dynamic = readelf("-d", str(service))
-        engine_dynamic = readelf("-d", str(engine))
-        require(
-            "Shared library: [libmlengine.so]" in service_dynamic,
-            f"{label}: WMP service does not dynamically link libmlengine.so",
-        )
-        require(
-            "Library runpath: [$ORIGIN/../lib]" in service_dynamic,
-            f"{label}: WMP service is missing the relative $ORIGIN/../lib RUNPATH",
-        )
-        require(
-            not re.search(r"NEEDED.*libesplusplayer", engine_dynamic),
-            f"{label}: libmlengine.so must load ESPlus from TV firmware, not DT_NEEDED",
-        )
+
+def audit_api_floor(archive, legacy, label):
+    floor = "5.0" if legacy else "5.5"
+    tizen_ns = "{http://tizen.org/ns/widgets}"
+    for path in ("config.xml", WEB_PREFIX + "config.xml"):
+        config = ET.fromstring(archive.read(path))
+        app = config.find(tizen_ns + "application")
+        require(app is not None and app.get("required_version") == floor and
+                app.get("package") == "MoonLightS", f"{label}: invalid {path} API floor/package")
+    manifest = ET.fromstring(archive.read("tizen-manifest.xml"))
+    require(manifest.get("package") == "MoonLightS" and manifest.get("api-version") == floor,
+            f"{label}: invalid native manifest API floor/package")
+    return manifest
+
+
+def audit_legacy_host(archive, manifest, legacy_tpk, label):
+    applications = [node for node in manifest if node.tag.split("}")[-1] == "ui-application"]
+    require(len(applications) == 2 and {node.get("appid") for node in applications} == LEGACY_APP_IDS,
+            f"{label}: legacy service/supervisor manifest entries missing or duplicated")
+    for node in applications:
+        expected = {
+            "exec": "MoonlightHostLegacy.dll", "api-version": "4", "nodisplay": "true",
+            "type": "dotnet", "multiple": "false", "taskmanage": "false", "launch_mode": "single",
+        }
+        for key, value in expected.items():
+            require(node.get(key) == value, f"{label}: invalid legacy app {node.get('appid')} {key}")
+        require(all(node.get(key, "false") == "false" for key in ("on-boot", "auto-restart")),
+                f"{label}: legacy apps must only launch on demand")
+    with zipfile.ZipFile(legacy_tpk) as legacy:
+        names = zip_entries(legacy, "Legacy WMP TPK")
+        require(LEGACY_PAYLOAD <= set(names), f"{label}: incomplete legacy TPK payload")
+        for name in set(names) - SIGNATURE_FILES:
+            require(name in archive.namelist() and archive.read(name) == legacy.read(name),
+                    f"{label}: embedded legacy TPK member missing or changed: {name}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-wgt", required=True)
     parser.add_argument("--hybrid-wgt", required=True)
+    parser.add_argument("--legacy-tpk", help="Require the unified 5.0+ layout and compare its legacy host payload")
     parser.add_argument("--variant", default="standard")
     args = parser.parse_args()
     label = args.variant + " hybrid WGT"
@@ -364,10 +401,10 @@ def main():
             web_checks, inner_config_checks = audit_web_payload(web_files, label)
 
             require(
-                "bin/wmp-service" in hybrid_entries and "lib/libmlengine.so" in hybrid_entries,
-                f"{label}: missing the WMP native service executable or engine library",
+                "bin/MoonlightHost.dll" in hybrid_entries and "res/lib/libmlengine.so" in hybrid_entries,
+                f"{label}: missing the WMP managed host or native engine library",
             )
-            manifest = ET.fromstring(hybrid.read("tizen-manifest.xml"))
+            manifest = audit_api_floor(hybrid, bool(args.legacy_tpk), label)
             service_apps = {
                 node.get("appid"): node for node in manifest.iter()
                 if node.tag.split("}")[-1] == "service-application"
@@ -378,7 +415,7 @@ def main():
                 "MoonLightS.WmpSupervisor",
             }
             require(
-                expected_services <= set(service_apps),
+                expected_services == set(service_apps),
                 f"{label}: missing one or more independent auxiliary services",
             )
             for appid in expected_services:
@@ -387,11 +424,11 @@ def main():
                     app.get("on-boot") == "false" and app.get("auto-restart") == "false",
                     f"{label}: {appid} must remain opt-in and must not auto-start",
                 )
-            require(
-                service_apps["MoonLightS.MoonlightAmbilight"].get("api-version") == "13",
-                f"{label}: Ambilight service API 13 requirement changed",
-            )
-            audit_wmp_elf(hybrid, label)
+                require(app.get("api-version") == "8" and app.get("type") == "dotnet",
+                        f"{label}: {appid} must preserve its modern .NET API target")
+            if args.legacy_tpk:
+                audit_legacy_host(hybrid, manifest, args.legacy_tpk, label)
+            audit_wmp_elf(hybrid, label, bool(args.legacy_tpk))
             outer_checks = audit_outer_package(
                 {name: hybrid.read(name) for name in hybrid_entries}, label
             )

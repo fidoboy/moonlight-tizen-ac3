@@ -1,37 +1,39 @@
-# Tizen 5.0 legacy host
+# Legacy Tizen WMP host
 
-This optional host target extends the existing WMP host. The default Tizen 8
-hybrid build continues to use its existing service application manifest.
+The unified Moonlight WGT contains the existing modern .NET WMP services and
+an additional host compiled against the Tizen 4.0 .NET API. The native engine
+for Tizen 5.0/5.5 is built with the Tizen 5.0 ARM SDK. Both managed hosts use
+the shared WMP source and trusted MessagePort protocol.
 
-Samsung Tizen 5.0 uses a separate TV-profile .NET package with API version 4.
-The WMP playback host and supervisor use no-display `CoreUIApplication`
-instances. They share the original C# source and protocol with the modern host.
+The legacy host and supervisor use no-display `CoreUIApplication` instances
+with the following application IDs in the `MoonLightS` package:
 
-Build using a Tizen .NET SDK environment with NuGet packages
-`Tizen.NET 4.0.1.14164`, `Tizen.NET.Sdk 1.1.9`, and
-`Tizen.NET.TV 4.4.0.1341`. Provide an ARM engine library linked against
-Tizen 5.0-compatible system libraries.
+- `MoonLightS.WmpServiceLegacy`
+- `MoonLightS.WmpSupervisorLegacy`
+
+Both reference `bin/MoonlightHostLegacy.dll`, which loads the suffixed
+`bin/res/lib/libmlengine_legacy.so`. The legacy supervisor accepts the
+`shutdown` command over its trusted `moonlight-wmp-supervisor/1` control
+port exclusively from the original Web application ID.
+
+## Build
+
+The normal hybrid packaging script builds both native components and
+includes the payloads in each final signed WGT. It uses the Tizen .NET
+NuGet packages `Tizen.NET 4.0.1.14164`, `Tizen.NET.Sdk 1.1.9`, and
+`Tizen.NET.TV 4.4.0.1341` for the legacy host.
+
+When using a separately built Tizen 5.0 engine, the legacy TPK can be built
+as an intermediate artifact:
 
 ```sh
 scripts/build-wmp-legacy-host.sh /path/to/libmlengine.so /path/to/output
 ```
 
-This builds a legacy TPK using the SDK build certificate. To sign the TPK
-using the same Tizen CLI security profile as the web package, set
-`TIZEN_SIGN_PROFILE` (for example `TIZEN_SIGN_PROFILE=dev`).
-Re-sign both packages with the appropriate Samsung TV developer certificates
-before installation. The matching web app keeps its original
-application ID, `MoonLightS.MoonlightWasm`, and addresses the following host
-applications.
+Set `WMP_LEGACY_TPK` to that TPK's absolute path before running
+`scripts/package-hybrid-wgt.sh`. The final WGT is signed as a single
+package, covering every payload file and the unified manifest. The
+intermediate TPK is used only at build time.
 
-- `org.fidoboy.moonlight.host.WmpService`
-- `org.fidoboy.moonlight.host.WmpSupervisor`
-
-The host and web packages must use the same trusted signing identity.
-The legacy supervisor additionally accepts the `shutdown` command over
-its existing `moonlight-wmp-supervisor/1` trusted control port, exclusively
-from the original web application ID.
-
-Successful packaging alone does not validate opening both no-display UI
-applications or observing the WMP application's termination on a Tizen 5.0 TV.
-These behaviors, supervisor cleanup, and playback need real-device testing.
+Installation of the unified package and launching both legacy UI
+components still require real-device verification on Tizen 5.0.

@@ -8,11 +8,23 @@
 (function(global) {
   'use strict';
 
-  // Keep the legacy service application ID, MessagePort names, and protocol stable
-  // so an app update can continue using the already-registered native service.
-  var legacyTizen50 = global.MOONLIGHT_TIZEN50 === true;
-  var SERVICE_APP_ID = legacyTizen50 ? 'org.fidoboy.moonlight.host.WmpService' : 'MoonLightS.WmpService';
-  var SUPERVISOR_APP_ID = legacyTizen50 ? 'org.fidoboy.moonlight.host.WmpSupervisor' : 'MoonLightS.WmpSupervisor';
+  // Both application pairs are registered in the same WGT. Keep the current
+  // service IDs unchanged on newer platforms and use the suffixed pair for 5.x.
+  // Resolve the route once before the first lifecycle operation, allowing a
+  // deferred platform query to recover if the initial lookup was unavailable.
+  var hostSelectionLocked = false;
+  var legacyHost = false;
+  var SERVICE_APP_ID;
+  var SUPERVISOR_APP_ID;
+
+  function lockHostApplications() {
+    if (hostSelectionLocked) return;
+    legacyHost = global.MOONLIGHT_LEGACY_HOST === true;
+    var suffix = legacyHost ? 'Legacy' : '';
+    SERVICE_APP_ID = 'MoonLightS.WmpService' + suffix;
+    SUPERVISOR_APP_ID = 'MoonLightS.WmpSupervisor' + suffix;
+    hostSelectionLocked = true;
+  }
   var SUPERVISOR_CONTROL_PORT = 'MoonlightWmpSupervisorControl';
   var CONTROL_PORT = 'MoonlightWmpControl';
   var REPLY_PORT = 'MoonlightWmpReply';
@@ -157,7 +169,7 @@
   }
 
   // Public TV certificates cannot terminate other applications through
-  // appmanager.kill. The standalone legacy host accepts trusted stop/release
+  // appmanager.kill. The legacy host accepts trusted stop/release
   // requests and exits after its worker and native HTTP operations finish.
   function stopLegacyApplication(applicationId) {
     var supervisor = applicationId === SUPERVISOR_APP_ID;
@@ -236,7 +248,7 @@
         });
         return true;
       }
-      if (legacyTizen50) return stopLegacyApplication(applicationId);
+      if (legacyHost) return stopLegacyApplication(applicationId);
       if (!tizen.application || typeof tizen.application.kill !== 'function') {
         throw makeError('Tizen application termination is unavailable; cannot guarantee a clean service start');
       }
@@ -791,6 +803,7 @@
   }
 
   function connect(forceFreshStart) {
+    lockHostApplications();
     if (connectPromise) {
       // Concurrent callers share an in-progress launch. Once a connection is
       // established, a new start_session explicitly requests a fresh process.
@@ -2127,6 +2140,7 @@
       }).then(validatePreflightStatus);
     },
     abortPreparedStartup: function() {
+      lockHostApplications();
       // Stop the watchdog first so killing WMP cannot cause it to be relaunched.
       close();
       function stopQuietly(stop, label) {
@@ -2249,6 +2263,7 @@
       });
     },
     waitForTermination: function(timeoutMs) {
+      lockHostApplications();
       var timeout = Number(timeoutMs) > 0 ? Number(timeoutMs) : 5000;
       var deadline = Date.now() + timeout;
       function check() {

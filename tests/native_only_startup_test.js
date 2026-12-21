@@ -9,10 +9,21 @@ const commonJs = fs.readFileSync(path.join(platform, 'common.js'), 'utf8');
 const messagesJs = fs.readFileSync(path.join(platform, 'messages.js'), 'utf8');
 const indexJs = fs.readFileSync(path.join(platform, 'index.js'), 'utf8');
 
-function fixture(legacyPackage, wasm) {
+function fixture(platformVersion, wasm, userAgent) {
   const scripts = [];
   const warnings = [];
-  const window = { MOONLIGHT_TIZEN50: legacyPackage };
+  const window = {
+    tizen: {
+      systeminfo: {
+        getCapability(name) {
+          assert.strictEqual(name, 'http://tizen.org/feature/platform.version');
+          if (!platformVersion) throw new Error('Capability unavailable');
+          return platformVersion;
+        }
+      }
+    },
+    navigator: { userAgent: userAgent || '' }
+  };
   const context = {
     window, WebAssembly: wasm,
     console: { log() {}, info() {}, warn(...args) { warnings.push(args); }, error() {} },
@@ -28,17 +39,52 @@ function fixture(legacyPackage, wasm) {
   return { context, window, common: context.common, scripts, warnings };
 }
 
-const modern = fixture(false, WebAssembly);
-assert.strictEqual(modern.common.configureNativeOnlyStartup('5.5'), false);
+const modern = fixture('6.0', WebAssembly);
+assert.strictEqual(modern.window.MOONLIGHT_PLATFORM_VERSION, '6.0');
+assert.strictEqual(modern.window.MOONLIGHT_LEGACY_HOST, false);
+assert.strictEqual(modern.window.MOONLIGHT_NATIVE_ONLY, false);
 modern.common.domContentLoaded();
 assert.strictEqual(modern.window.startNormalStartupWasm(), true);
 assert.strictEqual(modern.scripts[0].src, 'moonlight-wasm.js');
 assert.strictEqual(modern.window.startNormalStartupWasm(), true);
 assert.strictEqual(modern.scripts.length, 1);
-assert.strictEqual(fixture(false, WebAssembly).common.configureNativeOnlyStartup('5.0'), true);
-assert.strictEqual(fixture(true, WebAssembly).window.MOONLIGHT_NATIVE_ONLY, true);
-assert.strictEqual(fixture(false, { instantiate() {} }).window.WASM_COMPATIBILITY_FAILED, true);
-assert.strictEqual(fixture(false, undefined).window.MOONLIGHT_NATIVE_ONLY, true);
+
+const tizen50 = fixture('5.0', WebAssembly);
+assert.strictEqual(tizen50.window.MOONLIGHT_LEGACY_HOST, true);
+assert.strictEqual(tizen50.window.MOONLIGHT_NATIVE_ONLY, true);
+tizen50.common.domContentLoaded();
+assert.strictEqual(tizen50.window.startNormalStartupWasm(), false);
+assert.strictEqual(tizen50.scripts.length, 0);
+
+const direct50 = fixture('5.0', WebAssembly);
+direct50.window._directSmartHubLaunch = true;
+direct50.common.domContentLoaded();
+assert.strictEqual(direct50.window.startDirectSmartHubWasm(), false);
+assert.strictEqual(direct50.scripts.length, 0);
+
+const tizen55 = fixture('5.5', WebAssembly);
+assert.strictEqual(tizen55.window.MOONLIGHT_LEGACY_HOST, true);
+assert.strictEqual(tizen55.window.MOONLIGHT_NATIVE_ONLY, false);
+tizen55.common.domContentLoaded();
+assert.strictEqual(tizen55.window.startNormalStartupWasm(), true);
+assert.strictEqual(tizen55.scripts.length, 1);
+
+const tizen55MissingWasm = fixture('5.5', { instantiate() {} });
+assert.strictEqual(tizen55MissingWasm.window.MOONLIGHT_LEGACY_HOST, true);
+assert.strictEqual(tizen55MissingWasm.window.WASM_COMPATIBILITY_FAILED, true);
+assert.strictEqual(tizen55MissingWasm.window.MOONLIGHT_NATIVE_ONLY, true);
+
+const detectedByUserAgent = fixture(null, WebAssembly, 'Mozilla/5.0 (SMART-TV; Linux; Tizen 5.0)');
+assert.strictEqual(detectedByUserAgent.window.MOONLIGHT_PLATFORM_VERSION, '5.0');
+assert.strictEqual(detectedByUserAgent.window.MOONLIGHT_LEGACY_HOST, true);
+assert.strictEqual(detectedByUserAgent.window.MOONLIGHT_NATIVE_ONLY, true);
+
+const delayed = fixture(null, WebAssembly);
+assert.strictEqual(delayed.window.MOONLIGHT_PLATFORM_VERSION, null);
+assert.strictEqual(delayed.common.configureNativeOnlyStartup('5.0'), true);
+assert.strictEqual(delayed.window.MOONLIGHT_LEGACY_HOST, true);
+assert.strictEqual(fixture('8.0', undefined).window.MOONLIGHT_LEGACY_HOST, false);
+assert.strictEqual(fixture('8.0', undefined).window.MOONLIGHT_NATIVE_ONLY, true);
 
 function sliceBetween(source, from, to) {
   const start = source.indexOf(from);

@@ -424,7 +424,7 @@ function quitRemoteAppAfterStartupFailure() {
 }
 
 function shutdownAmbilightForStreamIfEnabled(context) {
-  if (window.MOONLIGHT_TIZEN50 === true || !window.moonlightAmbilight ||
+  if (window.MOONLIGHT_LEGACY_HOST === true || !window.moonlightAmbilight ||
       typeof window.moonlightAmbilight.shutdown !== 'function' ||
       typeof window.moonlightAmbilight.isActive !== 'function' ||
       !window.moonlightAmbilight.isActive()) return Promise.resolve(false);
@@ -435,7 +435,7 @@ function shutdownAmbilightForStreamIfEnabled(context) {
 }
 
 window.stopAmbilightForStreamIfEnabled = function(context) {
-  if (window.MOONLIGHT_TIZEN50 === true || !window.moonlightAmbilight ||
+  if (window.MOONLIGHT_LEGACY_HOST === true || !window.moonlightAmbilight ||
       typeof window.moonlightAmbilight.stop !== 'function' ||
       typeof window.moonlightAmbilight.isActive !== 'function' ||
       !window.moonlightAmbilight.isActive()) return Promise.resolve(false);
@@ -5547,7 +5547,7 @@ function restartApplication() {
   var cleanupTasks = [];
 
   var ambilight = window.moonlightAmbilight;
-  if (window.MOONLIGHT_TIZEN50 !== true) {
+  if (window.MOONLIGHT_LEGACY_HOST !== true) {
     if (ambilight && typeof ambilight.shutdown === 'function') {
       cleanupTasks.push(Promise.resolve().then(function() {
         // shutdown() also checks for and terminates an orphaned process even when
@@ -9861,7 +9861,7 @@ function updateAmbilightAvailability(supported) {
 function checkAmbilightPlatformCompatibility() {
   if (ambilightInitializationPromise) return ambilightInitializationPromise;
 
-  if (window.MOONLIGHT_TIZEN50 === true || !window.moonlightAmbilight ||
+  if (window.MOONLIGHT_LEGACY_HOST === true || !window.moonlightAmbilight ||
       typeof window.moonlightAmbilight.checkPlatformCompatibility !== 'function') {
     updateAmbilightAvailability(false);
     ambilightInitializationPromise = Promise.resolve(false);
@@ -9926,7 +9926,7 @@ function saveAmbilightWledIp() {
 
 // Start only after both the connection and negotiated video profile are ready.
 window.startAmbilightForStreamIfEnabled = function() {
-  if (window.MOONLIGHT_TIZEN50 === true) return;
+  if (window.MOONLIGHT_LEGACY_HOST === true) return;
   var profile = window._ambilightColorProfile;
   if (window._ambilightStreamStartRequested === true ||
       window._streamStartupFailureHandled === true ||
@@ -13748,7 +13748,7 @@ var lastSuccessfulSmartHubPreviewAt = 0;
 // Read the persisted timestamp before launching the background service so
 // skipped updates never wake it.
 function updatePreviewData(force) {
-  if (window.MOONLIGHT_TIZEN50 === true) return;
+  if (window.MOONLIGHT_LEGACY_HOST === true) return;
   if (smartHubPreviewIntervalCheckPending) {
     console.log('%c[index.js, updatePreviewData]', 'color: gray;', 'Smart Hub Preview interval check is already pending; skipping duplicate request.');
     return;
@@ -13821,7 +13821,7 @@ function getSmartHubPreviewSignature(sections) {
 }
 
 function publishPreviewDataAfterInterval(force) {
-  if (window.MOONLIGHT_TIZEN50 === true) return;
+  if (window.MOONLIGHT_LEGACY_HOST === true) return;
   var replyReceived = false;
   var replyTimedOut = false;
   var replyTimeout = null;
@@ -14527,6 +14527,11 @@ function onWindowLoad() {
        (window._normalLaunchSplashActive && !window._normalLaunchSplashFinished))) {
     window._normalLaunchWindowLoadPending = true;
     return;
+  }
+
+  if (_directSmartHubLaunch && !window.MOONLIGHT_PLATFORM_VERSION) {
+    // Retry platform detection if it was unavailable while the scripts loaded.
+    common.configureNativeOnlyStartup();
   }
 
   if (!_directSmartHubLaunch) {

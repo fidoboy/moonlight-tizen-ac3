@@ -305,7 +305,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/nuget/packages
-          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v5-${{ matrix.variant }}-${{ hashFiles('wmp/dotnet-host/*.csproj', 'ambilight-service/*.csproj') }}
+          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v5-${{ matrix.variant }}-${{ hashFiles('wmp/dotnet-host/*.csproj', 'wmp/legacy-host/*.csproj', 'ambilight-service/*.csproj') }}
           restore-keys: |
             tizen-nuget-${{ runner.os }}-tizen-6.1-v5-${{ matrix.variant }}-
             tizen-nuget-${{ runner.os }}-tizen-6.1-v5-
@@ -332,7 +332,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/nuget/packages
-          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v5-${{ matrix.variant }}-${{ hashFiles('wmp/dotnet-host/*.csproj', 'ambilight-service/*.csproj') }}
+          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v5-${{ matrix.variant }}-${{ hashFiles('wmp/dotnet-host/*.csproj', 'wmp/legacy-host/*.csproj', 'ambilight-service/*.csproj') }}
 
       - name: Show packaging diagnostics on failure
         if: failure()

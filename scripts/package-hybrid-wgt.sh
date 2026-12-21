@@ -64,7 +64,33 @@ web_project="$workspace/MoonlightWeb"
 service_project="$workspace/AmbilightService/AmbilightService"
 wmp_service_project="$workspace/WmpService/WmpService"
 mkdir -p "$workspace"
-        
+
+# The unified WGT uses the separately compiled Tizen 4/5 managed host and
+# Tizen 5.0 ARM engine in addition to the existing modern service payloads.
+# A prebuilt component can be supplied by a separate build job.
+legacy_tpk="${WMP_LEGACY_TPK:-}"
+if [[ -z "$legacy_tpk" ]]; then
+  WMP_TIZEN_VERSION=5.0 bash scripts/build-wmp-native.sh
+  legacy_dir="$RUNNER_TEMP/wmp-legacy-host"
+  BUILD_VARIANT="${DOTNET_BUILD_CONFIGURATION,,}" bash scripts/build-wmp-legacy-host.sh \
+    "$RUNNER_TEMP/wmp-native-5.0/engine-build/libmlengine.so" "$legacy_dir"
+  mapfile -t legacy_packages < <(find "$legacy_dir" -maxdepth 1 -type f -name '*.tpk')
+  if (( ${#legacy_packages[@]} != 1 )); then
+    echo "::error::Expected exactly one legacy WMP TPK; found ${#legacy_packages[@]}."
+    exit 1
+  fi
+  legacy_tpk="${legacy_packages[0]}"
+fi
+legacy_tpk="$(realpath "$legacy_tpk")"
+test -s "$legacy_tpk"
+unzip -tq "$legacy_tpk"
+legacy_contents="$(unzip -Z1 "$legacy_tpk")"
+if grep -Fxq 'lib/libmlengine_legacy.so' <<< "$legacy_contents"; then
+  echo "::error::Legacy WMP TPK contains a duplicate engine. Rebuild with scripts/build-wmp-legacy-host.sh."
+  exit 1
+fi
+echo "Legacy WMP host TPK: $legacy_tpk"
+
 package_base_web() {
   local source="$1" name="$2" base_wgt="$3"
   local web="$workspace/$name"
@@ -376,6 +402,35 @@ package_hybrid() {
   mkdir -p "$project"
   unzip -q "$draft" -d "$project"
 
+  # Tizen Core packs the modern ServiceApps. Expand the independently built
+  # legacy UI host into the same package and merge its manifest declarations
+  # below; the final WGT signature authenticates every component.
+  # Refuse any payload collision instead of silently replacing modern files.
+  python3 - "$legacy_tpk" "$project" <<'PYLEGACY'
+import sys
+import zipfile
+from pathlib import Path, PurePosixPath
+
+metadata = {"tizen-manifest.xml", "author-signature.xml", "signature1.xml", "signature2.xml"}
+project = Path(sys.argv[2])
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    seen = set()
+    for item in archive.infolist():
+        name = item.filename
+        if item.is_dir() or name in metadata:
+            continue
+        member = PurePosixPath(name)
+        if member.is_absolute() or ".." in member.parts or "\\" in name or name in seen:
+            raise SystemExit(f"Unsafe or duplicate legacy TPK member: {name}")
+        seen.add(name)
+        target = project / member
+        if target.exists():
+            raise SystemExit(f"Legacy WMP payload conflicts with the hybrid package: {name}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(archive.read(item))
+print(f"Expanded {len(seen)} unique legacy WMP payload files.")
+PYLEGACY
+
   # ForceGM is the sole variant-specific payload change. Apply its metadata
   # after assembling the common hybrid package and before final WGT signing.
   if [[ "$name" == *ForceGM* ]]; then
@@ -430,6 +485,13 @@ if len(matches) != 1:
         f"found {len(matches)}"
     )
 matches[0].tag = f"{{{tizen_ns}}}feature"
+
+# The outer WGT installation floor must also allow Tizen 5.0.
+application_tag = f"{{{tizen_ns}}}application"
+application = root.find(application_tag)
+if application is None:
+    raise SystemExit("Outer config.xml has no Tizen application")
+application.set("required_version", "5.0")
 tree.write(config_path, encoding="UTF-8", xml_declaration=True)
 
 # Reparse and verify the namespace rather than trusting serialization.
@@ -474,11 +536,9 @@ PY
   test -s "$project/bin/MoonlightHost.dll"
   test -s "$project/res/lib/libmlengine.so"
 
-  # 3. Keep the Web installation floor at Tizen 5.5 and explicitly
-  #    merge both service-application declarations into the outer manifest.
-  #    Tizen Core embeds the referenced TPK payloads, but does not merge
-  #    every referenced service application into this manifest.
-  python3 scripts/normalize-hybrid-manifest.py "$project/tizen-manifest.xml" "$service_tpk" "$wmp_tpk"
+  # 3. Merge both modern services and the legacy UI host/supervisor into
+  #    the same outer manifest with a Tizen 5.0 installation floor.
+  python3 scripts/normalize-hybrid-manifest.py "$project/tizen-manifest.xml" "$service_tpk" "$wmp_tpk" "$legacy_tpk"
 
   # 4. Sign the already assembled hybrid project with the standard
   #    Tizen package command. Prompts match the AC3 Dockerfile.
@@ -520,17 +580,23 @@ EXPECT
     "$author_certificate" "$distributor_certificate" "$RUNNER_TEMP/xml-c14n"
 
   # 5. Validate the final signed WGT, not the unsigned tz pack output.
-  python3 - "$output" "$service_tpk" "$wmp_tpk" "$source" <<'PY'
+  python3 - "$output" "$service_tpk" "$wmp_tpk" "$legacy_tpk" "$source" <<'PY'
 import sys
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 
-package_path, service_tpk_path, wmp_tpk_path, source_path = map(Path, sys.argv[1:])
-with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path) as service, zipfile.ZipFile(wmp_tpk_path) as wmp:
+package_path, service_tpk_path, wmp_tpk_path, legacy_tpk_path, source_path = map(Path, sys.argv[1:])
+with (
+    zipfile.ZipFile(package_path) as package,
+    zipfile.ZipFile(service_tpk_path) as service,
+    zipfile.ZipFile(wmp_tpk_path) as wmp,
+    zipfile.ZipFile(legacy_tpk_path) as legacy,
+):
     names = set(package.namelist())
     service_names = set(service.namelist())
     wmp_names = set(wmp.namelist())
+    legacy_names = set(legacy.namelist())
     # Tizen Core's hybrid packer expands the referenced service TPK
     # into the outer WGT; it does not retain a nested .tpk archive.
     # Verify every service payload member byte-for-byte at its
@@ -544,6 +610,7 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
     for label, archive, archive_names in (
         ("Ambilight", service, service_names),
         ("WMP", wmp, wmp_names),
+        ("legacy WMP", legacy, legacy_names),
     ):
         service_payload = {
             name for name in archive_names
@@ -571,6 +638,8 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
         "signature1.xml", "bin/MoonlightAmbilight.dll", "res/libtzcapturec.so",
         "bin/MoonlightHost.dll", "res/lib/libmlengine.so",
         "shared/res/WmpService.png",
+        "bin/MoonlightHostLegacy.dll", "MoonlightHostLegacy.deps.json",
+        "bin/res/lib/libmlengine_legacy.so", "shared/res/WmpLegacy.png",
         "res/wgt/config.xml", "res/wgt/index.html",
         "res/wgt/moonlight-wasm.js", "res/wgt/moonlight-wasm.wasm",
         "res/wgt/service/service.js",
@@ -616,8 +685,19 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
             "Final hybrid manifest must declare Ambilight, WMP and its independent supervisor; "
             f"found {service_app_ids!r}"
         )
-    if manifest.get("package") != "MoonLightS" or manifest.get("api-version") != "5.5":
+    if manifest.get("package") != "MoonLightS" or manifest.get("api-version") != "5.0":
         raise SystemExit("Final hybrid package identity/API floor changed")
+    ui_apps = {
+        node.get("appid"): node
+        for node in manifest.iter()
+        if node.tag.endswith("ui-application")
+    }
+    for legacy_id in ("MoonLightS.WmpServiceLegacy", "MoonLightS.WmpSupervisorLegacy"):
+        app = ui_apps.get(legacy_id)
+        if app is None or app.get("exec") != "MoonlightHostLegacy.dll":
+            raise SystemExit(f"Missing legacy WMP UI application: {legacy_id}")
+        if app.get("nodisplay") != "true" or app.get("type") != "dotnet":
+            raise SystemExit(f"Legacy WMP application {legacy_id} must be a no-display .NET host")
     root_metadata = {
         "author": "Moonlight Tizen",
         "description": "Native Moonlight Tizen services: WMP playback, process supervision and Ambilight.",
@@ -707,6 +787,11 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
 
     outer_config = ET.fromstring(package.read("config.xml"))
     web_config_payload = ET.fromstring(package.read("res/wgt/config.xml"))
+    app_tag = "{http://tizen.org/ns/widgets}application"
+    for label, config_root in (("outer", outer_config), ("Web", web_config_payload)):
+        application = config_root.find(app_tag)
+        if application is None or application.get("required_version") != "5.0":
+            raise SystemExit(f"Final {label} config.xml must declare Tizen 5.0")
     game_mode_key = "http://samsung.com/tv/metadata/use.game.mode"
     outer_game_mode = [
         node for node in outer_config.iter()
@@ -760,37 +845,41 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
 
 
     print("Final signed hybrid WGT verified:")
-    print(f"  Expanded Ambilight and WMP .NET TPK payloads byte-for-byte preserved: {embedded_service_count} files.")
+    print(f"  Expanded Ambilight, WMP and legacy WMP .NET TPK payloads byte-for-byte preserved: {embedded_service_count} files.")
     print("  Author and distributor XML signatures are present and structurally valid.")
     print("  Moonlight Web payload and manifest are preserved; obsolete native splash assets are absent.")
 PY
 
-  # Validate the native engine from the final signed WGT.
-  local engine="$signature_check/res/lib/libmlengine.so"
-  local symbols="$RUNNER_TEMP/$name-engine-symbols.txt"
-  local elf_header="$RUNNER_TEMP/$name-engine-elf-header.txt"
-  if ! nm -D --defined-only "$engine" > "$symbols"; then
-    echo "::error::nm failed for libmlengine.so in $output."
-    return 1
-  fi
-  if ! grep -Eq 'ml_engine_get_surround_upmix_failure_code$' "$symbols"; then
-    echo "::error::Required export ml_engine_get_surround_upmix_failure_code is missing from $output."
-    return 1
-  fi
-  echo "PASS: required native export found in $output."
-  if ! readelf -h "$engine" > "$elf_header"; then
-    echo "::error::readelf failed for libmlengine.so in $output."
-    return 1
-  fi
-  if ! grep -Eq 'Class:[[:space:]]+ELF32' "$elf_header"; then
-    echo "::error::libmlengine.so in $output is not ELF32."
-    return 1
-  fi
-  if ! grep -Eq 'Machine:[[:space:]]+ARM([[:space:]]|$)' "$elf_header"; then
-    echo "::error::libmlengine.so in $output is not ARM."
-    return 1
-  fi
-  echo "PASS: ELF32 / ARM verified in $output."
+  # Validate both native engines from the final signed WGT.
+  local engine engine_name symbols elf_header
+  for engine in "$signature_check/res/lib/libmlengine.so" \
+                "$signature_check/bin/res/lib/libmlengine_legacy.so"; do
+    engine_name="$(basename "$engine" .so)"
+    symbols="$RUNNER_TEMP/$name-$engine_name-symbols.txt"
+    elf_header="$RUNNER_TEMP/$name-$engine_name-elf-header.txt"
+    if ! nm -D --defined-only "$engine" > "$symbols"; then
+      echo "::error::nm failed for ${engine_name}.so in $output."
+      return 1
+    fi
+    if ! grep -Eq 'ml_engine_get_surround_upmix_failure_code$' "$symbols"; then
+      echo "::error::Required export ml_engine_get_surround_upmix_failure_code is missing from $output."
+      return 1
+    fi
+    echo "PASS: required native export found in $output."
+    if ! readelf -h "$engine" > "$elf_header"; then
+      echo "::error::readelf failed for ${engine_name}.so in $output."
+      return 1
+    fi
+    if ! grep -Eq 'Class:[[:space:]]+ELF32' "$elf_header"; then
+      echo "::error::${engine_name}.so in $output is not ELF32."
+      return 1
+    fi
+    if ! grep -Eq 'Machine:[[:space:]]+ARM([[:space:]]|$)' "$elf_header"; then
+      echo "::error::${engine_name}.so in $output is not ARM."
+      return 1
+    fi
+    echo "PASS: ${engine_name}.so ELF32 / ARM verified in $output."
+  done
 }
 
 mkdir -p "$RUNNER_TEMP/hybrid-output"

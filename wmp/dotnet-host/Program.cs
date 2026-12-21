@@ -13,19 +13,21 @@ using HostApplication = Tizen.Applications.ServiceApplication;
 namespace MoonlightWmpHost
 {
     // Both host variants use the same protocol and trusted message ports.
-    // The separate legacy TPK has its own application IDs.
+    // The legacy and current hosts coexist in the same hybrid package.
     internal static class HostPlatform
     {
         internal const string WebAppId = "MoonLightS.MoonlightWasm";
 #if TIZEN50_LEGACY
-        internal const string WmpAppId = "org.fidoboy.moonlight.host.WmpService";
-        internal const string SupervisorAppId = "org.fidoboy.moonlight.host.WmpSupervisor";
+        internal const string WmpAppId = "MoonLightS.WmpServiceLegacy";
+        internal const string SupervisorAppId = "MoonLightS.WmpSupervisorLegacy";
+        internal const string EngineFileName = "libmlengine_legacy.so";
         internal const string ApplicationKind = "CoreUIApplication";
         internal const string ApplicationStarted = "core_ui_application_started";
         internal const string ApplicationTermination = "core_ui_application_termination_callback";
 #else
         internal const string WmpAppId = "MoonLightS.WmpService";
         internal const string SupervisorAppId = "MoonLightS.WmpSupervisor";
+        internal const string EngineFileName = "libmlengine.so";
         internal const string ApplicationKind = "ServiceApplication";
         internal const string ApplicationStarted = "service_application_started";
         internal const string ApplicationTermination = "service_application_termination_callback";
@@ -203,15 +205,15 @@ namespace MoonlightWmpHost
                     typeof(App).Assembly.Location);
                 string[] candidates =
                 {
-                    Path.Combine(assemblyDirectory, "res", "lib", "libmlengine.so"),
-                    Path.Combine(assemblyDirectory, "..", "lib", "libmlengine.so"),
-                    Path.Combine(Application.Current.DirectoryInfo.Resource, "lib", "libmlengine.so")
+                    Path.Combine(assemblyDirectory, "res", "lib", HostPlatform.EngineFileName),
+                    Path.Combine(assemblyDirectory, "..", "lib", HostPlatform.EngineFileName),
+                    Path.Combine(Application.Current.DirectoryInfo.Resource, "lib", HostPlatform.EngineFileName)
                 };
 
                 string enginePath = Array.Find(candidates, File.Exists);
                 if (enginePath == null)
                     throw new FileNotFoundException(
-                        "libmlengine.so not found. Searched: " +
+                        HostPlatform.EngineFileName + " not found. Searched: " +
                         String.Join("; ", candidates));
 
                 Lifecycle("engine_load_begin", "image=" + enginePath);
