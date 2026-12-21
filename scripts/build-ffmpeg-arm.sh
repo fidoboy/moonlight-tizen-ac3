@@ -9,6 +9,7 @@ WORK_DIR="${FFMPEG_ARM_WORK_DIR:-$ROOT/ffmpeg-arm-build}"
 BUILD_SOURCE_DIR="$WORK_DIR/source"
 PREFIX="${FFMPEG_ARM_PREFIX:-$ROOT/ffmpeg-arm-install}"
 ARCH="-mcpu=cortex-a53 -mfpu=neon-vfpv4 -mfloat-abi=softfp"
+OPUS_ARCH="-march=armv7-a -mtune=cortex-a53 -mfpu=neon -mfloat-abi=softfp"
 CC="${WMP_ARM_CC:-$TOOL_BIN/arm-linux-gnueabi-gcc}"
 CXX="${WMP_ARM_CXX:-$TOOL_BIN/arm-linux-gnueabi-g++}"
 AR="${WMP_ARM_AR:-$TOOL_BIN/arm-linux-gnueabi-ar}"
@@ -25,7 +26,7 @@ test -s "$SOURCE_DIR/configure" || {
 }
 
 if [[ -s "$PREFIX/.ffmpeg-version" &&
-      "$(cat "$PREFIX/.ffmpeg-version")" == "9.0.2-wmp-ac3-eac3-surround-upmix" &&
+      "$(cat "$PREFIX/.ffmpeg-version")" == "9.0.2-wmp-ac3-eac3-surround-upmix-libopus" &&
       -s "$PREFIX/lib/libavcodec.a" &&
       -s "$PREFIX/lib/libavutil.a" &&
       -s "$PREFIX/lib/libswresample.a" &&
@@ -43,12 +44,52 @@ tar -C "$SOURCE_DIR" --exclude='./.git' --exclude='./build' --exclude='./install
   tar -C "$BUILD_SOURCE_DIR" -xf -
 cd "$BUILD_SOURCE_DIR"
 
+# Build the vendored libopus as an external static dependency for FFmpeg.
+OPUS_PREFIX="$WORK_DIR/libopus-install"
+OPUS_SOURCE_DIR="$WORK_DIR/opus-source"
+rm -rf "$OPUS_PREFIX" "$OPUS_SOURCE_DIR"
+mkdir -p "$OPUS_PREFIX" "$OPUS_SOURCE_DIR"
+# Configure a clean, private copy of the tracked Opus sources. The ARM build
+# runs as root in CI; keeping Autoconf outputs out of the shared source tree
+# prevents them from blocking the later WebAssembly build under the runner UID.
+git -c safe.directory="$ROOT" -C "$ROOT" archive --format=tar HEAD opus |
+  tar -C "$OPUS_SOURCE_DIR" --strip-components=1 -xf -
+test -s "$OPUS_SOURCE_DIR/configure"
+cd "$OPUS_SOURCE_DIR"
+CC="$CC" AR="$AR" RANLIB="$RANLIB" ./configure \
+  --host=arm-linux-gnueabi \
+  --prefix="$OPUS_PREFIX" \
+  --disable-shared \
+  --enable-static \
+  --disable-doc \
+  --disable-extra-programs \
+  CFLAGS="$OPUS_ARCH -O2 -fPIC --sysroot=$DEPS/sysroot" \
+  LDFLAGS="--sysroot=$DEPS/sysroot"
+make -j2
+make install
+
+# FFmpeg's pkg-config probe uses the public Libs field even for this static
+# archive. Keep libm there so the probe can resolve libopus math references.
+OPUS_PC="$OPUS_PREFIX/lib/pkgconfig/opus.pc"
+test -s "$OPUS_PC"
+sed -i '/^Libs:/ s/$/ -lm/' "$OPUS_PC"
+export PKG_CONFIG_PATH="$OPUS_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+test -s "$OPUS_PREFIX/lib/libopus.a"
+test -s "$OPUS_PREFIX/include/opus/opus_multistream.h"
+pkg-config --libs opus | tr ' ' '\n' | grep -qx -- '-lm' || {
+  echo "libopus pkg-config flags do not include the required -lm dependency." >&2
+  exit 1
+}
+
+cd "$BUILD_SOURCE_DIR"
+
 ./configure \
   --prefix="$PREFIX" \
   --target-os=linux \
   --arch=arm \
   --cpu=cortex-a53 \
   --cross-prefix="$TOOL_BIN/arm-linux-gnueabi-" \
+  --pkg-config=pkg-config \
   --cc="$CC" \
   --cxx="$CXX" \
   --ar="$AR" \
@@ -58,7 +99,9 @@ cd "$BUILD_SOURCE_DIR"
   --enable-cross-compile \
   --disable-everything \
   --enable-swresample \
-  --enable-decoder=opus,ac3,eac3 \
+  --enable-decoder=libopus,ac3,eac3 \
+  --disable-decoder=opus \
+  --enable-libopus \
   --enable-encoder=eac3 \
   --enable-avfilter \
   --enable-filter=abuffer,abuffersink,aresample,pan,surround \
@@ -81,9 +124,18 @@ cd "$BUILD_SOURCE_DIR"
   --disable-shared \
   --enable-pic \
   --enable-small \
-  --extra-cflags="$ARCH -O2 -fPIC" \
+  --extra-cflags="$ARCH -O2 -fPIC -I$OPUS_PREFIX/include/opus" \
   --extra-cxxflags="$ARCH -O2 -fPIC" \
-  --extra-ldflags="$ARCH"
+  --extra-ldflags="$ARCH -L$OPUS_PREFIX/lib"
+# Verify that FFmpeg selected the external libopus decoder and excluded its native decoder.
+grep -q '^#define CONFIG_LIBOPUS_DECODER 1' config_components.h || {
+  echo "FFmpeg did not enable the external libopus decoder." >&2
+  exit 1
+}
+if grep -q '^#define CONFIG_OPUS_DECODER 1' config_components.h; then
+  echo "FFmpeg unexpectedly enabled its internal Opus decoder." >&2
+  exit 1
+fi
 
 make -j2
 make install-libs install-headers
@@ -94,5 +146,5 @@ test -s "$PREFIX/lib/libswresample.a"
 test -s "$PREFIX/lib/libavfilter.a"
 test -s "$PREFIX/include/libavcodec/avcodec.h"
 test -s "$PREFIX/include/libavfilter/avfilter.h"
-printf '%s\n' "9.0.2-wmp-ac3-eac3-surround-upmix" > "$PREFIX/.ffmpeg-version"
-echo "Built native ARM32 FFmpeg 9.0.2 with Opus/AC-3/E-AC-3 codecs and the libavfilter surround upmixer."
+printf '%s\n' "9.0.2-wmp-ac3-eac3-surround-upmix-libopus" > "$PREFIX/.ffmpeg-version"
+echo "Built native ARM32 FFmpeg 9.0.2 with libopus/AC-3/E-AC-3 codecs and the libavfilter surround upmixer."
