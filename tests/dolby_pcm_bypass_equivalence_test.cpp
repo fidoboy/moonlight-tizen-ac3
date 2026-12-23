@@ -2211,11 +2211,11 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         else
           candidate.SetUpmixEnabled(false);
       }
-      refCalls[i] = captureCall(reference, packets[i], refEncoded);
+      refCalls[i] = captureCall(reference, packets[i], refEncoded, nullptr, i);
 #ifdef EXPECT_NO_STEADY_COPY
       const uint64_t stagedCallsBefore = OpusDolbyTranscoder::GetTestAppendBypassCalls();
 #endif
-      candidateCalls[i] = captureCall(candidate, packets[i], candidateEncoded);
+      candidateCalls[i] = captureCall(candidate, packets[i], candidateEncoded, nullptr, i);
 #ifdef EXPECT_NO_STEADY_COPY
       if (i > 8)
         Check(OpusDolbyTranscoder::GetTestAppendBypassCalls() == stagedCallsBefore,
