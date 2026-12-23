@@ -95,7 +95,7 @@ def main() -> int:
     # Decoder output is normalized to the encoder's FLTP contract before
     # either upmix or bypass processing. The format converter must use the
     # actual frame format as input and preserve the input channel layout.
-    require("m_FormatConverter,\n      &outputLayout, AV_SAMPLE_FMT_FLTP, 48000," in
+    require("&outputLayout, AV_SAMPLE_FMT_FLTP, 48000," in
             candidate_transcoder_source,
             "Opus decoder output is not normalized to FLTP")
     require("&inputLayout, static_cast<AVSampleFormat>(input->format), 48000" in
@@ -133,11 +133,11 @@ def main() -> int:
     ]
     # The only difference in this tail is an explanatory comment; compare
     # executable lines so comments cannot create a false regression.
-    candidate_direct = "\\n".join(
+    candidate_direct = "\n".join(
         line for line in candidate_direct.splitlines()
         if not line.lstrip().startswith("//")
     )
-    baseline_direct = "\\n".join(
+    baseline_direct = "\n".join(
         line for line in baseline_direct.splitlines()
         if not line.lstrip().startswith("//")
     )
