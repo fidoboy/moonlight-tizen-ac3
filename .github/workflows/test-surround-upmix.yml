@@ -24,12 +24,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Set up .NET 8 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
 
@@ -42,14 +42,14 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 26
 
       - name: Test real WMP MessagePort transport
         run: node tests/wmp_transport_test.js
@@ -66,7 +66,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -83,7 +83,7 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -96,7 +96,7 @@ jobs:
             libopus-dev
 
       - name: Cache FFmpeg 9.0.2 host build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/surround-upmix-ffmpeg
           key: ${{ runner.os }}-ffmpeg-9.0.2-host-${{ hashFiles('ffmpeg/**', 'scripts/test-surround-upmix.sh') }}
@@ -117,7 +117,7 @@ jobs:
 
       - name: Upload test executable
         if: always() && hashFiles('surround-upmix-test.*/surround_upmix_test') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: surround-upmix-test-${{ github.sha }}
           path: surround-upmix-test.*/surround_upmix_test
