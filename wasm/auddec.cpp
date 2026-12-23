@@ -56,7 +56,7 @@ void AudDecSetSurroundUpmixEnabled(bool enabled) {
   // Keep the request independent of the Opus input channel count: stereo
   // Opus can be expanded to the configured 5.1 E-AC-3 output layout.
   if (s_AudioBackend == AudioBackend::Emss && g_Instance != nullptr &&
-      g_Instance->m_OpusToDolbyTranscode.load(std::memory_order_acquire)) {
+      g_Instance->IsOpusToDolbyTranscodeEnabled()) {
     s_OpusDolbyTranscoder.SetUpmixEnabled(enabled);
   }
 }
