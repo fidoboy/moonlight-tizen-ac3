@@ -51,7 +51,6 @@ bool OpusDolbyTranscoder::Initialize(
       (opusConfig->channelCount != 2 && opusConfig->channelCount != 6 && opusConfig->channelCount != 8) ||
       (outputChannels != 2 && outputChannels != 6) ||
       (eac3 && outputChannels > 6) ||
-      outputChannels > opusConfig->channelCount ||
       opusConfig->streams <= 0 ||
       opusConfig->coupledStreams < 0 ||
       opusConfig->coupledStreams > opusConfig->streams ||
