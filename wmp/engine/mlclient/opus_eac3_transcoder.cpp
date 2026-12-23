@@ -66,6 +66,20 @@ bool OpusDolbyTranscoder::Initialize(
 ) {
   Cleanup();
   m_UpmixFilter.ResetFailureDiagnostic();
+#ifdef MOONLIGHT_UPMIX_TESTING
+  m_TestInitializeFailureStage = 0;
+  m_TestInitializeAvError = 0;
+  int testInitializeStage = 1;
+  struct TestInitializeDiagnosticGuard {
+    OpusDolbyTranscoder* self;
+    int* stage;
+    bool succeeded = false;
+    ~TestInitializeDiagnosticGuard() {
+      if (!succeeded && self->m_TestInitializeFailureStage == 0)
+        self->m_TestInitializeFailureStage = *stage;
+    }
+  } testInitializeDiagnosticGuard{this, &testInitializeStage};
+#endif
 
   const auto* opusConfig =
     static_cast<const OPUS_MULTISTREAM_CONFIGURATION*>(opusConfiguration);
@@ -86,6 +100,9 @@ bool OpusDolbyTranscoder::Initialize(
     (outputChannels == 8 ? AV_CH_LAYOUT_7POINT1 :
       (useBackSurround ? AV_CH_LAYOUT_5POINT1_BACK : AV_CH_LAYOUT_5POINT1));
 
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 2;
+#endif
   const AVCodec* decoder = avcodec_find_decoder(AV_CODEC_ID_OPUS);
   const AVCodec* encoder = avcodec_find_encoder(eac3 ? AV_CODEC_ID_EAC3 : AV_CODEC_ID_AC3);
   if (decoder == nullptr || encoder == nullptr) {
@@ -133,7 +150,14 @@ bool OpusDolbyTranscoder::Initialize(
 
   m_DecoderContext->thread_count = 1;
   m_DecoderContext->sample_rate = 48000;
-  if (avcodec_open2(m_DecoderContext, decoder, nullptr) < 0) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 5;
+#endif
+  const int decoderOpenResult = avcodec_open2(m_DecoderContext, decoder, nullptr);
+  if (decoderOpenResult < 0) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+    m_TestInitializeAvError = decoderOpenResult;
+#endif
     Cleanup();
     return false;
   }
@@ -184,8 +208,14 @@ bool OpusDolbyTranscoder::Initialize(
   // frequency compared with the previous 6144 kbps / one-block configuration.
   m_EncoderContext->bit_rate = 640000;
   m_EncoderContext->thread_count = 1;
-  if (avcodec_open2(m_EncoderContext, encoder, nullptr) < 0 ||
-      m_EncoderContext->frame_size <= 0) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 9;
+#endif
+  const int encoderOpenResult = avcodec_open2(m_EncoderContext, encoder, nullptr);
+  if (encoderOpenResult < 0 || m_EncoderContext->frame_size <= 0) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+    if (encoderOpenResult < 0) m_TestInitializeAvError = encoderOpenResult;
+#endif
     Cleanup();
     return false;
   }
@@ -215,6 +245,9 @@ bool OpusDolbyTranscoder::Initialize(
 
   m_NextEncoderPts = 0;
   PrepareUpmixStaging();
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeDiagnosticGuard.succeeded = true;
+#endif
   return true;
 }
 
