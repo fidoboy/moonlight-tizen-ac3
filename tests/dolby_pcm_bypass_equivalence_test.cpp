@@ -449,7 +449,7 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
   // diagnostic reference has already consumed packet 0, so it cannot be reused
   // against the newly initialized ABI singleton without desynchronizing state.
   OpusDolbyTranscoder injectedBaseline;
-  Check(injectedBaseline.Initialize(&source.config, 6, true, true),
+  Check(baseline.Initialize(&source.config, 6, true, true),
         "native ABI injected-failure reference initialization failed");
   // Both independent transcoders must request upmix. The injected failure
   // is one-shot and global, so consume it once in the C++ reference, then
@@ -544,7 +544,7 @@ void TestNativeOpusAbiGraphInitializationFailureRecovery() {
   for (int i = 0; i < 5; ++i) packets.push_back(source.Encode(i));
 
   OpusDolbyTranscoder baseline;
-  Check(injectedBaseline.Initialize(&source.config, 6, true, true),
+  Check(baseline.Initialize(&source.config, 6, true, true),
         "native graph-init baseline initialization failed");
   Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
         "native graph-init ABI initialization failed");
@@ -563,7 +563,7 @@ void TestNativeOpusAbiGraphInitializationFailureRecovery() {
 
   for (size_t packetIndex = 0; packetIndex < packets.size(); ++packetIndex) {
     std::vector<std::vector<uint8_t>> expected;
-    Check(injectedBaseline.Transcode(packets[packetIndex].data(),
+    Check(baseline.Transcode(packets[packetIndex].data(),
           static_cast<int>(packets[packetIndex].size()), expected, false),
           "native graph-init baseline Transcode failed");
     outputCount = 0;
@@ -603,7 +603,7 @@ void TestNativeOpusAbiGraphConfigAvError() {
   source.Initialize(6, 5760);
   const std::vector<uint8_t> packet = source.Encode(0);
   OpusDolbyTranscoder baseline;
-  Check(injectedBaseline.Initialize(&source.config, 6, true, true),
+  Check(baseline.Initialize(&source.config, 6, true, true),
         "graph-config AVERROR baseline initialization failed");
   Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
         "graph-config AVERROR native initialization failed");
@@ -615,7 +615,7 @@ void TestNativeOpusAbiGraphConfigAvError() {
   opus_eac3_transcoder_test_fail_graph_config();
 
   std::vector<std::vector<uint8_t>> expected;
-  Check(injectedBaseline.Transcode(packet.data(), static_cast<int>(packet.size()),
+  Check(baseline.Transcode(packet.data(), static_cast<int>(packet.size()),
                            expected, false),
         "graph-config AVERROR baseline Transcode failed");
   constexpr int kCapacity = 8;
@@ -647,7 +647,7 @@ void TestTranscodeExceptionBypassRecovery() {
   source.Initialize(6, 5760);
   const std::vector<uint8_t> packet = source.Encode(0);
   OpusDolbyTranscoder baseline;
-  Check(injectedBaseline.Initialize(&source.config, 6, true, true),
+  Check(baseline.Initialize(&source.config, 6, true, true),
         "Transcode exception recovery baseline initialization failed");
   Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
         "Transcode exception recovery native initialization failed");
@@ -660,7 +660,7 @@ void TestTranscodeExceptionBypassRecovery() {
     SurroundUpmixFilter::TestFailTranscodeExceptionAfterBypassShadow);
 
   std::vector<std::vector<uint8_t>> expected, actual;
-  Check(injectedBaseline.Transcode(packet.data(), static_cast<int>(packet.size()),
+  Check(baseline.Transcode(packet.data(), static_cast<int>(packet.size()),
                            expected, false),
         "Transcode exception baseline failed");
   constexpr int kCapacity = 8;
@@ -1586,12 +1586,12 @@ void TestDolbyRealDecodePacketBoundsAndFailurePosition() {
 
   const auto nineFrames = MakeCounterEac3Packet(9);
   DolbyPcmDecoder baseline, candidate;
-  Check(injectedBaseline.Initialize(true, 6) && candidate.Initialize(true, 6),
+  Check(baseline.Initialize(true, 6) && candidate.Initialize(true, 6),
         "real Decode 9-frame decoder init failed");
   candidate.SetUpmixEnabled(true);
   std::vector<int16_t> expected, actual;
   int expectedSamples = 0, actualSamples = 0;
-  Check(injectedBaseline.Decode(nineFrames.data(), static_cast<int>(nineFrames.size()),
+  Check(baseline.Decode(nineFrames.data(), static_cast<int>(nineFrames.size()),
                         expected, expectedSamples, false),
         "baseline real Decode 9-frame packet failed");
   SurroundUpmixFilter::ResetTestProcessCalls();
@@ -1648,14 +1648,14 @@ void TestOpusBypassShadowFailure() {
   std::vector<std::vector<uint8_t>> packets;
   for (int i = 0; i < 5; ++i) packets.push_back(source.Encode(i));
   OpusDolbyTranscoder baseline, failed;
-  Check(injectedBaseline.Initialize(&source.config, 6, false, true) &&
+  Check(baseline.Initialize(&source.config, 6, false, true) &&
         failed.Initialize(&source.config, 6, false, true),
         "shadow-failure test initialization failed");
   failed.SetUpmixEnabled(true);
   OpusDolbyTranscoder::ResetTestEnsureBypassShadowCalls();
   SurroundUpmixFilter::SetTestFailurePoint(SurroundUpmixFilter::TestFailBypassShadow);
   std::vector<std::vector<uint8_t>> baselinePackets, failedPackets;
-  Check(injectedBaseline.Transcode(packets[0].data(), static_cast<int>(packets[0].size()),
+  Check(baseline.Transcode(packets[0].data(), static_cast<int>(packets[0].size()),
                            baselinePackets, false),
         "shadow-failure baseline Transcode failed");
   Check(failed.Transcode(packets[0].data(), static_cast<int>(packets[0].size()),
@@ -2321,7 +2321,7 @@ void TestOpusSecondFrameAndSampleBound() {
   config.coupledStreams = 2;
   for (int i = 0; i < 6; ++i) config.mapping[i] = static_cast<uint8_t>(i);
   OpusDolbyTranscoder baseline, candidate;
-  Check(injectedBaseline.Initialize(&config, 6, true, true) &&
+  Check(baseline.Initialize(&config, 6, true, true) &&
         candidate.Initialize(&config, 6, true, true),
         "Opus multi-frame staging initialization failed");
 
@@ -2357,7 +2357,7 @@ void TestOpusSecondFrameAndSampleBound() {
                                     candidate.m_BypassStagedSamples),
         "anomalous second AVFrame bypass commit failed");
   for (int n = 0; n < 2; ++n) {
-    Check(av_audio_fifo_write(injectedBaseline.m_AudioFifo,
+    Check(av_audio_fifo_write(baseline.m_AudioFifo,
           reinterpret_cast<void**>(frames[n]->extended_data), 256) == 256,
           "baseline multi-frame FIFO write failed");
   }
@@ -2372,7 +2372,7 @@ void TestOpusSecondFrameAndSampleBound() {
     Check(av_channel_layout_copy(&frame->ch_layout, &layout) >= 0 &&
           av_frame_get_buffer(frame, 0) >= 0, "Opus FIFO read frame buffer failed");
   }
-  Check(av_audio_fifo_read(injectedBaseline.m_AudioFifo,
+  Check(av_audio_fifo_read(baseline.m_AudioFifo,
         reinterpret_cast<void**>(expected->extended_data), 512) == 512 &&
         av_audio_fifo_read(candidate.m_AudioFifo,
         reinterpret_cast<void**>(actual->extended_data), 512) == 512,
@@ -2987,11 +2987,11 @@ void TestFlushPartialFailure() {
   Check(!first.empty() && !second.empty(), "one-block E-AC-3 packets missing");
 
   DolbyPcmDecoder baseline, candidate;
-  Check(injectedBaseline.Initialize(true, 6) && candidate.Initialize(true, 6),
+  Check(baseline.Initialize(true, 6) && candidate.Initialize(true, 6),
         "Flush failure decoder initialization failed");
   std::vector<int16_t> expected, ignored;
   int expectedSamples = 0, ignoredSamples = 0;
-  Check(injectedBaseline.Decode(first[0].data(), static_cast<int>(first[0].size()),
+  Check(baseline.Decode(first[0].data(), static_cast<int>(first[0].size()),
                         expected, expectedSamples, false),
         "baseline one-block warmup decode failed");
   candidate.SetUpmixEnabled(true);
@@ -3002,7 +3002,7 @@ void TestFlushPartialFailure() {
   candidate.SetUpmixEnabled(false);
   SurroundUpmixFilter::SetTestFailurePoint(
     SurroundUpmixFilter::TestFailFlushAfterOutput);
-  Check(injectedBaseline.Decode(second[0].data(), static_cast<int>(second[0].size()),
+  Check(baseline.Decode(second[0].data(), static_cast<int>(second[0].size()),
                         expected, expectedSamples, false),
         "baseline one-block Flush reference decode failed");
   std::vector<int16_t> actual;
@@ -3021,12 +3021,12 @@ void TestFlushPartialFailure() {
 void RunActivationAfterBypassCase(int bypassPackets) {
   const auto packets = MakeEac3Packets(bypassPackets + 2);
   DolbyPcmDecoder baseline, candidate;
-  Check(injectedBaseline.Initialize(true, 6) && candidate.Initialize(true, 6),
+  Check(baseline.Initialize(true, 6) && candidate.Initialize(true, 6),
         "activation continuity decoder initialization failed");
   for (int i = 0; i < bypassPackets; ++i) {
     std::vector<int16_t> expected, actual;
     int expectedSamples = 0, actualSamples = 0;
-    Check(injectedBaseline.Decode(packets[i].data(), static_cast<int>(packets[i].size()),
+    Check(baseline.Decode(packets[i].data(), static_cast<int>(packets[i].size()),
                           expected, expectedSamples, false) &&
           candidate.Decode(packets[i].data(), static_cast<int>(packets[i].size()),
                            actual, actualSamples, false),
@@ -3045,7 +3045,7 @@ void RunActivationAfterBypassCase(int bypassPackets) {
   const int target = bypassPackets;
   std::vector<int16_t> expected, actual;
   int expectedSamples = 0, actualSamples = 0;
-  Check(injectedBaseline.Decode(packets[target].data(), static_cast<int>(packets[target].size()),
+  Check(baseline.Decode(packets[target].data(), static_cast<int>(packets[target].size()),
                         expected, expectedSamples, false),
         "baseline activation-boundary decode failed");
   Check(candidate.Decode(packets[target].data(), static_cast<int>(packets[target].size()),
@@ -3060,7 +3060,7 @@ void RunActivationAfterBypassCase(int bypassPackets) {
         "upmix activation or failure altered the original bypass SwrContext");
   Check(candidate.UpmixFailureCount() == 1, "activation failure did not latch FAILED");
   candidate.SetUpmixEnabled(true);
-  Check(injectedBaseline.Decode(packets[target + 1].data(), static_cast<int>(packets[target + 1].size()),
+  Check(baseline.Decode(packets[target + 1].data(), static_cast<int>(packets[target + 1].size()),
                         expected, expectedSamples, false) &&
         candidate.Decode(packets[target + 1].data(), static_cast<int>(packets[target + 1].size()),
                          actual, actualSamples, false),
@@ -3073,7 +3073,7 @@ void RunActivationAfterBypassCase(int bypassPackets) {
 
 void TestOversizedBypassStaging() {
   DolbyPcmDecoder baseline, candidate;
-  Check(injectedBaseline.Initialize(true, 6) && candidate.Initialize(true, 6),
+  Check(baseline.Initialize(true, 6) && candidate.Initialize(true, 6),
         "oversized staging decoder initialization failed");
   AVChannelLayout layout = {};
   Check(av_channel_layout_from_mask(&layout, AV_CH_LAYOUT_5POINT1_BACK) >= 0,
@@ -3093,8 +3093,8 @@ void TestOversizedBypassStaging() {
     }
   }
   std::vector<int16_t> expected, actual;
-  Check(injectedBaseline.AppendPcm(frames[0], 1536, expected) &&
-        injectedBaseline.AppendPcm(frames[1], 1536, expected),
+  Check(baseline.AppendPcm(frames[0], 1536, expected) &&
+        baseline.AppendPcm(frames[1], 1536, expected),
         "baseline oversized packet conversion failed");
   Check(candidate.AppendBypassStaging(frames[0], 1536),
         "first oversized staging frame failed");
@@ -3121,13 +3121,13 @@ void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
   const int packetCount = warmupPackets + 1 + packetsAfterFailure;
   const auto packets = MakeEac3Packets(packetCount);
   DolbyPcmDecoder baseline, candidate;
-  Check(injectedBaseline.Initialize(true, 6), "baseline failover decoder initialization failed");
+  Check(baseline.Initialize(true, 6), "baseline failover decoder initialization failed");
   Check(candidate.Initialize(true, 6), "candidate failover decoder initialization failed");
 
   for (int i = 0; i < warmupPackets; ++i) {
     std::vector<int16_t> expected, filtered;
     int expectedSamples = 0, filteredSamples = 0;
-    Check(injectedBaseline.Decode(packets[i].data(), static_cast<int>(packets[i].size()),
+    Check(baseline.Decode(packets[i].data(), static_cast<int>(packets[i].size()),
                           expected, expectedSamples, false),
           "baseline warmup decode failed");
     candidate.SetUpmixEnabled(true);
@@ -3150,7 +3150,7 @@ void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
   const int failedPacket = warmupPackets;
   std::vector<int16_t> expected, actual;
   int expectedSamples = 0, actualSamples = 0;
-  Check(injectedBaseline.Decode(packets[failedPacket].data(),
+  Check(baseline.Decode(packets[failedPacket].data(),
                         static_cast<int>(packets[failedPacket].size()),
                         expected, expectedSamples, false),
         "baseline decode at injected failure failed");
@@ -3169,7 +3169,7 @@ void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
   for (int i = failedPacket + 1; i < packetCount; ++i) {
     expected.clear(); actual.clear();
     expectedSamples = actualSamples = 0;
-    Check(injectedBaseline.Decode(packets[i].data(), static_cast<int>(packets[i].size()),
+    Check(baseline.Decode(packets[i].data(), static_cast<int>(packets[i].size()),
                           expected, expectedSamples, false),
           "baseline post-failure decode failed");
     Check(candidate.Decode(packets[i].data(), static_cast<int>(packets[i].size()),
