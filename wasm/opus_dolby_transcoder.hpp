@@ -33,6 +33,7 @@ public:
 private:
   bool DrainEncoder(std::vector<std::vector<uint8_t>>& encodedPackets);
   bool EnsureMatrixFrame();
+  bool EnsureInputFormatConverter(const AVFrame* input);
 
   SurroundUpmixFilter m_UpmixFilter;
   SurroundUpmixMatrixState m_MatrixState{};
@@ -42,14 +43,17 @@ private:
   AVCodecContext* m_DecoderContext = nullptr;
   AVCodecContext* m_EncoderContext = nullptr;
   AVFrame* m_DecodedFrame = nullptr;
+  AVFrame* m_NormalizedFrame = nullptr;
   AVFrame* m_EncodeFrame = nullptr;
   AVFrame* m_ResampledFrame = nullptr;
   AVPacket* m_EncodedPacket = nullptr;
   AVAudioFifo* m_AudioFifo = nullptr;
   SwrContext* m_Resampler = nullptr;
+  SwrContext* m_FormatConverter = nullptr;
   uint64_t m_InputChannelLayout = 0;
   uint64_t m_ChannelLayout = 0;
   int m_InputChannels = 0;
+  int m_InputSampleFormat = -1;
   int m_Channels = 0;
   int64_t m_NextEncoderPts = 0;
   std::atomic<uint32_t> m_ProcessingTimeUs{0};
