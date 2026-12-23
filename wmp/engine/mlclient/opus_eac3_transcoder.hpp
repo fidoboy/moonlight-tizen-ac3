@@ -89,6 +89,7 @@ private:
                        int stage = SurroundUpmixStages::TranscoderExceptionTerminal,
                        int avError = SurroundUpmixStages::NoAvError);
   bool PrepareUpmixStaging();
+  bool EnsureInputFormatConverter(const AVFrame* input);
   bool EnsureBypassShadow();
   bool CanUpmixFrame(int currentFrames, int currentSamples, int nextSamples) const;
   bool AppendBypassFrame(const AVFrame* frame);
@@ -103,11 +104,13 @@ private:
   AVCodecContext* m_DecoderContext = nullptr;
   AVCodecContext* m_EncoderContext = nullptr;
   AVFrame* m_DecodedFrame = nullptr;
+  AVFrame* m_NormalizedFrame = nullptr;
   AVFrame* m_EncodeFrame = nullptr;
   AVFrame* m_ResampledFrame = nullptr;
   AVPacket* m_EncodedPacket = nullptr;
   AVAudioFifo* m_AudioFifo = nullptr;
   SwrContext* m_Resampler = nullptr;
+  SwrContext* m_FormatConverter = nullptr;
   SwrContext* m_BypassResampler = nullptr;
   AVFrame* m_UpmixStagingFrame = nullptr;
   AVFrame* m_BypassStagingFrame = nullptr;
@@ -135,6 +138,7 @@ private:
   std::atomic<uint32_t> m_UpmixFailureCount{0};
   uint64_t m_ChannelLayout = 0;
   int m_Channels = 0;
+  int m_InputSampleFormat = -1;
   int64_t m_NextEncoderPts = 0;
   std::atomic<uint64_t> m_ProcessingTimeNs{0};
   std::atomic<uint64_t> m_ProcessedPackets{0};
