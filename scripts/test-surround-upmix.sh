@@ -7,6 +7,7 @@ WORK_BASE="${FFMPEG_TEST_WORK_DIR:-$ROOT}"
 PREFIX="${FFMPEG_TEST_PREFIX:-$WORK_BASE/.cache/surround-upmix-ffmpeg}"
 
 JOBS="${JOBS:-2}"
+FFMPEG_VERSION="9.0.2-surround-upmix-host-libopus-v1"
 
 test -s "$SOURCE_DIR/configure" || {
     echo "Vendored FFmpeg source is missing: $SOURCE_DIR/configure" >&2
@@ -50,9 +51,14 @@ WORK_DIR="$(mktemp -d "$WORK_BASE/surround-upmix-test.XXXXXX")"
 BUILD_SOURCE_DIR="$WORK_DIR/source"
 mkdir -p "$BUILD_SOURCE_DIR"
 
-export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+OPUS_PREFIX="$PREFIX/libopus"
+export PKG_CONFIG_PATH="$OPUS_PREFIX/lib/pkgconfig:$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 CACHE_READY=1
 for artifact in \
+    "$PREFIX/.ffmpeg-version" \
+    "$OPUS_PREFIX/lib/libopus.a" \
+    "$OPUS_PREFIX/include/opus/opus_multistream.h" \
+    "$OPUS_PREFIX/lib/pkgconfig/opus.pc" \
     "$PREFIX/lib/libavfilter.a" \
     "$PREFIX/lib/libavcodec.a" \
     "$PREFIX/lib/libavutil.a" \
@@ -66,10 +72,36 @@ for artifact in \
     [[ -s "$artifact" ]] || CACHE_READY=0
 done
 
-if [[ "$CACHE_READY" -eq 1 ]] && pkg-config --exists libavfilter libavcodec libavutil libswresample; then
-    echo "Using cached FFmpeg 9.0.2 host build: $PREFIX"
+if [[ "$CACHE_READY" -eq 1 ]] &&
+   [[ "$(cat "$PREFIX/.ffmpeg-version")" == "$FFMPEG_VERSION" ]] &&
+   pkg-config --exists libavfilter libavcodec libavutil libswresample opus &&
+   [[ "$(pkg-config --variable=libdir opus)" == "$OPUS_PREFIX/lib" ]]; then
+    echo "Using cached FFmpeg $FFMPEG_VERSION and vendored static libopus: $PREFIX"
 else
-    echo "FFmpeg host-build cache miss; compiling vendored FFmpeg 9.0.2."
+    echo "FFmpeg/libopus host-build cache miss; compiling vendored static libopus and FFmpeg $FFMPEG_VERSION."
+    OPUS_SOURCE_DIR="$WORK_DIR/libopus-source"
+    mkdir -p "$OPUS_SOURCE_DIR"
+    git -C "$ROOT" archive --format=tar HEAD opus |
+        tar -C "$OPUS_SOURCE_DIR" --strip-components=1 -xf -
+    test -s "$OPUS_SOURCE_DIR/configure"
+
+    (
+        cd "$OPUS_SOURCE_DIR"
+        ./configure \
+            --prefix="$OPUS_PREFIX" \
+            --disable-shared \
+            --enable-static \
+            --disable-doc \
+            --disable-extra-programs \
+            --disable-intrinsics \
+            CFLAGS="-O2"
+        make -j"$JOBS"
+        make install
+    )
+    test -s "$OPUS_PREFIX/lib/libopus.a"
+    test -s "$OPUS_PREFIX/include/opus/opus_multistream.h"
+    test -s "$OPUS_PREFIX/lib/pkgconfig/opus.pc"
+    [[ "$(pkg-config --variable=libdir opus)" == "$OPUS_PREFIX/lib" ]]
     tar -C "$SOURCE_DIR" \
         --exclude='./.git' --exclude='./build' --exclude='./install' \
         --exclude='./build/*' --exclude='./install/*' \
@@ -82,7 +114,9 @@ else
         --target-os=linux \
         --disable-everything \
         --enable-swresample \
-        --enable-decoder=opus,ac3,eac3 \
+        --enable-decoder=libopus,ac3,eac3 \
+        --disable-decoder=opus \
+        --enable-libopus \
         --enable-encoder=eac3 \
         --enable-avfilter \
         --enable-filter=abuffer,abuffersink,aresample,pan,surround \
@@ -104,10 +138,22 @@ else
         --enable-static \
         --disable-shared \
         --enable-pic \
-        --enable-small
+        --enable-small \
+        --extra-cflags="-I$OPUS_PREFIX/include" \
+        --extra-ldflags="-L$OPUS_PREFIX/lib"
+
+    grep -q '^#define CONFIG_LIBOPUS_DECODER 1' config_components.h || {
+        echo "FFmpeg did not enable the external libopus decoder." >&2
+        exit 1
+    }
+    if grep -q '^#define CONFIG_OPUS_DECODER 1' config_components.h; then
+        echo "FFmpeg unexpectedly enabled its internal Opus decoder." >&2
+        exit 1
+    fi
 
     make -j"$JOBS"
     make install-libs install-headers
+    printf '%s\\n' "$FFMPEG_VERSION" > "$PREFIX/.ffmpeg-version"
 fi
 
 pkg-config --exists libavfilter libavcodec libavutil libswresample opus || {
@@ -132,14 +178,13 @@ EMSS_TEST_BINARY="$WORK_DIR/emss_opus_upmix_integration_test"
 c++ -std=c++17 -O2 -Wall -Wextra \
     -I"$ROOT/wasm" \
     -I"$ROOT/moonlight-common-c/src" \
-    -I"$ROOT/opus/include" \
     -I"$PREFIX/include" \
     "$ROOT/tests/emss_opus_upmix_integration_test.cpp" \
     "$ROOT/wasm/dolby_decoder.cpp" \
     "$ROOT/wasm/opus_dolby_transcoder.cpp" \
     -o "$EMSS_TEST_BINARY" \
     $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
-    $(pkg-config --cflags --libs opus) \
+    $(pkg-config --static --cflags --libs opus) \
     -lm -pthread
 
 "$EMSS_TEST_BINARY"
@@ -159,12 +204,11 @@ done
 EQUIVALENCE_FLAGS=(
     -std=c++17 -O2 -Wall -Wextra
     -I"$ROOT/moonlight-common-c/src"
-    -I"$ROOT/opus/include"
     -I"$PREFIX/include"
 )
 EQUIVALENCE_LIBS=(
     $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample)
-    $(pkg-config --cflags --libs opus)
+    $(pkg-config --static --cflags --libs opus)
     -lm -pthread
 )
 CANDIDATE_EQ="$WORK_DIR/emss-matrix-disabled-candidate"
