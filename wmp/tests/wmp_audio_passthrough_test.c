@@ -238,6 +238,9 @@ static int g_next_submit_status = -1;
 static unsigned char g_submitted_first_byte[32];
 static uint64_t g_submitted_pts[32];
 static uint64_t g_submitted_hash[32];
+#ifdef MOONLIGHT_REAL_DECODER
+static uint8_t g_last_packet_payload[65536];
+#endif
 static uint64_t g_clock_pts_ns;
 static wmp_esplus_audio_info_t g_audio_info;
 static wmp_esplus_packet_t g_last_packet;
@@ -318,6 +321,14 @@ wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
     result.status = WMP_ESPLUS_SUBMIT_SUCCESS;
     result.raw_status = 4;
     g_last_packet = *packet;
+#ifdef MOONLIGHT_REAL_DECODER
+    assert(packet->size <= sizeof(g_last_packet_payload));
+    if (packet->size > 0) {
+        assert(packet->data != NULL);
+        memcpy(g_last_packet_payload, packet->data, packet->size);
+    }
+    g_last_packet.data = g_last_packet_payload;
+#endif
     if (g_submit_count < (int)(sizeof(g_submitted_first_byte) / sizeof(g_submitted_first_byte[0]))) {
         g_submitted_first_byte[g_submit_count] =
             packet->size ? ((const unsigned char *)packet->data)[0] : 0;
@@ -334,6 +345,9 @@ static void reset_capture(void)
     AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
     memset(&g_audio_info, 0, sizeof(g_audio_info));
     memset(&g_last_packet, 0, sizeof(g_last_packet));
+#ifdef MOONLIGHT_REAL_DECODER
+    memset(g_last_packet_payload, 0, sizeof(g_last_packet_payload));
+#endif
     g_submit_count = 0;
     memset(g_submitted_first_byte, 0, sizeof(g_submitted_first_byte));
     memset(g_submitted_pts, 0, sizeof(g_submitted_pts));
@@ -1279,7 +1293,7 @@ static void test_real_pcm_backpressure_recovers(void)
     OPUS_MULTISTREAM_CONFIGURATION opus;
     OpusMSEncoder *encoder;
     uint8_t encoded[8192];
-    int error = OPUS_OK, bytes, packet;
+    int error = OPUS_OK, bytes;
     reset_capture();
     make_opus_config(&opus, 2);
     opus.samplesPerFrame = 960;
@@ -1311,6 +1325,7 @@ static void test_real_pcm_backpressure_recovers(void)
 
 #endif /* MOONLIGHT_REAL_DECODER */
 
+extern void opus_eac3_transcoder_test_fail_graph_config(void);
 extern int opus_eac3_transcoder_test_graph_config_error(void);
 extern int opus_eac3_transcoder_test_last_failure_stage(void);
 extern void opus_eac3_transcoder_test_last_failure_details(int *, int *, int *);
