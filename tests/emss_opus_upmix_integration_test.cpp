@@ -15,6 +15,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -195,6 +196,8 @@ static bool RunIndependentPipelineDiagnostic(
   AVChannelLayout inputLayout = {};
   AVChannelLayout outputLayout = {};
   bool success = false;
+  int decodedFrameCount = 0;
+  int encodedPacketCount = 0;
   int64_t nextEncoderPts = 0;
 
   const AVCodec* decoderCodec = avcodec_find_decoder(AV_CODEC_ID_OPUS);
@@ -346,6 +349,7 @@ static bool RunIndependentPipelineDiagnostic(
           decodedFrame->sample_rate, decodedFrame->nb_samples);
         goto cleanup;
       }
+      ++decodedFrameCount;
       av_channel_layout_uninit(&decodedFrame->ch_layout);
       if (av_channel_layout_copy(&decodedFrame->ch_layout, &inputLayout) < 0) {
         std::fprintf(stderr, "STAGE DIAGNOSTIC: packet %zu: assign decoded input layout failed\n",
@@ -450,15 +454,22 @@ static bool RunIndependentPipelineDiagnostic(
             packetIndex + 1);
           goto cleanup;
         }
+        ++encodedPacketCount;
         av_packet_unref(encodedPacket);
       }
     }
   }
 
+  if (decodedFrameCount == 0 || encodedPacketCount == 0) {
+    std::fprintf(stderr,
+      "STAGE DIAGNOSTIC: pipeline completed without usable output (decoded frames=%d, encoded packets=%d)\\n",
+      decodedFrameCount, encodedPacketCount);
+    goto cleanup;
+  }
   std::fprintf(stderr,
-    "STAGE DIAGNOSTIC: all %zu Opus packets passed decode, %s, FIFO and E-AC-3 encode stages; FIFO retains %d samples\n",
+    "STAGE DIAGNOSTIC: all %zu Opus packets passed decode, %s, FIFO and E-AC-3 encode stages (decoded frames=%d, encoded packets=%d); FIFO retains %d samples\\n",
     fixture.packets.size(), resampler != nullptr ? "SWR conversion" : "no resampling",
-    av_audio_fifo_size(fifo));
+    decodedFrameCount, encodedPacketCount, av_audio_fifo_size(fifo));
   success = true;
 
 cleanup:
