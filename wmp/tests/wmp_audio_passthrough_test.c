@@ -237,6 +237,7 @@ static int g_ac3, g_eac3, g_submit_count, g_registration_result, g_audio_registe
 static int g_next_submit_status = -1;
 static unsigned char g_submitted_first_byte[32];
 static uint64_t g_submitted_pts[32];
+static uint64_t g_submitted_hash[32];
 static uint64_t g_clock_pts_ns;
 static wmp_esplus_audio_info_t g_audio_info;
 static wmp_esplus_packet_t g_last_packet;
@@ -287,6 +288,18 @@ void esplus_stream_clock_start(void)
      * a non-zero shared-clock origin even when video has not arrived. */
     if (g_clock_pts_ns == 0) g_clock_pts_ns = 1;
 }
+static uint64_t test_packet_hash(const void *data, uint32_t size)
+{
+    const uint8_t *bytes = (const uint8_t *)data;
+    uint64_t hash = 1469598103934665603ull;
+    uint32_t i;
+    for (i = 0; i < size; ++i) {
+        hash ^= bytes[i];
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
 wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
 {
     wmp_esplus_submit_result_t result;
@@ -309,6 +322,7 @@ wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
         g_submitted_first_byte[g_submit_count] =
             packet->size ? ((const unsigned char *)packet->data)[0] : 0;
         g_submitted_pts[g_submit_count] = packet->pts_ns;
+        g_submitted_hash[g_submit_count] = test_packet_hash(packet->data, packet->size);
     }
     ++g_submit_count;
     return result;
@@ -323,6 +337,7 @@ static void reset_capture(void)
     g_submit_count = 0;
     memset(g_submitted_first_byte, 0, sizeof(g_submitted_first_byte));
     memset(g_submitted_pts, 0, sizeof(g_submitted_pts));
+    memset(g_submitted_hash, 0, sizeof(g_submitted_hash));
     g_next_submit_status = -1;
     g_registration_result = 0;
     g_audio_registered = 0;
@@ -1094,6 +1109,7 @@ static void test_real_opus_to_pcm_route(int channels)
     assert(g_audio_info.channels == (uint32_t)channels && g_audio_info.sample_rate == 48000);
     assert(g_last_packet.type == WMP_ESPLUS_STREAM_AUDIO);
     assert(g_last_packet.size > 0 && g_last_packet.size % (channels * sizeof(int16_t)) == 0);
+    assert(g_submitted_hash[0] != 0);
     assert(g_last_packet.duration_ns ==
         (uint64_t)(g_last_packet.size / (channels * sizeof(int16_t))) * 1000000000ull / 48000ull);
     assert(g_last_packet.duration_ns >= 19000000ull && g_last_packet.duration_ns <= 21000000ull);
@@ -1176,6 +1192,7 @@ static void test_real_opus_to_eac3_route(void)
     assert(g_submit_count > 0);
     assert(g_last_packet.type == WMP_ESPLUS_STREAM_AUDIO);
     assert(g_last_packet.size >= 6);
+    assert(g_submitted_hash[g_submit_count - 1] != 0);
     assert(((const uint8_t *)g_last_packet.data)[0] == 0x0b &&
            ((const uint8_t *)g_last_packet.data)[1] == 0x77);
     assert(g_last_packet.duration_ns == 32000000ull);
@@ -1281,6 +1298,8 @@ static void test_real_pcm_backpressure_recovers(void)
     assert(bytes > 0);
     submit_audio_sample(&callbacks, (char *)encoded, bytes);
     assert(g_submit_count == 2);
+    assert(g_submitted_hash[0] != 0 && g_submitted_hash[1] != 0);
+    assert(g_submitted_hash[0] != g_submitted_hash[1]);
     assert(g_submitted_pts[0] == 0);
     assert(g_submitted_pts[1] == 20000000ull);
     callbacks.cleanup();
