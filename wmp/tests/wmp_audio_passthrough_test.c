@@ -291,7 +291,7 @@ void esplus_stream_clock_start(void)
 static uint64_t test_packet_hash(const void *data, uint32_t size)
 {
     const uint8_t *bytes = (const uint8_t *)data;
-    uint64_t hash = 1469598103934665603ull;
+    uint64_t hash = 14695981039346656037ull;
     uint32_t i;
     for (i = 0; i < size; ++i) {
         hash ^= bytes[i];
@@ -1311,8 +1311,6 @@ static void test_real_pcm_backpressure_recovers(void)
 
 #endif /* MOONLIGHT_REAL_DECODER */
 
-static void run_real_upmix_graph_failure_case(int packet_samples, int activate_mid_session)
-{
 extern int opus_eac3_transcoder_test_graph_config_error(void);
 extern int opus_eac3_transcoder_test_last_failure_stage(void);
 extern void opus_eac3_transcoder_test_last_failure_details(int *, int *, int *);
