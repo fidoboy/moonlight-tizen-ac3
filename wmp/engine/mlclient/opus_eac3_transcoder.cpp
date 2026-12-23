@@ -374,9 +374,14 @@ bool OpusDolbyTranscoder::EnsureInputFormatConverter(const AVFrame* input) {
   swr_free(&m_FormatConverter);
   AVChannelLayout inputLayout = {};
   AVChannelLayout outputLayout = {};
-  int result = av_channel_layout_from_mask(&inputLayout, m_ChannelLayout);
+  // The Opus decoder uses mapping-family-255 channel order (5.1 back).
+  // This converter changes sample format only; layout remapping remains in
+  // m_Resampler and must not happen as a side effect of format normalization.
+  const uint64_t inputChannelLayout = m_Channels == 8 ? AV_CH_LAYOUT_7POINT1 :
+    (m_Channels == 6 ? AV_CH_LAYOUT_5POINT1_BACK : AV_CH_LAYOUT_STEREO);
+  int result = av_channel_layout_from_mask(&inputLayout, inputChannelLayout);
   if (result >= 0)
-    result = av_channel_layout_from_mask(&outputLayout, m_ChannelLayout);
+    result = av_channel_layout_from_mask(&outputLayout, inputChannelLayout);
   if (result >= 0) {
     result = swr_alloc_set_opts2(&m_FormatConverter,
       &outputLayout, AV_SAMPLE_FMT_FLTP, 48000,
