@@ -366,9 +366,18 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
     std::vector<std::vector<uint8_t>> probePackets;
     const bool ok = probe.Transcode(packets[0].data(),
       static_cast<int>(packets[0].size()), probePackets, false);
-    std::printf("NATIVE-ABI-DIAG %s: transcode=%d packets=%zu stage=%d fifo-size=%d fifo-space=%d bypass-staged=%d filter-process-calls=%llu\n",
-      label, ok ? 1 : 0, probePackets.size(),
-      probe.GetTestLastTranscodeFailureStage(),
+    int frameFormat=-1, frameChannels=-1, frameRate=-1, frameSamples=-1;
+    probe.GetTestDecodedFrameDetails(&frameFormat, &frameChannels, &frameRate, &frameSamples);
+    const int avError = probe.GetTestLastTranscodeAvError();
+    char avErrorText[AV_ERROR_MAX_STRING_SIZE] = {};
+    if (avError < 0) av_strerror(avError, avErrorText, sizeof(avErrorText));
+    std::printf("NATIVE-ABI-DIAG %s: decoder=%s transcode=%d packets=%zu stage=%d averror=%d(%s) frame-format=%d frame-channels=%d frame-rate=%d frame-samples=%d fifo-size=%d fifo-space=%d bypass-staged=%d filter-process-calls=%llu\n",
+      label, probe.m_DecoderContext && probe.m_DecoderContext->codec
+        ? probe.m_DecoderContext->codec->name : "none",
+      ok ? 1 : 0, probePackets.size(),
+      probe.GetTestLastTranscodeFailureStage(), avError,
+      avErrorText[0] ? avErrorText : "none",
+      frameFormat, frameChannels, frameRate, frameSamples,
       [&]() { int a=-1,b=-1,c=-1; probe.GetTestLastFailureDetails(&a,&b,&c); return a; }(),
       [&]() { int a=-1,b=-1,c=-1; probe.GetTestLastFailureDetails(&a,&b,&c); return b; }(),
       [&]() { int a=-1,b=-1,c=-1; probe.GetTestLastFailureDetails(&a,&b,&c); return c; }(),
