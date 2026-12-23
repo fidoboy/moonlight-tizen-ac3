@@ -449,7 +449,7 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
   // diagnostic reference has already consumed packet 0, so it cannot be reused
   // against the newly initialized ABI singleton without desynchronizing state.
   OpusDolbyTranscoder injectedBaseline;
-  Check(baseline.Initialize(&source.config, 6, true, true),
+  Check(injectedBaseline.Initialize(&source.config, 6, true, true),
         "native ABI injected-failure reference initialization failed");
   // Both independent transcoders must request upmix. The injected failure
   // is one-shot and global, so consume it once in the C++ reference, then
