@@ -153,7 +153,7 @@ else
 
     make -j"$JOBS"
     make install-libs install-headers
-    printf '%s\\n' "$FFMPEG_VERSION" > "$PREFIX/.ffmpeg-version"
+    printf '%s\n' "$FFMPEG_VERSION" > "$PREFIX/.ffmpeg-version"
 fi
 
 pkg-config --exists libavfilter libavcodec libavutil libswresample opus || {
