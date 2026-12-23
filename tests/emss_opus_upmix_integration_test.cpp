@@ -169,7 +169,7 @@ std::vector<std::vector<uint8_t>> RunDolbyTranscode(
   Check(initialized, "initialize EMSS Opus-to-E-AC-3 5.1 transcoder");
   if (!succeeded && failedPacketIndex >= 0) {
     std::fprintf(stderr,
-      "DIAGNOSTIC: Opus-to-E-AC-3 Transcode failed on packet %d of %zu; replaying it in a fresh transcoder with FFmpeg debug logging\\n",
+      "DIAGNOSTIC: Opus-to-E-AC-3 Transcode failed on packet %d of %zu; replaying it in a fresh transcoder with FFmpeg debug logging\n",
       failedPacketIndex + 1, fixture.packets.size());
 
     OpusFixture replayFixture;
@@ -190,11 +190,11 @@ std::vector<std::vector<uint8_t>> RunDolbyTranscode(
       std::fprintf(stderr, "DIAGNOSTIC: fresh transcoder could not initialize for packet replay\n");
     } else if (replayTranscoded) {
       std::fprintf(stderr,
-        "DIAGNOSTIC: packet %d replayed successfully in a fresh transcoder (%zu encoded packets emitted)\\n",
+        "DIAGNOSTIC: packet %d replayed successfully in a fresh transcoder (%zu encoded packets emitted)\n",
         failedPacketIndex + 1, replayOutput.size());
     } else {
       std::fprintf(stderr,
-        "DIAGNOSTIC: packet %d also failed in a fresh transcoder\\n",
+        "DIAGNOSTIC: packet %d also failed in a fresh transcoder\n",
         failedPacketIndex + 1);
     }
     (void)replayProducedOutput;
