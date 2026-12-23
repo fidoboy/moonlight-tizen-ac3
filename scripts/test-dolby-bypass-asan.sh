@@ -43,7 +43,7 @@ LSAN_OPTIONS="exitcode=23:report_objects=1" \
 # Exercise the real C ar_decodePlay() callback path against the native C ABI.
 # The WMP harness is compiled as C; the production transcoder is compiled as C++.
 cc -std=c99 -O1 -g -Wall -Wextra -Wno-unused-function -pthread \
-    -DMOONLIGHT_REAL_TRANSCODER -DMOONLIGHT_UPMIX_TESTING \
+    -DMOONLIGHT_REAL_TRANSCODER -DMOONLIGHT_REAL_DECODER -DMOONLIGHT_UPMIX_TESTING \
     -I"$ROOT/moonlight-common-c/src" \
     -I"$ROOT/wmp/engine/mlclient" \
     -I"$ROOT/wmp/service/src" \
@@ -62,7 +62,17 @@ c++ -std=c++17 -O1 -g -Wall -Wextra -DMOONLIGHT_UPMIX_TESTING \
     -c "$ROOT/wmp/engine/mlclient/opus_eac3_transcoder.cpp" \
     -o "$WORK_DIR/opus-eac3-transcoder.o"
 
-c++ "$WORK_DIR/wmp-ar-decodeplay-harness.o" "$WORK_DIR/opus-eac3-transcoder.o" \
+c++ -std=c++17 -O1 -g -Wall -Wextra -DMOONLIGHT_UPMIX_TESTING \
+    -I"$ROOT/moonlight-common-c/src" \
+    -I"$ROOT/wmp/engine/mlclient" \
+    -I"$OPUS_PREFIX/include" \
+    -I"$PREFIX/include" \
+    -fsanitize=address,leak -fno-omit-frame-pointer \
+    -c "$ROOT/wmp/engine/mlclient/dolby_pcm_decoder.cpp" \
+    -o "$WORK_DIR/dolby-pcm-decoder.o"
+
+c++ "$WORK_DIR/wmp-ar-decodeplay-harness.o" \
+    "$WORK_DIR/opus-eac3-transcoder.o" "$WORK_DIR/dolby-pcm-decoder.o" \
     -o "$WORK_DIR/wmp-ar-decodeplay-harness" \
     $(PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
       pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
