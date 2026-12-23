@@ -4735,6 +4735,7 @@ function showSettings() {
     refreshPanelResolutionCapabilities();
     refreshHdrCapability();
     updateVideoResolutionAvailability();
+    updateHighResolutionH264FramerateAvailability();
     updateHdrControlState();
 
     // Hide the spinner after successfully retrieving the setting list
@@ -9628,12 +9629,47 @@ function saveStreamingEngine() {
   });
 }
 
+function updateHighResolutionH264FramerateAvailability() {
+  var resolution = $('#selectResolution').attr('data-value') || $('#selectResolution').data('value') || '';
+  var dimensions = resolution.split(':');
+  var width = parseInt(dimensions[0], 10);
+  var height = parseInt(dimensions[1], 10);
+  var codec = $('#selectCodec').attr('data-value') || $('#selectCodec').data('value');
+  var requiresThirtyFps = codec === 'H264' &&
+    Number.isFinite(width) && Number.isFinite(height) &&
+    width > 1920 && height > 1080;
+  var selector = document.getElementById('selectFramerate');
+
+  if (!selector) return;
+
+  if (requiresThirtyFps) {
+    var thirtyFpsOption = $('.videoFramerateMenu li').filter(function() {
+      return String($(this).data('value')) === '30';
+    }).first();
+    var thirtyFpsLabel = thirtyFpsOption.length ? thirtyFpsOption.text() : '30 FPS';
+    selector.textContent = thirtyFpsLabel;
+    selector.setAttribute('data-value', '30');
+    $(selector).data('value', '30');
+    storeData('frameRate', '30', null);
+  }
+
+  selector.disabled = requiresThirtyFps;
+  selector.classList.toggle('mdl-button--disabled', requiresThirtyFps);
+  selector.classList.toggle('is-disabled', requiresThirtyFps);
+  selector.setAttribute('aria-disabled', requiresThirtyFps ? 'true' : 'false');
+  selector.setAttribute('tabindex', requiresThirtyFps ? '-1' : '0');
+
+  if (requiresThirtyFps && typeof closePopupMenu === 'function') {
+    closePopupMenu('selectFramerate');
+  }
+}
+
 function saveResolution() {
   var chosenResolution = $(this).data('value');
   $('#selectResolution').text($(this).text()).attr('data-value', chosenResolution).data('value', chosenResolution);
   console.log('%c[index.js, saveResolution]', 'color: green;', 'Saving resolution value: ' + chosenResolution);
   storeData('resolution', chosenResolution, null);
-
+  updateHighResolutionH264FramerateAvailability();
 
   // Preserve the manually selected bitrate when video settings change.
   // Trigger warning check after changing video resolution
@@ -9641,6 +9677,8 @@ function saveResolution() {
 }
 
 function saveFramerate() {
+  var framerateSelector = document.getElementById('selectFramerate');
+  if (framerateSelector && framerateSelector.disabled) return;
   var chosenFramerate = $(this).data('value');
   $('#selectFramerate').text($(this).text()).attr('data-value', chosenFramerate).data('value', chosenFramerate);
   console.log('%c[index.js, saveFramerate]', 'color: green;', 'Saving framerate value: ' + chosenFramerate);
@@ -11406,6 +11444,7 @@ function updateHdrControlState() {
 function updateVideoCodec(chosenCodecId, chosenCodecValue) {
   $('#selectCodec').text($(chosenCodecId).text()).attr('data-value', chosenCodecValue).data('value', chosenCodecValue);
   console.log('%c[index.js, updateVideoCodec]', 'color: green;', 'Saving video codec value: ' + chosenCodecValue);
+  updateHighResolutionH264FramerateAvailability();
 
   return storeData('videoCodec', chosenCodecValue, null).then(function() {
 
@@ -12765,6 +12804,14 @@ function loadUserData() {
 }
 
 function loadUserDataCb() {
+  var videoResolutionPreferenceLoaded = false;
+  var videoCodecPreferenceLoaded = false;
+  function applyVideoFramerateConstraintWhenReady() {
+    if (videoResolutionPreferenceLoaded && videoCodecPreferenceLoaded) {
+      updateHighResolutionH264FramerateAvailability();
+    }
+  }
+
   // Load Ambilight preferences with the rest of Moonlight's saved settings.
   getData('ambilightEnabled', function(value) {
     ambilightPreferences.ambilightEnabled = value.ambilightEnabled === true;
@@ -12843,6 +12890,8 @@ function loadUserDataCb() {
         }
       });
     }
+    videoResolutionPreferenceLoaded = true;
+    applyVideoFramerateConstraintWhenReady();
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored unlockAllFps preferences.');
@@ -13151,6 +13200,8 @@ function loadUserDataCb() {
         }
       });
     }
+    videoCodecPreferenceLoaded = true;
+    applyVideoFramerateConstraintWhenReady();
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored hdrMode preferences.');
