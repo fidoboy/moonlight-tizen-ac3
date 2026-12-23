@@ -26,6 +26,8 @@ public:
   void SetUpmixEnabled(bool enabled);
 #ifdef MOONLIGHT_UPMIX_TESTING
   int GetTestLastTranscodeFailureStage() const { return m_TestLastTranscodeFailureStage; }
+  int GetTestInitializeFailureStage() const { return m_TestInitializeFailureStage; }
+  int GetTestInitializeAvError() const { return m_TestInitializeAvError; }
   int GetTestLastTranscodeAvError() const { return m_TestLastTranscodeAvError; }
   void GetTestDecodedFrameDetails(int* format, int* channels, int* rate,
                                   int* samples) const {
@@ -137,6 +139,8 @@ private:
   std::atomic<uint64_t> m_ProcessingTimeNs{0};
   std::atomic<uint64_t> m_ProcessedPackets{0};
 #ifdef MOONLIGHT_UPMIX_TESTING
+  int m_TestInitializeFailureStage = 0;
+  int m_TestInitializeAvError = 0;
   int m_TestLastTranscodeFailureStage = 0;
   int m_TestLastTranscodeAvError = 0;
   int m_TestDecodedFrameFormat = -1;
