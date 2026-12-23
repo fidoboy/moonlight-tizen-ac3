@@ -27,6 +27,7 @@ c++ -std=c++17 -O1 -g -Wall -Wextra -DMOONLIGHT_UPMIX_TESTING -DEXPECT_NO_STEADY
     -fsanitize=address,leak -fno-omit-frame-pointer \
     -I"$ROOT/moonlight-common-c/src" \
     -I"$ROOT/wmp/engine/mlclient" \
+    -I"$OPUS_PREFIX/include" \
     -I"$PREFIX/include" \
     "$ROOT/tests/dolby_pcm_bypass_equivalence_test.cpp" \
     -o "$TEST_BINARY" \
@@ -55,6 +56,7 @@ cc -std=c99 -O1 -g -Wall -Wextra -Wno-unused-function -pthread \
 c++ -std=c++17 -O1 -g -Wall -Wextra -DMOONLIGHT_UPMIX_TESTING \
     -I"$ROOT/moonlight-common-c/src" \
     -I"$ROOT/wmp/engine/mlclient" \
+    -I"$OPUS_PREFIX/include" \
     -I"$PREFIX/include" \
     -fsanitize=address,leak -fno-omit-frame-pointer \
     -c "$ROOT/wmp/engine/mlclient/opus_eac3_transcoder.cpp" \
