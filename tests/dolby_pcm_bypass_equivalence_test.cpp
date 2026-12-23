@@ -2255,6 +2255,10 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
           "aligned transition initialization failed");
     resetCounter(reference); resetCounter(candidate);
     std::vector<CallPcm> refCalls(80), candidateCalls(80);
+    // Counter injection is tied to a per-call trace. Passing nullptr disables
+    // injection, causing real decoded audio to be misread as counter samples
+    // in the post-transition continuity checks.
+    std::vector<CounterPacketTrace> refTraces(80), candidateTraces(80);
     std::vector<std::vector<uint8_t>> refEncoded, candidateEncoded;
     candidate.SetUpmixEnabled(true);
     int pendingBeforeTransition = 0;
@@ -2269,11 +2273,11 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         else
           candidate.SetUpmixEnabled(false);
       }
-      refCalls[i] = captureCall(reference, packets[i], refEncoded, nullptr, i);
+      refCalls[i] = captureCall(reference, packets[i], refEncoded, &refTraces[i], i);
 #ifdef EXPECT_NO_STEADY_COPY
       const uint64_t stagedCallsBefore = OpusDolbyTranscoder::GetTestAppendBypassCalls();
 #endif
-      candidateCalls[i] = captureCall(candidate, packets[i], candidateEncoded, nullptr, i);
+      candidateCalls[i] = captureCall(candidate, packets[i], candidateEncoded, &candidateTraces[i], i);
 #ifdef EXPECT_NO_STEADY_COPY
       if (i > 8)
         Check(OpusDolbyTranscoder::GetTestAppendBypassCalls() == stagedCallsBefore,
