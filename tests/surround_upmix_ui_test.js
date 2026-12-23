@@ -25,11 +25,17 @@ const context = {
   performanceStatsCollectionRequested: false,
   window: {
     _activeStreamingEngine: 'EMSS',
+    MoonlightPlatformProbe: {
+      getApplicationBackend: function() { return 'WASM'; }
+    },
     ESPlusPlayerTransport: {
       getSurroundUpmixStatus: function() {
         return Promise.resolve({status: 'ok', payload: {status: 19}});
       }
     }
+  },
+  isNativeApplicationBackendRequired: function() {
+    return context.window.MoonlightPlatformProbe.getApplicationBackend() === 'WMP';
   },
   t: function(key) { return key; },
   snackbarLog: function(message) { snackbars.push(message); },
