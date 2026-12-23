@@ -376,6 +376,8 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
       static_cast<int>(packets[0].size()), probePackets, false);
     int frameFormat=-1, frameChannels=-1, frameRate=-1, frameSamples=-1;
     probe.GetTestDecodedFrameDetails(&frameFormat, &frameChannels, &frameRate, &frameSamples);
+    Check(frameFormat == AV_SAMPLE_FMT_S16,
+          "native Opus regression fixture no longer exercises S16 decoder output");
     const int avError = probe.GetTestLastTranscodeAvError();
     char avErrorText[AV_ERROR_MAX_STRING_SIZE] = {};
     if (avError < 0) av_strerror(avError, avErrorText, sizeof(avErrorText));
