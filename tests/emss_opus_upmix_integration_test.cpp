@@ -187,7 +187,7 @@ std::vector<std::vector<uint8_t>> RunDolbyTranscode(
     av_log_set_level(previousLogLevel);
 
     if (!replayInitialized) {
-      std::fprintf(stderr, "DIAGNOSTIC: fresh transcoder could not initialize for packet replay\\n");
+      std::fprintf(stderr, "DIAGNOSTIC: fresh transcoder could not initialize for packet replay\n");
     } else if (replayTranscoded) {
       std::fprintf(stderr,
         "DIAGNOSTIC: packet %d replayed successfully in a fresh transcoder (%zu encoded packets emitted)\\n",
