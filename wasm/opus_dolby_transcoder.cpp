@@ -252,7 +252,8 @@ bool OpusDolbyTranscoder::Transcode(
     ? std::chrono::steady_clock::now()
     : std::chrono::steady_clock::time_point{};
   if (m_DecoderContext == nullptr || m_EncoderContext == nullptr ||
-      m_DecodedFrame == nullptr || m_AudioFifo == nullptr ||
+      m_DecodedFrame == nullptr || m_NormalizedFrame == nullptr ||
+      m_AudioFifo == nullptr ||
       data == nullptr || size <= 0) {
     return false;
   }
@@ -294,13 +295,13 @@ bool OpusDolbyTranscoder::Transcode(
       return false;
     }
 
+    av_frame_unref(m_NormalizedFrame);
     AVFrame* decodedAudioFrame = m_DecodedFrame;
     if (m_DecodedFrame->format != AV_SAMPLE_FMT_FLTP) {
       if (!EnsureInputFormatConverter(m_DecodedFrame)) {
         av_frame_unref(m_DecodedFrame);
         return false;
       }
-      av_frame_unref(m_NormalizedFrame);
       m_NormalizedFrame->format = AV_SAMPLE_FMT_FLTP;
       m_NormalizedFrame->sample_rate = 48000;
       m_NormalizedFrame->nb_samples = swr_get_out_samples(
