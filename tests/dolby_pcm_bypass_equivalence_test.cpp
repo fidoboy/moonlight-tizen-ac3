@@ -2130,13 +2130,27 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
   auto resetCounter = [](OpusDolbyTranscoder& decoder) {
     g_counterByDecoder[decoder.m_DecoderContext] = 0;
   };
-  auto decodeCounter = [](float value, uint64_t& index, int& sourceChannel) {
+  auto decodeCounter = [](float value, uint64_t& index, int& sourceChannel,
+                           const char* stream, int packet, int channel, size_t sample) {
     const float scaled = value * 1048576.0f;
+    if (!std::isfinite(scaled) || scaled < 0.0f ||
+        scaled >= static_cast<float>(1 << 24)) {
+      std::fprintf(stderr,
+        "COUNTER-RANGE stream=%s packet=%d channel=%d sample=%zu value=%a scaled=%a "
+        "scaled-decimal=%.9g limit=%u\n",
+        stream, packet, channel, sample, static_cast<double>(value),
+        static_cast<double>(scaled), static_cast<double>(scaled), 1u << 24);
+      Fail("counter exceeds exact float integer range");
+    }
     const int64_t integer = static_cast<int64_t>(std::llround(scaled));
-    Check(std::fabs(scaled - static_cast<float>(integer)) < 0.0001f,
-          "counter is not exactly representable after bypass");
-    Check(integer >= 0 && integer < (1 << 24),
-          "counter exceeds exact float integer range");
+    if (std::fabs(scaled - static_cast<float>(integer)) >= 0.0001f) {
+      std::fprintf(stderr,
+        "COUNTER-INEXACT stream=%s packet=%d channel=%d sample=%zu value=%a scaled=%a "
+        "rounded=%lld\n",
+        stream, packet, channel, sample, static_cast<double>(value),
+        static_cast<double>(scaled), static_cast<long long>(integer));
+      Fail("counter is not exactly representable after bypass");
+    }
     sourceChannel = static_cast<int>(integer % 256);
     index = static_cast<uint64_t>(integer / 256);
   };
@@ -2169,7 +2183,8 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
     for (int channel = 0; channel < 6; ++channel) {
       for (size_t sampleIndex = 0; sampleIndex < call[channel].size(); ++sampleIndex) {
         uint64_t index = 0; int sourceChannel = -1;
-        decodeCounter(call[channel][sampleIndex], index, sourceChannel);
+        decodeCounter(call[channel][sampleIndex], index, sourceChannel,
+                      "reference", static_cast<int>(packetIndex), channel, sampleIndex);
         if (sourceChannel >= 6) {
           std::fprintf(stderr,
             "COUNTER-INVALID packet=%zu channel=%d sample=%zu source-channel=%d\n",
@@ -2301,7 +2316,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         int sourceCandidate = -1, sourceReference = -1;
         for (size_t n = 0; n < actual.size(); ++n) {
           uint64_t index = 0; int sourceChannel = -1;
-          decodeCounter(actual[n], index, sourceChannel);
+          decodeCounter(actual[n], index, sourceChannel, "candidate", packet, channel, n);
           if (n == 0) { firstCandidate = index; sourceCandidate = sourceChannel; }
           if (haveCandidate && n == 0 && index != previousCandidate + 1)
             steadyContiguous = false;
@@ -2310,7 +2325,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         }
         for (size_t n = 0; n < expected.size(); ++n) {
           uint64_t index = 0; int sourceChannel = -1;
-          decodeCounter(expected[n], index, sourceChannel);
+          decodeCounter(expected[n], index, sourceChannel, "reference", packet, channel, n);
           if (n == 0) { firstReference = index; sourceReference = sourceChannel; }
           if (haveReference && n == 0 && index != previousReference + 1)
             steadyContiguous = false;
