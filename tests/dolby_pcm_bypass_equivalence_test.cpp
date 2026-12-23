@@ -117,7 +117,11 @@ extern "C" int moonlight_test_audio_fifo_read(AVAudioFifo*, void**, int);
 extern "C" int moonlight_test_send_frame(AVCodecContext*, const AVFrame*);
 extern "C" int moonlight_test_receive_packet(AVCodecContext*, AVPacket*);
 extern "C" int moonlight_test_swr_convert(SwrContext*, uint8_t**, int, const uint8_t**, int);
+extern "C" int moonlight_test_swr_alloc_set_opts2(
+    SwrContext**, const AVChannelLayout*, AVSampleFormat, int,
+    const AVChannelLayout*, AVSampleFormat, int, int, void*);
 #define swr_convert moonlight_test_swr_convert
+#define swr_alloc_set_opts2 moonlight_test_swr_alloc_set_opts2
 #define avcodec_receive_frame moonlight_test_receive_frame
 #define av_audio_fifo_write moonlight_test_audio_fifo_write
 #define av_audio_fifo_read moonlight_test_audio_fifo_read
@@ -126,6 +130,7 @@ extern "C" int moonlight_test_swr_convert(SwrContext*, uint8_t**, int, const uin
 #include "../wmp/engine/mlclient/opus_eac3_transcoder.cpp"
 #undef avcodec_receive_frame
 #undef swr_convert
+#undef swr_alloc_set_opts2
 #undef av_audio_fifo_write
 #undef av_audio_fifo_read
 #undef avcodec_send_frame
@@ -183,6 +188,25 @@ extern "C" int moonlight_test_receive_packet(AVCodecContext* context, AVPacket* 
   const int result = avcodec_receive_packet(context, packet);
   if (result >= 0 && context == g_nativeCaptureEncoder && packet && packet->size > 0)
     ++g_nativeEncodedPackets;
+  return result;
+}
+
+extern "C" int moonlight_test_swr_alloc_set_opts2(
+    SwrContext** context, const AVChannelLayout* outputLayout,
+    AVSampleFormat outputFormat, int outputRate,
+    const AVChannelLayout* inputLayout, AVSampleFormat inputFormat,
+    int inputRate, int logOffset, void* logContext) {
+  const int result = swr_alloc_set_opts2(context, outputLayout, outputFormat,
+    outputRate, inputLayout, inputFormat, inputRate, logOffset, logContext);
+  if (result >= 0 && g_counterInjectionEnabled && context && *context &&
+      outputFormat == AV_SAMPLE_FMT_FLTP && inputFormat != AV_SAMPLE_FMT_FLTP &&
+      outputRate == 48000 && inputRate == 48000 &&
+      outputLayout && outputLayout->nb_channels == 6 &&
+      inputLayout && inputLayout->nb_channels == 6) {
+    // Capture the converter at its actual lazy-creation point, not before
+    // Transcode(), when m_FormatConverter may still be null.
+    g_counterFormatConverter = *context;
+  }
   return result;
 }
 
