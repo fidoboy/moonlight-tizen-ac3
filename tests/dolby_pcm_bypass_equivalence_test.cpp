@@ -87,7 +87,7 @@ CounterPacketTrace* g_counterTrace = nullptr;
 
 void InjectCounterSamples(AVCodecContext* context, uint8_t** planes, int samples) {
   if (!g_counterInjectionEnabled || context == nullptr || planes == nullptr ||
-      samples <= 0 || g_counterChannels != 6) return;
+      samples <= 0 || g_captureChannels != 6) return;
   uint64_t& counter = g_counterByDecoder[context];
   const uint64_t firstCounter = counter;
   for (int sample = 0; sample < samples; ++sample) {
