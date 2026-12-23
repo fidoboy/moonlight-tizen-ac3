@@ -2129,7 +2129,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         decodeCounter(call[channel][sampleIndex], index, sourceChannel);
         if (sourceChannel >= 6) {
           std::fprintf(stderr,
-            "COUNTER-INVALID packet=%zu channel=%d sample=%zu source-channel=%d\\n",
+            "COUNTER-INVALID packet=%zu channel=%d sample=%zu source-channel=%d\n",
             packetIndex, channel, sampleIndex, sourceChannel);
           Fail("Back-to-Side remap created an invalid source channel");
         }
@@ -2137,7 +2137,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
           sourceChannelForOutput[channel] = sourceChannel;
         if (sourceChannelForOutput[channel] != sourceChannel) {
           std::fprintf(stderr,
-            "COUNTER-CHANNEL-CHANGE packet=%zu channel=%d sample=%zu expected-source=%d actual-source=%d\\n",
+            "COUNTER-CHANNEL-CHANGE packet=%zu channel=%d sample=%zu expected-source=%d actual-source=%d\n",
             packetIndex, channel, sampleIndex, sourceChannelForOutput[channel], sourceChannel);
           Fail("channel remap changed source-channel identity");
         }
@@ -2145,14 +2145,14 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         if (seen[channel] && index != lastIndex[channel] + 1) {
           const auto& trace = tracesA[packetIndex];
           std::fprintf(stderr,
-            "COUNTER-GAP packet=%zu channel=%d sample=%zu previous=%llu actual=%llu expected=%llu\\n",
+            "COUNTER-GAP packet=%zu channel=%d sample=%zu previous=%llu actual=%llu expected=%llu\n",
             packetIndex, channel, sampleIndex,
             static_cast<unsigned long long>(lastIndex[channel]),
             static_cast<unsigned long long>(index),
             static_cast<unsigned long long>(lastIndex[channel] + 1));
           std::fprintf(stderr,
             "COUNTER-STAGES packet=%d decoded-frames=%d decoded-samples=%llu decoded-range=%llu..%llu "
-            "swr-calls=%d swr-input=%d swr-output=%d\\n",
+            "swr-calls=%d swr-input=%d swr-output=%d\n",
             trace.packetIndex, trace.decodedFrames,
             static_cast<unsigned long long>(trace.decodedSamples),
             static_cast<unsigned long long>(trace.decodedFirst),
@@ -2160,7 +2160,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
             trace.swrCalls, trace.swrInputSamples, trace.swrOutputSamples);
           for (int ch = 0; ch < 6; ++ch) {
             std::fprintf(stderr,
-              "COUNTER-STAGE-CHANNEL ch=%d swr-in=%llu..%llu swr-out=%llu..%llu\\n",
+              "COUNTER-STAGE-CHANNEL ch=%d swr-in=%llu..%llu swr-out=%llu..%llu\n",
               ch,
               static_cast<unsigned long long>(trace.swrInputFirst[ch]),
               static_cast<unsigned long long>(trace.swrInputLast[ch]),
@@ -2171,7 +2171,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         }
         if (!seen[channel] && index != 0) {
           std::fprintf(stderr,
-            "COUNTER-FIRST packet=%zu channel=%d sample=%zu actual=%llu expected=0\\n",
+            "COUNTER-FIRST packet=%zu channel=%d sample=%zu actual=%llu expected=0\n",
             packetIndex, channel, sampleIndex, static_cast<unsigned long long>(index));
           Fail("known bypass counter did not begin at sample zero");
         }
