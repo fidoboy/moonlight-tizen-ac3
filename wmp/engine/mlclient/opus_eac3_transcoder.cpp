@@ -110,6 +110,9 @@ bool OpusDolbyTranscoder::Initialize(
     return false;
   }
 
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 3;
+#endif
   m_DecoderContext = avcodec_alloc_context3(decoder);
   m_DecodedFrame = av_frame_alloc();
   if (m_DecoderContext == nullptr || m_DecodedFrame == nullptr) {
@@ -120,6 +123,9 @@ bool OpusDolbyTranscoder::Initialize(
   // FFmpeg's Opus decoder needs an OpusHead for multistream input. Mapping family 255
   // preserves Moonlight's already-normalized channel order without a second reordering.
   const int extradataSize = outputChannels == 2 ? 19 : 21 + outputChannels;
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 4;
+#endif
   m_DecoderContext->extradata = static_cast<uint8_t*>(
     av_mallocz(static_cast<size_t>(extradataSize) + AV_INPUT_BUFFER_PADDING_SIZE));
   if (m_DecoderContext->extradata == nullptr) {
@@ -162,6 +168,9 @@ bool OpusDolbyTranscoder::Initialize(
     return false;
   }
 
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 6;
+#endif
   if (outputChannels == 6 && m_ChannelLayout != AV_CH_LAYOUT_5POINT1_BACK) {
     AVChannelLayout outputLayout = {};
     AVChannelLayout inputLayout = {};
@@ -184,6 +193,9 @@ bool OpusDolbyTranscoder::Initialize(
     }
   }
 
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 7;
+#endif
   m_EncoderContext = avcodec_alloc_context3(encoder);
   m_EncodeFrame = av_frame_alloc();
   m_ResampledFrame = m_Resampler != nullptr ? av_frame_alloc() : nullptr;
@@ -197,6 +209,9 @@ bool OpusDolbyTranscoder::Initialize(
 
   m_EncoderContext->sample_fmt = AV_SAMPLE_FMT_FLTP;
   m_EncoderContext->sample_rate = 48000;
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 8;
+#endif
   if (av_channel_layout_from_mask(&m_EncoderContext->ch_layout, m_ChannelLayout) < 0) {
     Cleanup();
     return false;
@@ -223,6 +238,9 @@ bool OpusDolbyTranscoder::Initialize(
   // Reserve the complete worst-case transaction before entering Transcode():
   // residual FIFO (< one encoder frame) + maximum bypass staging + one packet.
   // The audio thread must never resize this FIFO.
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 10;
+#endif
   const int64_t fifoCapacity64 = outputChannels > 2
     ? std::max<int64_t>(
         static_cast<int64_t>(m_EncoderContext->frame_size) * 2,
@@ -234,6 +252,9 @@ bool OpusDolbyTranscoder::Initialize(
     return false;
   }
   const int fifoCapacity = static_cast<int>(fifoCapacity64);
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 11;
+#endif
   m_AudioFifo = av_audio_fifo_alloc(
     m_EncoderContext->sample_fmt,
     outputChannels,
@@ -244,6 +265,9 @@ bool OpusDolbyTranscoder::Initialize(
   }
 
   m_NextEncoderPts = 0;
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 12;
+#endif
   PrepareUpmixStaging();
 #ifdef MOONLIGHT_UPMIX_TESTING
   testInitializeDiagnosticGuard.succeeded = true;
