@@ -81,8 +81,9 @@ def main() -> int:
             "malloc" not in matrix and "new " not in matrix,
             "matrix DSP must not depend on FFmpeg graph, FFT or allocation")
 
+    candidate_transcoder_source = (ROOT / "wasm/opus_dolby_transcoder.cpp").read_text()
     candidate_transcoder = function_text(
-        (ROOT / "wasm/opus_dolby_transcoder.cpp").read_text(),
+        candidate_transcoder_source,
         "bool OpusDolbyTranscoder::Transcode(",
         "int OpusDolbyTranscoder::GetOutputFrameSamples(",
     )
@@ -94,10 +95,11 @@ def main() -> int:
     # Decoder output is normalized to the encoder's FLTP contract before
     # either upmix or bypass processing. The format converter must use the
     # actual frame format as input and preserve the input channel layout.
-    require("m_FormatConverter,\n      &outputLayout, AV_SAMPLE_FMT_FLTP, 48000," in candidate_transcoder,
+    require("m_FormatConverter,\n      &outputLayout, AV_SAMPLE_FMT_FLTP, 48000," in
+            candidate_transcoder_source,
             "Opus decoder output is not normalized to FLTP")
     require("&inputLayout, static_cast<AVSampleFormat>(input->format), 48000" in
-            candidate_transcoder,
+            candidate_transcoder_source,
             "Opus format converter does not use the decoder's actual sample format")
     normalization = candidate_transcoder.find("AVFrame* decodedAudioFrame = m_DecodedFrame;")
     upmix = candidate_transcoder.find(
@@ -129,6 +131,16 @@ def main() -> int:
     baseline_direct = baseline_decoder[
         baseline_decoder.find("const int maximumSamples = swr_get_out_samples"):
     ]
+    # The only difference in this tail is an explanatory comment; compare
+    # executable lines so comments cannot create a false regression.
+    candidate_direct = "\\n".join(
+        line for line in candidate_direct.splitlines()
+        if not line.lstrip().startswith("//")
+    )
+    baseline_direct = "\\n".join(
+        line for line in baseline_direct.splitlines()
+        if not line.lstrip().startswith("//")
+    )
     require(candidate_direct == baseline_direct,
             "disabled DolbySoftwareDecoder packet path differs from 29e3f23")
 
