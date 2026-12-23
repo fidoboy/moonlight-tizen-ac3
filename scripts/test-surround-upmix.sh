@@ -121,6 +121,7 @@ c++ -std=c++17 -O2 -Wall -Wextra \
     "$ROOT/tests/surround_upmix_test.cpp" \
     -o "$TEST_BINARY" \
     $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
+    $(pkg-config --static --cflags --libs opus) \
     -lm -pthread
 
 "$TEST_BINARY"
