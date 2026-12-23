@@ -212,7 +212,7 @@ void TestEac3Route(int inputChannels) {
   Check(DecodeEac3ChannelCount(output) == 6,
     "E-AC-3 output from multichannel Opus input is not 5.1");
 
-  std::printf("PASS: EMSS Opus %d-channel input -> E-AC-3 5.1 layout conversion\\n",
+  std::printf("PASS: EMSS Opus %d-channel input -> E-AC-3 5.1 layout conversion\n",
     inputChannels);
 }
 
