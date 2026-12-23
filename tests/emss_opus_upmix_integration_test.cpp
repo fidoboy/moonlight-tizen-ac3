@@ -36,23 +36,34 @@ struct OpusFixture {
 };
 
 OpusFixture MakeOpusFixture(int channels, int packetCount) {
-  Check(channels == 6 || channels == 8, "fixture channel count must be 5.1 or 7.1");
+  Check(channels == 2 || channels == 6 || channels == 8,
+    "fixture channel count must be stereo, 5.1 or 7.1");
 
   OpusFixture fixture;
   fixture.config.sampleRate = kSampleRate;
   fixture.config.channelCount = channels;
-  fixture.config.streams = channels;
-  fixture.config.coupledStreams = 0;
+  fixture.config.streams = channels == 2 ? 1 : channels;
+  fixture.config.coupledStreams = channels == 2 ? 1 : 0;
   fixture.config.samplesPerFrame = kFrameSamples;
   for (int channel = 0; channel < channels; ++channel) {
     fixture.config.mapping[channel] = static_cast<unsigned char>(channel);
   }
 
   int error = OPUS_OK;
-  OpusMSEncoder* encoder = opus_multistream_encoder_create(
-    kSampleRate, channels, fixture.config.streams, fixture.config.coupledStreams,
-    fixture.config.mapping, OPUS_APPLICATION_AUDIO, &error);
-  Check(encoder != nullptr && error == OPUS_OK, "create Opus multistream fixture encoder");
+  OpusEncoder* stereoEncoder = nullptr;
+  OpusMSEncoder* multistreamEncoder = nullptr;
+  if (channels == 2) {
+    stereoEncoder = opus_encoder_create(
+      kSampleRate, channels, OPUS_APPLICATION_AUDIO, &error);
+    Check(stereoEncoder != nullptr && error == OPUS_OK,
+      "create stereo Opus fixture encoder");
+  } else {
+    multistreamEncoder = opus_multistream_encoder_create(
+      kSampleRate, channels, fixture.config.streams, fixture.config.coupledStreams,
+      fixture.config.mapping, OPUS_APPLICATION_AUDIO, &error);
+    Check(multistreamEncoder != nullptr && error == OPUS_OK,
+      "create Opus multistream fixture encoder");
+  }
 
   std::vector<float> input(static_cast<size_t>(kFrameSamples) * channels);
   std::vector<unsigned char> packet(8192);
@@ -67,14 +78,17 @@ OpusFixture MakeOpusFixture(int channels, int packetCount) {
           static_cast<float>(0.12 * std::sin(phase));
       }
     }
-    const int packetSize = opus_multistream_encode_float(
-      encoder, input.data(), kFrameSamples, packet.data(),
-      static_cast<opus_int32>(packet.size()));
-    Check(packetSize > 0, "encode Opus multistream fixture packet");
+    const int packetSize = channels == 2
+      ? opus_encode_float(stereoEncoder, input.data(), kFrameSamples, packet.data(),
+          static_cast<opus_int32>(packet.size()))
+      : opus_multistream_encode_float(multistreamEncoder, input.data(), kFrameSamples,
+          packet.data(), static_cast<opus_int32>(packet.size()));
+    Check(packetSize > 0, "encode Opus fixture packet");
     fixture.packets.emplace_back(packet.begin(), packet.begin() + packetSize);
   }
 
-  opus_multistream_encoder_destroy(encoder);
+  if (stereoEncoder != nullptr) opus_encoder_destroy(stereoEncoder);
+  if (multistreamEncoder != nullptr) opus_multistream_encoder_destroy(multistreamEncoder);
   return fixture;
 }
 
@@ -191,17 +205,29 @@ void TestEac3Route(int inputChannels) {
   Check(!invalidOutput.Initialize(&fixture.config, 8, false, true),
     "E-AC-3 7.1 output must be rejected");
 
+  // 5.1(back) and 7.1 input are converted to the encoder's 5.1(side)
+  // layout by swresample. They are not valid input layouts for the optional
+  // surround filter, which accepts only stereo or 5.1.
+  const auto output = RunDolbyTranscode(fixture, false);
+  Check(DecodeEac3ChannelCount(output) == 6,
+    "E-AC-3 output from multichannel Opus input is not 5.1");
+
+  std::printf("PASS: EMSS Opus %d-channel input -> E-AC-3 5.1 layout conversion\\n",
+    inputChannels);
+}
+
+void TestEac3StereoUpmix() {
+  const OpusFixture fixture = MakeOpusFixture(2, 16);
   const auto bypass = RunDolbyTranscode(fixture, false);
   const auto upmixed = RunDolbyTranscode(fixture, true);
   Check(DecodeEac3ChannelCount(bypass) == 6,
-    "E-AC-3 bypass output is not 5.1");
+    "stereo E-AC-3 bypass output is not 5.1");
   Check(DecodeEac3ChannelCount(upmixed) == 6,
-    "E-AC-3 upmix output is not 5.1");
+    "stereo E-AC-3 upmix output is not 5.1");
   Check(!SamePackets(bypass, upmixed),
-    "enabling the FFmpeg surround filter did not change E-AC-3 output");
+    "enabling the FFmpeg surround filter did not change stereo-to-E-AC-3 output");
 
-  std::printf("PASS: EMSS Opus %d-channel input -> E-AC-3 5.1; upmix changes output\n",
-    inputChannels);
+  std::puts("PASS: EMSS stereo Opus -> E-AC-3 5.1; surround filter changes output");
 }
 
 } // namespace
@@ -213,6 +239,7 @@ int main() {
   TestPcmRoute(8);
   TestEac3Route(6);
   TestEac3Route(8);
+  TestEac3StereoUpmix();
 
   std::puts("PASS: EMSS Opus PCM and E-AC-3 integration coverage");
   return 0;
