@@ -357,6 +357,26 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
   std::vector<std::vector<uint8_t>> packets;
   for (int i = 0; i < 4; ++i) packets.push_back(source.Encode(i));
 
+  // Probe the direct C++ bypass both before and after the C ABI singleton is
+  // initialized. Each probe has an independent decoder/encoder state.
+  auto probeBaseline = [&](const char* label) {
+    OpusDolbyTranscoder probe;
+    Check(probe.Initialize(&source.config, 6, true, true),
+          "native ABI diagnostic probe initialization failed");
+    std::vector<std::vector<uint8_t>> probePackets;
+    const bool ok = probe.Transcode(packets[0].data(),
+      static_cast<int>(packets[0].size()), probePackets, false);
+    std::printf("NATIVE-ABI-DIAG %s: transcode=%d packets=%zu stage=%d fifo-size=%d fifo-space=%d bypass-staged=%d filter-process-calls=%llu\\n",
+      label, ok ? 1 : 0, probePackets.size(),
+      probe.GetTestLastTranscodeFailureStage(),
+      [&]() { int a=-1,b=-1,c=-1; probe.GetTestLastFailureDetails(&a,&b,&c); return a; }(),
+      [&]() { int a=-1,b=-1,c=-1; probe.GetTestLastFailureDetails(&a,&b,&c); return b; }(),
+      [&]() { int a=-1,b=-1,c=-1; probe.GetTestLastFailureDetails(&a,&b,&c); return c; }(),
+      static_cast<unsigned long long>(SurroundUpmixFilter::GetTestProcessCalls()));
+    Check(ok, "native ABI diagnostic bypass probe failed");
+  };
+  probeBaseline("before-abi-init");
+
   OpusDolbyTranscoder baseline;
   Check(baseline.Initialize(&source.config, 6, true, true),
         "native ABI baseline transcoder initialization failed");
@@ -365,6 +385,7 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
   struct CleanupNativeTranscoder {
     ~CleanupNativeTranscoder() { opus_eac3_transcoder_cleanup(); }
   } cleanup;
+  probeBaseline("after-abi-init");
 
   Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
         "native ABI failed to enable upmix");
@@ -373,13 +394,23 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
   const uint8_t* outputData[capacity] = {};
   int outputSizes[capacity] = {};
   int outputCount = 0;
+  SurroundUpmixFilter::ResetTestProcessCalls();
   SurroundUpmixFilter::SetTestFailurePoint(
     SurroundUpmixFilter::TestFailSourceSend);
 
   std::vector<std::vector<uint8_t>> expected;
-  Check(baseline.Transcode(packets[0].data(),
-        static_cast<int>(packets[0].size()), expected, false),
-        "native ABI baseline failed on injected-failure packet");
+  const bool baselineOk = baseline.Transcode(packets[0].data(),
+        static_cast<int>(packets[0].size()), expected, false);
+  int baselineFifoSize = -1, baselineFifoSpace = -1, baselineBypassSamples = -1;
+  baseline.GetTestLastFailureDetails(&baselineFifoSize, &baselineFifoSpace,
+                                     &baselineBypassSamples);
+  std::printf("NATIVE-ABI-DIAG injected-baseline: transcode=%d packets=%zu stage=%d fifo-size=%d fifo-space=%d bypass-staged=%d filter-process-calls=%llu failpoint-pending=%d\\n",
+      baselineOk ? 1 : 0, expected.size(),
+      baseline.GetTestLastTranscodeFailureStage(), baselineFifoSize,
+      baselineFifoSpace, baselineBypassSamples,
+      static_cast<unsigned long long>(SurroundUpmixFilter::GetTestProcessCalls()),
+      SurroundUpmixFilter::GetTestFailurePoint());
+  Check(baselineOk, "native ABI baseline failed on injected-failure packet");
   Check(opus_eac3_transcoder_process(packets[0].data(),
         static_cast<int>(packets[0].size()), 0, outputData, outputSizes,
         capacity, &outputCount) == 0,
