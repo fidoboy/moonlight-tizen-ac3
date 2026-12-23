@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - canary
       - feature/ffmpeg-surround-filter
       - diag/surround-create-log
   pull_request:
