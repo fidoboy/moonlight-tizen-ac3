@@ -36,6 +36,7 @@ public:
 #ifdef MOONLIGHT_UPMIX_TESTING
   static void ResetTestProcessCalls() { s_TestProcessCalls.store(0, std::memory_order_relaxed); }
   static uint64_t GetTestProcessCalls() { return s_TestProcessCalls.load(std::memory_order_relaxed); }
+  static int GetTestFailurePoint() { return s_TestFailPoint.load(std::memory_order_acquire); }
   inline static std::atomic<uint64_t> s_TestProcessCalls{0};
 #endif
   bool IsActive() const { return m_Graph != nullptr; }
