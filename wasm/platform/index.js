@@ -12806,8 +12806,10 @@ function loadUserData() {
 function loadUserDataCb() {
   var videoResolutionPreferenceLoaded = false;
   var videoCodecPreferenceLoaded = false;
+  var videoFrameratePreferenceLoaded = false;
   function applyVideoFramerateConstraintWhenReady() {
-    if (videoResolutionPreferenceLoaded && videoCodecPreferenceLoaded) {
+    if (videoResolutionPreferenceLoaded && videoCodecPreferenceLoaded &&
+        videoFrameratePreferenceLoaded) {
       updateHighResolutionH264FramerateAvailability();
     }
   }
@@ -12917,6 +12919,8 @@ function loadUserDataCb() {
         }
       });
     }
+    videoFrameratePreferenceLoaded = true;
+    applyVideoFramerateConstraintWhenReady();
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored bitrate preferences.');
