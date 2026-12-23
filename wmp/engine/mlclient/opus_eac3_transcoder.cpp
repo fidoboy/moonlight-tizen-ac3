@@ -786,7 +786,8 @@ bool OpusDolbyTranscoder::Transcode(
           av_frame_unref(m_DecodedFrame);
           return false;
         }
-        av_frame_unref(decodedAudioFrame);
+        if (decodedAudioFrame != m_DecodedFrame) av_frame_unref(decodedAudioFrame);
+        av_frame_unref(m_DecodedFrame);
         continue;
       }
     }
