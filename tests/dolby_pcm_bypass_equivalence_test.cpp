@@ -366,7 +366,7 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
     std::vector<std::vector<uint8_t>> probePackets;
     const bool ok = probe.Transcode(packets[0].data(),
       static_cast<int>(packets[0].size()), probePackets, false);
-    std::printf("NATIVE-ABI-DIAG %s: transcode=%d packets=%zu stage=%d fifo-size=%d fifo-space=%d bypass-staged=%d filter-process-calls=%llu\\n",
+    std::printf("NATIVE-ABI-DIAG %s: transcode=%d packets=%zu stage=%d fifo-size=%d fifo-space=%d bypass-staged=%d filter-process-calls=%llu\n",
       label, ok ? 1 : 0, probePackets.size(),
       probe.GetTestLastTranscodeFailureStage(),
       [&]() { int a=-1,b=-1,c=-1; probe.GetTestLastFailureDetails(&a,&b,&c); return a; }(),
@@ -404,7 +404,7 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
   int baselineFifoSize = -1, baselineFifoSpace = -1, baselineBypassSamples = -1;
   baseline.GetTestLastFailureDetails(&baselineFifoSize, &baselineFifoSpace,
                                      &baselineBypassSamples);
-  std::printf("NATIVE-ABI-DIAG injected-baseline: transcode=%d packets=%zu stage=%d fifo-size=%d fifo-space=%d bypass-staged=%d filter-process-calls=%llu failpoint-pending=%d\\n",
+  std::printf("NATIVE-ABI-DIAG injected-baseline: transcode=%d packets=%zu stage=%d fifo-size=%d fifo-space=%d bypass-staged=%d filter-process-calls=%llu failpoint-pending=%d\n",
       baselineOk ? 1 : 0, expected.size(),
       baseline.GetTestLastTranscodeFailureStage(), baselineFifoSize,
       baselineFifoSpace, baselineBypassSamples,
@@ -818,7 +818,7 @@ void RunNativeOpusShortPacketFailureScenario(int packetSamples, int packetCount)
     "PASS: native ABI short-packet recovery: packet_samples=%d packets=%d failure_packet=%d "
     "received=%llu filter_pending_discarded=%llu bypass_uncommitted=%llu "
     "fifo_written=%llu fifo_read_encoded=%llu eac3_packets=%llu "
-    "eac3_samples=%llu fifo_pending=%d frame_samples=%d\\n",
+    "eac3_samples=%llu fifo_pending=%d frame_samples=%d\n",
     packetSamples, packetCount, failurePacketIndex,
     static_cast<unsigned long long>(receivedSamples),
     static_cast<unsigned long long>(filterSamplesDiscardedAtFailure),
@@ -2014,7 +2014,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
     Check(seen[channel] && lastIndex[channel] == 80u * 120u - 1u,
           "bypass did not recover the complete known counter");
   std::printf("PASS: instrument validity; ref/ref exact; 1.0 gain; channel permutation; "
-              "samples/channel=%llu cumulative_samples_all_channels=%llu\\n",
+              "samples/channel=%llu cumulative_samples_all_channels=%llu\n",
     static_cast<unsigned long long>(lastIndex[0] + 1),
     static_cast<unsigned long long>(totalSamples));
 
@@ -2141,7 +2141,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
       "candidate_before=%llu reference_before=%llu pending_filter=%llu "
       "flush_real_output=%llu current_bypass=%llu candidate_transition=%llu "
       "reference_transition=%llu candidate_total=%llu reference_total=%llu "
-      "timeline_gap=%llu\\n",
+      "timeline_gap=%llu\n",
       failed ? "FAILED" : "DISABLE",
       static_cast<unsigned long long>(candidateBeforeTransition),
       static_cast<unsigned long long>(referenceBeforeTransition),
@@ -2237,7 +2237,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         comparedSamples += legacyPcm[channel].size();
     }
     std::printf("PASS: 0bfe953 legacy staging vs corrected direct bypass PCM identical; "
-                "scenario=%s samples=%llu\\n",
+                "scenario=%s samples=%llu\n",
       failedScenario ? "FAILED" : "DISABLE",
       static_cast<unsigned long long>(comparedSamples));
   };
@@ -2563,7 +2563,7 @@ void TestOpusTranscoderFlushFailure() {
   const int expectedFifoRemainder =
     (fifoBeforeFlush + bypassPendingBeforeFlush + decodedThisCall) % encoderFrameSamples;
   std::printf("FLUSH-FAIL accounting: fifo_before=%d bypass_before=%d filter_pending_before=%d "
-              "decoded_this_call=%d expected_remainder=%d actual_remainder=%d bypass_after=%d code=%d\\n",
+              "decoded_this_call=%d expected_remainder=%d actual_remainder=%d bypass_after=%d code=%d\n",
     fifoBeforeFlush, bypassPendingBeforeFlush, filterPendingBeforeFlush,
     decodedThisCall, expectedFifoRemainder, av_audio_fifo_size(candidate.m_AudioFifo),
     candidate.m_BypassStagedSamples, candidate.GetUpmixFailureCode());
