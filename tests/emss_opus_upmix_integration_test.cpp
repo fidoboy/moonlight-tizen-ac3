@@ -6,6 +6,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
+#include <libavutil/log.h>
 #include <opus_multistream.h>
 }
 
@@ -125,9 +126,13 @@ bool TryRunDolbyTranscode(
   bool upmixEnabled,
   bool useBackSurround,
   std::vector<std::vector<uint8_t>>& encoded,
-  bool& initialized
+  bool& initialized,
+  int* failedPacketIndex = nullptr,
+  bool* allPacketsTranscoded = nullptr
 ) {
   initialized = false;
+  if (failedPacketIndex != nullptr) *failedPacketIndex = -1;
+  if (allPacketsTranscoded != nullptr) *allPacketsTranscoded = false;
   OpusDolbyTranscoder transcoder;
   if (!transcoder.Initialize(&fixture.config, 6, useBackSurround, true)) {
     return false;
@@ -137,15 +142,18 @@ bool TryRunDolbyTranscode(
     "E-AC-3 encoder did not expose a frame size");
   transcoder.SetUpmixEnabled(upmixEnabled);
 
-  for (const auto& packet : fixture.packets) {
+  for (size_t packetIndex = 0; packetIndex < fixture.packets.size(); ++packetIndex) {
+    const auto& packet = fixture.packets[packetIndex];
     std::vector<std::vector<uint8_t>> output;
     if (!transcoder.Transcode(packet.data(), static_cast<int>(packet.size()),
         output, false)) {
+      if (failedPacketIndex != nullptr) *failedPacketIndex = static_cast<int>(packetIndex);
       transcoder.Cleanup();
       return false;
     }
     encoded.insert(encoded.end(), output.begin(), output.end());
   }
+  if (allPacketsTranscoded != nullptr) *allPacketsTranscoded = true;
   transcoder.Cleanup();
   return !encoded.empty();
 }
@@ -154,9 +162,44 @@ std::vector<std::vector<uint8_t>> RunDolbyTranscode(
   const OpusFixture& fixture, bool upmixEnabled, bool useBackSurround = false) {
   std::vector<std::vector<uint8_t>> encoded;
   bool initialized = false;
+  int failedPacketIndex = -1;
   const bool succeeded = TryRunDolbyTranscode(
-    fixture, upmixEnabled, useBackSurround, encoded, initialized);
+    fixture, upmixEnabled, useBackSurround, encoded, initialized,
+    &failedPacketIndex);
   Check(initialized, "initialize EMSS Opus-to-E-AC-3 5.1 transcoder");
+  if (!succeeded && failedPacketIndex >= 0) {
+    std::fprintf(stderr,
+      "DIAGNOSTIC: Opus-to-E-AC-3 Transcode failed on packet %d of %zu; replaying it in a fresh transcoder with FFmpeg debug logging\\n",
+      failedPacketIndex + 1, fixture.packets.size());
+
+    OpusFixture replayFixture;
+    replayFixture.config = fixture.config;
+    replayFixture.packets.push_back(fixture.packets[static_cast<size_t>(failedPacketIndex)]);
+    std::vector<std::vector<uint8_t>> replayOutput;
+    bool replayInitialized = false;
+    bool replayTranscoded = false;
+    int replayFailedPacketIndex = -1;
+    const int previousLogLevel = av_log_get_level();
+    av_log_set_level(AV_LOG_DEBUG);
+    const bool replayProducedOutput = TryRunDolbyTranscode(
+      replayFixture, upmixEnabled, useBackSurround, replayOutput,
+      replayInitialized, &replayFailedPacketIndex, &replayTranscoded);
+    av_log_set_level(previousLogLevel);
+
+    if (!replayInitialized) {
+      std::fprintf(stderr, "DIAGNOSTIC: fresh transcoder could not initialize for packet replay\\n");
+    } else if (replayTranscoded) {
+      std::fprintf(stderr,
+        "DIAGNOSTIC: packet %d replayed successfully in a fresh transcoder (%zu encoded packets emitted)\\n",
+        failedPacketIndex + 1, replayOutput.size());
+    } else {
+      std::fprintf(stderr,
+        "DIAGNOSTIC: packet %d also failed in a fresh transcoder\\n",
+        failedPacketIndex + 1);
+    }
+    (void)replayProducedOutput;
+    (void)replayFailedPacketIndex;
+  }
   Check(succeeded, useBackSurround
     ? "transcode Opus packet to E-AC-3 5.1 back without layout resampling"
     : "transcode Opus packet to E-AC-3 5.1 side with layout resampling");
