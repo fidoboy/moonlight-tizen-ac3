@@ -165,8 +165,13 @@ bool TryRunDolbyTranscode(
 static void PrintStageError(const char* stage, int packetIndex, int error) {
   char errorText[AV_ERROR_MAX_STRING_SIZE] = {};
   av_strerror(error, errorText, sizeof(errorText));
-  std::fprintf(stderr, "STAGE DIAGNOSTIC: packet %d: %s failed: %s (%d)\\n",
-    packetIndex + 1, stage, errorText, error);
+  if (packetIndex >= 0) {
+    std::fprintf(stderr, "STAGE DIAGNOSTIC: packet %d: %s failed: %s (%d)\n",
+      packetIndex + 1, stage, errorText, error);
+  } else {
+    std::fprintf(stderr, "STAGE DIAGNOSTIC: initialization: %s failed: %s (%d)\n",
+      stage, errorText, error);
+  }
 }
 
 // Rebuild the same FFmpeg stages used by OpusDolbyTranscoder, but report the
@@ -190,17 +195,18 @@ static bool RunIndependentPipelineDiagnostic(
   AVChannelLayout inputLayout = {};
   AVChannelLayout outputLayout = {};
   bool success = false;
+  int64_t nextEncoderPts = 0;
 
   const AVCodec* decoderCodec = avcodec_find_decoder(AV_CODEC_ID_OPUS);
   const AVCodec* encoderCodec = avcodec_find_encoder(AV_CODEC_ID_EAC3);
   if (decoderCodec == nullptr || encoderCodec == nullptr) {
-    std::fprintf(stderr, "STAGE DIAGNOSTIC: required Opus decoder or E-AC-3 encoder unavailable\\n");
+    std::fprintf(stderr, "STAGE DIAGNOSTIC: required Opus decoder or E-AC-3 encoder unavailable\n");
     goto cleanup;
   }
   decoder = avcodec_alloc_context3(decoderCodec);
   decodedFrame = av_frame_alloc();
   if (decoder == nullptr || decodedFrame == nullptr) {
-    std::fprintf(stderr, "STAGE DIAGNOSTIC: allocate Opus decoder resources failed\\n");
+    std::fprintf(stderr, "STAGE DIAGNOSTIC: allocate Opus decoder resources failed\n");
     goto cleanup;
   }
 
@@ -210,7 +216,7 @@ static bool RunIndependentPipelineDiagnostic(
     decoder->extradata = static_cast<uint8_t*>(
       av_mallocz(static_cast<size_t>(extradataSize) + AV_INPUT_BUFFER_PADDING_SIZE));
     if (decoder->extradata == nullptr) {
-      std::fprintf(stderr, "STAGE DIAGNOSTIC: allocate OpusHead extradata failed\\n");
+      std::fprintf(stderr, "STAGE DIAGNOSTIC: allocate OpusHead extradata failed\n");
       goto cleanup;
     }
     decoder->extradata_size = extradataSize;
@@ -240,14 +246,14 @@ static bool RunIndependentPipelineDiagnostic(
   {
     const int result = avcodec_open2(decoder, decoderCodec, nullptr);
     if (result < 0) {
-      PrintStageError("avcodec_open2(Opus)", 0, result);
+      PrintStageError("avcodec_open2(Opus)", -1, result);
       goto cleanup;
     }
   }
 
   if (av_channel_layout_from_mask(&inputLayout, inputMask) < 0 ||
       av_channel_layout_from_mask(&outputLayout, outputMask) < 0) {
-    std::fprintf(stderr, "STAGE DIAGNOSTIC: create input/output channel layouts failed\\n");
+    std::fprintf(stderr, "STAGE DIAGNOSTIC: create input/output channel layouts failed\n");
     goto cleanup;
   }
   if (inputMask != outputMask) {
@@ -255,12 +261,12 @@ static bool RunIndependentPipelineDiagnostic(
       &resampler, &outputLayout, AV_SAMPLE_FMT_FLTP, kSampleRate,
       &inputLayout, AV_SAMPLE_FMT_FLTP, kSampleRate, 0, nullptr);
     if (result < 0 || resampler == nullptr) {
-      PrintStageError("swr_alloc_set_opts2", 0, result < 0 ? result : AVERROR(ENOMEM));
+      PrintStageError("swr_alloc_set_opts2", -1, result < 0 ? result : AVERROR(ENOMEM));
       goto cleanup;
     }
     result = swr_init(resampler);
     if (result < 0) {
-      PrintStageError("swr_init", 0, result);
+      PrintStageError("swr_init", -1, result);
       goto cleanup;
     }
   }
@@ -271,13 +277,13 @@ static bool RunIndependentPipelineDiagnostic(
   encodedPacket = av_packet_alloc();
   if (encoder == nullptr || encodeFrame == nullptr ||
       (resampler != nullptr && convertedFrame == nullptr) || encodedPacket == nullptr) {
-    std::fprintf(stderr, "STAGE DIAGNOSTIC: allocate E-AC-3 encoder resources failed\\n");
+    std::fprintf(stderr, "STAGE DIAGNOSTIC: allocate E-AC-3 encoder resources failed\n");
     goto cleanup;
   }
   encoder->sample_fmt = AV_SAMPLE_FMT_FLTP;
   encoder->sample_rate = kSampleRate;
   if (av_channel_layout_copy(&encoder->ch_layout, &outputLayout) < 0) {
-    std::fprintf(stderr, "STAGE DIAGNOSTIC: copy E-AC-3 channel layout failed\\n");
+    std::fprintf(stderr, "STAGE DIAGNOSTIC: copy E-AC-3 channel layout failed\n");
     goto cleanup;
   }
   encoder->time_base = AVRational{1, kSampleRate};
@@ -286,19 +292,19 @@ static bool RunIndependentPipelineDiagnostic(
   {
     const int result = avcodec_open2(encoder, encoderCodec, nullptr);
     if (result < 0) {
-      PrintStageError("avcodec_open2(E-AC-3)", 0, result);
+      PrintStageError("avcodec_open2(E-AC-3)", -1, result);
       goto cleanup;
     }
   }
   if (encoder->frame_size <= 0) {
-    std::fprintf(stderr, "STAGE DIAGNOSTIC: E-AC-3 encoder returned invalid frame_size=%d\\n",
+    std::fprintf(stderr, "STAGE DIAGNOSTIC: E-AC-3 encoder returned invalid frame_size=%d\n",
       encoder->frame_size);
     goto cleanup;
   }
   fifo = av_audio_fifo_alloc(encoder->sample_fmt,
     encoder->ch_layout.nb_channels, encoder->frame_size * 2);
   if (fifo == nullptr) {
-    std::fprintf(stderr, "STAGE DIAGNOSTIC: allocate audio FIFO failed\\n");
+    std::fprintf(stderr, "STAGE DIAGNOSTIC: allocate audio FIFO failed\n");
     goto cleanup;
   }
 
@@ -306,7 +312,7 @@ static bool RunIndependentPipelineDiagnostic(
     const auto& bytes = fixture.packets[packetIndex];
     AVPacket* inputPacket = av_packet_alloc();
     if (inputPacket == nullptr) {
-      std::fprintf(stderr, "STAGE DIAGNOSTIC: packet %zu: allocate Opus AVPacket failed\\n",
+      std::fprintf(stderr, "STAGE DIAGNOSTIC: packet %zu: allocate Opus AVPacket failed\n",
         packetIndex + 1);
       goto cleanup;
     }
@@ -335,14 +341,14 @@ static bool RunIndependentPipelineDiagnostic(
           decodedFrame->ch_layout.nb_channels != fixture.config.channelCount ||
           decodedFrame->sample_rate != kSampleRate || decodedFrame->nb_samples <= 0) {
         std::fprintf(stderr,
-          "STAGE DIAGNOSTIC: packet %zu: decoded frame contract mismatch: format=%d channels=%d rate=%d samples=%d\\n",
+          "STAGE DIAGNOSTIC: packet %zu: decoded frame contract mismatch: format=%d channels=%d rate=%d samples=%d\n",
           packetIndex + 1, decodedFrame->format, decodedFrame->ch_layout.nb_channels,
           decodedFrame->sample_rate, decodedFrame->nb_samples);
         goto cleanup;
       }
       av_channel_layout_uninit(&decodedFrame->ch_layout);
       if (av_channel_layout_copy(&decodedFrame->ch_layout, &inputLayout) < 0) {
-        std::fprintf(stderr, "STAGE DIAGNOSTIC: packet %zu: assign decoded input layout failed\\n",
+        std::fprintf(stderr, "STAGE DIAGNOSTIC: packet %zu: assign decoded input layout failed\n",
           packetIndex + 1);
         goto cleanup;
       }
@@ -352,7 +358,7 @@ static bool RunIndependentPipelineDiagnostic(
         const int maximumSamples = swr_get_out_samples(resampler, decodedFrame->nb_samples);
         if (maximumSamples <= 0) {
           std::fprintf(stderr,
-            "STAGE DIAGNOSTIC: packet %zu: swr_get_out_samples returned %d for %d input samples\\n",
+            "STAGE DIAGNOSTIC: packet %zu: swr_get_out_samples returned %d for %d input samples\n",
             packetIndex + 1, maximumSamples, decodedFrame->nb_samples);
           goto cleanup;
         }
@@ -360,7 +366,7 @@ static bool RunIndependentPipelineDiagnostic(
         convertedFrame->format = AV_SAMPLE_FMT_FLTP;
         convertedFrame->sample_rate = kSampleRate;
         if (av_channel_layout_copy(&convertedFrame->ch_layout, &outputLayout) < 0) {
-          std::fprintf(stderr, "STAGE DIAGNOSTIC: packet %zu: assign resampled output layout failed\\n",
+          std::fprintf(stderr, "STAGE DIAGNOSTIC: packet %zu: assign resampled output layout failed\n",
             packetIndex + 1);
           goto cleanup;
         }
@@ -376,7 +382,7 @@ static bool RunIndependentPipelineDiagnostic(
           decodedFrame->nb_samples);
         if (convertedSamples <= 0) {
           std::fprintf(stderr,
-            "STAGE DIAGNOSTIC: packet %zu: swr_convert returned %d (input samples=%d, capacity=%d)\\n",
+            "STAGE DIAGNOSTIC: packet %zu: swr_convert returned %d (input samples=%d, capacity=%d)\n",
             packetIndex + 1, convertedSamples, decodedFrame->nb_samples, maximumSamples);
           goto cleanup;
         }
@@ -394,7 +400,7 @@ static bool RunIndependentPipelineDiagnostic(
         reinterpret_cast<void**>(fifoFrame->extended_data), fifoFrame->nb_samples);
       if (written != fifoFrame->nb_samples) {
         std::fprintf(stderr,
-          "STAGE DIAGNOSTIC: packet %zu: audio FIFO wrote %d of %d samples\\n",
+          "STAGE DIAGNOSTIC: packet %zu: audio FIFO wrote %d of %d samples\n",
           packetIndex + 1, written, fifoFrame->nb_samples);
         goto cleanup;
       }
@@ -407,11 +413,12 @@ static bool RunIndependentPipelineDiagnostic(
       encodeFrame->format = encoder->sample_fmt;
       encodeFrame->sample_rate = encoder->sample_rate;
       if (av_channel_layout_copy(&encodeFrame->ch_layout, &outputLayout) < 0) {
-        std::fprintf(stderr, "STAGE DIAGNOSTIC: packet %zu: assign encoder frame layout failed\\n",
+        std::fprintf(stderr, "STAGE DIAGNOSTIC: packet %zu: assign encoder frame layout failed\n",
           packetIndex + 1);
         goto cleanup;
       }
       encodeFrame->nb_samples = encoder->frame_size;
+      encodeFrame->pts = nextEncoderPts;
       result = av_frame_get_buffer(encodeFrame, 0);
       if (result < 0) {
         PrintStageError("av_frame_get_buffer(encoder)", static_cast<int>(packetIndex), result);
@@ -421,7 +428,7 @@ static bool RunIndependentPipelineDiagnostic(
         reinterpret_cast<void**>(encodeFrame->extended_data), encodeFrame->nb_samples);
       if (read != encodeFrame->nb_samples) {
         std::fprintf(stderr,
-          "STAGE DIAGNOSTIC: packet %zu: audio FIFO read %d of %d samples\\n",
+          "STAGE DIAGNOSTIC: packet %zu: audio FIFO read %d of %d samples\n",
           packetIndex + 1, read, encodeFrame->nb_samples);
         goto cleanup;
       }
@@ -430,6 +437,7 @@ static bool RunIndependentPipelineDiagnostic(
         PrintStageError("avcodec_send_frame(E-AC-3)", static_cast<int>(packetIndex), result);
         goto cleanup;
       }
+      nextEncoderPts += encodeFrame->nb_samples;
       while (true) {
         result = avcodec_receive_packet(encoder, encodedPacket);
         if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) break;
@@ -438,7 +446,7 @@ static bool RunIndependentPipelineDiagnostic(
           goto cleanup;
         }
         if (encodedPacket->size <= 0) {
-          std::fprintf(stderr, "STAGE DIAGNOSTIC: packet %zu: E-AC-3 encoder emitted empty packet\\n",
+          std::fprintf(stderr, "STAGE DIAGNOSTIC: packet %zu: E-AC-3 encoder emitted empty packet\n",
             packetIndex + 1);
           goto cleanup;
         }
@@ -448,7 +456,7 @@ static bool RunIndependentPipelineDiagnostic(
   }
 
   std::fprintf(stderr,
-    "STAGE DIAGNOSTIC: all %zu Opus packets passed decode, %s, FIFO and E-AC-3 encode stages; FIFO retains %d samples\\n",
+    "STAGE DIAGNOSTIC: all %zu Opus packets passed decode, %s, FIFO and E-AC-3 encode stages; FIFO retains %d samples\n",
     fixture.packets.size(), resampler != nullptr ? "SWR conversion" : "no resampling",
     av_audio_fifo_size(fifo));
   success = true;
@@ -478,7 +486,7 @@ std::vector<std::vector<uint8_t>> RunDolbyTranscode(
   Check(initialized, "initialize EMSS Opus-to-E-AC-3 5.1 transcoder");
   if (!succeeded && failedPacketIndex >= 0) {
     std::fprintf(stderr,
-      "STAGE DIAGNOSTIC: independently replaying the complete Opus -> SWR -> FIFO -> E-AC-3 pipeline\\n");
+      "STAGE DIAGNOSTIC: independently replaying the complete Opus -> SWR -> FIFO -> E-AC-3 pipeline\n");
     RunIndependentPipelineDiagnostic(fixture, useBackSurround);
     std::fprintf(stderr,
       "DIAGNOSTIC: Opus-to-E-AC-3 Transcode failed on packet %d of %zu; replaying it in a fresh transcoder with FFmpeg debug logging\n",
