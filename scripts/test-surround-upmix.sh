@@ -72,6 +72,29 @@ for artifact in \
     [[ -s "$artifact" ]] || CACHE_READY=0
 done
 
+prepare_opus_pkg_config() {
+    local opus_pc="$OPUS_PREFIX/lib/pkgconfig/opus.pc"
+    test -s "$opus_pc" || {
+        echo "Vendored libopus pkg-config metadata is missing: $opus_pc" >&2
+        exit 1
+    }
+    if ! grep -q '^Libs:.*-lm' "$opus_pc"; then
+        sed -i '/^Libs:/ s/$/ -lm/' "$opus_pc"
+    fi
+    grep -q '^Libs:.*-lm' "$opus_pc" || {
+        echo "Failed to add -lm to the public libopus linker flags." >&2
+        exit 1
+    }
+    [[ "$(pkg-config --variable=libdir opus)" == "$OPUS_PREFIX/lib" ]] || {
+        echo "pkg-config resolved opus outside the vendored static prefix." >&2
+        exit 1
+    }
+    pkg-config --libs opus | grep -q -- '-lm' || {
+        echo "pkg-config does not expose -lm in the libopus linker flags." >&2
+        exit 1
+    }
+}
+
 if [[ "$CACHE_READY" -eq 1 ]] &&
    [[ "$(cat "$PREFIX/.ffmpeg-version")" == "$FFMPEG_VERSION" ]] &&
    pkg-config --exists libavfilter libavcodec libavutil libswresample opus &&
@@ -98,6 +121,9 @@ else
         make -j"$JOBS"
         make install
     )
+    # FFmpeg's configure link probe needs -lm exposed before it checks
+    # the statically linked libopus dependency.
+    prepare_opus_pkg_config
     test -s "$OPUS_PREFIX/lib/libopus.a"
     test -s "$OPUS_PREFIX/include/opus/opus_multistream.h"
     test -s "$OPUS_PREFIX/lib/pkgconfig/opus.pc"
@@ -156,28 +182,8 @@ else
     printf '%s\n' "$FFMPEG_VERSION" > "$PREFIX/.ffmpeg-version"
 fi
 
-# Match the production FFmpeg build: its static-libopus link probe requires
-# -lm on the public Libs: line in opus.pc (not only in Libs.private:).
-OPUS_PC="$OPUS_PREFIX/lib/pkgconfig/opus.pc"
-test -s "$OPUS_PC" || {
-    echo "Vendored libopus pkg-config metadata is missing: $OPUS_PC" >&2
-    exit 1
-}
-if ! grep -q '^Libs:.*-lm' "$OPUS_PC"; then
-    sed -i '/^Libs:/ s/$/ -lm/' "$OPUS_PC"
-fi
-grep -q '^Libs:.*-lm' "$OPUS_PC" || {
-    echo "Failed to add -lm to the public libopus linker flags." >&2
-    exit 1
-}
-[[ "$(pkg-config --variable=libdir opus)" == "$OPUS_PREFIX/lib" ]] || {
-    echo "pkg-config resolved opus outside the vendored static prefix." >&2
-    exit 1
-}
-pkg-config --libs opus | grep -q -- '-lm' || {
-    echo "pkg-config does not expose -lm in the libopus linker flags." >&2
-    exit 1
-}
+# Also normalize restored metadata on cache hits. The operation is idempotent.
+prepare_opus_pkg_config
 
 pkg-config --exists libavfilter libavcodec libavutil libswresample opus || {
     echo "FFmpeg pkg-config metadata was not installed correctly." >&2
