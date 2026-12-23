@@ -66,6 +66,23 @@ AVCodecContext* g_nativeCaptureEncoder = nullptr;
 int g_captureChannels = 0;
 bool g_counterInjectionEnabled = false;
 std::vector<std::vector<float>>* g_capturePcm = nullptr;
+struct CounterPacketTrace {
+  int packetIndex = -1;
+  AVCodecContext* decoder = nullptr;
+  SwrContext* resampler = nullptr;
+  int decodedFrames = 0;
+  uint64_t decodedSamples = 0;
+  uint64_t decodedFirst = 0;
+  uint64_t decodedLast = 0;
+  int swrCalls = 0;
+  int swrInputSamples = 0;
+  int swrOutputSamples = 0;
+  uint64_t swrInputFirst[6] = {};
+  uint64_t swrInputLast[6] = {};
+  uint64_t swrOutputFirst[6] = {};
+  uint64_t swrOutputLast[6] = {};
+};
+CounterPacketTrace* g_counterTrace = nullptr;
 uint64_t g_nativeDecodedSamples = 0;
 uint64_t g_nativeDecodedFrames = 0;
 uint64_t g_nativeFifoWrittenSamples = 0;
@@ -103,6 +120,7 @@ extern "C" int moonlight_test_receive_frame(AVCodecContext* context, AVFrame* fr
       frame->format == AV_SAMPLE_FMT_FLTP &&
       frame->ch_layout.nb_channels == 6 && frame->sample_rate == 48000) {
     uint64_t& counter = g_counterByDecoder[context];
+    const uint64_t firstCounter = counter;
     for (int sample = 0; sample < frame->nb_samples; ++sample) {
       for (int channel = 0; channel < 6; ++channel) {
         const uint64_t exactInteger = counter * 256u + static_cast<uint64_t>(channel);
@@ -110,6 +128,13 @@ extern "C" int moonlight_test_receive_frame(AVCodecContext* context, AVFrame* fr
           static_cast<float>(exactInteger) * (1.0f / 1048576.0f);
       }
       ++counter;
+    }
+    if (g_counterTrace && g_counterTrace->decoder == context) {
+      ++g_counterTrace->decodedFrames;
+      g_counterTrace->decodedSamples += static_cast<uint64_t>(frame->nb_samples);
+      if (g_counterTrace->decodedFrames == 1)
+        g_counterTrace->decodedFirst = firstCounter;
+      g_counterTrace->decodedLast = counter - 1;
     }
   }
   return result;
@@ -157,7 +182,35 @@ extern "C" int moonlight_test_swr_convert(
     --g_failNextSwrConvertCount;
     return AVERROR_INVALIDDATA;
   }
-  return swr_convert(context, output, outputSamples, input, inputSamples);
+  CounterPacketTrace* trace =
+    g_counterTrace && g_counterTrace->resampler == context ? g_counterTrace : nullptr;
+  if (trace) {
+    ++trace->swrCalls;
+    trace->swrInputSamples += inputSamples;
+    for (int channel = 0; channel < 6; ++channel) {
+      const float* samples = reinterpret_cast<const float*>(input[channel]);
+      if (inputSamples > 0 && samples) {
+        const auto first = static_cast<int64_t>(std::llround(samples[0] * 1048576.0f));
+        const auto last = static_cast<int64_t>(std::llround(samples[inputSamples - 1] * 1048576.0f));
+        trace->swrInputFirst[channel] = static_cast<uint64_t>(first / 256);
+        trace->swrInputLast[channel] = static_cast<uint64_t>(last / 256);
+      }
+    }
+  }
+  const int converted = swr_convert(context, output, outputSamples, input, inputSamples);
+  if (trace && converted > 0) {
+    trace->swrOutputSamples += converted;
+    for (int channel = 0; channel < 6; ++channel) {
+      const float* samples = reinterpret_cast<const float*>(output[channel]);
+      if (samples) {
+        const auto first = static_cast<int64_t>(std::llround(samples[0] * 1048576.0f));
+        const auto last = static_cast<int64_t>(std::llround(samples[converted - 1] * 1048576.0f));
+        trace->swrOutputFirst[channel] = static_cast<uint64_t>(first / 256);
+        trace->swrOutputLast[channel] = static_cast<uint64_t>(last / 256);
+      }
+    }
+  }
+  return converted;
 }
 #endif
 
@@ -1994,15 +2047,24 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
 
   auto captureCall = [&](OpusDolbyTranscoder& decoder,
                          const std::vector<uint8_t>& packet,
-                         std::vector<std::vector<uint8_t>>& encoded) {
+                         std::vector<std::vector<uint8_t>>& encoded,
+                         CounterPacketTrace* trace, int packetIndex) {
     CallPcm pcm(6);
     g_counterByDecoder.try_emplace(decoder.m_DecoderContext, 0);
+    if (trace) {
+      *trace = CounterPacketTrace{};
+      trace->packetIndex = packetIndex;
+      trace->decoder = decoder.m_DecoderContext;
+      trace->resampler = decoder.m_Resampler;
+    }
+    g_counterTrace = trace;
     g_captureFifo = decoder.m_AudioFifo;
     g_captureChannels = 6;
     g_capturePcm = &pcm;
     g_counterInjectionEnabled = true;
     const bool ok = decoder.Transcode(packet.data(), static_cast<int>(packet.size()), encoded, false);
     g_counterInjectionEnabled = false;
+    g_counterTrace = nullptr;
     g_capturePcm = nullptr;
     g_captureFifo = nullptr;
     Check(ok, "counter characterization Transcode failed");
@@ -2042,10 +2104,15 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         "instrument validity initialization failed");
   resetCounter(refA); resetCounter(refB);
   std::vector<CallPcm> referenceCallsA, referenceCallsB;
+  std::vector<CounterPacketTrace> tracesA, tracesB;
   std::vector<std::vector<uint8_t>> encodedA, encodedB;
-  for (const auto& packet : packets) {
-    referenceCallsA.push_back(captureCall(refA, packet, encodedA));
-    referenceCallsB.push_back(captureCall(refB, packet, encodedB));
+  for (size_t packetIndex = 0; packetIndex < packets.size(); ++packetIndex) {
+    tracesA.emplace_back();
+    tracesB.emplace_back();
+    referenceCallsA.push_back(captureCall(
+      refA, packets[packetIndex], encodedA, &tracesA.back(), static_cast<int>(packetIndex)));
+    referenceCallsB.push_back(captureCall(
+      refB, packets[packetIndex], encodedB, &tracesB.back(), static_cast<int>(packetIndex)));
   }
   Check(referenceCallsA == referenceCallsB,
         "reference/reference PCM differs sample by sample");
@@ -2054,22 +2121,60 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
   std::vector<bool> seen(6, false);
   unsigned channelMask = 0;
   uint64_t totalSamples = 0;
-  for (const auto& call : referenceCallsA) {
+  for (size_t packetIndex = 0; packetIndex < referenceCallsA.size(); ++packetIndex) {
+    const auto& call = referenceCallsA[packetIndex];
     for (int channel = 0; channel < 6; ++channel) {
-      for (float value : call[channel]) {
+      for (size_t sampleIndex = 0; sampleIndex < call[channel].size(); ++sampleIndex) {
         uint64_t index = 0; int sourceChannel = -1;
-        decodeCounter(value, index, sourceChannel);
-        Check(sourceChannel < 6, "Back-to-Side remap created an invalid source channel");
+        decodeCounter(call[channel][sampleIndex], index, sourceChannel);
+        if (sourceChannel >= 6) {
+          std::fprintf(stderr,
+            "COUNTER-INVALID packet=%zu channel=%d sample=%zu source-channel=%d\\n",
+            packetIndex, channel, sampleIndex, sourceChannel);
+          Fail("Back-to-Side remap created an invalid source channel");
+        }
         if (sourceChannelForOutput[channel] < 0)
           sourceChannelForOutput[channel] = sourceChannel;
-        Check(sourceChannelForOutput[channel] == sourceChannel,
-              "channel remap changed source-channel identity");
+        if (sourceChannelForOutput[channel] != sourceChannel) {
+          std::fprintf(stderr,
+            "COUNTER-CHANNEL-CHANGE packet=%zu channel=%d sample=%zu expected-source=%d actual-source=%d\\n",
+            packetIndex, channel, sampleIndex, sourceChannelForOutput[channel], sourceChannel);
+          Fail("channel remap changed source-channel identity");
+        }
         channelMask |= 1u << sourceChannel;
-        if (seen[channel])
-          Check(index == lastIndex[channel] + 1,
-                "known bypass counter has a gap, duplicate, or reordering");
-        else
-          Check(index == 0, "known bypass counter did not begin at sample zero");
+        if (seen[channel] && index != lastIndex[channel] + 1) {
+          const auto& trace = tracesA[packetIndex];
+          std::fprintf(stderr,
+            "COUNTER-GAP packet=%zu channel=%d sample=%zu previous=%llu actual=%llu expected=%llu\\n",
+            packetIndex, channel, sampleIndex,
+            static_cast<unsigned long long>(lastIndex[channel]),
+            static_cast<unsigned long long>(index),
+            static_cast<unsigned long long>(lastIndex[channel] + 1));
+          std::fprintf(stderr,
+            "COUNTER-STAGES packet=%d decoded-frames=%d decoded-samples=%llu decoded-range=%llu..%llu "
+            "swr-calls=%d swr-input=%d swr-output=%d\\n",
+            trace.packetIndex, trace.decodedFrames,
+            static_cast<unsigned long long>(trace.decodedSamples),
+            static_cast<unsigned long long>(trace.decodedFirst),
+            static_cast<unsigned long long>(trace.decodedLast),
+            trace.swrCalls, trace.swrInputSamples, trace.swrOutputSamples);
+          for (int ch = 0; ch < 6; ++ch) {
+            std::fprintf(stderr,
+              "COUNTER-STAGE-CHANNEL ch=%d swr-in=%llu..%llu swr-out=%llu..%llu\\n",
+              ch,
+              static_cast<unsigned long long>(trace.swrInputFirst[ch]),
+              static_cast<unsigned long long>(trace.swrInputLast[ch]),
+              static_cast<unsigned long long>(trace.swrOutputFirst[ch]),
+              static_cast<unsigned long long>(trace.swrOutputLast[ch]));
+          }
+          Fail("known bypass counter has a gap, duplicate, or reordering");
+        }
+        if (!seen[channel] && index != 0) {
+          std::fprintf(stderr,
+            "COUNTER-FIRST packet=%zu channel=%d sample=%zu actual=%llu expected=0\\n",
+            packetIndex, channel, sampleIndex, static_cast<unsigned long long>(index));
+          Fail("known bypass counter did not begin at sample zero");
+        }
         lastIndex[channel] = index;
         seen[channel] = true;
         ++totalSamples;
