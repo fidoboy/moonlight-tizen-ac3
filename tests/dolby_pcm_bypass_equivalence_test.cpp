@@ -59,6 +59,7 @@ extern "C" {
 namespace {
 std::unordered_map<AVCodecContext*, uint64_t> g_counterByDecoder;
 SwrContext* g_failNextSwrConvertContext = nullptr;
+SwrContext* g_counterFormatConverter = nullptr;
 int g_failNextSwrConvertCount = 0;
 AVAudioFifo* g_captureFifo = nullptr;
 AVCodecContext* g_nativeCaptureDecoder = nullptr;
@@ -83,6 +84,26 @@ struct CounterPacketTrace {
   uint64_t swrOutputLast[6] = {};
 };
 CounterPacketTrace* g_counterTrace = nullptr;
+
+void InjectCounterSamples(AVCodecContext* context, uint8_t** planes, int samples) {
+  if (!g_counterInjectionEnabled || context == nullptr || planes == nullptr ||
+      samples <= 0 || g_counterChannels != 6) return;
+  uint64_t& counter = g_counterByDecoder[context];
+  const uint64_t firstCounter = counter;
+  for (int sample = 0; sample < samples; ++sample) {
+    for (int channel = 0; channel < 6; ++channel) {
+      const uint64_t exactInteger = counter * 256u + static_cast<uint64_t>(channel);
+      reinterpret_cast<float*>(planes[channel])[sample] =
+        static_cast<float>(exactInteger) * (1.0f / 1048576.0f);
+    }
+    ++counter;
+  }
+  if (g_counterTrace && g_counterTrace->decoder == context) {
+    g_counterTrace->decodedFirst = firstCounter;
+    g_counterTrace->decodedLast = counter - 1;
+  }
+}
+
 uint64_t g_nativeDecodedSamples = 0;
 uint64_t g_nativeDecodedFrames = 0;
 uint64_t g_nativeFifoWrittenSamples = 0;
@@ -116,25 +137,15 @@ extern "C" int moonlight_test_receive_frame(AVCodecContext* context, AVFrame* fr
     g_nativeDecodedSamples += static_cast<uint64_t>(frame->nb_samples);
     ++g_nativeDecodedFrames;
   }
-  if (result >= 0 && g_counterInjectionEnabled && frame &&
-      frame->format == AV_SAMPLE_FMT_FLTP &&
-      frame->ch_layout.nb_channels == 6 && frame->sample_rate == 48000) {
-    uint64_t& counter = g_counterByDecoder[context];
-    const uint64_t firstCounter = counter;
-    for (int sample = 0; sample < frame->nb_samples; ++sample) {
-      for (int channel = 0; channel < 6; ++channel) {
-        const uint64_t exactInteger = counter * 256u + static_cast<uint64_t>(channel);
-        reinterpret_cast<float*>(frame->extended_data[channel])[sample] =
-          static_cast<float>(exactInteger) * (1.0f / 1048576.0f);
-      }
-      ++counter;
-    }
-    if (g_counterTrace && g_counterTrace->decoder == context) {
-      ++g_counterTrace->decodedFrames;
-      g_counterTrace->decodedSamples += static_cast<uint64_t>(frame->nb_samples);
-      if (g_counterTrace->decodedFrames == 1)
-        g_counterTrace->decodedFirst = firstCounter;
-      g_counterTrace->decodedLast = counter - 1;
+  if (result >= 0 && g_counterTrace && g_counterTrace->decoder == context && frame) {
+    ++g_counterTrace->decodedFrames;
+    g_counterTrace->decodedSamples += static_cast<uint64_t>(frame->nb_samples);
+    // Keep decoder accounting format-independent. S16 frames are normalized
+    // by the transcoder before the counter is injected into the FLTP samples.
+    if (g_counterInjectionEnabled && frame->format == AV_SAMPLE_FMT_FLTP &&
+        frame->ch_layout.nb_channels == 6 && frame->sample_rate == 48000 &&
+        g_counterFormatConverter == nullptr) {
+      InjectCounterSamples(context, frame->extended_data, frame->nb_samples);
     }
   }
   return result;
@@ -198,6 +209,12 @@ extern "C" int moonlight_test_swr_convert(
     }
   }
   const int converted = swr_convert(context, output, outputSamples, input, inputSamples);
+  if (converted > 0 && g_counterInjectionEnabled &&
+      context == g_counterFormatConverter && g_counterTrace) {
+    // Inject only after S16 (or another decoder-native format) has been
+    // normalized to planar FLTP by the production input-format converter.
+    InjectCounterSamples(g_counterTrace->decoder, output, converted);
+  }
   if (trace && converted > 0) {
     trace->swrOutputSamples += converted;
     for (int channel = 0; channel < 6; ++channel) {
@@ -2057,6 +2074,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
       trace->decoder = decoder.m_DecoderContext;
       trace->resampler = decoder.m_Resampler;
     }
+    g_counterFormatConverter = decoder.m_FormatConverter;
     g_counterTrace = trace;
     g_captureFifo = decoder.m_AudioFifo;
     g_captureChannels = 6;
@@ -2065,6 +2083,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
     const bool ok = decoder.Transcode(packet.data(), static_cast<int>(packet.size()), encoded, false);
     g_counterInjectionEnabled = false;
     g_counterTrace = nullptr;
+    g_counterFormatConverter = nullptr;
     g_capturePcm = nullptr;
     g_captureFifo = nullptr;
     Check(ok, "counter characterization Transcode failed");
