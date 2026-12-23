@@ -220,7 +220,7 @@ void pulseaudio_backend_close(void) { ++g_pulseaudio_close_calls; }
 void pulseaudio_backend_get_last_error(char *operation, size_t operation_size,
                                        int *error_code)
 {
-    if (operation != NULL && operation_size > 0) operation[0] = '\\0';
+    if (operation != NULL && operation_size > 0) operation[0] = 0;
     if (error_code != NULL) *error_code = 0;
 }
 void mldiag_pulseaudio_error(const char *operation, int error_code,
