@@ -199,6 +199,36 @@ int dolby_pcm_decoder_get_upmix_failure(int *failure_code, uint32_t *failure_cou
 }
 #endif /* !MOONLIGHT_REAL_DECODER */
 
+#ifdef MOONLIGHT_REAL_DECODER
+int pulseaudio_backend_open(int sample_rate, int channels,
+                            pulseaudio_backend_error_cb error_cb, void *userdata)
+{
+    g_pulseaudio_error_callback = error_cb;
+    g_pulseaudio_error_userdata = userdata;
+    ++g_pulseaudio_open_calls;
+    g_pulseaudio_sample_rate = sample_rate;
+    g_pulseaudio_channels = channels;
+    return g_pulseaudio_open_result;
+}
+int pulseaudio_backend_write(const int16_t *pcm, int samples_per_channel)
+{
+    assert(pcm != NULL && samples_per_channel > 0);
+    ++g_pulseaudio_write_calls;
+    return g_pulseaudio_write_result;
+}
+void pulseaudio_backend_close(void) { ++g_pulseaudio_close_calls; }
+void pulseaudio_backend_get_last_error(char *operation, size_t operation_size,
+                                       int *error_code)
+{
+    if (operation != NULL && operation_size > 0) operation[0] = '\\0';
+    if (error_code != NULL) *error_code = 0;
+}
+void mldiag_pulseaudio_error(const char *operation, int error_code,
+                             int channels, int sample_rate)
+{
+    (void)operation; (void)error_code; (void)channels; (void)sample_rate;
+}
+#endif
 
 int esplus_opus_fallback_ready(void) { return g_fallback_ready; }
 
