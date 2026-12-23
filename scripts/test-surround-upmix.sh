@@ -139,7 +139,7 @@ else
         --disable-shared \
         --enable-pic \
         --enable-small \
-        --extra-cflags="-I$OPUS_PREFIX/include" \
+        --extra-cflags="-I$OPUS_PREFIX/include/opus" \
         --extra-ldflags="-L$OPUS_PREFIX/lib"
 
     grep -q '^#define CONFIG_LIBOPUS_DECODER 1' config_components.h || {
