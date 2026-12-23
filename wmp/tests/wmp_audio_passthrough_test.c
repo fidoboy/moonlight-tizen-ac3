@@ -1150,6 +1150,7 @@ static void test_real_dolby_to_pcm_route(int channels)
     assert(g_audio_info.channels == (uint32_t)channels && g_audio_info.sample_rate == 48000);
     assert(g_last_packet.type == WMP_ESPLUS_STREAM_AUDIO);
     assert(g_last_packet.size > 0 && g_last_packet.size % (channels * sizeof(int16_t)) == 0);
+    assert(g_submitted_hash[0] != 0);
     assert(g_last_packet.duration_ns ==
         (uint64_t)(g_last_packet.size / (channels * sizeof(int16_t))) * 1000000000ull / 48000ull);
     assert(g_last_packet.duration_ns >= 30000000ull && g_last_packet.duration_ns <= 33000000ull);
