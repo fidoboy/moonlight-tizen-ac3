@@ -512,6 +512,21 @@ bool OpusDolbyTranscoder::Transcode(
   try {
 #ifdef MOONLIGHT_UPMIX_TESTING
   m_TestLastTranscodeFailureStage = 0;
+  m_TestLastTranscodeAvError = 0;
+  m_TestDecodedFrameFormat = -1;
+  m_TestDecodedFrameChannels = -1;
+  m_TestDecodedFrameRate = -1;
+  m_TestDecodedFrameSamples = -1;
+  bool testTranscodeSucceeded = false;
+  struct TestTranscodeDiagnosticGuard {
+    OpusDolbyTranscoder* self;
+    int* stage;
+    bool* succeeded;
+    ~TestTranscodeDiagnosticGuard() {
+      if (!*succeeded && self->m_TestLastTranscodeFailureStage == 0)
+        self->m_TestLastTranscodeFailureStage = *stage;
+    }
+  } testDiagnosticGuard{this, &exceptionStage, &testTranscodeSucceeded};
   m_TestLastFailureFifoSize = -1;
   m_TestLastFailureFifoSpace = -1;
   m_TestLastBypassStagedSamples = -1;
@@ -535,6 +550,9 @@ bool OpusDolbyTranscoder::Transcode(
   exceptionStage = SurroundUpmixStages::TranscoderDecoderSend;
   const int sendResult = avcodec_send_packet(m_DecoderContext, inputPacket.packet);
   if (sendResult < 0) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+    m_TestLastTranscodeAvError = sendResult;
+#endif
     return false;
   }
 
@@ -580,6 +598,16 @@ bool OpusDolbyTranscoder::Transcode(
       break;
     }
     exceptionStage = SurroundUpmixStages::TranscoderDecodedFrameValidation;
+#ifdef MOONLIGHT_UPMIX_TESTING
+    if (receiveResult < 0) {
+      m_TestLastTranscodeAvError = receiveResult;
+    } else {
+      m_TestDecodedFrameFormat = m_DecodedFrame->format;
+      m_TestDecodedFrameChannels = m_DecodedFrame->ch_layout.nb_channels;
+      m_TestDecodedFrameRate = m_DecodedFrame->sample_rate;
+      m_TestDecodedFrameSamples = m_DecodedFrame->nb_samples;
+    }
+#endif
     if (receiveResult < 0 ||
         m_DecodedFrame->format != AV_SAMPLE_FMT_FLTP ||
         m_DecodedFrame->ch_layout.nb_channels != m_Channels ||
@@ -760,6 +788,9 @@ bool OpusDolbyTranscoder::Transcode(
     m_ProcessingTimeNs.fetch_add(processingTimeNs, std::memory_order_relaxed);
     m_ProcessedPackets.fetch_add(1, std::memory_order_relaxed);
   }
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testTranscodeSucceeded = true;
+#endif
   return true;
   } catch (const std::bad_alloc&) {
     if (upmixEnabled || m_UpmixFilter.IsActive() || m_BypassStagedSamples > 0)
