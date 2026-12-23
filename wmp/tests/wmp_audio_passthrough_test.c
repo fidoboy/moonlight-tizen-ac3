@@ -1221,6 +1221,40 @@ static void test_real_decoder_processing_failure_recovers(void)
     puts("PASS: WMP real PCM decoder reports corrupt packet and recovers on valid Opus");
 }
 
+static void test_real_dolby_decoder_processing_failure_recovers(void)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    test_eac3_encoder_t source;
+    uint8_t encoded[16384];
+    int bytes;
+    reset_capture();
+    make_opus_config(&opus, 2);
+    test_eac3_encoder_init(&source, 2);
+    g_ac3 = 0;
+    g_eac3 = 1;
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_MOONLIGHT_PCM);
+    AudEsplus_SetDolbyPassthroughEnabled(1);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(AUDIO_CONFIGURATION_STEREO, &opus, NULL, 0) == 0);
+    {
+        uint8_t corrupt[32];
+        memset(corrupt, 0xff, sizeof(corrupt));
+        submit_audio_sample(&callbacks, (char *)corrupt, sizeof(corrupt));
+    }
+    assert(g_video_renderer_error_count == 1);
+    bytes = test_eac3_encode(&source, 0, encoded, sizeof(encoded));
+    assert(bytes > 0);
+    submit_audio_sample(&callbacks, (char *)encoded, bytes);
+    assert(g_submit_count == 1);
+    assert(g_last_packet.size > 0);
+    assert(g_video_renderer_error_count == 1);
+    callbacks.cleanup();
+    test_eac3_encoder_cleanup(&source);
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+    puts("PASS: WMP real Dolby PCM decoder reports corrupt E-AC-3 and recovers");
+}
+
 static void test_real_pcm_backpressure_recovers(void)
 {
     AUDIO_RENDERER_CALLBACKS callbacks;
@@ -1362,6 +1396,7 @@ int main(void)
     test_real_dolby_to_pcm_route(2);
     test_real_dolby_to_pcm_route(6);
     test_real_decoder_processing_failure_recovers();
+    test_real_dolby_decoder_processing_failure_recovers();
     test_real_pcm_backpressure_recovers();
 #endif
     run_real_upmix_graph_failure_case(240, 0);
