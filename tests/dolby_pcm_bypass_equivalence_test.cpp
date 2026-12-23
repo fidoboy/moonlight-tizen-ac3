@@ -382,19 +382,30 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
       [&]() { int a=-1,b=-1,c=-1; probe.GetTestLastFailureDetails(&a,&b,&c); return b; }(),
       [&]() { int a=-1,b=-1,c=-1; probe.GetTestLastFailureDetails(&a,&b,&c); return c; }(),
       static_cast<unsigned long long>(SurroundUpmixFilter::GetTestProcessCalls()));
-    Check(ok, "native ABI diagnostic bypass probe failed");
+    return ok;
   };
-  probeBaseline("before-abi-init");
+  const bool beforeAbiOk = probeBaseline("before-abi-init");
 
   OpusDolbyTranscoder baseline;
   Check(baseline.Initialize(&source.config, 6, true, true),
         "native ABI baseline transcoder initialization failed");
+  std::vector<std::vector<uint8_t>> baselinePackets;
+  const bool referenceOk = baseline.Transcode(packets[0].data(),
+    static_cast<int>(packets[0].size()), baselinePackets, false);
+  std::printf("NATIVE-ABI-DIAG direct-reference: transcode=%d packets=%zu stage=%d averror=%d\n",
+    referenceOk ? 1 : 0, baselinePackets.size(),
+    baseline.GetTestLastTranscodeFailureStage(),
+    baseline.GetTestLastTranscodeAvError());
   Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
         "native ABI transcoder initialization failed");
   struct CleanupNativeTranscoder {
     ~CleanupNativeTranscoder() { opus_eac3_transcoder_cleanup(); }
   } cleanup;
-  probeBaseline("after-abi-init");
+  const bool afterAbiOk = probeBaseline("after-abi-init");
+  std::printf("NATIVE-ABI-DIAG comparison: before=%d direct-reference=%d after=%d\n",
+    beforeAbiOk ? 1 : 0, referenceOk ? 1 : 0, afterAbiOk ? 1 : 0);
+  Check(beforeAbiOk && referenceOk && afterAbiOk,
+        "native Opus direct probes disagree with expected successful reference processing");
 
   Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
         "native ABI failed to enable upmix");
