@@ -52,9 +52,13 @@ static int s_DolbyDecodeErrors = 0;
 static AudioBackend s_AudioBackend = AudioBackend::Emss;
 
 void AudDecSetSurroundUpmixEnabled(bool enabled) {
-  // Manual surround upmix is supported only by the native audio engine.
-  // EMSS always relies on FFmpeg's standard channel-layout conversion.
-  (void)enabled;
+  // The optional manual upmix is applied by the Opus-to-Dolby transcoder.
+  // Keep the request independent of the Opus input channel count: stereo
+  // Opus can be expanded to the configured 5.1 E-AC-3 output layout.
+  if (s_AudioBackend == AudioBackend::Emss && g_Instance != nullptr &&
+      g_Instance->m_OpusToDolbyTranscode.load(std::memory_order_acquire)) {
+    s_OpusDolbyTranscoder.SetUpmixEnabled(enabled);
+  }
 }
 
 static TimeStamp s_frameDuration;
