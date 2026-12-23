@@ -81,8 +81,9 @@ OpusFixture MakeOpusFixture(int channels, int packetCount) {
 std::vector<int16_t> RunPcmDecode(const OpusFixture& fixture, bool upmixEnabled) {
   DolbySoftwareDecoder decoder;
   Check(decoder.InitializeOpus(
-    kSampleRate, fixture.config.channelCount, fixture.config.streams,
-    fixture.config.coupledStreams, fixture.config.mapping, false),
+    kSampleRate, fixture.config.channelCount, fixture.config.channelCount,
+    fixture.config.streams, fixture.config.coupledStreams, fixture.config.mapping,
+    DolbyOpusOutputLayout::Discrete),
     "initialize EMSS Opus-to-PCM decoder");
   decoder.SetUpmixEnabled(upmixEnabled);
 
@@ -174,9 +175,11 @@ void TestPcmRoute(int channels) {
   const auto upmixed = RunPcmDecode(fixture, true);
   Check(!bypass.empty() && !upmixed.empty(), "PCM route comparison has no samples");
   const size_t compared = std::min(bypass.size(), upmixed.size());
-  Check(!std::equal(bypass.begin(), bypass.begin() + compared, upmixed.begin()),
-    "enabling the FFmpeg surround filter did not change PCM output");
-  std::printf("PASS: EMSS Opus-to-PCM %d-channel input, selected upmix changes output\n",
+  Check(std::equal(bypass.begin(), bypass.begin() + compared, upmixed.begin()),
+    "manual surround-upmix toggle must not alter EMSS PCM output");
+  Check(bypass.size() == upmixed.size(),
+    "EMSS PCM output size changed when the native-only upmix toggle changed");
+  std::printf("PASS: EMSS Opus-to-PCM %d-channel input ignores the native-only upmix toggle\n",
     channels);
 }
 
