@@ -445,6 +445,10 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
   int outputSizes[capacity] = {};
   int outputCount = 0;
   SurroundUpmixFilter::ResetTestProcessCalls();
+  // Both independent transcoders must request upmix. The injected failure
+  // is one-shot and global, so consume it once in the C++ reference, then
+  // re-arm it for the ABI instance before comparing their bypass outputs.
+  baseline.SetUpmixEnabled(true);
   SurroundUpmixFilter::SetTestFailurePoint(
     SurroundUpmixFilter::TestFailSourceSend);
 
@@ -461,6 +465,13 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
       static_cast<unsigned long long>(SurroundUpmixFilter::GetTestProcessCalls()),
       SurroundUpmixFilter::GetTestFailurePoint());
   Check(baselineOk, "native ABI baseline failed on injected-failure packet");
+  Check(SurroundUpmixFilter::GetTestProcessCalls() > 0 &&
+        SurroundUpmixFilter::GetTestFailurePoint() ==
+          SurroundUpmixFilter::TestFailNone &&
+        baseline.GetUpmixFailureCode() == 6,
+        "native C++ reference did not consume the injected upmix failure");
+  SurroundUpmixFilter::SetTestFailurePoint(
+    SurroundUpmixFilter::TestFailSourceSend);
   Check(opus_eac3_transcoder_process(packets[0].data(),
         static_cast<int>(packets[0].size()), 0, outputData, outputSizes,
         capacity, &outputCount) == 0,
