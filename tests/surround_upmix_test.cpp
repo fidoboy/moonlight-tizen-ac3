@@ -380,7 +380,12 @@ void TestSurroundInitFailureStage() {
     SurroundUpmixFilter::SetTestFailurePoint(
         SurroundUpmixFilter::TestFailSurroundInit);
     AVFrame* input = MakeFrame(240, AV_CH_LAYOUT_5POINT1_BACK, 0);
+// This deliberately invalid LFE configuration exercises af_surround's init error.
+    // Suppress only that expected FFmpeg diagnostic, then restore the caller's level.
+    const int previousLogLevel = av_log_get_level();
+    av_log_set_level(AV_LOG_QUIET);
     const bool processed = filter.Process(input, [](AVFrame*, int) { return true; });
+    av_log_set_level(previousLogLevel);
     av_frame_free(&input);
     Check(!processed, "injected surround init validation must fail");
     Check(filter.GetFailureStage() == SurroundUpmixStages::FilterSurroundInitialize,
