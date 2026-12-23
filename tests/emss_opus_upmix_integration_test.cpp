@@ -462,12 +462,12 @@ static bool RunIndependentPipelineDiagnostic(
 
   if (decodedFrameCount == 0 || encodedPacketCount == 0) {
     std::fprintf(stderr,
-      "STAGE DIAGNOSTIC: pipeline completed without usable output (decoded frames=%d, encoded packets=%d)\\n",
+      "STAGE DIAGNOSTIC: pipeline completed without usable output (decoded frames=%d, encoded packets=%d)\n",
       decodedFrameCount, encodedPacketCount);
     goto cleanup;
   }
   std::fprintf(stderr,
-    "STAGE DIAGNOSTIC: all %zu Opus packets passed decode, %s, FIFO and E-AC-3 encode stages (decoded frames=%d, encoded packets=%d); FIFO retains %d samples\\n",
+    "STAGE DIAGNOSTIC: all %zu Opus packets passed decode, %s, FIFO and E-AC-3 encode stages (decoded frames=%d, encoded packets=%d); FIFO retains %d samples\n",
     fixture.packets.size(), resampler != nullptr ? "SWR conversion" : "no resampling",
     decodedFrameCount, encodedPacketCount, av_audio_fifo_size(fifo));
   success = true;
