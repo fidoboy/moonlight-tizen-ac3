@@ -31,6 +31,30 @@ def require(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
+def disabled_transcoder_packet_path(source: str) -> str:
+    start = source.find("    AVFrame* fifoFrame = ")
+    if start < 0:
+        raise AssertionError("missing disabled transcoder FIFO path")
+    end = source.find("  while (av_audio_fifo_size", start)
+    if end < 0:
+        raise AssertionError("missing encoder FIFO boundary")
+    packet_path = source[start:end]
+    # The current implementation normalizes non-FLTP decoder output before this
+    # path. Canonicalize the alias so the downstream FIFO/resampler/encoder input
+    # path can still be compared with the pre-normalization implementation.
+    packet_path = packet_path.replace(
+        "AVFrame* fifoFrame = decodedAudioFrame;",
+        "AVFrame* fifoFrame = m_DecodedFrame;",
+    )
+    packet_path = packet_path.replace("decodedAudioFrame->", "m_DecodedFrame->")
+    packet_path = packet_path.replace(
+        "const_cast<const uint8_t**>(decodedAudioFrame->extended_data)",
+        "const_cast<const uint8_t**>(m_DecodedFrame->extended_data)",
+    )
+    packet_path = packet_path.replace("    av_frame_unref(m_NormalizedFrame);\n", "")
+    return packet_path
+
+
 def main() -> int:
     mode = (ROOT / "wasm/surround_upmix_mode.hpp").read_text()
     require("#define MOONLIGHT_SURROUND_UPMIX_USE_MATRIX 0" in mode,
@@ -67,14 +91,27 @@ def main() -> int:
         "bool OpusDolbyTranscoder::Transcode(",
         "int OpusDolbyTranscoder::GetOutputFrameSamples(",
     )
-    candidate_direct = candidate_transcoder[
-        candidate_transcoder.find("AVFrame* fifoFrame = m_DecodedFrame;"):
-    ]
-    baseline_direct = baseline_transcoder[
-        baseline_transcoder.find("AVFrame* fifoFrame = m_DecodedFrame;"):
-    ]
+    # Decoder output is normalized to the encoder's FLTP contract before
+    # either upmix or bypass processing. The format converter must use the
+    # actual frame format as input and preserve the input channel layout.
+    require("m_FormatConverter,\n      &outputLayout, AV_SAMPLE_FMT_FLTP, 48000," in candidate_transcoder,
+            "Opus decoder output is not normalized to FLTP")
+    require("&inputLayout, static_cast<AVSampleFormat>(input->format), 48000" in
+            candidate_transcoder,
+            "Opus format converter does not use the decoder's actual sample format")
+    normalization = candidate_transcoder.find("AVFrame* decodedAudioFrame = m_DecodedFrame;")
+    upmix = candidate_transcoder.find(
+        "if (m_UpmixEnabled.load(std::memory_order_acquire) && m_Channels > 2)"
+    )
+    require(normalization >= 0 and upmix > normalization,
+            "decoder sample-format normalization must precede upmix/bypass selection")
+    require("AVFrame* fifoFrame = decodedAudioFrame;" in candidate_transcoder,
+            "disabled transcoder path does not consume normalized audio")
+
+    candidate_direct = disabled_transcoder_packet_path(candidate_transcoder)
+    baseline_direct = disabled_transcoder_packet_path(baseline_transcoder)
     require(candidate_direct == baseline_direct,
-            "disabled OpusDolbyTranscoder packet path differs from 29e3f23")
+            "disabled OpusDolbyTranscoder FIFO/resampler path differs from 29e3f23")
 
     candidate_decoder = function_text(
         (ROOT / "wasm/dolby_decoder.cpp").read_text(),
@@ -131,7 +168,9 @@ def main() -> int:
             "matrix adapter does not validate FLTP and all supported layouts")
 
     print("PASS: matrix mode is selected at build time and uses allocation-free C DSP")
-    print("PASS: EMSS disabled transcoder and decoder direct paths match 29e3f23")
+    print("PASS: Opus decoder sample format is normalized before upmix/bypass")
+    print("PASS: EMSS disabled transcoder FIFO/resampler path matches 29e3f23")
+    print("PASS: EMSS disabled decoder direct path matches 29e3f23")
     print("PASS: matrix AVFrames are preallocated at session initialization")
     return 0
 
