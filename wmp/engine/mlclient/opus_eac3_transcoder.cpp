@@ -631,7 +631,8 @@ bool OpusDolbyTranscoder::Transcode(
     ? std::chrono::steady_clock::now()
     : std::chrono::steady_clock::time_point{};
   if (m_DecoderContext == nullptr || m_EncoderContext == nullptr ||
-      m_DecodedFrame == nullptr || m_AudioFifo == nullptr ||
+      m_DecodedFrame == nullptr || m_NormalizedFrame == nullptr ||
+      m_AudioFifo == nullptr ||
       data == nullptr || size <= 0) {
     return false;
   }
@@ -775,13 +776,13 @@ bool OpusDolbyTranscoder::Transcode(
         filterRequested = false;
         flushRequested = false;
         if (!CommitBypassStaging()) {
-          av_frame_unref(decodedAudioFrame);
+          if (decodedAudioFrame != m_DecodedFrame) av_frame_unref(decodedAudioFrame);
           av_frame_unref(m_DecodedFrame);
           return false;
         }
         useBypassStaging = false;
         if (!AppendNormalBypassFrame(decodedAudioFrame)) {
-          av_frame_unref(decodedAudioFrame);
+          if (decodedAudioFrame != m_DecodedFrame) av_frame_unref(decodedAudioFrame);
           av_frame_unref(m_DecodedFrame);
           return false;
         }
@@ -840,11 +841,12 @@ bool OpusDolbyTranscoder::Transcode(
     }
 
     if (!useBypassStaging && !AppendNormalBypassFrame(decodedAudioFrame)) {
-      av_frame_unref(decodedAudioFrame);
+      if (decodedAudioFrame != m_DecodedFrame) av_frame_unref(decodedAudioFrame);
       av_frame_unref(m_DecodedFrame);
       return false;
     }
-    av_frame_unref(decodedAudioFrame);
+    if (decodedAudioFrame != m_DecodedFrame) av_frame_unref(decodedAudioFrame);
+    av_frame_unref(m_DecodedFrame);
   }
 
   if (useBypassStaging) {
