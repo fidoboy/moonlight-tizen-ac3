@@ -259,27 +259,12 @@ static bool RunIndependentPipelineDiagnostic(
     std::fprintf(stderr, "STAGE DIAGNOSTIC: create input/output channel layouts failed\n");
     goto cleanup;
   }
-  if (inputMask != outputMask) {
-    int result = swr_alloc_set_opts2(
-      &resampler, &outputLayout, AV_SAMPLE_FMT_FLTP, kSampleRate,
-      &inputLayout, AV_SAMPLE_FMT_FLTP, kSampleRate, 0, nullptr);
-    if (result < 0 || resampler == nullptr) {
-      PrintStageError("swr_alloc_set_opts2", -1, result < 0 ? result : AVERROR(ENOMEM));
-      goto cleanup;
-    }
-    result = swr_init(resampler);
-    if (result < 0) {
-      PrintStageError("swr_init", -1, result);
-      goto cleanup;
-    }
-  }
-
   encoder = avcodec_alloc_context3(encoderCodec);
   encodeFrame = av_frame_alloc();
-  convertedFrame = resampler != nullptr ? av_frame_alloc() : nullptr;
+  convertedFrame = av_frame_alloc();
   encodedPacket = av_packet_alloc();
   if (encoder == nullptr || encodeFrame == nullptr ||
-      (resampler != nullptr && convertedFrame == nullptr) || encodedPacket == nullptr) {
+      convertedFrame == nullptr || encodedPacket == nullptr) {
     std::fprintf(stderr, "STAGE DIAGNOSTIC: allocate E-AC-3 encoder resources failed\n");
     goto cleanup;
   }
@@ -340,7 +325,7 @@ static bool RunIndependentPipelineDiagnostic(
         PrintStageError("avcodec_receive_frame(Opus)", static_cast<int>(packetIndex), result);
         goto cleanup;
       }
-      if (decodedFrame->format != AV_SAMPLE_FMT_FLTP ||
+      if (av_get_bytes_per_sample(static_cast<AVSampleFormat>(decodedFrame->format)) <= 0 ||
           decodedFrame->ch_layout.nb_channels != fixture.config.channelCount ||
           decodedFrame->sample_rate != kSampleRate || decodedFrame->nb_samples <= 0) {
         std::fprintf(stderr,
@@ -355,6 +340,24 @@ static bool RunIndependentPipelineDiagnostic(
         std::fprintf(stderr, "STAGE DIAGNOSTIC: packet %zu: assign decoded input layout failed\n",
           packetIndex + 1);
         goto cleanup;
+      }
+
+      if (resampler == nullptr &&
+          (decodedFrame->format != AV_SAMPLE_FMT_FLTP || inputMask != outputMask)) {
+        result = swr_alloc_set_opts2(
+          &resampler, &outputLayout, AV_SAMPLE_FMT_FLTP, kSampleRate,
+          &inputLayout, static_cast<AVSampleFormat>(decodedFrame->format),
+          kSampleRate, 0, nullptr);
+        if (result < 0 || resampler == nullptr) {
+          PrintStageError("swr_alloc_set_opts2", static_cast<int>(packetIndex), 
+            result < 0 ? result : AVERROR(ENOMEM));
+          goto cleanup;
+        }
+        result = swr_init(resampler);
+        if (result < 0) {
+          PrintStageError("swr_init", static_cast<int>(packetIndex), result);
+          goto cleanup;
+        }
       }
 
       AVFrame* fifoFrame = decodedFrame;
@@ -595,6 +598,13 @@ void TestPcmRoute(int channels) {
 
 void TestEac3Route(int inputChannels) {
   const OpusFixture fixture = MakeOpusFixture(inputChannels, 16);
+
+  // Independently verify that the decoder's actual sample format is converted
+  // to FLTP for both an unchanged channel layout and the normal side layout.
+  Check(RunIndependentPipelineDiagnostic(fixture, true),
+    "independent Opus-to-E-AC-3 direct-layout pipeline");
+  Check(RunIndependentPipelineDiagnostic(fixture, false),
+    "independent Opus-to-E-AC-3 side-layout pipeline");
 
   // The E-AC-3 encoder must never be initialized with a 7.1 output layout.
   OpusDolbyTranscoder invalidOutput;
