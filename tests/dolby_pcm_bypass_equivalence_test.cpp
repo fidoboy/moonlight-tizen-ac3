@@ -397,6 +397,25 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
   };
   const bool beforeAbiOk = probeBaseline("before-abi-init");
 
+  // Exercise the healthy native upmix route with the same S16 decoder output.
+  OpusDolbyTranscoder upmixProbe;
+  Check(upmixProbe.Initialize(&source.config, 6, true, true),
+        "native S16 upmix probe initialization failed");
+  upmixProbe.SetUpmixEnabled(true);
+  std::vector<std::vector<uint8_t>> upmixedPackets;
+  SurroundUpmixFilter::ResetTestProcessCalls();
+  Check(upmixProbe.Transcode(packets[0].data(),
+        static_cast<int>(packets[0].size()), upmixedPackets, false),
+        "native S16 upmix probe failed to transcode");
+  int upmixFrameFormat=-1, upmixFrameChannels=-1, upmixFrameRate=-1, upmixFrameSamples=-1;
+  upmixProbe.GetTestDecodedFrameDetails(&upmixFrameFormat, &upmixFrameChannels,
+    &upmixFrameRate, &upmixFrameSamples);
+  Check(upmixFrameFormat == AV_SAMPLE_FMT_S16 &&
+        SurroundUpmixFilter::GetTestProcessCalls() > 0 &&
+        upmixProbe.GetUpmixFailureCode() == 0,
+        "native S16 upmix did not process the decoded frame successfully");
+  std::puts("PASS: native S16 Opus frame normalized for healthy upmix");
+
   OpusDolbyTranscoder baseline;
   Check(baseline.Initialize(&source.config, 6, true, true),
         "native ABI baseline transcoder initialization failed");
