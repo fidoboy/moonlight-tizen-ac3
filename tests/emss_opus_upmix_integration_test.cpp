@@ -120,24 +120,46 @@ std::vector<int16_t> RunPcmDecode(const OpusFixture& fixture, bool upmixEnabled)
   return captured;
 }
 
-std::vector<std::vector<uint8_t>> RunDolbyTranscode(
-  const OpusFixture& fixture, bool upmixEnabled) {
+bool TryRunDolbyTranscode(
+  const OpusFixture& fixture,
+  bool upmixEnabled,
+  bool useBackSurround,
+  std::vector<std::vector<uint8_t>>& encoded,
+  bool& initialized
+) {
+  initialized = false;
   OpusDolbyTranscoder transcoder;
-  Check(transcoder.Initialize(&fixture.config, 6, false, true),
-    "initialize EMSS Opus-to-E-AC-3 5.1 transcoder");
+  if (!transcoder.Initialize(&fixture.config, 6, useBackSurround, true)) {
+    return false;
+  }
+  initialized = true;
   Check(transcoder.GetOutputFrameSamples() > 0,
     "E-AC-3 encoder did not expose a frame size");
   transcoder.SetUpmixEnabled(upmixEnabled);
 
-  std::vector<std::vector<uint8_t>> encoded;
   for (const auto& packet : fixture.packets) {
     std::vector<std::vector<uint8_t>> output;
-    Check(transcoder.Transcode(packet.data(), static_cast<int>(packet.size()),
-      output, false), "transcode Opus packet to E-AC-3");
+    if (!transcoder.Transcode(packet.data(), static_cast<int>(packet.size()),
+        output, false)) {
+      transcoder.Cleanup();
+      return false;
+    }
     encoded.insert(encoded.end(), output.begin(), output.end());
   }
   transcoder.Cleanup();
-  Check(!encoded.empty(), "EMSS Opus-to-E-AC-3 route produced no access units");
+  return !encoded.empty();
+}
+
+std::vector<std::vector<uint8_t>> RunDolbyTranscode(
+  const OpusFixture& fixture, bool upmixEnabled, bool useBackSurround = false) {
+  std::vector<std::vector<uint8_t>> encoded;
+  bool initialized = false;
+  const bool succeeded = TryRunDolbyTranscode(
+    fixture, upmixEnabled, useBackSurround, encoded, initialized);
+  Check(initialized, "initialize EMSS Opus-to-E-AC-3 5.1 transcoder");
+  Check(succeeded, useBackSurround
+    ? "transcode Opus packet to E-AC-3 5.1 back without layout resampling"
+    : "transcode Opus packet to E-AC-3 5.1 side with layout resampling");
   return encoded;
 }
 
@@ -205,9 +227,26 @@ void TestEac3Route(int inputChannels) {
   Check(!invalidOutput.Initialize(&fixture.config, 8, false, true),
     "E-AC-3 7.1 output must be rejected");
 
-  // 5.1(back) and 7.1 input are converted to the encoder's 5.1(side)
-  // layout by swresample. They are not valid input layouts for the optional
-  // surround filter, which accepts only stereo or 5.1.
+  // First try to keep the 5.1(back) input layout all the way to the encoder.
+  // This bypasses the swresample layout conversion and isolates that stage.
+  if (inputChannels == 6) {
+    std::vector<std::vector<uint8_t>> backLayoutOutput;
+    bool initialized = false;
+    const bool backLayoutSucceeded = TryRunDolbyTranscode(
+      fixture, false, true, backLayoutOutput, initialized);
+    if (!initialized) {
+      std::puts("INFO: E-AC-3 encoder rejected 5.1(back); direct-layout comparison unavailable");
+    } else {
+      Check(backLayoutSucceeded,
+        "transcode Opus packet to E-AC-3 5.1 back without layout resampling");
+      Check(DecodeEac3ChannelCount(backLayoutOutput) == 6,
+        "E-AC-3 output without layout resampling is not 5.1");
+      std::puts("PASS: EMSS Opus 5.1(back) -> E-AC-3 5.1(back) without layout resampling");
+    }
+  }
+
+  // The normal production route converts 5.1(back) and 7.1 input to the
+  // encoder's 5.1(side) layout through swresample.
   const auto output = RunDolbyTranscode(fixture, false);
   Check(DecodeEac3ChannelCount(output) == 6,
     "E-AC-3 output from multichannel Opus input is not 5.1");
