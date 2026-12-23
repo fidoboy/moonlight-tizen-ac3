@@ -99,6 +99,7 @@ jobs:
         with:
           path: .cache/surround-upmix-ffmpeg
           key: ${{ runner.os }}-ffmpeg-9.0.2-host-libopus-static-v1-${{ hashFiles('ffmpeg/**', 'opus/**', 'scripts/build-ffmpeg.sh', 'scripts/test-surround-upmix.sh') }}
+          save-always: true
 
       - name: Build FFmpeg 9.0.2 and run tests
         env:
