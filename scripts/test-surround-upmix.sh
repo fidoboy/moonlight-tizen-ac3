@@ -156,6 +156,29 @@ else
     printf '%s\n' "$FFMPEG_VERSION" > "$PREFIX/.ffmpeg-version"
 fi
 
+# Match the production FFmpeg build: its static-libopus link probe requires
+# -lm on the public Libs: line in opus.pc (not only in Libs.private:).
+OPUS_PC="$OPUS_PREFIX/lib/pkgconfig/opus.pc"
+test -s "$OPUS_PC" || {
+    echo "Vendored libopus pkg-config metadata is missing: $OPUS_PC" >&2
+    exit 1
+}
+if ! grep -q '^Libs:.*-lm' "$OPUS_PC"; then
+    sed -i '/^Libs:/ s/$/ -lm/' "$OPUS_PC"
+fi
+grep -q '^Libs:.*-lm' "$OPUS_PC" || {
+    echo "Failed to add -lm to the public libopus linker flags." >&2
+    exit 1
+}
+[[ "$(pkg-config --variable=libdir opus)" == "$OPUS_PREFIX/lib" ]] || {
+    echo "pkg-config resolved opus outside the vendored static prefix." >&2
+    exit 1
+}
+pkg-config --libs opus | grep -q -- '-lm' || {
+    echo "pkg-config does not expose -lm in the libopus linker flags." >&2
+    exit 1
+}
+
 pkg-config --exists libavfilter libavcodec libavutil libswresample opus || {
     echo "FFmpeg pkg-config metadata was not installed correctly." >&2
     exit 1
