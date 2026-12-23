@@ -24,7 +24,7 @@ const context = {
   surroundUpmixFailureDiagnostic: null,
   performanceStatsCollectionRequested: false,
   window: {
-    _activeStreamingEngine: 'ESPLUSPLAYER',
+    _activeStreamingEngine: 'EMSS',
     ESPlusPlayerTransport: {
       getSurroundUpmixStatus: function() {
         return Promise.resolve({status: 'ok', payload: {status: 19}});
