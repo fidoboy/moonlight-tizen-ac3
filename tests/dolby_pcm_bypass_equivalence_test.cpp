@@ -361,8 +361,16 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
   // initialized. Each probe has an independent decoder/encoder state.
   auto probeBaseline = [&](const char* label) {
     OpusDolbyTranscoder probe;
-    Check(probe.Initialize(&source.config, 6, true, true),
-          "native ABI diagnostic probe initialization failed");
+    const bool initializeOk = probe.Initialize(&source.config, 6, true, true);
+    if (!initializeOk) {
+      char initErrorText[AV_ERROR_MAX_STRING_SIZE] = {};
+      const int initError = probe.GetTestInitializeAvError();
+      if (initError < 0) av_strerror(initError, initErrorText, sizeof(initErrorText));
+      std::printf("NATIVE-ABI-DIAG %s: initialize=0 init-stage=%d init-averror=%d(%s)\n",
+        label, probe.GetTestInitializeFailureStage(), initError,
+        initErrorText[0] ? initErrorText : "none");
+      return false;
+    }
     std::vector<std::vector<uint8_t>> probePackets;
     const bool ok = probe.Transcode(packets[0].data(),
       static_cast<int>(packets[0].size()), probePackets, false);
@@ -371,8 +379,9 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
     const int avError = probe.GetTestLastTranscodeAvError();
     char avErrorText[AV_ERROR_MAX_STRING_SIZE] = {};
     if (avError < 0) av_strerror(avError, avErrorText, sizeof(avErrorText));
-    std::printf("NATIVE-ABI-DIAG %s: decoder=%s transcode=%d packets=%zu stage=%d averror=%d(%s) frame-format=%d frame-channels=%d frame-rate=%d frame-samples=%d fifo-size=%d fifo-space=%d bypass-staged=%d filter-process-calls=%llu\n",
-      label, probe.m_DecoderContext && probe.m_DecoderContext->codec
+    std::printf("NATIVE-ABI-DIAG %s: initialize=1 init-stage=%d decoder=%s transcode=%d packets=%zu stage=%d averror=%d(%s) frame-format=%d frame-channels=%d frame-rate=%d frame-samples=%d fifo-size=%d fifo-space=%d bypass-staged=%d filter-process-calls=%llu\n",
+      label, probe.GetTestInitializeFailureStage(),
+      probe.m_DecoderContext && probe.m_DecoderContext->codec
         ? probe.m_DecoderContext->codec->name : "none",
       ok ? 1 : 0, probePackets.size(),
       probe.GetTestLastTranscodeFailureStage(), avError,
