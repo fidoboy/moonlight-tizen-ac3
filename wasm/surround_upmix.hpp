@@ -125,7 +125,7 @@ private:
       input->sample_rate, input->sample_rate,
       av_get_sample_fmt_name(static_cast<AVSampleFormat>(input->format)), layout);
 
-    char surroundArgs[256];
+    char surroundArgs[512];
     std::snprintf(surroundArgs, sizeof(surroundArgs),
       "chl_in=%s:chl_out=%s:lfe=1:win_size=1024:overlap=0.5",
       layout, outputLayout);
