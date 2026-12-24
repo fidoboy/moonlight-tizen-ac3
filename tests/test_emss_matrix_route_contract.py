@@ -119,11 +119,20 @@ def main() -> int:
             candidate_transcoder_source,
             "Opus format converter does not use the decoder's actual sample format")
     normalization = candidate_transcoder.find("AVFrame* decodedAudioFrame = m_DecodedFrame;")
-    upmix = candidate_transcoder.find(
-        "m_InputChannels >= 6 && m_Channels >= 6", normalization
+    normalized_assignment = candidate_transcoder.find(
+        "decodedAudioFrame = m_NormalizedFrame;", normalization
     )
-    require(normalization >= 0 and upmix > normalization,
-            "decoder sample-format normalization must precede upmix/bypass selection")
+    route_selection = candidate_transcoder.find(
+        "if (upmixRequested && !upmixFailed)", normalization
+    )
+    require(normalization >= 0 and normalized_assignment > normalization and
+            route_selection > normalized_assignment,
+            "decoder sample-format normalization must precede upmix/bypass processing")
+    route_processing = candidate_transcoder[route_selection:]
+    require("m_UpmixFilter.Process(decodedAudioFrame," in route_processing and
+            "ApplySurroundUpmixMatrix(&m_MatrixState, decodedAudioFrame," in route_processing and
+            "writeBypassDirect(decodedAudioFrame)" in route_processing,
+            "upmix and bypass routes must consume the normalized decoder frame")
     require("AVFrame* fifoFrame = decodedAudioFrame;" in candidate_transcoder,
             "disabled transcoder path does not consume normalized audio")
 
