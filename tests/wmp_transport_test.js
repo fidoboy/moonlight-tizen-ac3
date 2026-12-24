@@ -736,7 +736,7 @@ assert.ok(hostProtocol.includes('audioDepthMs') &&
   'WMP status must publish ESPlus audio queue depth and represent unavailable samples as null');
 
 const genericAudioTranscodingConditions = hostProtocol.match(
-  /bool audioTranscoding = stream\.AudioInputCodec != 0 &&\s*stream\.AudioInputCodec != stream\.AudioCodec;/g
+  /bool audioTranscoding = audioInputCodec != null && audioInputCodec != audioCodec;|bool audioTranscoding = audioInputCodec != null &&\s*audioInputCodec != audioOutputCodec;/g
 ) || [];
 assert.strictEqual(genericAudioTranscodingConditions.length, 2,
   'WMP session information and stats must identify every input/output codec conversion, not one codec pair');
