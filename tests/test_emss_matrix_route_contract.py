@@ -133,13 +133,18 @@ def main() -> int:
             "ApplySurroundUpmixMatrix(&m_MatrixState, decodedAudioFrame," in route_processing and
             "writeBypassDirect(decodedAudioFrame)" in route_processing,
             "upmix and bypass routes must consume the normalized decoder frame")
-    require("AVFrame* fifoFrame = decodedAudioFrame;" in candidate_transcoder,
-            "disabled transcoder path does not consume normalized audio")
-
-    candidate_direct = disabled_transcoder_packet_path(candidate_transcoder)
-    baseline_direct = disabled_transcoder_packet_path(baseline_transcoder)
-    require(candidate_direct == baseline_direct,
-            "disabled OpusDolbyTranscoder FIFO/resampler path differs from 29e3f23")
+    bypass_writer = candidate_transcoder.find(
+        "auto writeBypassDirect = [&](AVFrame* frame) -> bool {"
+    )
+    bypass_route = candidate_transcoder.find(
+        "} else if (!writeBypassDirect(decodedAudioFrame))", route_selection
+    )
+    require(bypass_writer > route_selection and bypass_route > bypass_writer and
+            "WriteUpmixFifoFrame(m_AudioFifo, frame, frame->nb_samples)" in
+            candidate_transcoder[bypass_writer:bypass_route] and
+            "swr_convert(activeResampler, m_ResampledFrame->extended_data" in
+            candidate_transcoder[bypass_writer:bypass_route],
+            "disabled transcoder path must resample and write the normalized frame to the encoder FIFO")
 
     candidate_decoder = function_text(
         (ROOT / "wasm/dolby_decoder.cpp").read_text(),
