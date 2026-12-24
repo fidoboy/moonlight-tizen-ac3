@@ -758,6 +758,13 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
     ListenerCallbacks.stageComplete(STAGE_VIDEO_STREAM_START);
     Limelog("done\n");
 
+    // Video startup performs codec negotiation and may refine the audio renderer
+    // capabilities (for example, disabling direct submission for FFmpeg transcoding).
+    // Synchronize that decision before startAudioStream() creates its receive/decoder threads.
+    AudioCallbacks.capabilities =
+        (AudioCallbacks.capabilities & ~CAPABILITY_DIRECT_SUBMIT) |
+        (arCallbacks->capabilities & CAPABILITY_DIRECT_SUBMIT);
+
     Limelog(AudioOutputEnabled ? "Starting audio playback..." : "Starting audio transport (playback disabled)...");
     ListenerCallbacks.stageStarting(STAGE_AUDIO_STREAM_START);
     err = startAudioStream(audioContext, arFlags);
