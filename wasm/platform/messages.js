@@ -2055,7 +2055,6 @@ function getPerformanceStatsRowLabel(rowId) {
     audioInput: 'Audio input:',
     videoFps: 'Video FPS:',
     audioBitrate: 'Audio bitrate:',
-    audioTranscode: 'Audio transcode:',
     dolbyDecode: 'Dolby decode:',
     audioDelay: 'Audio delay:',
     audioFec: 'Audio FEC:',
@@ -2079,7 +2078,6 @@ function getPerformanceStatsRowId(sourceLine) {
     case 'Audio input': return 'audioInput';
     case 'Video FPS': return 'videoFps';
     case 'Audio bitrate': return 'audioBitrate';
-    case 'Audio transcode': return 'audioTranscode';
     case 'Dolby decode': return 'dolbyDecode';
     case 'Audio delay': return 'audioDelay';
     case 'Audio FEC': return 'audioFec';
@@ -3842,7 +3840,7 @@ function handleMessage(msg) {
     }
     var allowedLayoutRows = [
       'videoStream', 'audioStream', 'audioInput', 'videoFps', 'audioBitrate',
-      'audioTranscode', 'dolbyDecode', 'audioDelay',
+      'dolbyDecode', 'audioDelay',
       'audioFec', 'frameRates', 'incomingBitrate', 'framesMissing',
       'networkLatency', 'decodingTime', 'frameQueueDelay', 'rendererSubmitTime',
       'captureTiming'
@@ -3856,7 +3854,7 @@ function handleMessage(msg) {
       (layoutContract.audioEnabled ||
         !layoutContract.rows.some(function(rowId) {
           return ['audioStream', 'audioInput', 'audioBitrate',
-            'audioTranscode', 'dolbyDecode', 'audioDelay', 'audioFec'].indexOf(rowId) !== -1;
+            'dolbyDecode', 'audioDelay', 'audioFec'].indexOf(rowId) !== -1;
         })) &&
       (layoutContract.rows.indexOf('audioInput') === -1 ||
         layoutContract.rows.indexOf('audioStream') !== -1) &&
