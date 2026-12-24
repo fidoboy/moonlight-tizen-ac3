@@ -100,6 +100,72 @@ struct ChannelCapture {
   size_t nonZero = 0;
 };
 
+std::array<double, kChannels> MeasureDecodedOpusPlanes(const OpusFixture& fixture) {
+  const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_OPUS);
+  Check(codec != nullptr, "FFmpeg Opus decoder is unavailable");
+  AVCodecContext* decoder = avcodec_alloc_context3(codec);
+  AVFrame* frame = av_frame_alloc();
+  Check(decoder != nullptr && frame != nullptr, "allocate Opus decoder resources");
+  decoder->thread_count = 1;
+  decoder->sample_rate = kRate;
+  decoder->extradata_size = 21 + kChannels;
+  decoder->extradata = static_cast<uint8_t*>(
+    av_mallocz(static_cast<size_t>(decoder->extradata_size) + AV_INPUT_BUFFER_PADDING_SIZE));
+  Check(decoder->extradata != nullptr, "allocate OpusHead extradata");
+  uint8_t* head = decoder->extradata;
+  std::memcpy(head, "OpusHead", 8);
+  head[8] = 1;
+  head[9] = kChannels;
+  head[12] = 0x80;
+  head[13] = 0xBB;
+  head[18] = 255;
+  head[19] = static_cast<uint8_t>(fixture.config.streams);
+  head[20] = static_cast<uint8_t>(fixture.config.coupledStreams);
+  for (int i = 0; i < kChannels; ++i)
+    head[21 + i] = fixture.config.mapping[i];
+  Check(avcodec_open2(decoder, codec, nullptr) >= 0, "open Opus decoder");
+
+  std::array<double, kChannels> sums{};
+  uint64_t samples = 0;
+  auto drain = [&]() {
+    while (true) {
+      const int result = avcodec_receive_frame(decoder, frame);
+      if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) return;
+      Check(result >= 0, "decode standalone Opus fixture");
+      Check(frame->format == AV_SAMPLE_FMT_FLTP &&
+            frame->ch_layout.nb_channels == kChannels,
+        "standalone Opus decoder did not return six FLTP planes");
+      for (int ch = 0; ch < kChannels; ++ch) {
+        const float* plane = reinterpret_cast<const float*>(frame->extended_data[ch]);
+        for (int i = 0; i < frame->nb_samples; ++i)
+          sums[static_cast<size_t>(ch)] += static_cast<double>(plane[i]) * plane[i];
+      }
+      samples += static_cast<uint64_t>(frame->nb_samples);
+      av_frame_unref(frame);
+    }
+  };
+  for (const auto& bytes : fixture.packets) {
+    AVPacket* packet = av_packet_alloc();
+    Check(packet != nullptr, "allocate standalone Opus packet");
+    Check(av_new_packet(packet, static_cast<int>(bytes.size())) >= 0,
+      "allocate standalone Opus packet payload");
+    std::memcpy(packet->data, bytes.data(), bytes.size());
+    const int sent = avcodec_send_packet(decoder, packet);
+    av_packet_free(&packet);
+    Check(sent >= 0, "submit standalone Opus packet");
+    drain();
+  }
+  Check(avcodec_send_packet(decoder, nullptr) >= 0, "flush standalone Opus decoder");
+  drain();
+  av_frame_free(&frame);
+  avcodec_free_context(&decoder);
+  std::array<double, kChannels> rms{};
+  for (int ch = 0; ch < kChannels; ++ch)
+    rms[static_cast<size_t>(ch)] = samples
+      ? std::sqrt(sums[static_cast<size_t>(ch)] / samples) : 0.0;
+  return rms;
+}
+
 double MeasureTone(const std::vector<float>& samples) {
   double inPhase = 0.0;
   double quadrature = 0.0;
@@ -216,6 +282,11 @@ std::array<ChannelCapture, kChannels> RunWmpPipeline(
 int main() {
   av_log_set_level(AV_LOG_ERROR);
   const OpusFixture fixture = MakeOpusFixture();
+  const auto opusPlaneRms = MeasureDecodedOpusPlanes(fixture);
+  std::printf("Standalone Opus decoder planes (identity mapping):");
+  for (int ch = 0; ch < kChannels; ++ch)
+    std::printf(" ch%d=%.7f", ch, opusPlaneRms[static_cast<size_t>(ch)]);
+  std::printf("\\n");
   std::vector<std::vector<uint8_t>> bypassPackets;
   std::vector<std::vector<uint8_t>> upmixedPackets;
 
