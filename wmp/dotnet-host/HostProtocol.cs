@@ -3401,10 +3401,7 @@ namespace MoonlightWmpHost
                                 if (outputCodecName != null)
                                     layoutRows.Add("audioBitrate");
                                 if (outputCodec == 5)
-                                {
-                                    layoutRows.Add("audioInputBitrate");
                                     layoutRows.Add("audioTranscode");
-                                }
                                 else if (outputCodec == 6 || outputCodec == 7)
                                     layoutRows.Add("dolbyDecode");
                                 else if (outputCodec == 4 && layoutStreamInfo.AudioInputCodec == 1)
