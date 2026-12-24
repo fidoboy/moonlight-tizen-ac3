@@ -292,8 +292,16 @@ std::vector<float> DecodeEac3(
       for (int ch = 0; ch < kChannels; ++ch) {
         indexes[static_cast<size_t>(ch)] =
           av_channel_layout_index_from_channel(&frame->ch_layout, order[static_cast<size_t>(ch)]);
-        Check(indexes[static_cast<size_t>(ch)] >= 0,
-          "decoded E-AC-3 layout is missing an expected speaker");
+        if (ch == 4 && indexes[4] < 0)
+          indexes[4] = av_channel_layout_index_from_channel(&frame->ch_layout, AV_CHAN_SIDE_LEFT);
+        if (ch == 5 && indexes[5] < 0)
+          indexes[5] = av_channel_layout_index_from_channel(&frame->ch_layout, AV_CHAN_SIDE_RIGHT);
+        if (indexes[static_cast<size_t>(ch)] < 0) {
+          char layout[128] = {};
+          av_channel_layout_describe(&frame->ch_layout, layout, sizeof(layout));
+          std::fprintf(stderr, "Decoded E-AC-3 layout: %s\\n", layout);
+          Fail("decoded E-AC-3 layout is missing an expected speaker");
+        }
       }
       const AVSampleFormat fmt = static_cast<AVSampleFormat>(frame->format);
       const bool planar = av_sample_fmt_is_planar(fmt) != 0;
