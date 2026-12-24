@@ -1,7 +1,7 @@
 // Fully autonomous Opus 5.1 -> E-AC-3 5.1 laboratory pipeline.
 // This test intentionally has no Moonlight headers, classes, or source dependencies.
 extern "C" {
-#include <opus/opus_multistream.h>
+#include <opus_multistream.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
