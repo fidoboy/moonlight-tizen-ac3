@@ -127,14 +127,17 @@ private:
 
     char surroundArgs[512];
     std::snprintf(surroundArgs, sizeof(surroundArgs),
-      "chl_in=%s:chl_out=%s:lfe=1:win_size=1024:overlap=0.5",
-      layout, outputLayout);
+      "chl_in=stereo:chl_out=%s:lfe=1:win_size=1024:overlap=0.5",
+      outputLayout);
 
     AVFilterGraph* graph = avfilter_graph_alloc();
-    AVFilterContext *source = nullptr, *surround = nullptr, *sink = nullptr;
+    AVFilterContext *source = nullptr, *pan = nullptr, *surround = nullptr, *sink = nullptr;
     int result = graph == nullptr ? AVERROR(ENOMEM) :
       avfilter_graph_create_filter(&source, avfilter_get_by_name("abuffer"),
         "upmix_input", sourceArgs, nullptr, graph);
+    if (result >= 0)
+      result = avfilter_graph_create_filter(&pan, avfilter_get_by_name("pan"),
+        "upmix_extract_lr", "stereo|c0=FL|c1=FR", nullptr, graph);
     if (result >= 0)
       result = avfilter_graph_create_filter(&surround, avfilter_get_by_name("surround"),
         "upmix_surround", surroundArgs, nullptr, graph);
@@ -151,7 +154,8 @@ private:
         0, 1, AV_OPT_TYPE_SAMPLE_FMT, &format);
     }
     if (result >= 0) result = avfilter_init_str(sink, nullptr);
-    if (result >= 0) result = avfilter_link(source, 0, surround, 0);
+    if (result >= 0) result = avfilter_link(source, 0, pan, 0);
+    if (result >= 0) result = avfilter_link(pan, 0, surround, 0);
     if (result >= 0) result = avfilter_link(surround, 0, sink, 0);
     if (result >= 0) result = avfilter_graph_config(graph, nullptr);
 
