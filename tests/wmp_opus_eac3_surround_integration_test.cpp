@@ -1,0 +1,251 @@
+#include "Limelight.h"
+#include "opus_eac3_transcoder.hpp"
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/error.h>
+#include <libavutil/mem.h>
+#include <opus_multistream.h>
+}
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+namespace {
+constexpr int kRate = 48000;
+constexpr int kChannels = 6;
+constexpr int kFrameSamples = 960;
+constexpr int kPacketCount = 200; // 4 seconds; exactly 125 E-AC-3 frames at 1536 samples.
+constexpr double kFrequency = 440.0;
+constexpr double kAmplitude = 0.25;
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kMinimumTone = 0.0001;
+
+void Check(bool ok, const char* message) {
+  if (!ok) {
+    std::fprintf(stderr, "FAIL: %s\n", message);
+    std::exit(1);
+  }
+}
+
+struct OpusFixture {
+  OPUS_MULTISTREAM_CONFIGURATION config{};
+  std::vector<std::vector<uint8_t>> packets;
+};
+
+OpusFixture MakeOpusFixture() {
+  OpusFixture fixture;
+  fixture.config.sampleRate = kRate;
+  fixture.config.channelCount = kChannels;
+  fixture.config.streams = kChannels;
+  fixture.config.coupledStreams = 0;
+  fixture.config.samplesPerFrame = kFrameSamples;
+  for (int i = 0; i < kChannels; ++i)
+    fixture.config.mapping[i] = static_cast<unsigned char>(i);
+
+  int error = OPUS_OK;
+  OpusMSEncoder* encoder = opus_multistream_encoder_create(
+    kRate, kChannels, fixture.config.streams, fixture.config.coupledStreams,
+    fixture.config.mapping, OPUS_APPLICATION_AUDIO, &error);
+  Check(encoder != nullptr && error == OPUS_OK,
+    "create 5.1 Opus multistream encoder");
+  Check(opus_multistream_encoder_ctl(encoder, OPUS_SET_BITRATE(512000)) == OPUS_OK,
+    "set Opus multistream bitrate");
+
+  std::vector<float> pcm(static_cast<size_t>(kFrameSamples) * kChannels);
+  std::vector<unsigned char> packet(8192);
+  fixture.packets.reserve(kPacketCount);
+  for (int frame = 0; frame < kPacketCount; ++frame) {
+    for (int sample = 0; sample < kFrameSamples; ++sample) {
+      const int64_t absolute = static_cast<int64_t>(frame) * kFrameSamples + sample;
+      const double phase = 2.0 * kPi * kFrequency * absolute / kRate;
+      pcm[static_cast<size_t>(sample) * kChannels] =
+        static_cast<float>(kAmplitude * std::sin(phase));
+      pcm[static_cast<size_t>(sample) * kChannels + 1] =
+        static_cast<float>(kAmplitude * std::sin(phase + kPi / 2.0));
+      for (int channel = 2; channel < kChannels; ++channel)
+        pcm[static_cast<size_t>(sample) * kChannels + channel] = 0.0f;
+    }
+    const int bytes = opus_multistream_encode_float(
+      encoder, pcm.data(), kFrameSamples, packet.data(),
+      static_cast<opus_int32>(packet.size()));
+    Check(bytes > 0, "encode synthetic 5.1 Opus packet");
+    fixture.packets.emplace_back(packet.begin(), packet.begin() + bytes);
+  }
+  opus_multistream_encoder_destroy(encoder);
+  return fixture;
+}
+
+struct ChannelCapture {
+  std::vector<float> samples;
+  double peak = 0.0;
+  double sumSquares = 0.0;
+  size_t nonZero = 0;
+};
+
+double MeasureTone(const std::vector<float>& samples) {
+  double inPhase = 0.0;
+  double quadrature = 0.0;
+  for (size_t i = 0; i < samples.size(); ++i) {
+    const double phase = 2.0 * kPi * kFrequency * i / kRate;
+    inPhase += samples[i] * std::cos(phase);
+    quadrature += samples[i] * std::sin(phase);
+  }
+  return samples.empty() ? 0.0 :
+    2.0 * std::hypot(inPhase, quadrature) / samples.size();
+}
+
+void CaptureEac3Frame(AVFrame* frame,
+                      std::array<ChannelCapture, kChannels>& channels) {
+  Check(frame != nullptr, "E-AC-3 decoder returned null frame");
+  Check(frame->format == AV_SAMPLE_FMT_FLTP,
+    "E-AC-3 decoder output is not FLTP");
+  Check(frame->sample_rate == kRate, "decoded E-AC-3 sample rate is not 48 kHz");
+  Check(frame->ch_layout.nb_channels == kChannels,
+    "decoded E-AC-3 output is not 5.1");
+
+  const std::array<enum AVChannel, kChannels> ids = {
+    AV_CHAN_FRONT_LEFT, AV_CHAN_FRONT_RIGHT, AV_CHAN_FRONT_CENTER,
+    AV_CHAN_LOW_FREQUENCY, AV_CHAN_BACK_LEFT, AV_CHAN_BACK_RIGHT
+  };
+  for (int channel = 0; channel < kChannels; ++channel) {
+    const int index = av_channel_layout_index_from_channel(
+      &frame->ch_layout, ids[static_cast<size_t>(channel)]);
+    Check(index >= 0, "decoded E-AC-3 layout is missing an expected speaker");
+    const float* plane = reinterpret_cast<const float*>(
+      frame->extended_data[index]);
+    ChannelCapture& result = channels[static_cast<size_t>(channel)];
+    for (int i = 0; i < frame->nb_samples; ++i) {
+      const float value = plane[i];
+      result.samples.push_back(value);
+      result.peak = std::max(result.peak, std::abs(static_cast<double>(value)));
+      result.sumSquares += static_cast<double>(value) * value;
+      if (value != 0.0f) ++result.nonZero;
+    }
+  }
+}
+
+std::array<ChannelCapture, kChannels> DecodeEac3(
+  const std::vector<std::vector<uint8_t>>& packets) {
+  const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_EAC3);
+  Check(codec != nullptr, "FFmpeg E-AC-3 decoder is unavailable");
+  AVCodecContext* decoder = avcodec_alloc_context3(codec);
+  AVFrame* frame = av_frame_alloc();
+  Check(decoder != nullptr && frame != nullptr,
+    "allocate E-AC-3 decoder resources");
+  decoder->thread_count = 1;
+  Check(avcodec_open2(decoder, codec, nullptr) >= 0,
+    "open E-AC-3 decoder");
+
+  std::array<ChannelCapture, kChannels> captured;
+  auto drain = [&]() {
+    while (true) {
+      const int result = avcodec_receive_frame(decoder, frame);
+      if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) return;
+      Check(result >= 0, "decode E-AC-3 output packet");
+      CaptureEac3Frame(frame, captured);
+      av_frame_unref(frame);
+    }
+  };
+
+  for (const auto& bytes : packets) {
+    AVPacket* packet = av_packet_alloc();
+    Check(packet != nullptr, "allocate E-AC-3 AVPacket");
+    Check(av_new_packet(packet, static_cast<int>(bytes.size())) >= 0,
+      "allocate E-AC-3 packet payload");
+    std::memcpy(packet->data, bytes.data(), bytes.size());
+    const int sent = avcodec_send_packet(decoder, packet);
+    av_packet_free(&packet);
+    Check(sent >= 0, "submit E-AC-3 packet to decoder");
+    drain();
+  }
+  Check(avcodec_send_packet(decoder, nullptr) >= 0,
+    "flush E-AC-3 decoder");
+  drain();
+  av_frame_free(&frame);
+  avcodec_free_context(&decoder);
+  return captured;
+}
+
+std::array<ChannelCapture, kChannels> RunWmpPipeline(
+  const OpusFixture& fixture, bool upmixEnabled,
+  std::vector<std::vector<uint8_t>>& encodedPackets) {
+  OpusDolbyTranscoder transcoder;
+  Check(transcoder.Initialize(&fixture.config, kChannels, true, true),
+    "initialize production WMP Opus-to-E-AC-3 transcoder");
+  Check(transcoder.GetOutputFrameSamples() == 1536,
+    "WMP E-AC-3 encoder frame size is not 1536 samples");
+  transcoder.SetUpmixEnabled(upmixEnabled);
+
+  for (size_t i = 0; i < fixture.packets.size(); ++i) {
+    const auto& input = fixture.packets[i];
+    std::vector<std::vector<uint8_t>> output;
+    Check(transcoder.Transcode(input.data(), static_cast<int>(input.size()),
+      output, false), "production WMP OpusDolbyTranscoder::Transcode failed");
+    encodedPackets.insert(encodedPackets.end(), output.begin(), output.end());
+  }
+  transcoder.Cleanup();
+  Check(encodedPackets.size() == 125,
+    "4-second input did not produce the expected 125 E-AC-3 frames");
+  return DecodeEac3(encodedPackets);
+}
+
+} // namespace
+
+int main() {
+  av_log_set_level(AV_LOG_ERROR);
+  const OpusFixture fixture = MakeOpusFixture();
+  std::vector<std::vector<uint8_t>> bypassPackets;
+  std::vector<std::vector<uint8_t>> upmixedPackets;
+
+  const auto bypass = RunWmpPipeline(fixture, false, bypassPackets);
+  const auto upmixed = RunWmpPipeline(fixture, true, upmixedPackets);
+
+  const std::array<const char*, kChannels> names = {
+    "FL", "FR", "FC", "LFE", "BL", "BR"
+  };
+  bool bypassFrontsOnly = true;
+  bool upmixFiveChannels = true;
+  std::printf("Pipeline: 5.1 PCM -> 5.1 Opus multistream -> production WMP "
+    "OpusDolbyTranscoder -> 5.1 E-AC-3 -> FFmpeg E-AC-3 decoder\n");
+  std::printf("Input: 4.000 s, 48 kHz, FL=440 Hz, FR=440 Hz (+90 deg), "
+    "FC/LFE/BL/BR=silence; Opus packets=%zu; E-AC-3 frames=%zu\n",
+    fixture.packets.size(), upmixedPackets.size());
+  std::printf("Route | channel | samples | non-zero | peak | RMS | 440-Hz amplitude\n");
+
+  for (int channel = 0; channel < kChannels; ++channel) {
+    for (int route = 0; route < 2; ++route) {
+      const ChannelCapture& value = route == 0
+        ? bypass[static_cast<size_t>(channel)]
+        : upmixed[static_cast<size_t>(channel)];
+      const double rms = value.samples.empty() ? 0.0 :
+        std::sqrt(value.sumSquares / value.samples.size());
+      const double tone = MeasureTone(value.samples);
+      std::printf("%-6s | %-7s | %7zu | %8zu | %.7f | %.7f | %.7f\n",
+        route == 0 ? "bypass" : "upmix", names[static_cast<size_t>(channel)],
+        value.samples.size(), value.nonZero, value.peak, rms, tone);
+      if (route == 0) {
+        if (channel < 2) {
+          if (tone < kMinimumTone) bypassFrontsOnly = false;
+        } else if (tone > kMinimumTone) {
+          bypassFrontsOnly = false;
+        }
+      } else if (channel != 3 && tone < kMinimumTone) {
+        upmixFiveChannels = false;
+      }
+    }
+  }
+
+  Check(bypassFrontsOnly,
+    "bypass reference did not preserve the tone only in FL and FR");
+  Check(upmixFiveChannels,
+    "production WMP upmix did not put the 440-Hz tone in all five main channels");
+  std::puts("PASS: WMP Opus 5.1 -> E-AC-3 5.1 upmix produces tone in FL, FR, FC, BL and BR.");
+  return 0;
+}
