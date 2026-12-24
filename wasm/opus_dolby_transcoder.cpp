@@ -2,6 +2,7 @@
 #include "surround_upmix.hpp"
 #include "surround_upmix_mode.hpp"
 #include "surround_upmix_matrix_avframe.hpp"
+#include "../moonlight-common-c/src/FfmpegOpusMapping.h"
 
 extern "C" {
 #include "Limelight.h"
