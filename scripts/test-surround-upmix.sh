@@ -247,6 +247,19 @@ c++ -std=c++17 -O2 -Wall -Wextra -D__STDC_CONSTANT_MACROS \
 
 "$WMP_INTEGRATION_TEST_BINARY"
 
+# Independently characterize FFmpeg libopus Opus -> PCM channel identity.
+# This lab binary uses only libopus and FFmpeg; it does not include Moonlight code.
+PCM_MAPPING_TEST_BINARY="$WORK_DIR/opus_pcm_channel_mapping_test"
+c++ -std=c++17 -O2 -Wall -Wextra \\
+    -I"$PREFIX/include" \\
+    "$ROOT/tests/opus_pcm_channel_mapping_test.cpp" \\
+    -o "$PCM_MAPPING_TEST_BINARY" \\
+    $(pkg-config --static --cflags --libs libavcodec libavutil libswresample) \\
+    $(pkg-config --static --cflags --libs opus) \\
+    -lm -pthread
+
+"$PCM_MAPPING_TEST_BINARY"
+
 # Compile the production EMSS Opus decoder and transcoder against the same
 # host FFmpeg build, then exercise both routes with real multistream Opus packets.
 EMSS_TEST_BINARY="$WORK_DIR/emss_opus_upmix_integration_test"
