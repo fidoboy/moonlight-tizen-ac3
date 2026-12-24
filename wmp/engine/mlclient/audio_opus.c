@@ -1081,7 +1081,9 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
                 return -1;
             }
             s_dolby_software_active = 1;
-        } else {
+        } else if (!s_dolby_passthrough_enabled) {
+            /* When Dolby output is requested, the Opus fallback is encoded
+             * as E-AC-3 below; do not also initialize the PCM processing path. */
             if (dolby_pcm_decoder_init_opus(config, s_channel_count) != 0) {
                 ALOG("FFmpeg Opus-to-PCM decoder initialization failed\n");
                 esplus_audio_registration_complete(0);
