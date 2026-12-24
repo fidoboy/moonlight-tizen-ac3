@@ -430,6 +430,7 @@ static void test_dolby_passthrough(int eac3, const audio_test_layout_t *layout)
     AudEsplus_FillCallbacks(&callbacks);
     assert((callbacks.capabilities & CAPABILITY_SUPPORTS_AC3_PASSTHROUGH) != 0);
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) == 0);
 
     assert(g_transcoder_init_calls == 0);
     assert(g_audio_info.mime_type ==
@@ -468,6 +469,8 @@ static void test_dolby_to_pcm_when_moonlight_processing_is_selected(int eac3,
     AudEsplus_FillCallbacks(&callbacks);
     assert((callbacks.capabilities & CAPABILITY_SUPPORTS_AC3_PASSTHROUGH) != 0);
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) ==
+        (layout->channels >= 6 ? 3 : 0));
 
     assert(g_dolby_decoder_init_calls == 1);
     assert(g_dolby_decoder_eac3 == eac3);
@@ -510,6 +513,8 @@ static void test_pulseaudio_native_pcm_route(int dd_enabled, int host_codec,
     AudEsplus_SetDolbyPassthroughEnabled(dd_enabled);
     AudEsplus_FillCallbacks(&callbacks);
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) ==
+        (layout->channels >= 6 ? 3 : 0));
 
     assert(AudEsplus_UsesPulseAudio());
     assert(g_pulseaudio_open_calls == 1);
@@ -739,6 +744,7 @@ static void test_opus_passthrough(const audio_test_layout_t *layout)
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
 
     assert(g_audio_info.mime_type == WMP_ESPLUS_AUDIO_MIME_OPUS);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) == 0);
     assert(g_audio_info.channels == (uint32_t)layout->channels && g_audio_info.sample_rate == 48000);
     assert(g_audio_info.codec_data_size == (layout->channels == 2 ? 19u : 21u + (uint32_t)layout->channels));
     assert(memcmp(g_audio_info.codec_data, "OpusHead", 8) == 0);
@@ -822,6 +828,8 @@ static void test_opus_to_eac3_when_dd_is_requested(const audio_test_layout_t *la
     AudEsplus_FillCallbacks(&callbacks);
     assert((callbacks.capabilities & CAPABILITY_SUPPORTS_AC3_PASSTHROUGH) != 0);
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) ==
+        (layout->channels >= 6 ? 3 : 0));
 
     /* DD is requested, but the host selected only OPUS: register software E-AC-3. */
     assert(g_transcoder_init_calls == 1);
@@ -891,8 +899,8 @@ static void test_opus_to_ffmpeg_pcm_when_moonlight_processing_is_selected(
     assert(g_audio_info.channels == (uint32_t)layout->channels);
     assert(g_audio_info.sample_rate == 48000);
     assert(AudEsplus_GetAudioProcessingRoute() == 2);
-    if (layout->channels > 2)
-        assert((AudEsplus_GetSurroundUpmixStatus() & 3) == 3);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) ==
+        (layout->channels >= 6 ? 3 : 0));
 
     g_clock_pts_ns = 20000000ull;
     submit_audio_sample(&callbacks, (char *)frame, sizeof(frame));
@@ -918,6 +926,7 @@ static void test_opus_ffmpeg_fallback(const audio_test_layout_t *layout)
     AudEsplus_SetDolbyPassthroughEnabled(0);
     AudEsplus_FillCallbacks(&callbacks);
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) == 0);
     /* Keep the FFmpeg Opus decoder ready, but do not use it unless ESPlus rejects OPUS. */
     assert(g_opus_ffmpeg_init_calls == 1);
     assert(g_decoder_is_opus == 1);
@@ -965,6 +974,8 @@ static void test_opus_ffmpeg_fallback(const audio_test_layout_t *layout)
     assert(g_last_packet.size == 480u * (uint32_t)layout->channels * sizeof(int16_t));
     assert(g_last_packet.duration_ns == 10000000ull);
     assert(g_last_packet.pts_ns == 20000000ull);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) ==
+        (layout->channels >= 6 ? 3 : 0));
     assert(AudEsplus_GetActiveAudioCodec() == 4);
     assert(__atomic_load_n(&esplus_stats.audio_input_codec, __ATOMIC_RELAXED) == 1u);
 
