@@ -15,9 +15,7 @@ extern "C" {
 #include <libswresample/swresample.h>
 }
 
-#include <chrono>
 #include <cstring>
-#include <limits>
 
 static bool WriteUpmixFifoFrame(AVAudioFifo* fifo, AVFrame* frame, int samples) {
   if (samples <= 0) return true;
@@ -251,13 +249,9 @@ bool OpusDolbyTranscoder::EnsureMatrixFrame() {
 bool OpusDolbyTranscoder::Transcode(
   const uint8_t* data,
   int size,
-  std::vector<std::vector<uint8_t>>& encodedPackets,
-  bool measurePerformance
+  std::vector<std::vector<uint8_t>>& encodedPackets
 ) {
   encodedPackets.clear();
-  const auto processingStart = measurePerformance
-    ? std::chrono::steady_clock::now()
-    : std::chrono::steady_clock::time_point{};
   if (m_DecoderContext == nullptr || m_EncoderContext == nullptr ||
       m_DecodedFrame == nullptr || m_NormalizedFrame == nullptr ||
       m_AudioFifo == nullptr ||
@@ -449,32 +443,13 @@ bool OpusDolbyTranscoder::Transcode(
     }
   }
 
-  if (measurePerformance) {
-    const auto processingElapsed = std::chrono::steady_clock::now() - processingStart;
-    const uint64_t processingTimeUs = static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::microseconds>(processingElapsed).count());
-    const uint32_t boundedProcessingTimeUs = processingTimeUs > std::numeric_limits<uint32_t>::max()
-      ? std::numeric_limits<uint32_t>::max()
-      : static_cast<uint32_t>(processingTimeUs);
-    SaturatingAtomicAdd(m_ProcessingTimeUs, boundedProcessingTimeUs);
-    SaturatingAtomicAdd(m_ProcessedPackets, 1);
-  }
+
   return true;
 }
 
 int OpusDolbyTranscoder::GetOutputFrameSamples() const {
   return m_EncoderContext != nullptr ? m_EncoderContext->frame_size : 0;
 }
-
-double OpusDolbyTranscoder::GetAverageProcessingLatencyMs() const {
-  const uint32_t packetCount = m_ProcessedPackets.load(std::memory_order_relaxed);
-  if (packetCount == 0) {
-    return 0.0;
-  }
-  const uint32_t totalUs = m_ProcessingTimeUs.load(std::memory_order_relaxed);
-  return static_cast<double>(totalUs) / static_cast<double>(packetCount) / 1000.0;
-}
-
 
 bool OpusDolbyTranscoder::DrainEncoder(
   std::vector<std::vector<uint8_t>>& encodedPackets
@@ -517,6 +492,4 @@ void OpusDolbyTranscoder::Cleanup() {
   m_InputSampleFormat = -1;
   m_Channels = 0;
   m_NextEncoderPts = 0;
-  m_ProcessingTimeUs.store(0, std::memory_order_relaxed);
-  m_ProcessedPackets.store(0, std::memory_order_relaxed);
 }
