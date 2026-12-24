@@ -2399,20 +2399,8 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
   append("Audio stream: %s%s [%s] (%s, %d channels)\n",
     audioCodec, qualityMarker, decodingMode, layout, channels);
 
-  // The Opus-to-Dolby path reports its measured input codec and bitrate
-  // together in the live stats row. Preserve the metadata-only row for other
-  // codec conversions.
-  const bool ac3Negotiated = LiIsAc3AudioNegotiated();
-  const bool eac3Negotiated = LiIsEac3AudioNegotiated();
-  const int inputCodec = eac3Negotiated ? kAudioTrackCodecEac3 :
-    ac3Negotiated ? kAudioTrackCodecAc3 : kAudioTrackCodecOpus;
-  if (!opusToDolbyFallback &&
-      registeredAudioCodec != kAudioTrackCodecUnknown &&
-      inputCodec != registeredAudioCodec) {
-    const char* audioInputCodec = eac3Negotiated ? "E-AC-3" :
-      ac3Negotiated ? "AC-3" : "OPUS";
-    append("Audio input: %s\n", audioInputCodec);
-  }
+  // Every codec conversion reports its input codec and measured bitrate in
+  // the live stats row; do not emit a metadata-only duplicate here.
 }
 
 void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int length) {
@@ -2433,8 +2421,18 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
 
   const bool audioEnabled =
     g_Instance != nullptr && g_Instance->m_AudioBackend != AudioBackend::Disabled;
-  const bool opusToDolbyFallback = audioEnabled &&
-    g_Instance->m_OpusToDolbyTranscode.load();
+  const int registeredAudioCodec = audioEnabled
+    ? g_Instance->m_AudioTrackCodec.load(std::memory_order_acquire)
+    : kAudioTrackCodecUnknown;
+  const bool audioTrackRegistered = registeredAudioCodec != kAudioTrackCodecUnknown;
+  const bool inputIsAc3 = audioEnabled && LiIsAc3AudioNegotiated();
+  const bool inputIsEac3 = audioEnabled && LiIsEac3AudioNegotiated();
+  const int inputCodec = inputIsEac3 ? kAudioTrackCodecEac3 :
+    inputIsAc3 ? kAudioTrackCodecAc3 : kAudioTrackCodecOpus;
+  const bool audioTranscoding = audioEnabled && audioTrackRegistered &&
+    inputCodec != registeredAudioCodec;
+  const char* audioInputCodec = inputIsEac3 ? "E-AC-3" :
+    inputIsAc3 ? "AC-3" : "OPUS";
 
   
     if (std::isfinite(stats.totalFps) && stats.totalFps >= 0) {
@@ -2443,16 +2441,17 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
       append("Video FPS: -\n");
     }
 
-    if (audioEnabled && opusToDolbyFallback) {
+    if (audioTranscoding) {
       if (std::isfinite(stats.receivedAudioBitrateKbps) &&
           stats.receivedAudioBitrateKbps >= 0) {
-        append("Audio input: OPUS (%.0f kbps)\n", stats.receivedAudioBitrateKbps);
+        append("Audio input: %s (%.0f kbps)\n",
+          audioInputCodec, stats.receivedAudioBitrateKbps);
       } else {
-        append("Audio input: OPUS (- kbps)\n");
+        append("Audio input: %s (- kbps)\n", audioInputCodec);
       }
     }
 
-    const float audioBitrate = opusToDolbyFallback
+    const float audioBitrate = audioTranscoding
       ? stats.receivedAudioOutputBitrateKbps : stats.receivedAudioBitrateKbps;
     if (audioEnabled && std::isfinite(audioBitrate) && audioBitrate >= 0) {
       append("Audio bitrate: %.0f kbps\n", audioBitrate);
