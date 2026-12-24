@@ -214,22 +214,20 @@ c++ -std=c++17 -O2 -Wall -Wextra -D__STDC_CONSTANT_MACROS \
 
 "$TONE_TEST_BINARY"
 
-# Exercise the exact native WMP Opus -> E-AC-3 transcoder end to end:
-# generate real 5.1 Opus packets, enable the production upmix graph, encode
-# E-AC-3, decode it again, and verify that the five main speakers carry tone.
-WMP_EAC3_TEST_BINARY="$WORK_DIR/wmp_opus_eac3_surround_integration_test"
-c++ -std=c++17 -O2 -Wall -Wextra -D__STDC_CONSTANT_MACROS \
-    -I"$ROOT/wmp/engine/mlclient" \
-    -I"$ROOT/moonlight-common-c/src" \
+# Phase 1: a fully autonomous reference machine. It generates Sunshine-shaped
+# 5.1 Opus multistream packets with libopus, decodes them with libopus, encodes
+# E-AC-3 with FFmpeg, then decodes E-AC-3 and verifies channel preservation.
+# This binary includes no Moonlight headers, classes, or production source files.
+AUTONOMOUS_TEST_BINARY="$WORK_DIR/opus_eac3_autonomous_pipeline_test"
+c++ -std=c++17 -O2 -Wall -Wextra \
     -I"$PREFIX/include" \
-    "$ROOT/tests/wmp_opus_eac3_surround_integration_test.cpp" \
-    "$ROOT/wmp/engine/mlclient/opus_eac3_transcoder.cpp" \
-    -o "$WMP_EAC3_TEST_BINARY" \
-    $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
+    "$ROOT/tests/opus_eac3_autonomous_pipeline_test.cpp" \
+    -o "$AUTONOMOUS_TEST_BINARY" \
+    $(pkg-config --static --cflags --libs libavcodec libavutil) \
     $(pkg-config --static --cflags --libs opus) \
     -lm -pthread
 
-"$WMP_EAC3_TEST_BINARY"
+"$AUTONOMOUS_TEST_BINARY"
 
 # Compile the production EMSS Opus decoder and transcoder against the same
 # host FFmpeg build, then exercise both routes with real multistream Opus packets.
