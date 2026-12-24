@@ -2,6 +2,7 @@
 #include "surround_upmix.hpp"
 #include "surround_upmix_mode.hpp"
 #include "surround_upmix_matrix_avframe.hpp"
+#include "../moonlight-common-c/src/FfmpegOpusMapping.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -68,9 +69,17 @@ bool DolbySoftwareDecoder::InitializeOpus(
   head[16] = head[17] = 0;
   head[18] = inputChannels == 2 ? 0 : 255;
   if (inputChannels > 2) {
+    uint8_t compensatedMapping[8] = {};
+    const int codedChannels = streams + coupledStreams;
+    if (!MoonlightCompensateFfmpegOpusMapping(
+          mapping, compensatedMapping, inputChannels, codedChannels)) {
+      Cleanup();
+      m_UpmixEnabled.store(upmixEnabled, std::memory_order_release);
+      return false;
+    }
     head[19] = static_cast<uint8_t>(streams);
     head[20] = static_cast<uint8_t>(coupledStreams);
-    for (int i = 0; i < inputChannels; ++i) head[21 + i] = mapping[i];
+    for (int i = 0; i < inputChannels; ++i) head[21 + i] = compensatedMapping[i];
   }
 
   m_CodecContext->thread_count = 1;
