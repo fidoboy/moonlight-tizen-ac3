@@ -9,7 +9,7 @@ const source = fs.readFileSync(path.join(__dirname, '../wasm/platform/index.js')
 
 const html = fs.readFileSync(path.join(__dirname, '../wasm/index.html'), 'utf8');
 const messages = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
-assert.match(html, /id="selectPerformanceStatsOpacity"[^>]*>85%<\\/button>/,
+assert.match(html, /id="selectPerformanceStatsOpacity"[^>]*>85%<[/]button>/,
   'the opacity setting button must display the 85% default');
 assert.match(html, /id="performanceStatsOpacitySlider"[^>]*value="85"/,
   'the opacity slider must start at 85%');
