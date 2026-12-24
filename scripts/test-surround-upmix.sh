@@ -190,6 +190,22 @@ pkg-config --exists libavfilter libavcodec libavutil libswresample opus || {
     exit 1
 }
 
+
+# Phase 1: a fully autonomous reference machine. It generates Sunshine-shaped
+# 5.1 Opus multistream packets with libopus, decodes them with libopus, encodes
+# E-AC-3 with FFmpeg, then decodes E-AC-3 and verifies channel preservation.
+# This binary includes no Moonlight headers, classes, or production source files.
+AUTONOMOUS_TEST_BINARY="$WORK_DIR/opus_eac3_autonomous_pipeline_test"
+c++ -std=c++17 -O2 -Wall -Wextra \
+    -I"$PREFIX/include" \
+    "$ROOT/tests/opus_eac3_autonomous_pipeline_test.cpp" \
+    -o "$AUTONOMOUS_TEST_BINARY" \
+    $(pkg-config --static --cflags --libs libavcodec libavutil) \
+    $(pkg-config --static --cflags --libs opus) \
+    -lm -pthread
+
+"$AUTONOMOUS_TEST_BINARY"
+
 TEST_BINARY="$WORK_DIR/surround_upmix_test"
 c++ -std=c++17 -O2 -Wall -Wextra \
     -I"$PREFIX/include" \
@@ -213,21 +229,6 @@ c++ -std=c++17 -O2 -Wall -Wextra -D__STDC_CONSTANT_MACROS \
     -lm -pthread
 
 "$TONE_TEST_BINARY"
-
-# Phase 1: a fully autonomous reference machine. It generates Sunshine-shaped
-# 5.1 Opus multistream packets with libopus, decodes them with libopus, encodes
-# E-AC-3 with FFmpeg, then decodes E-AC-3 and verifies channel preservation.
-# This binary includes no Moonlight headers, classes, or production source files.
-AUTONOMOUS_TEST_BINARY="$WORK_DIR/opus_eac3_autonomous_pipeline_test"
-c++ -std=c++17 -O2 -Wall -Wextra \
-    -I"$PREFIX/include" \
-    "$ROOT/tests/opus_eac3_autonomous_pipeline_test.cpp" \
-    -o "$AUTONOMOUS_TEST_BINARY" \
-    $(pkg-config --static --cflags --libs libavcodec libavutil) \
-    $(pkg-config --static --cflags --libs opus) \
-    -lm -pthread
-
-"$AUTONOMOUS_TEST_BINARY"
 
 # Compile the production EMSS Opus decoder and transcoder against the same
 # host FFmpeg build, then exercise both routes with real multistream Opus packets.
