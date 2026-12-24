@@ -2140,11 +2140,12 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
       window._esplusActiveAudioCodec && window._esplusActiveAudioInputCodec) {
     var activeOutputLabel = window._esplusActiveAudioCodec;
     var activeInputLabel = window._esplusActiveAudioInputCodec;
-    var sourceRows = String(sourceText || '').split('\n')
-      .filter(function(line) { return line.indexOf('Audio input:') !== 0; });
-    var renderedRows = String(text || '').split('\n')
-      .filter(function(line) { return line.indexOf(t('Audio input:')) !== 0; });
-    if (activeInputLabel !== activeOutputLabel) {
+    var sourceRows = String(sourceText || '').split('\n');
+    var renderedRows = String(text || '').split('\n');
+    var hasInputRow = sourceRows.some(function(line) {
+      return line.indexOf('Audio input:') === 0;
+    });
+    if (!hasInputRow && activeInputLabel !== activeOutputLabel) {
       var audioRowIndex = sourceRows.findIndex(function(line) {
         return line.indexOf('Audio stream:') === 0;
       });
