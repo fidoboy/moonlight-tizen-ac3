@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EMSDK_ROOT="${EMSDK:-/opt/emscripten-release-bundle/emsdk}"
-FFMPEG_VERSION="9.0.2-surround-upmix-v3-libopus"
+FFMPEG_VERSION="9.0.2-surround-upmix-v4-libopus"
 SOURCE_DIR="$ROOT/ffmpeg"
 WORK_DIR="${FFMPEG_WORK_DIR:-$ROOT/ffmpeg-build}"
 BUILD_SOURCE_DIR="$WORK_DIR/source"
@@ -98,7 +98,7 @@ emconfigure ./configure \
   --enable-libopus \
   --enable-encoder=ac3,eac3 \
   --enable-avfilter \
-  --enable-filter=abuffer,abuffersink,aresample,surround \
+  --enable-filter=abuffer,abuffersink,aresample,pan,surround \
   --disable-programs \
   --disable-doc \
   --disable-network \
