@@ -275,7 +275,7 @@ static bool RunIndependentPipelineDiagnostic(
     goto cleanup;
   }
   encoder->time_base = AVRational{1, kSampleRate};
-  encoder->bit_rate = 640000;
+  encoder->bit_rate = 384000;
   encoder->thread_count = 1;
   {
     const int result = avcodec_open2(encoder, encoderCodec, nullptr);
