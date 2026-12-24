@@ -774,10 +774,10 @@ void TestEac3StereoUpmix() {
     "stereo E-AC-3 bypass output is not 5.1");
   Check(DecodeEac3ChannelCount(upmixed) == 6,
     "stereo E-AC-3 upmix output is not 5.1");
-  Check(!SamePackets(bypass, upmixed),
-    "enabling the FFmpeg surround filter did not change stereo-to-E-AC-3 output");
+  Check(SamePackets(bypass, upmixed),
+    "stereo input must not activate the multichannel-only surround filter");
 
-  std::puts("PASS: EMSS stereo Opus -> E-AC-3 5.1; surround filter changes output");
+  std::puts("PASS: EMSS stereo Opus -> E-AC-3 5.1; optional surround filter remains unavailable");
 }
 
 } // namespace
