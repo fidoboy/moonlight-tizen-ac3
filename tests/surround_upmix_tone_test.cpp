@@ -1,3 +1,6 @@
+#ifndef __STDC_CONSTANT_MACROS
+#define __STDC_CONSTANT_MACROS
+#endif
 #include "../wmp/engine/mlclient/surround_upmix.hpp"
 
 #include <array>
