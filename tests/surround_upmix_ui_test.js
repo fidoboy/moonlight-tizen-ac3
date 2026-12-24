@@ -79,6 +79,10 @@ function findUpmixOption(status, requestedAudioConfig) {
   return group && group.option;
 }
 
+context.window._activeStreamingEngine = 'WEBAUDIO';
+assert.strictEqual(findUpmixOption(3, '51Surround'), undefined,
+  'Web Audio must not expose an upmix control that its decoder path cannot apply');
+context.window._activeStreamingEngine = 'EMSS';
 const emssOption = findUpmixOption(3, '51Surround');
 assert.ok(emssOption,
   'EMSS must expose the manual control when multichannel upmix is available');
