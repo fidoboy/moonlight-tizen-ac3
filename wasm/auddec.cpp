@@ -138,40 +138,10 @@ static inline TimeStamp FrameDuration(double samplesPerFrame, double sampleRate)
   return TimeStamp(samplesPerFrame / sampleRate);
 }
 
-class EmssAudioCallbackTimer {
-public:
-  explicit EmssAudioCallbackTimer(MoonlightInstance* instance)
-    : m_Instance(instance),
-      m_Enabled(instance != nullptr && instance->ShouldMeasureEmssAudioTiming()),
-      m_Start(m_Enabled ? std::chrono::steady_clock::now()
-                        : std::chrono::steady_clock::time_point{}) {}
-  ~EmssAudioCallbackTimer() {
-    if (!m_Enabled) return;
-    const auto elapsed = std::chrono::steady_clock::now() - m_Start;
-    m_Instance->RecordEmssAudioCallbackDuration(static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
-  }
-private:
-  MoonlightInstance* m_Instance;
-  bool m_Enabled;
-  std::chrono::steady_clock::time_point m_Start;
-};
-
-static bool AppendMeasuredAudioPacket(
+static bool AppendAudioPacket(
   samsung::wasm::ElementaryMediaTrack* track,
   const samsung::wasm::ElementaryMediaPacket& packet) {
-  const bool measure = g_Instance != nullptr &&
-    g_Instance->ShouldMeasureEmssAudioTiming();
-  const auto start = measure ? std::chrono::steady_clock::now()
-    : std::chrono::steady_clock::time_point{};
-  const bool accepted = track != nullptr && track->AppendPacket(packet);
-  if (measure) {
-    const auto elapsed = std::chrono::steady_clock::now() - start;
-    g_Instance->RecordEmssAppendPacketDuration(static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()),
-      accepted);
-  }
-  return accepted;
+  return track != nullptr && track->AppendPacket(packet);
 }
 
 static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, samsung::wasm::SessionId session_id,
@@ -207,7 +177,7 @@ static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, sa
   };
 
   // Attempt to append the packet to the audio track for rendering
-  if (AppendMeasuredAudioPacket(track, pkt)) {
+  if (AppendAudioPacket(track, pkt)) {
     // If successful, update the presentation timestamp for the next packet
     s_pktPts += s_frameDuration;
   } else {
@@ -235,7 +205,7 @@ static void AppendOpusPassthroughPacket(samsung::wasm::ElementaryMediaTrack* tra
     session_id
   };
 
-  if (AppendMeasuredAudioPacket(track, pkt)) {
+  if (AppendAudioPacket(track, pkt)) {
     s_pktPts += s_frameDuration;
     if (!s_LoggedFirstOpusPassthroughPacket) {
       MoonlightInstance::ClLogMessage("Opus passthrough: first compressed packet accepted by EMSS\n");
@@ -315,9 +285,6 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 
   // Initialize packet timestamp and per-session audio bitrate counters.
   s_pktPts = 0s;
-  g_Instance->m_EmssAudioCallbackTiming.Reset();
-  g_Instance->m_EmssAppendPacketTiming.Reset();
-  g_Instance->m_EmssAppendPacketFailures.store(0, std::memory_order_relaxed);
   g_Instance->m_AudioBytesReceived.store(0, std::memory_order_relaxed);
   g_Instance->m_AudioBytesOutput.store(0, std::memory_order_relaxed);
 
@@ -528,7 +495,6 @@ void MoonlightInstance::AudDecCleanup(void) {
   s_OpusDolbyTranscodeErrors = 0;
   if (g_Instance != nullptr) {
     g_Instance->m_OpusToDolbyTranscode.store(false);
-    g_Instance->m_OpusDolbyTranscodeLatencyMs.store(0.0, std::memory_order_relaxed);
   }
   s_DolbyDecoder.Cleanup();
   s_DolbyPcm.clear();
@@ -558,7 +524,6 @@ void MoonlightInstance::AudDecCleanup(void) {
 }
 
 void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLength) {
-  EmssAudioCallbackTimer audioCallbackTimer(g_Instance);
   const int upmixCallbackId = AudDecCaptureSurroundUpmixRequest();
   // Count compressed payload bytes for a measured incoming audio bitrate in the stats overlay.
   if (g_Instance != nullptr && sampleLength > 0 &&
@@ -611,7 +576,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       0, 0, 0, 1,
       g_Instance->m_AudioSessionId.load()
     };
-    if (!AppendMeasuredAudioPacket(&g_Instance->m_AudioTrack, compressedPacket)) {
+    if (!AppendAudioPacket(&g_Instance->m_AudioTrack, compressedPacket)) {
       ClLogMessage("Append %s audio packet failed\n", codecName);
       return;
     }
@@ -638,24 +603,15 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       return;
     }
 
-    const bool collectPerformanceStats =
-      g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
-      g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed);
     if (!s_OpusDolbyTranscoder.Transcode(
           reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
-          s_EncodedDolbyPackets, collectPerformanceStats)) {
+          s_EncodedDolbyPackets)) {
       AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
       if (++s_OpusDolbyTranscodeErrors % 100 == 1) {
         ClLogMessage("FFmpeg Opus-to-%s transcoder failed (%d consecutive errors)\n",
           kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3", s_OpusDolbyTranscodeErrors);
       }
       return;
-    }
-    if (collectPerformanceStats &&
-        g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
-      g_Instance->m_OpusDolbyTranscodeLatencyMs.store(
-        s_OpusDolbyTranscoder.GetAverageProcessingLatencyMs(),
-        std::memory_order_relaxed);
     }
 
     // E-AC-3 frame duration is not the 32 ms used by native AC-3/E-AC-3
@@ -687,7 +643,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         0, 0, 0, 1,
         g_Instance->m_AudioSessionId.load()
       };
-      if (!AppendMeasuredAudioPacket(&g_Instance->m_AudioTrack, dolbyPacket)) {
+      if (!AppendAudioPacket(&g_Instance->m_AudioTrack, dolbyPacket)) {
         ClLogMessage("Append FFmpeg-encoded %s packet failed\n",
           kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3");
         AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
@@ -747,7 +703,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       reinterpret_cast<unsigned char*>(s_DolbyPcm.data()),
       0, 0, 0, 1, g_Instance->m_AudioSessionId.load()
     };
-    if (!AppendMeasuredAudioPacket(&g_Instance->m_AudioTrack, pcmPacket)) {
+    if (!AppendAudioPacket(&g_Instance->m_AudioTrack, pcmPacket)) {
       AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
       ClLogMessage("Append FFmpeg-decoded Opus PCM packet failed\n");
       return;
