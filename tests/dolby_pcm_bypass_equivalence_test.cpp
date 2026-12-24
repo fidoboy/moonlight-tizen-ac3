@@ -3553,9 +3553,9 @@ int main() {
   // the real class AppendPcm/SwrContext below. 7.1 E-AC-3 output is not available
   // from the vendored encoder; the separate EMSS integration test covers 7.1 Opus input.
   // Keep the pre-change 640-kbps characterization intact and exercise the
-  // production 384-kbps bitrate separately. The latter's PCM golden is
-  // captured from the validated encoder/decoder run below; both decoders are
-  // still compared packet-by-packet regardless of the optional golden.
+  // production 384-kbps bitrate separately. Its digest is reported for
+  // characterization, while the two real decoder instances are still
+  // compared packet-by-packet; the historical 640-kbps golden stays intact.
   RunLayout("5.1-EAC3-decoder-output-layout", AV_CH_LAYOUT_5POINT1_BACK, 6,
             640000, "a2ae74196f53b5771b480fae99a1bbb10e163723845835c550752b99f522c45f");
   RunLayout("5.1-EAC3-decoder-output-layout", AV_CH_LAYOUT_5POINT1_BACK, 6,
