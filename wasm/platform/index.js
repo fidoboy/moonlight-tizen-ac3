@@ -8730,10 +8730,9 @@ function handleSurroundUpmixFailure(reason, stage, avError) {
 
 function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
   if (surroundUpmixFailed) surroundStatus |= 16;
-  var isWmpEngine = window._activeStreamingEngine === 'ESPLUSPLAYER';
   var requestedMultichannelAudio = requestedAudioConfig === '51Surround' ||
     requestedAudioConfig === '71Surround';
-  var showSurroundUpmix = isWmpEngine && requestedMultichannelAudio &&
+  var showSurroundUpmix = requestedMultichannelAudio &&
     !!(surroundStatus & 1);
   return [
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendWin', 'WIN', [0x5B]) },
@@ -8813,9 +8812,19 @@ function getSurroundUpmixStatus() {
       return status | (surroundUpmixFailed ? 16 : 0);
     });
   }
-  // The manual surround-upmix control is native-engine-only. EMSS uses
-  // FFmpeg's standard channel-layout conversion and must not expose this menu item.
-  return Promise.resolve(0);
+  // EMSS exposes the same status through the WASM message bridge. The native
+  // application backend and WMP streaming engine use their dedicated transport.
+  if (typeof sendMessage !== 'function') {
+    return Promise.reject(new Error('Surround upmix status channel is unavailable.'));
+  }
+  return sendMessage('getSurroundUpmixStatus', []).then(function(status) {
+    status = Number(status);
+    if (!Number.isFinite(status)) {
+      throw new Error('Surround upmix status response is invalid.');
+    }
+    if (status & 16) surroundUpmixFailed = true;
+    return status | (surroundUpmixFailed ? 16 : 0);
+  });
 }
 
 function setSurroundUpmixEnabled(enabled) {
