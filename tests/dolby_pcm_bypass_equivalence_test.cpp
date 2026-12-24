@@ -276,7 +276,7 @@ struct Encoder {
     avcodec_free_context(&context);
   }
 
-  void Initialize(uint64_t layout, int bitrate = 640000) {
+  void Initialize(uint64_t layout, int bitrate = 384000) {
     const AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_EAC3);
     Check(codec != nullptr, "E-AC-3 encoder unavailable");
     context = avcodec_alloc_context3(codec);
@@ -3003,7 +3003,7 @@ void TestEac3BlockDurations() {
     {1, 256, 6144000},
     {2, 512, 2500000},
     {3, 768, 1500000},
-    {6, 1536, 640000}
+    {6, 1536, 384000}
   };
   for (const auto& test : cases) {
     Encoder encoder;
