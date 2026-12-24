@@ -22,6 +22,7 @@ extern "C" {
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include "../moonlight-common-c/src/FfmpegOpusMapping.h"
 
 namespace {
 constexpr int kRate = 48000;
@@ -144,24 +145,10 @@ constexpr std::array<unsigned char, kChannels> kFfmpegVorbisOffset =
 
 std::array<unsigned char, kChannels> CompensateFfmpegVorbisMapping(
     const std::array<unsigned char, kChannels>& incoming) {
-  std::array<unsigned char, kChannels> inverse = {};
-  std::array<bool, kChannels> seen = {};
-  for (size_t i = 0; i < kChannels; ++i) {
-    const unsigned char value = kFfmpegVorbisOffset[i];
-    Check(value < kChannels && !seen[value],
-      "FFmpeg Vorbis offset is not a valid permutation");
-    inverse[value] = static_cast<unsigned char>(i);
-    seen[value] = true;
-  }
-  seen.fill(false);
-  for (unsigned char value : incoming) {
-    Check(value < kChannels && !seen[value],
-      "incoming Opus channel mapping is not a valid permutation");
-    seen[value] = true;
-  }
   std::array<unsigned char, kChannels> compensated = {};
-  for (size_t i = 0; i < kChannels; ++i)
-    compensated[i] = incoming[inverse[i]];
+  Check(MoonlightCompensateFfmpegOpusMapping(
+      incoming.data(), compensated.data(), kChannels, kChannels) != 0,
+    "shared FFmpeg Opus mapping compensation rejected a valid mapping");
   return compensated;
 }
 
@@ -176,8 +163,24 @@ void VerifyCompensationForEveryPermutation() {
     }
     ++tested;
   } while (std::next_permutation(mapping.begin(), mapping.end()));
-  Check(tested == 720, "did not test all 720 six-channel mapping permutations");
-  std::puts("PASS: dynamic Vorbis compensation preserves all 720 valid six-channel mappings.");
+  Check(tested == 720, "did not test all 720 six-channel mapping permutations.");
+
+  const std::array<unsigned char, kChannels> silentChannelMapping =
+    {0, 255, 1, 2, 3, 4};
+  const auto compensatedSilentMapping =
+    CompensateFfmpegVorbisMapping(silentChannelMapping);
+  const std::array<unsigned char, kChannels> expectedSilentMapping =
+    {0, 1, 255, 3, 4, 2};
+  Check(compensatedSilentMapping == expectedSilentMapping,
+    "mapping compensation did not preserve the Opus silent-channel marker");
+
+  std::array<unsigned char, kChannels> invalidMapping = {0, 1, 2, 3, 4, 6};
+  std::array<unsigned char, kChannels> rejectedMapping = {};
+  Check(!MoonlightCompensateFfmpegOpusMapping(
+      invalidMapping.data(), rejectedMapping.data(), kChannels, kChannels),
+    "mapping compensation accepted an out-of-range coded channel");
+
+  std::puts("PASS: shared mapping helper preserves all 720 permutations and Opus silent channels.");
 }
 
 OpusSource MakeAndDecodeOpus(bool stereoOnly = false) {
