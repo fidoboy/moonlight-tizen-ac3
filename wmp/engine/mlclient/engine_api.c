@@ -723,7 +723,6 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
   g_stream_info_prev_decode_us = interval_decode_us;
   g_stream_info_prev_render_us = interval_render_us;
 
-  out->audio_output_bitrate_kbps = out->audio_codec == 5 ? 640u : out->audio_bitrate_kbps;
   g_stream_info_last_time_ms = now_ms;
   g_stream_info_last_video_bytes = video_bytes;
   g_stream_info_last_audio_bytes = audio_bytes;
