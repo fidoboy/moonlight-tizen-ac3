@@ -469,7 +469,14 @@ static void audio_pending_mark_submitted(const wmp_esplus_packet_t *packet,
 {
     uint64_t next_pts;
     __atomic_store_n(&s_audio_codec_active, (int)codec, __ATOMIC_RELEASE);
-    if (!packet || packet->duration_ns == 0) return;
+    if (!packet) return;
+    /* Count encoded Dolby bytes only after ESPlus accepts the packet. Queued
+     * packets are counted here when their retry is eventually accepted. */
+    if (codec == 5 &&
+        __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
+        __atomic_fetch_add(&esplus_stats.audio_bytes_output,
+                           (uint64_t)packet->size, __ATOMIC_RELAXED);
+    if (packet->duration_ns == 0) return;
     next_pts = UINT64_MAX - packet->pts_ns < packet->duration_ns
         ? UINT64_MAX : packet->pts_ns + packet->duration_ns;
     if (!s_audio_pending_pts_initialized ||
@@ -1038,6 +1045,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     __atomic_store_n(&esplus_stats.audio_channels, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.audio_sample_rate, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.audio_bytes_received, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.audio_bytes_output, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.audio_input_channels, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.audio_input_codec, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.audio_transcode_latency_us, 0, __ATOMIC_RELAXED);
