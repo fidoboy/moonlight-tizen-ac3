@@ -90,6 +90,12 @@ emssOption.action();
 assert.ok(messageCalls.some(function(call) {
   return call.name === 'setSurroundUpmixEnabled' && call.args[0] === true;
 }), 'the EMSS menu action must send the runtime upmix enable request');
+const emssDisableOption = findUpmixOption(7, '51Surround');
+assert.strictEqual(emssDisableOption.text, 'Disable surround upmix');
+emssDisableOption.action();
+assert.ok(messageCalls.some(function(call) {
+  return call.name === 'setSurroundUpmixEnabled' && call.args[0] === false;
+}), 'the EMSS menu action must also send the runtime upmix disable request');
 assert.strictEqual(findUpmixOption(3, 'Stereo'), undefined,
   'EMSS must hide the control when only stereo was requested from the host');
 context.window._activeStreamingEngine = 'ESPLUSPLAYER';
