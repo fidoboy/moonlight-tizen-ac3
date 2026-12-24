@@ -54,15 +54,22 @@ OpusFixture MakeOpusFixture() {
   fixture.config.coupledStreams = 2;
   fixture.config.samplesPerFrame = kFrameSamples;
   const std::array<unsigned char, kChannels> sunshineMapping = {
-    0, 2, 1, 3, 4, 5
+    0, 1, 2, 3, 4, 5
   };
-  std::copy(sunshineMapping.begin(), sunshineMapping.end(),
+  // Sunshine's encoder uses its identity 5.1 speaker mapping. FFmpeg 9.0.2's
+  // libopus decoder then applies vorbis_offset {0,2,1,5,3,4} unconditionally,
+  // including for mapping family 255. Pre-compensate the OpusHead mapping
+  // with the inverse permutation so the AVFrame planes retain speaker order.
+  const std::array<unsigned char, kChannels> ffmpegCompensatedMapping = {
+    0, 2, 1, 4, 5, 3
+  };
+  std::copy(ffmpegCompensatedMapping.begin(), ffmpegCompensatedMapping.end(),
     fixture.config.mapping);
 
   int error = OPUS_OK;
   OpusMSEncoder* encoder = opus_multistream_encoder_create(
     kRate, kChannels, fixture.config.streams, fixture.config.coupledStreams,
-    fixture.config.mapping, OPUS_APPLICATION_AUDIO, &error);
+    sunshineMapping.data(), OPUS_APPLICATION_AUDIO, &error);
   Check(encoder != nullptr && error == OPUS_OK,
     "create 5.1 Opus multistream encoder");
   Check(opus_multistream_encoder_ctl(encoder, OPUS_SET_BITRATE(384000)) == OPUS_OK,
@@ -325,7 +332,7 @@ int main() {
   av_log_set_level(AV_LOG_ERROR);
   const OpusFixture fixture = MakeOpusFixture();
   const auto opusPlaneRms = MeasureDecodedOpusPlanes(fixture);
-  std::printf("Standalone Opus decoder planes (identity mapping, sample-format independent):");
+  std::printf("Standalone Opus decoder planes (FFmpeg-remap-compensated OpusHead):");
   for (int ch = 0; ch < kChannels; ++ch)
     std::printf(" ch%d=%.7f", ch, opusPlaneRms[static_cast<size_t>(ch)]);
   std::printf("\\n");
