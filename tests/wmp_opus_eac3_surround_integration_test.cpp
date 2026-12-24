@@ -46,16 +46,15 @@ OpusFixture MakeOpusFixture() {
   OpusFixture fixture;
   fixture.config.sampleRate = kRate;
   fixture.config.channelCount = kChannels;
-  // Reproduce Sunshine's normal-quality 5.1 negotiation. Sunshine's
-  // internal speaker mapping is FL, FR, FC, LFE, BL, BR (identity).
-  // It advertises 642012453 in RTSP to compensate for Moonlight's legacy
-  // GFE channel rotation; Moonlight normalizes that announcement back to
-  // this identity mapping before constructing the Opus decoder.
+  // Diagnostic mapping permutation: the identity-mapping fixture below
+  // proved that the encoder/decoder pair places input FR in decoded plane 2.
+  // Swap mapping entries 1 and 2 to test whether that restores semantic
+  // FL/FR order through the complete production WMP path.
   fixture.config.streams = 4;
   fixture.config.coupledStreams = 2;
   fixture.config.samplesPerFrame = kFrameSamples;
   const std::array<unsigned char, kChannels> sunshineMapping = {
-    0, 1, 2, 3, 4, 5
+    0, 2, 1, 3, 4, 5
   };
   std::copy(sunshineMapping.begin(), sunshineMapping.end(),
     fixture.config.mapping);
