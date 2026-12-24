@@ -749,7 +749,8 @@ static void test_opus_passthrough(const audio_test_layout_t *layout)
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
 
     assert(g_audio_info.mime_type == WMP_ESPLUS_AUDIO_MIME_OPUS);
-    assert((AudEsplus_GetSurroundUpmixStatus() & 3) == 0);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) ==
+        (layout->channels >= 6 ? 1 : 0));
     assert(g_audio_info.channels == (uint32_t)layout->channels && g_audio_info.sample_rate == 48000);
     assert(g_audio_info.codec_data_size == (layout->channels == 2 ? 19u : 21u + (uint32_t)layout->channels));
     assert(memcmp(g_audio_info.codec_data, "OpusHead", 8) == 0);
@@ -931,7 +932,8 @@ static void test_opus_ffmpeg_fallback(const audio_test_layout_t *layout)
     AudEsplus_SetDolbyPassthroughEnabled(0);
     AudEsplus_FillCallbacks(&callbacks);
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
-    assert((AudEsplus_GetSurroundUpmixStatus() & 3) == 0);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) ==
+        (layout->channels >= 6 ? 1 : 0));
     /* Keep the FFmpeg Opus decoder ready, but do not use it unless ESPlus rejects OPUS. */
     assert(g_opus_ffmpeg_init_calls == 1);
     assert(g_decoder_is_opus == 1);
