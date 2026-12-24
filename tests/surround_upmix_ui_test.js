@@ -85,7 +85,9 @@ assert.strictEqual(findUpmixOption(3, '51Surround'), undefined,
 context.window._activeStreamingEngine = 'EMSS';
 const emssOption = findUpmixOption(3, '51Surround');
 assert.ok(emssOption,
-  'EMSS must expose the manual control when multichannel upmix is available');
+  'EMSS must show the control for a host-negotiated multichannel session');
+assert.strictEqual(emssOption.disabled, false,
+  'EMSS enables the control when FFmpeg converts between multichannel layouts');
 emssOption.action();
 assert.ok(messageCalls.some(function(call) {
   return call.name === 'setSurroundUpmixEnabled' && call.args[0] === true;
@@ -96,24 +98,39 @@ emssDisableOption.action();
 assert.ok(messageCalls.some(function(call) {
   return call.name === 'setSurroundUpmixEnabled' && call.args[0] === false;
 }), 'the EMSS menu action must also send the runtime upmix disable request');
-assert.ok(findUpmixOption(3, 'Stereo'),
-  'EMSS visibility must follow the active FFmpeg conversion, not the requested layout');
+
+const emssPassthroughOption = findUpmixOption(1, '51Surround');
+assert.ok(emssPassthroughOption,
+  'EMSS must show the control for multichannel host input even when audio is passed directly');
+assert.strictEqual(emssPassthroughOption.disabled, true,
+  'EMSS passthrough must leave the visible control disabled');
+const emssDownmixOption = findUpmixOption(1, 'Stereo');
+assert.ok(emssDownmixOption,
+  'EMSS must keep the control visible when FFmpeg converts multichannel input to stereo');
+assert.strictEqual(emssDownmixOption.disabled, true,
+  'a conversion with fewer than six output channels must not enable the filter');
 assert.strictEqual(findUpmixOption(0, '51Surround'), undefined,
-  'EMSS must hide the control when no eligible FFmpeg conversion is active');
+  'EMSS must hide the control when the host sends fewer than six channels');
+
 context.window._activeStreamingEngine = 'ESPLUSPLAYER';
-assert.ok(findUpmixOption(3, 'Stereo'),
-  'WMP visibility must follow the active FFmpeg conversion, not the requested layout');
-assert.ok(findUpmixOption(3, 'Unknown'),
-  'WMP must not reconstruct active conversion state from an unknown requested layout');
+const wmpAvailableOption = findUpmixOption(3, 'Unknown');
+assert.ok(wmpAvailableOption,
+  'WMP visibility must not be reconstructed from the requested output layout');
+assert.strictEqual(wmpAvailableOption.disabled, false,
+  'WMP enables the control for an active multichannel FFmpeg conversion');
+const wmpPassthroughOption = findUpmixOption(1, '51Surround');
+assert.ok(wmpPassthroughOption,
+  'WMP must show the control for multichannel host input with direct passthrough');
+assert.strictEqual(wmpPassthroughOption.disabled, true,
+  'WMP passthrough must leave the visible control disabled');
 assert.strictEqual(findUpmixOption(0, '51Surround'), undefined,
-  'direct Dolby passthrough must not expose a control without FFmpeg conversion');
+  'WMP must hide the control when the host sends fewer than six channels');
 
 const availableOption = findUpmixOption(3, '51Surround');
 assert.strictEqual(availableOption.disabled, false,
   'a supported and available upmix control starts enabled');
-
 assert.ok(findUpmixOption(3, '71Surround'),
-  'WMP must expose the control when 7.1 was requested and upmix is available');
+  'the host multichannel layout, not the requested output layout, controls visibility');
 
 const terminalBitOption = findUpmixOption(19, '51Surround');
 assert.strictEqual(terminalBitOption.disabled, true,
