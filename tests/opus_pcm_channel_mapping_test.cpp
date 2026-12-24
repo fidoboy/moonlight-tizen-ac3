@@ -7,6 +7,8 @@
 #include <cstring>
 #include <vector>
 
+#include "../moonlight-common-c/src/FfmpegOpusMapping.h"
+
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/channel_layout.h>
@@ -207,14 +209,10 @@ bool HasIdentity(const Fixture& f, const std::vector<double>& matrix,
 
 void TestChannelCount(int channels) {
   const Fixture f = MakeFixture(channels);
-  std::array<uint8_t, 8> compensated = f.mapping;
-  if (channels == 6) {
-    constexpr uint8_t inverse[] = {0, 2, 1, 4, 5, 3};
-    for (int i = 0; i < channels; ++i) compensated[i] = f.mapping[inverse[i]];
-  } else {
-    constexpr uint8_t inverse[] = {0, 2, 1, 6, 7, 4, 5, 3};
-    for (int i = 0; i < channels; ++i) compensated[i] = f.mapping[inverse[i]];
-  }
+  std::array<uint8_t, 8> compensated = {};
+  Check(MoonlightCompensateFfmpegOpusMapping(
+      f.mapping.data(), compensated.data(), channels, f.streams + f.coupled),
+    "shared production mapping helper accepts the 5.1/7.1 fixture");
 
   const auto originalPcm = Decode(f, f.mapping.data());
   const auto compensatedPcm = Decode(f, compensated.data());
