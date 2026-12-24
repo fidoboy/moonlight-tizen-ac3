@@ -35,7 +35,7 @@ void OpusDolbyTranscoder::SetUpmixEnabled(bool enabled) {
     // Publish the reset before enabling so AudioRecv observes both atomics in order.
     m_MatrixResetRequested.store(true, std::memory_order_release);
   }
-  m_UpmixEnabled.store(enabled, std::memory_order_release);
+  m_UpmixEnabled.store(enabled && m_InputChannels >= 6 && m_Channels >= 6, std::memory_order_release);
 }
 
 bool OpusDolbyTranscoder::Initialize(
@@ -333,7 +333,8 @@ bool OpusDolbyTranscoder::Transcode(
       decodedAudioFrame = m_NormalizedFrame;
     }
 
-    if (m_UpmixEnabled.load(std::memory_order_acquire) && m_Channels > 2) {
+    if (m_UpmixEnabled.load(std::memory_order_acquire) &&
+        m_InputChannels >= 6 && m_Channels >= 6) {
 #if MOONLIGHT_SURROUND_UPMIX_USE_MATRIX
       if (m_MatrixResetRequested.exchange(false, std::memory_order_acq_rel)) {
         surround_matrix_init(&m_MatrixState, 48000);
