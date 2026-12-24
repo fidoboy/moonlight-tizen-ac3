@@ -429,7 +429,8 @@ c++ "${EQUIVALENCE_FLAGS[@]}" -I"$ROOT/wasm" \
     "$ROOT/tests/emss_matrix_equivalence_test.cpp" \
     "$ROOT/wasm/opus_dolby_transcoder.cpp" \
     -o "$CANDIDATE_EQ" "${EQUIVALENCE_LIBS[@]}"
-c++ "${EQUIVALENCE_FLAGS[@]}" -I"$BASELINE_DIR" \
+c++ "${EQUIVALENCE_FLAGS[@]}" -DMOONLIGHT_TEST_PRECOMPENSATED_MAPPING \
+    -I"$BASELINE_DIR" \
     "$ROOT/tests/emss_matrix_equivalence_test.cpp" \
     "$BASELINE_DIR/opus_dolby_transcoder.cpp" \
     -o "$BASELINE_EQ" "${EQUIVALENCE_LIBS[@]}"
