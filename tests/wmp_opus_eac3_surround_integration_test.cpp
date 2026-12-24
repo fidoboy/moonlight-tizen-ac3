@@ -6,6 +6,7 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
 #include <libavutil/mem.h>
+#include <libavutil/log.h>
 #include <opus_multistream.h>
 }
 
@@ -116,8 +117,12 @@ void CaptureEac3Frame(AVFrame* frame,
     AV_CHAN_LOW_FREQUENCY, AV_CHAN_BACK_LEFT, AV_CHAN_BACK_RIGHT
   };
   for (int channel = 0; channel < kChannels; ++channel) {
-    const int index = av_channel_layout_index_from_channel(
+    int index = av_channel_layout_index_from_channel(
       &frame->ch_layout, ids[static_cast<size_t>(channel)]);
+    if (channel == 4 && index < 0)
+      index = av_channel_layout_index_from_channel(&frame->ch_layout, AV_CHAN_SIDE_LEFT);
+    if (channel == 5 && index < 0)
+      index = av_channel_layout_index_from_channel(&frame->ch_layout, AV_CHAN_SIDE_RIGHT);
     Check(index >= 0, "decoded E-AC-3 layout is missing an expected speaker");
     const float* plane = reinterpret_cast<const float*>(
       frame->extended_data[index]);
@@ -209,7 +214,7 @@ int main() {
   const auto upmixed = RunWmpPipeline(fixture, true, upmixedPackets);
 
   const std::array<const char*, kChannels> names = {
-    "FL", "FR", "FC", "LFE", "BL", "BR"
+    "FL", "FR", "FC", "LFE", "SL/BL", "SR/BR"
   };
   bool bypassFrontsOnly = true;
   bool upmixFiveChannels = true;
