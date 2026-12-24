@@ -5,10 +5,12 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
+#include <libavutil/error.h>
 #include <libavutil/mem.h>
 #include <opus_multistream.h>
 }
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -21,7 +23,7 @@ namespace {
 constexpr int kRate = 48000;
 constexpr int kChannels = 6;
 constexpr int kFrameSamples = 960;
-constexpr int kPacketCount = 200; // 4 seconds; exactly 125 E-AC-3 frames at 1536 samples.
+constexpr int kPacketCount = 201; // 4.02 seconds; enough to cover the filter hop tail and emit 125 E-AC-3 frames.
 constexpr double kFrequency = 440.0;
 constexpr double kAmplitude = 0.25;
 constexpr double kPi = 3.14159265358979323846;
@@ -192,7 +194,7 @@ std::array<ChannelCapture, kChannels> RunWmpPipeline(
   }
   transcoder.Cleanup();
   Check(encodedPackets.size() == 125,
-    "4-second input did not produce the expected 125 E-AC-3 frames");
+    "4.02-second input did not produce the expected 125 E-AC-3 frames");
   return DecodeEac3(encodedPackets);
 }
 
@@ -214,7 +216,7 @@ int main() {
   bool upmixFiveChannels = true;
   std::printf("Pipeline: 5.1 PCM -> 5.1 Opus multistream -> production WMP "
     "OpusDolbyTranscoder -> 5.1 E-AC-3 -> FFmpeg E-AC-3 decoder\n");
-  std::printf("Input: 4.000 s, 48 kHz, FL=440 Hz, FR=440 Hz (+90 deg), "
+  std::printf("Input: 4.020 s, 48 kHz, FL=440 Hz, FR=440 Hz (+90 deg), "
     "FC/LFE/BL/BR=silence; Opus packets=%zu; E-AC-3 frames=%zu\n",
     fixture.packets.size(), upmixedPackets.size());
   std::printf("Route | channel | samples | non-zero | peak | RMS | 440-Hz amplitude\n");
