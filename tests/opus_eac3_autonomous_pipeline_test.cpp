@@ -56,6 +56,10 @@ float ReadPcmSample(const uint8_t* p, AVSampleFormat format) {
   }
 }
 
+// Forward declaration: the mapping implementation follows the decoder helper.
+std::array<unsigned char, kChannels> CompensateFfmpegVorbisMapping(
+    const std::array<unsigned char, kChannels>& incoming);
+
 std::vector<float> DecodeOpusWithFfmpeg(
     const std::vector<std::vector<unsigned char>>& packets) {
   const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_OPUS);
