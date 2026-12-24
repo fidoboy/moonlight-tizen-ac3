@@ -470,9 +470,9 @@ static void audio_pending_mark_submitted(const wmp_esplus_packet_t *packet,
     uint64_t next_pts;
     __atomic_store_n(&s_audio_codec_active, (int)codec, __ATOMIC_RELEASE);
     if (!packet) return;
-    /* Count encoded Dolby bytes only after ESPlus accepts the packet. Queued
-     * packets are counted here when their retry is eventually accepted. */
-    if (codec == 5 &&
+    /* Count the actual output of any active FFmpeg conversion only after
+     * ESPlus accepts the packet. Queued packets are counted on successful retry. */
+    if (audio_ffmpeg_conversion_active() &&
         __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
         __atomic_fetch_add(&esplus_stats.audio_bytes_output,
                            (uint64_t)packet->size, __ATOMIC_RELAXED);
@@ -1384,15 +1384,21 @@ static void ar_decodePlay(char *data, int len)
             goto producer_done;
         }
         audio_surround_upmix_complete(upmix_request_id, 1);
-        if (samples > 0 && pcm != NULL &&
-            pulseaudio_backend_write(pcm, samples) != 0) {
-            __atomic_store_n(&s_pulseaudio_failed, 1, __ATOMIC_RELEASE);
-            audio_clear_ffmpeg_conversion();
-            mldiag_pulseaudio_error("audio_queue_write", -1,
-                                    s_channel_count, s_sample_rate);
-            ALOG("PulseAudio PCM queue rejected data; terminating stream without fallback\n");
-            LiReportVideoRendererError();
-            goto producer_done;
+        if (samples > 0 && pcm != NULL) {
+            if (pulseaudio_backend_write(pcm, samples) != 0) {
+                __atomic_store_n(&s_pulseaudio_failed, 1, __ATOMIC_RELEASE);
+                audio_clear_ffmpeg_conversion();
+                mldiag_pulseaudio_error("audio_queue_write", -1,
+                                        s_channel_count, s_sample_rate);
+                ALOG("PulseAudio PCM queue rejected data; terminating stream without fallback\n");
+                LiReportVideoRendererError();
+                goto producer_done;
+            }
+            if (audio_ffmpeg_conversion_active() &&
+                __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
+                __atomic_fetch_add(&esplus_stats.audio_bytes_output,
+                    (uint64_t)samples * (uint64_t)s_channel_count * sizeof(*pcm),
+                    __ATOMIC_RELAXED);
         }
         if (__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
             __atomic_store_n(&esplus_stats.audio_transcode_latency_us,
