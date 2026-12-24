@@ -610,11 +610,11 @@ void TestPcmRoute(int channels) {
   const auto upmixed = RunPcmDecode(fixture, true);
   Check(!bypass.empty() && !upmixed.empty(), "PCM route comparison has no samples");
   const size_t compared = std::min(bypass.size(), upmixed.size());
-  Check(std::equal(bypass.begin(), bypass.begin() + compared, upmixed.begin()),
-    "manual surround-upmix toggle must not alter EMSS PCM output");
+  Check(!std::equal(bypass.begin(), bypass.begin() + compared, upmixed.begin()),
+    "manual surround-upmix toggle must alter eligible EMSS PCM output");
   Check(bypass.size() == upmixed.size(),
-    "EMSS PCM output size changed when the native-only upmix toggle changed");
-  std::printf("PASS: EMSS Opus-to-PCM %d-channel input ignores the native-only upmix toggle\n",
+    "EMSS PCM output size changed when the surround filter was toggled");
+  std::printf("PASS: EMSS Opus-to-PCM %d-channel input applies the optional surround filter\n",
     channels);
 }
 
