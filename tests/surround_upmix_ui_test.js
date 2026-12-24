@@ -18,6 +18,7 @@ assert.ok(handlerStart >= 0 && statusStart > handlerStart &&
 const upmixFunctions = source.slice(handlerStart, stopStart);
 const buttonState = {disabled: false, ariaDisabled: null, label: ''};
 const snackbars = [];
+const messageCalls = [];
 const context = {
   surroundUpmixFailed: false,
   surroundUpmixFailureReason: null,
@@ -41,6 +42,7 @@ const context = {
   snackbarLog: function(message) { snackbars.push(message); },
   sendKeysMenuOption: function(id, label) { return {id: id, text: label, action: function() {}}; },
   sendMessage: function(name, args) {
+    messageCalls.push({name: name, args: args});
     if (name === 'getSurroundUpmixStatus') return Promise.resolve(3);
     if (name === 'setSurroundUpmixEnabled') return Promise.resolve(true);
     return Promise.reject(new Error('Unexpected message: ' + name));
@@ -77,8 +79,13 @@ function findUpmixOption(status, requestedAudioConfig) {
   return group && group.option;
 }
 
-assert.ok(findUpmixOption(3, '51Surround'),
+const emssOption = findUpmixOption(3, '51Surround');
+assert.ok(emssOption,
   'EMSS must expose the manual control when multichannel upmix is available');
+emssOption.action();
+assert.ok(messageCalls.some(function(call) {
+  return call.name === 'setSurroundUpmixEnabled' && call.args[0] === true;
+}), 'the EMSS menu action must send the runtime upmix enable request');
 assert.strictEqual(findUpmixOption(3, 'Stereo'), undefined,
   'EMSS must hide the control when only stereo was requested from the host');
 context.window._activeStreamingEngine = 'ESPLUSPLAYER';
