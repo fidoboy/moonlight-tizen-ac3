@@ -46,16 +46,18 @@ OpusFixture MakeOpusFixture() {
   OpusFixture fixture;
   fixture.config.sampleRate = kRate;
   fixture.config.channelCount = kChannels;
-  // Match Moonlight's hard-coded 5.1 normal-quality Opus configuration
-  // from RtspConnection.c: four streams, two coupled streams, with its
-  // normalized FL, FR, FC, LFE, BL, BR channel mapping.
+  // Reproduce Sunshine's normal-quality 5.1 negotiation. Sunshine's
+  // internal speaker mapping is FL, FR, FC, LFE, BL, BR (identity).
+  // It advertises 642012453 in RTSP to compensate for Moonlight's legacy
+  // GFE channel rotation; Moonlight normalizes that announcement back to
+  // this identity mapping before constructing the Opus decoder.
   fixture.config.streams = 4;
   fixture.config.coupledStreams = 2;
   fixture.config.samplesPerFrame = kFrameSamples;
-  const std::array<unsigned char, kChannels> moonlightMapping = {
-    0, 4, 1, 5, 2, 3
+  const std::array<unsigned char, kChannels> sunshineMapping = {
+    0, 1, 2, 3, 4, 5
   };
-  std::copy(moonlightMapping.begin(), moonlightMapping.end(),
+  std::copy(sunshineMapping.begin(), sunshineMapping.end(),
     fixture.config.mapping);
 
   int error = OPUS_OK;
