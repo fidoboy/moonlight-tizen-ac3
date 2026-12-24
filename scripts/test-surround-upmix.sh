@@ -200,7 +200,7 @@ c++ -std=c++17 -O2 -Wall -Wextra \
     -I"$PREFIX/include" \
     "$ROOT/tests/opus_eac3_autonomous_pipeline_test.cpp" \
     -o "$AUTONOMOUS_TEST_BINARY" \
-    $(pkg-config --static --cflags --libs libavcodec libavutil) \
+    $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
     $(pkg-config --static --cflags --libs opus) \
     -lm -pthread
 
