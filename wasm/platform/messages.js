@@ -2055,7 +2055,6 @@ function getPerformanceStatsRowLabel(rowId) {
     audioInput: 'Audio input:',
     videoFps: 'Video FPS:',
     audioBitrate: 'Audio bitrate:',
-    audioInputBitrate: 'Audio input bitrate:',
     audioTranscode: 'Audio transcode:',
     dolbyDecode: 'Dolby decode:',
     audioDelay: 'Audio delay:',
@@ -2080,7 +2079,6 @@ function getPerformanceStatsRowId(sourceLine) {
     case 'Audio input': return 'audioInput';
     case 'Video FPS': return 'videoFps';
     case 'Audio bitrate': return 'audioBitrate';
-    case 'Audio input bitrate': return 'audioInputBitrate';
     case 'Audio transcode': return 'audioTranscode';
     case 'Dolby decode': return 'dolbyDecode';
     case 'Audio delay': return 'audioDelay';
@@ -3844,7 +3842,7 @@ function handleMessage(msg) {
     }
     var allowedLayoutRows = [
       'videoStream', 'audioStream', 'audioInput', 'videoFps', 'audioBitrate',
-      'audioInputBitrate', 'audioTranscode', 'dolbyDecode', 'audioDelay',
+      'audioTranscode', 'dolbyDecode', 'audioDelay',
       'audioFec', 'frameRates', 'incomingBitrate', 'framesMissing',
       'networkLatency', 'decodingTime', 'frameQueueDelay', 'rendererSubmitTime',
       'captureTiming'
@@ -3857,15 +3855,11 @@ function handleMessage(msg) {
       }) &&
       (layoutContract.audioEnabled ||
         !layoutContract.rows.some(function(rowId) {
-          return ['audioStream', 'audioInput', 'audioBitrate', 'audioInputBitrate',
+          return ['audioStream', 'audioInput', 'audioBitrate',
             'audioTranscode', 'dolbyDecode', 'audioDelay', 'audioFec'].indexOf(rowId) !== -1;
         })) &&
       (layoutContract.rows.indexOf('audioInput') === -1 ||
         layoutContract.rows.indexOf('audioStream') !== -1) &&
-      (layoutContract.rows.indexOf('audioInputBitrate') === -1 ||
-        layoutContract.rows.indexOf('audioTranscode') !== -1) &&
-      (layoutContract.rows.indexOf('audioTranscode') === -1 ||
-        layoutContract.rows.indexOf('audioInputBitrate') !== -1) &&
       layoutContract.rows.indexOf('videoStream') !== -1 &&
       layoutContract.rows.indexOf('videoFps') !== -1 &&
       layoutContract.rows.indexOf('frameRates') !== -1 &&
