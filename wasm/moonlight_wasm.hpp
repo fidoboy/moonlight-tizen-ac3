@@ -495,6 +495,7 @@ MessageResult cancelRequest();
 
 void toggleStats();
 void AudDecSetSurroundUpmixEnabled(bool enabled);
+bool AudDecHasMultichannelInput();
 bool AudDecIsSurroundUpmixAvailable();
 void AudDecCompleteSurroundUpmixRequest(bool success);
 void AudDecCompleteSurroundUpmixRequestForPacket(int callbackId, bool success);
