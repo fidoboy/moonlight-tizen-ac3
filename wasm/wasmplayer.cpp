@@ -2396,6 +2396,21 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
     : "";
   append("Audio stream: %s%s [%s] (%s, %d channels)\n",
     audioCodec, qualityMarker, decodingMode, layout, channels);
+
+  // The Opus-to-Dolby path reports its measured input codec and bitrate
+  // together in the live stats row. Preserve the metadata-only row for other
+  // codec conversions.
+  const bool ac3Negotiated = LiIsAc3AudioNegotiated();
+  const bool eac3Negotiated = LiIsEac3AudioNegotiated();
+  const int inputCodec = eac3Negotiated ? kAudioTrackCodecEac3 :
+    ac3Negotiated ? kAudioTrackCodecAc3 : kAudioTrackCodecOpus;
+  if (!opusToDolbyFallback &&
+      registeredAudioCodec != kAudioTrackCodecUnknown &&
+      inputCodec != registeredAudioCodec) {
+    const char* audioInputCodec = eac3Negotiated ? "E-AC-3" :
+      ac3Negotiated ? "AC-3" : "OPUS";
+    append("Audio input: %s\n", audioInputCodec);
+  }
 }
 
 void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int length) {
