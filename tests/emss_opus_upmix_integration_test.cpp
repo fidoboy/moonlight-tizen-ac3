@@ -1,6 +1,7 @@
 #include "Limelight.h"
 #include "dolby_decoder.hpp"
 #include "opus_dolby_transcoder.hpp"
+#include "../moonlight-common-c/src/FfmpegOpusMapping.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -41,15 +42,15 @@ struct OpusFixture {
   std::vector<std::vector<uint8_t>> packets;
 };
 
-OpusFixture MakeOpusFixture(int channels, int packetCount) {
+OpusFixture MakeOpusFixture(int channels, int packetCount, bool stereoProgramme = false) {
   Check(channels == 2 || channels == 6 || channels == 8,
     "fixture channel count must be stereo, 5.1 or 7.1");
 
   OpusFixture fixture;
   fixture.config.sampleRate = kSampleRate;
   fixture.config.channelCount = channels;
-  fixture.config.streams = channels == 2 ? 1 : channels;
-  fixture.config.coupledStreams = channels == 2 ? 1 : 0;
+  fixture.config.streams = channels == 2 ? 1 : (channels == 6 ? 4 : 5);
+  fixture.config.coupledStreams = channels == 2 ? 1 : (channels == 6 ? 2 : 3);
   fixture.config.samplesPerFrame = kFrameSamples;
   for (int channel = 0; channel < channels; ++channel) {
     fixture.config.mapping[channel] = static_cast<unsigned char>(channel);
@@ -77,11 +78,24 @@ OpusFixture MakeOpusFixture(int channels, int packetCount) {
   for (int frame = 0; frame < packetCount; ++frame) {
     for (int sample = 0; sample < kFrameSamples; ++sample) {
       for (int channel = 0; channel < channels; ++channel) {
-        const double frequency = 180.0 + channel * 73.0;
-        const double phase = (frame * kFrameSamples + sample) * frequency *
-          6.283185307179586 / kSampleRate;
-        input[static_cast<size_t>(sample) * channels + channel] =
-          static_cast<float>(0.12 * std::sin(phase));
+        const int64_t absolute = static_cast<int64_t>(frame) * kFrameSamples + sample;
+        if (stereoProgramme) {
+          if (channel < 2) {
+            const double phase = 2.0 * 3.14159265358979323846 * 440.0 *
+              absolute / kSampleRate + (channel == 1 ? 3.14159265358979323846 / 2.0 : 0.0);
+            const double bassPhase = 2.0 * 3.14159265358979323846 * 80.0 *
+              absolute / kSampleRate + (channel == 1 ? 3.14159265358979323846 / 2.0 : 0.0);
+            input[static_cast<size_t>(sample) * channels + channel] =
+              static_cast<float>(0.25 * std::sin(phase) + 0.15 * std::sin(bassPhase));
+          } else {
+            input[static_cast<size_t>(sample) * channels + channel] = 0.0f;
+          }
+        } else {
+          const double frequency = 180.0 + channel * 73.0;
+          const double phase = absolute * frequency * 6.283185307179586 / kSampleRate;
+          input[static_cast<size_t>(sample) * channels + channel] =
+            static_cast<float>(0.12 * std::sin(phase));
+        }
       }
     }
     const int packetSize = channels == 2
@@ -239,8 +253,16 @@ static bool RunIndependentPipelineDiagnostic(
     if (fixture.config.channelCount > 2) {
       head[19] = static_cast<uint8_t>(fixture.config.streams);
       head[20] = static_cast<uint8_t>(fixture.config.coupledStreams);
+      uint8_t compensatedMapping[8] = {};
+      if (!MoonlightCompensateFfmpegOpusMapping(
+            fixture.config.mapping, compensatedMapping,
+            fixture.config.channelCount,
+            fixture.config.streams + fixture.config.coupledStreams)) {
+        std::fprintf(stderr, "STAGE DIAGNOSTIC: invalid Opus mapping in independent pipeline\n");
+        goto cleanup;
+      }
       for (int i = 0; i < fixture.config.channelCount; ++i) {
-        head[21 + i] = fixture.config.mapping[i];
+        head[21 + i] = compensatedMapping[i];
       }
     }
   }
@@ -641,6 +663,95 @@ void TestEac3Route(int inputChannels) {
     inputChannels);
 }
 
+std::array<double, 6> MeasureEac3ToneAmplitudes(
+  const std::vector<std::vector<uint8_t>>& packets, double frequency) {
+  const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_EAC3);
+  Check(codec != nullptr, "find E-AC-3 decoder for channel tone verification");
+  AVCodecContext* decoder = avcodec_alloc_context3(codec);
+  AVFrame* frame = av_frame_alloc();
+  Check(decoder != nullptr && frame != nullptr, "allocate E-AC-3 tone decoder");
+  decoder->thread_count = 1;
+  Check(avcodec_open2(decoder, codec, nullptr) >= 0, "open E-AC-3 tone decoder");
+
+  const std::array<enum AVChannel, 6> ids = {
+    AV_CHAN_FRONT_LEFT, AV_CHAN_FRONT_RIGHT, AV_CHAN_FRONT_CENTER,
+    AV_CHAN_LOW_FREQUENCY, AV_CHAN_SIDE_LEFT, AV_CHAN_SIDE_RIGHT
+  };
+  std::array<double, 6> inPhase{};
+  std::array<double, 6> quadrature{};
+  uint64_t sampleOffset = 0;
+  auto drain = [&]() {
+    while (true) {
+      const int result = avcodec_receive_frame(decoder, frame);
+      if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) return;
+      Check(result >= 0, "decode E-AC-3 while measuring channel tones");
+      Check(frame->format == AV_SAMPLE_FMT_FLTP &&
+        frame->ch_layout.nb_channels == 6 && frame->sample_rate == kSampleRate,
+        "E-AC-3 tone decoder returned an unexpected PCM format");
+      for (size_t channel = 0; channel < ids.size(); ++channel) {
+        int index = av_channel_layout_index_from_channel(&frame->ch_layout, ids[channel]);
+        if (channel == 4 && index < 0)
+          index = av_channel_layout_index_from_channel(&frame->ch_layout, AV_CHAN_BACK_LEFT);
+        if (channel == 5 && index < 0)
+          index = av_channel_layout_index_from_channel(&frame->ch_layout, AV_CHAN_BACK_RIGHT);
+        Check(index >= 0, "E-AC-3 tone output is missing a 5.1 speaker");
+        const float* plane = reinterpret_cast<const float*>(frame->extended_data[index]);
+        for (int i = 0; i < frame->nb_samples; ++i) {
+          const double phase = 2.0 * 3.14159265358979323846 * frequency *
+            static_cast<double>(sampleOffset + static_cast<uint64_t>(i)) / kSampleRate;
+          inPhase[channel] += plane[i] * std::cos(phase);
+          quadrature[channel] += plane[i] * std::sin(phase);
+        }
+      }
+      sampleOffset += static_cast<uint64_t>(frame->nb_samples);
+      av_frame_unref(frame);
+    }
+  };
+
+  for (const auto& bytes : packets) {
+    AVPacket* packet = av_packet_alloc();
+    Check(packet != nullptr && av_new_packet(packet, static_cast<int>(bytes.size())) >= 0,
+      "allocate E-AC-3 tone packet");
+    std::memcpy(packet->data, bytes.data(), bytes.size());
+    const int sent = avcodec_send_packet(decoder, packet);
+    av_packet_free(&packet);
+    Check(sent >= 0, "submit E-AC-3 tone packet");
+    drain();
+  }
+  Check(avcodec_send_packet(decoder, nullptr) >= 0, "flush E-AC-3 tone decoder");
+  drain();
+  av_frame_free(&frame);
+  avcodec_free_context(&decoder);
+
+  std::array<double, 6> amplitudes{};
+  for (size_t channel = 0; channel < amplitudes.size(); ++channel) {
+    amplitudes[channel] = sampleOffset > 0
+      ? 2.0 * std::hypot(inPhase[channel], quadrature[channel]) / sampleOffset
+      : 0.0;
+  }
+  return amplitudes;
+}
+
+void TestEac3SixChannelStereoProgrammeUpmix() {
+  const OpusFixture fixture = MakeOpusFixture(6, 201, true);
+  const auto encoded = RunDolbyTranscode(fixture, true);
+  Check(DecodeEac3ChannelCount(encoded) == 6,
+    "six-channel stereo-programme upmix did not encode E-AC-3 5.1");
+
+  const auto programme = MeasureEac3ToneAmplitudes(encoded, 440.0);
+  const auto bass = MeasureEac3ToneAmplitudes(encoded, 80.0);
+  const std::array<const char*, 6> names = {"FL", "FR", "FC", "LFE", "SL", "SR"};
+  for (size_t channel : {size_t(0), size_t(1), size_t(2), size_t(4), size_t(5)}) {
+    std::printf("EMSS E-AC-3 %s 440-Hz amplitude %.8f\n", names[channel], programme[channel]);
+    Check(programme[channel] >= 0.01,
+      "EMSS surround filter did not expand stereo programme into every main 5.1 channel");
+  }
+  std::printf("EMSS E-AC-3 LFE 80-Hz amplitude %.8f\n", bass[3]);
+  Check(bass[3] >= 0.01,
+    "EMSS surround filter did not synthesize measurable LFE after E-AC-3 round trip");
+  std::puts("PASS: EMSS 5.1 Opus with stereo-only content expands to all six E-AC-3 channels.");
+}
+
 void TestEac3StereoUpmix() {
   const OpusFixture fixture = MakeOpusFixture(2, 16);
   const auto bypass = RunDolbyTranscode(fixture, false);
@@ -664,6 +775,7 @@ int main() {
   TestPcmRoute(8);
   TestEac3Route(6);
   TestEac3Route(8);
+  TestEac3SixChannelStereoProgrammeUpmix();
   TestEac3StereoUpmix();
 
   std::puts("PASS: EMSS Opus PCM and E-AC-3 integration coverage");
