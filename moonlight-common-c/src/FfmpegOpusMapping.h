@@ -3,15 +3,15 @@
 #include <stdint.h>
 
 /*
- * FFmpeg 9.0.2 libopusdec applies the fixed six-channel Vorbis offset
- * {0, 2, 1, 5, 3, 4} to OpusHead.mapping, including mapping family 255.
- * To preserve the mapping received from the host, pre-compose it with the
- * inverse permutation {0, 2, 1, 4, 5, 3}.
+ * FFmpeg 9.0.2 libopusdec applies fixed Vorbis-order permutations to
+ * OpusHead.mapping, including mapping family 255:
+ *   6ch: {0, 2, 1, 5, 3, 4}; inverse {0, 2, 1, 4, 5, 3}
+ *   8ch: {0, 2, 1, 7, 5, 6, 3, 4}; inverse {0, 2, 1, 6, 7, 4, 5, 3}
+ * Pre-compose the incoming mapping with the inverse to preserve host order.
  *
- * This correction is deliberately limited to six-channel Opus. Other
- * channel counts are copied unchanged because their FFmpeg permutations
- * require separate validation. Opus mapping value 255 (silent channel) is
- * preserved; ordinary entries must reference an existing coded channel.
+ * Other channel counts are copied unchanged. Opus mapping value 255
+ * (silent channel) is preserved; ordinary entries must reference an
+ * existing coded channel.
  *
  * Returns 1 on success and 0 for invalid arguments or mapping values.
  */
@@ -22,6 +22,7 @@ static inline int MoonlightCompensateFfmpegOpusMapping(
     int codedChannels)
 {
     static const uint8_t inverseVorbis6[6] = {0, 2, 1, 4, 5, 3};
+    static const uint8_t inverseVorbis8[8] = {0, 2, 1, 6, 7, 4, 5, 3};
     uint8_t original[8];
     int i;
 
@@ -41,6 +42,10 @@ static inline int MoonlightCompensateFfmpegOpusMapping(
     if (channels == 6) {
         for (i = 0; i < 6; ++i) {
             compensated[i] = original[inverseVorbis6[i]];
+        }
+    } else if (channels == 8) {
+        for (i = 0; i < 8; ++i) {
+            compensated[i] = original[inverseVorbis8[i]];
         }
     } else {
         for (i = 0; i < channels; ++i) {
