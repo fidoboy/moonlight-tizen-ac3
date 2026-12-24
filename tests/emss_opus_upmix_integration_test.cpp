@@ -129,7 +129,7 @@ std::vector<int16_t> RunPcmDecode(const OpusFixture& fixture, bool upmixEnabled)
     if (!decoder.Decode(packet.data(), static_cast<int>(packet.size()),
         pcm, samplesPerChannel)) {
       std::fprintf(stderr,
-        "EMSS PCM decode failed: channels=%d upmix=%d packet=%zu\\n",
+        "EMSS PCM decode failed: channels=%d upmix=%d packet=%zu\n",
         fixture.config.channelCount, upmixEnabled ? 1 : 0, packetIndex);
       Check(false, "decode Opus packet through EMSS PCM route");
     }
