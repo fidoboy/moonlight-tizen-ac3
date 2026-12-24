@@ -2205,6 +2205,11 @@ namespace MoonlightWmpHost
                 .Append(", ").Append(stream.AudioChannels.ToString(CultureInfo.InvariantCulture))
                 .Append(" channels)\n");
 
+            string audioInputCodec = stream.AudioInputCodec == 1 ? "OPUS" :
+                stream.AudioInputCodec == 2 ? "AC-3" :
+                stream.AudioInputCodec == 3 ? "E-AC-3" : null;
+            if (stream.AudioCodec != 5 && audioInputCodec != null && audioInputCodec != audioCodec)
+                text.Append("Audio input: ").Append(audioInputCodec).Append("\n");
             return text.ToString();
         }
 
@@ -2229,7 +2234,8 @@ namespace MoonlightWmpHost
                         stream.AudioCodec == 2 ? "AC-3" :
                         stream.AudioCodec == 1 ? "OPUS" :
                         stream.AudioCodec == 4 || stream.AudioCodec == 6 || stream.AudioCodec == 7 ? "PCM" : "UNKNOWN";
-                    if (audioInputCodec != null && audioInputCodec != audioOutputCodec)
+                    if (stream.AudioCodec == 5 &&
+                        audioInputCodec != null && audioInputCodec != audioOutputCodec)
                         text.Append("Audio input: ").Append(audioInputCodec).Append(" (")
                             .Append(stream.AudioBitrateKbps.ToString(CultureInfo.InvariantCulture))
                             .Append(" kbps)\n");
