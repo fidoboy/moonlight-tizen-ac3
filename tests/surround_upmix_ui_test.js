@@ -40,6 +40,11 @@ const context = {
   t: function(key) { return key; },
   snackbarLog: function(message) { snackbars.push(message); },
   sendKeysMenuOption: function(id, label) { return {id: id, text: label, action: function() {}}; },
+  sendMessage: function(name, args) {
+    if (name === 'getSurroundUpmixStatus') return Promise.resolve(3);
+    if (name === 'setSurroundUpmixEnabled') return Promise.resolve(true);
+    return Promise.reject(new Error('Unexpected message: ' + name));
+  },
   isPerformanceStatsOverlayVisible: function() { return false; },
   togglePerformanceStatsOverlay: function() {},
   console: {error: function() {}},
@@ -72,8 +77,10 @@ function findUpmixOption(status, requestedAudioConfig) {
   return group && group.option;
 }
 
-assert.strictEqual(findUpmixOption(3, '51Surround'), undefined,
-  'EMSS must never expose the manual surround-upmix control');
+assert.ok(findUpmixOption(3, '51Surround'),
+  'EMSS must expose the manual control when multichannel upmix is available');
+assert.strictEqual(findUpmixOption(3, 'Stereo'), undefined,
+  'EMSS must hide the control when only stereo was requested from the host');
 context.window._activeStreamingEngine = 'ESPLUSPLAYER';
 assert.strictEqual(findUpmixOption(3, 'Stereo'), undefined,
   'WMP must hide the control when only stereo was requested from the host');
@@ -134,9 +141,15 @@ assert.strictEqual(snackbars[4], 'Surround upmix failed (7)',
 context.resetSurroundUpmixFailureState();
 
 
+context.window._activeStreamingEngine = 'EMSS';
 context.getSurroundUpmixStatus().then(function(status) {
+  assert.strictEqual(status, 3,
+    'EMSS status is read through the WASM message bridge');
+  context.window._activeStreamingEngine = 'ESPLUSPLAYER';
+  return context.getSurroundUpmixStatus();
+}).then(function(status) {
   assert.strictEqual(status & 16, 16,
-    'a status response containing bit 16 persists terminal state');
+    'a native status response containing bit 16 persists terminal state');
   return context.setSurroundUpmixEnabled(true).then(function() {
     throw new Error('terminal upmix must reject new enable requests');
   }, function(error) {
