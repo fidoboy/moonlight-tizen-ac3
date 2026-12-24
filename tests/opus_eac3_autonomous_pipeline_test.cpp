@@ -62,10 +62,11 @@ std::vector<float> DecodeOpusWithFfmpeg(
   ctx->thread_count = 1;
   ctx->sample_rate = kRate;
 
-  // Family 255 has no universal speaker order. FFmpeg 9.0.2 applies its
-  // Vorbis six-channel offset while parsing this header; use the inverse
-  // permutation here so decoded planes are FL, FR, FC, LFE, BL, BR.
-  const unsigned char decoderMapping[kChannels] = {0, 2, 1, 4, 5, 3};
+  // Match Moonlight's current OpusHead construction exactly: family 255,
+  // Sunshine's identity mapping, 4 streams and 2 coupled streams. FFmpeg
+  // 9.0.2 applies its Vorbis six-channel offset to this custom mapping too;
+  // the resulting plane permutation is intentionally preserved in this
+  // baseline so phase 2 can configure the filter against the real input.
   ctx->extradata_size = 21 + kChannels;
   ctx->extradata = static_cast<uint8_t*>(
     av_mallocz(static_cast<size_t>(ctx->extradata_size) + AV_INPUT_BUFFER_PADDING_SIZE));
@@ -351,11 +352,11 @@ std::vector<float> DecodeEac3(
 int main() {
   const OpusSource source = MakeAndDecodeOpus();
   const auto opusStats = MeasureInterleaved(source.decodedInterleaved);
-  Check(opusStats[0].tone > 0.05 && opusStats[1].tone > 0.05,
-    "decoded Opus does not retain both front-channel tones");
-  for (int ch = 2; ch < kChannels; ++ch)
+  Check(opusStats[0].tone > 0.05 && opusStats[2].tone > 0.05,
+    "FFmpeg Opus decoder did not retain the two encoded front-channel tones");
+  for (int ch : {1, 3, 4, 5})
     Check(opusStats[static_cast<size_t>(ch)].rms < 0.002,
-      "decoded Opus unexpectedly contains signal in a silent source channel");
+      "FFmpeg Opus decoder unexpectedly populated an otherwise silent plane");
 
   const auto eac3Packets = EncodeEac3(source.decodedInterleaved);
   const auto decodedEac3 = DecodeEac3(eac3Packets);
@@ -369,7 +370,7 @@ int main() {
   std::printf("AUTONOMOUS PIPELINE: libopus multistream -> libopus decode -> "
     "FFmpeg E-AC-3 encode -> FFmpeg E-AC-3 decode\n");
   std::printf("Input: %d Opus packets, %d ms each, 48 kHz, 5.1, "
-    "encoder mapping=identity, streams=4, coupled=2; FFmpeg OpusHead mapping compensated for its family-255 channel permutation\n",
+    "encoder/OpusHead mapping=identity, streams=4, coupled=2\n",
     kOpusPackets, kOpusFrameSamples * 1000 / kRate);
   std::printf("Output: %zu E-AC-3 access units, %d kbps, 48 kHz, 5.1-back\n",
     eac3Packets.size(), kBitrate / 1000);
@@ -381,11 +382,11 @@ int main() {
       outputStats[static_cast<size_t>(ch)].rms, outputStats[static_cast<size_t>(ch)].tone);
   }
 
-  Check(outputStats[0].tone > 0.04 && outputStats[1].tone > 0.04,
-    "E-AC-3 round trip did not preserve both front-channel tones");
-  for (int ch = 2; ch < kChannels; ++ch)
+  Check(outputStats[0].tone > 0.04 && outputStats[2].tone > 0.04,
+    "E-AC-3 round trip did not preserve the two decoded Opus signal planes");
+  for (int ch : {1, 3, 4, 5})
     Check(outputStats[static_cast<size_t>(ch)].rms < 0.003,
-      "bypass E-AC-3 round trip introduced material signal into a silent channel");
+      "bypass E-AC-3 round trip introduced material signal into a silent plane");
   std::puts("PASS: autonomous Opus 5.1 -> E-AC-3 5.1 -> decoded PCM round trip.");
   return 0;
 }
