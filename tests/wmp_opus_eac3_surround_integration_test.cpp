@@ -132,13 +132,56 @@ std::array<double, kChannels> MeasureDecodedOpusPlanes(const OpusFixture& fixtur
       const int result = avcodec_receive_frame(decoder, frame);
       if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) return;
       Check(result >= 0, "decode standalone Opus fixture");
-      Check(frame->format == AV_SAMPLE_FMT_FLTP &&
-            frame->ch_layout.nb_channels == kChannels,
-        "standalone Opus decoder did not return six FLTP planes");
+      if (frame->ch_layout.nb_channels != kChannels) {
+        char layout[128] = {};
+        av_channel_layout_describe(&frame->ch_layout, layout, sizeof(layout));
+        std::fprintf(stderr,
+          "Standalone Opus decoder format=%s channels=%d layout=%s\\n",
+          av_get_sample_fmt_name(static_cast<AVSampleFormat>(frame->format)),
+          frame->ch_layout.nb_channels, layout);
+        Check(false, "standalone Opus decoder did not return six channels");
+      }
+      const AVSampleFormat sampleFormat =
+        static_cast<AVSampleFormat>(frame->format);
+      const AVSampleFormat packedFormat = av_get_packed_sample_fmt(sampleFormat);
+      const bool planar = av_sample_fmt_is_planar(sampleFormat) != 0;
+      const int bytesPerSample = av_get_bytes_per_sample(sampleFormat);
+      Check(bytesPerSample > 0, "standalone Opus decoder returned an unsupported sample format");
       for (int ch = 0; ch < kChannels; ++ch) {
-        const float* plane = reinterpret_cast<const float*>(frame->extended_data[ch]);
-        for (int i = 0; i < frame->nb_samples; ++i)
-          sums[static_cast<size_t>(ch)] += static_cast<double>(plane[i]) * plane[i];
+        const uint8_t* plane = planar ? frame->extended_data[ch] : frame->extended_data[0];
+        for (int i = 0; i < frame->nb_samples; ++i) {
+          const int sampleIndex = planar ? i : i * kChannels + ch;
+          const uint8_t* sample = plane + static_cast<size_t>(sampleIndex) * bytesPerSample;
+          double value = 0.0;
+          switch (packedFormat) {
+            case AV_SAMPLE_FMT_U8:
+              value = (static_cast<int>(*sample) - 128) / 128.0;
+              break;
+            case AV_SAMPLE_FMT_S16: {
+              int16_t v; std::memcpy(&v, sample, sizeof(v));
+              value = v / 32768.0;
+              break;
+            }
+            case AV_SAMPLE_FMT_S32: {
+              int32_t v; std::memcpy(&v, sample, sizeof(v));
+              value = v / 2147483648.0;
+              break;
+            }
+            case AV_SAMPLE_FMT_FLT: {
+              float v; std::memcpy(&v, sample, sizeof(v));
+              value = v;
+              break;
+            }
+            case AV_SAMPLE_FMT_DBL: {
+              double v; std::memcpy(&v, sample, sizeof(v));
+              value = v;
+              break;
+            }
+            default:
+              Check(false, "standalone Opus decoder returned an unsupported sample format");
+          }
+          sums[static_cast<size_t>(ch)] += value * value;
+        }
       }
       samples += static_cast<uint64_t>(frame->nb_samples);
       av_frame_unref(frame);
@@ -283,7 +326,7 @@ int main() {
   av_log_set_level(AV_LOG_ERROR);
   const OpusFixture fixture = MakeOpusFixture();
   const auto opusPlaneRms = MeasureDecodedOpusPlanes(fixture);
-  std::printf("Standalone Opus decoder planes (identity mapping):");
+  std::printf("Standalone Opus decoder planes (identity mapping, sample-format independent):");
   for (int ch = 0; ch < kChannels; ++ch)
     std::printf(" ch%d=%.7f", ch, opusPlaneRms[static_cast<size_t>(ch)]);
   std::printf("\\n");
