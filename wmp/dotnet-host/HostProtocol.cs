@@ -2208,7 +2208,9 @@ namespace MoonlightWmpHost
             string audioInputCodec = stream.AudioInputCodec == 1 ? "OPUS" :
                 stream.AudioInputCodec == 2 ? "AC-3" :
                 stream.AudioInputCodec == 3 ? "E-AC-3" : null;
-            if (stream.AudioCodec != 5 && audioInputCodec != null && audioInputCodec != audioCodec)
+            bool opusToEac3Transcoding =
+                stream.AudioInputCodec == 1 && stream.AudioCodec == 3;
+            if (!opusToEac3Transcoding && audioInputCodec != null && audioInputCodec != audioCodec)
                 text.Append("Audio input: ").Append(audioInputCodec).Append("\n");
             return text.ToString();
         }
@@ -2234,13 +2236,14 @@ namespace MoonlightWmpHost
                         stream.AudioCodec == 2 ? "AC-3" :
                         stream.AudioCodec == 1 ? "OPUS" :
                         stream.AudioCodec == 4 || stream.AudioCodec == 6 || stream.AudioCodec == 7 ? "PCM" : "UNKNOWN";
-                    if (stream.AudioCodec == 5 &&
-                        audioInputCodec != null && audioInputCodec != audioOutputCodec)
+                    bool opusToEac3Transcoding =
+                        stream.AudioInputCodec == 1 && stream.AudioCodec == 3;
+                    if (opusToEac3Transcoding && audioInputCodec != null)
                         text.Append("Audio input: ").Append(audioInputCodec).Append(" (")
                             .Append(stream.AudioBitrateKbps.ToString(CultureInfo.InvariantCulture))
                             .Append(" kbps)\n");
 
-                    uint displayedAudioBitrate = stream.AudioCodec == 5
+                    uint displayedAudioBitrate = opusToEac3Transcoding
                         ? stream.AudioOutputBitrateKbps : stream.AudioBitrateKbps;
                     text.Append("Audio bitrate: ")
                         .Append(displayedAudioBitrate.ToString(CultureInfo.InvariantCulture))
