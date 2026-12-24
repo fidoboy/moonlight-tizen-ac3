@@ -356,9 +356,9 @@ std::vector<float> ApplyAutonomousSurroundFilter(const std::vector<float>& input
 
   Check(avfilter_graph_create_filter(&sink, sinkFilter, "upmix_output",
     nullptr, nullptr, graph) >= 0, "create autonomous abuffersink");
-  // The surround filter only negotiates FLTP. Leave abuffersink's format
-  // list unconstrained and let graph negotiation inherit that supported format.
-  Check(avfilter_init_str(sink, nullptr) >= 0, "initialize autonomous sink");
+  // avfilter_graph_create_filter() initializes abuffersink immediately.
+  // Calling avfilter_init_str() a second time returns AVERROR(EINVAL)
+  // ("Filter already initialized"), so leave the sink as created.
   Check(avfilter_link(source, 0, pan, 0) >= 0, "link source to FL/FR pan");
   Check(avfilter_link(pan, 0, surround, 0) >= 0, "link FL/FR pan to surround");
   Check(avfilter_link(surround, 0, sink, 0) >= 0, "link surround to sink");
