@@ -368,7 +368,7 @@ int main() {
   const std::array<const char*, kChannels> names = {
     "FL", "FR", "FC", "LFE", "BL", "BR"
   };
-  std::printf("AUTONOMOUS PIPELINE: libopus multistream -> libopus decode -> "
+  std::printf("AUTONOMOUS PIPELINE: libopus multistream -> FFmpeg/libopus decode -> "
     "FFmpeg E-AC-3 encode -> FFmpeg E-AC-3 decode\n");
   std::printf("Input: %d Opus packets, %d ms each, 48 kHz, 5.1, "
     "encoder/OpusHead mapping=identity, streams=4, coupled=2\n",
