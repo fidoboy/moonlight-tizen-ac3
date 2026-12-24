@@ -122,11 +122,17 @@ std::vector<int16_t> RunPcmDecode(const OpusFixture& fixture, bool upmixEnabled)
   decoder.SetUpmixEnabled(upmixEnabled);
 
   std::vector<int16_t> captured;
-  for (const auto& packet : fixture.packets) {
+  for (size_t packetIndex = 0; packetIndex < fixture.packets.size(); ++packetIndex) {
+    const auto& packet = fixture.packets[packetIndex];
     std::vector<int16_t> pcm;
     int samplesPerChannel = 0;
-    Check(decoder.Decode(packet.data(), static_cast<int>(packet.size()),
-      pcm, samplesPerChannel), "decode Opus packet through EMSS PCM route");
+    if (!decoder.Decode(packet.data(), static_cast<int>(packet.size()),
+        pcm, samplesPerChannel)) {
+      std::fprintf(stderr,
+        "EMSS PCM decode failed: channels=%d upmix=%d packet=%zu\\n",
+        fixture.config.channelCount, upmixEnabled ? 1 : 0, packetIndex);
+      Check(false, "decode Opus packet through EMSS PCM route");
+    }
     if (samplesPerChannel == 0) {
       Check(pcm.empty(), "PCM route returned samples without a sample count");
       continue;
