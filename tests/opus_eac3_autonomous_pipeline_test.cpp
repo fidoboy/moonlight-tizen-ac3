@@ -205,10 +205,18 @@ OpusSource MakeAndDecodeOpus(bool stereoOnly = false) {
       const int64_t n = static_cast<int64_t>(frame) * kOpusFrameSamples + sample;
       for (int ch = 0; ch < kChannels; ++ch) {
         if (stereoOnly) {
-          const double phase = 2.0 * kPi * 440.0 * n / kRate +
+          // A 440-Hz component exercises the five main surround outputs.
+          // An additional 80-Hz component is deliberately placed in the same
+          // FL/FR programme so the surround filter's LFE low-pass path is
+          // exercised and can be verified after E-AC-3 encoding/decoding.
+          const double stereoPhase = 2.0 * kPi * 440.0 * n / kRate +
             (ch == 1 ? kPi / 2.0 : 0.0);
-          source[static_cast<size_t>(sample) * kChannels + ch] =
-            ch < 2 ? static_cast<float>(kAmplitude * std::sin(phase)) : 0.0f;
+          const double bassPhase = 2.0 * kPi * 80.0 * n / kRate +
+            (ch == 1 ? kPi / 2.0 : 0.0);
+          source[static_cast<size_t>(sample) * kChannels + ch] = ch < 2
+            ? static_cast<float>(kAmplitude * std::sin(stereoPhase) +
+                0.15 * std::sin(bassPhase))
+            : 0.0f;
         } else {
           const double phase = 2.0 * kPi * kFrequencies[static_cast<size_t>(ch)] * n / kRate;
           source[static_cast<size_t>(sample) * kChannels + ch] =
@@ -622,17 +630,19 @@ int main() {
   const std::array<const char*, kChannels> outputNames = {"FL", "FR", "FC", "LFE", "BL", "BR"};
   const std::array<int, 5> mainChannels = {0, 1, 2, 4, 5};
   bool fiveChannelsExpanded = true;
-  std::puts("PHASE 2: stereo-only Opus input -> pan FL/FR -> surround -> E-AC-3 round trip");
+  std::puts("PHASE 2: stereo-only Opus (440-Hz programme + 80-Hz bass) -> pan FL/FR -> surround -> E-AC-3 round trip");
   for (int channel : mainChannels) {
     const double tone = MeasureTone(upmixOutput, channel, 440.0);
     std::printf("E-AC-3  %-7s 440 Hz amplitude %.8f\n",
       outputNames[static_cast<size_t>(channel)], tone);
     if (tone < 0.01) fiveChannelsExpanded = false;
   }
-  const double lfeTone = MeasureTone(upmixOutput, 3, 440.0);
-  std::printf("E-AC-3  LFE     440 Hz amplitude %.8f (reported, not required)\n", lfeTone);
+  const double lfeBass = MeasureTone(upmixOutput, 3, 80.0);
+  std::printf("E-AC-3  LFE     80 Hz amplitude %.8f\n", lfeBass);
   Check(fiveChannelsExpanded,
-    "stereo upmix did not preserve the 440-Hz tone in all five main output channels");
-  std::puts("PASS: stereo-only Opus was expanded to FL, FR, FC, BL and BR through the autonomous filter graph.");
+    "stereo upmix did not preserve the 440-Hz programme in all five main output channels");
+  Check(lfeBass >= 0.01,
+    "surround upmix did not synthesize measurable 80-Hz LFE content after E-AC-3 round trip");
+  std::puts("PASS: stereo-only Opus was expanded to all six E-AC-3 output channels through the autonomous filter graph.");
   return 0;
 }
