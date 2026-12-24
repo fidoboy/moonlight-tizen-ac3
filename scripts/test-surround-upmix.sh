@@ -230,6 +230,23 @@ c++ -std=c++17 -O2 -Wall -Wextra -D__STDC_CONSTANT_MACROS \
 
 "$TONE_TEST_BINARY"
 
+# Exercise the complete production WMP Opus 5.1 -> E-AC-3 5.1 route,
+# including host mapping compensation, live upmix graph and synthesized LFE.
+WMP_INTEGRATION_TEST_BINARY="$WORK_DIR/wmp_opus_eac3_surround_integration_test"
+c++ -std=c++17 -O2 -Wall -Wextra -D__STDC_CONSTANT_MACROS \
+    -I"$ROOT/wmp/engine/mlclient" \
+    -I"$ROOT/moonlight-common-c/src" \
+    -I"$OPUS_PREFIX/include" \
+    -I"$PREFIX/include" \
+    "$ROOT/tests/wmp_opus_eac3_surround_integration_test.cpp" \
+    "$ROOT/wmp/engine/mlclient/opus_eac3_transcoder.cpp" \
+    -o "$WMP_INTEGRATION_TEST_BINARY" \
+    $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
+    $(pkg-config --static --cflags --libs opus) \
+    -lm -pthread
+
+"$WMP_INTEGRATION_TEST_BINARY"
+
 # Compile the production EMSS Opus decoder and transcoder against the same
 # host FFmpeg build, then exercise both routes with real multistream Opus packets.
 EMSS_TEST_BINARY="$WORK_DIR/emss_opus_upmix_integration_test"
