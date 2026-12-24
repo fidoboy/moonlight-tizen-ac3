@@ -1805,7 +1805,6 @@ void MoonlightInstance::TryPublishPerformanceStatsLayout() {
   if (audioEnabled) {
     layoutRows.push_back("audioBitrate");
     if (opusToDolbyFallback) {
-      layoutRows.push_back("audioInputBitrate");
       layoutRows.push_back("audioTranscode");
     }
     layoutRows.push_back("audioFec");
@@ -2376,8 +2375,6 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
   const int registeredAudioCodec = g_Instance->m_AudioTrackCodec.load();
   const int channels = g_Instance->m_AudioTrackChannels.load();
   const bool opusToDolbyFallback = g_Instance->m_OpusToDolbyTranscode.load();
-  const bool ac3Negotiated = LiIsAc3AudioNegotiated();
-  const bool eac3Negotiated = LiIsEac3AudioNegotiated();
   const char* audioCodec = opusToDolbyFallback
     ? (kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3")
     : (registeredAudioCodec == kAudioTrackCodecPcm ? "PCM" :
