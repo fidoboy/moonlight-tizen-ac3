@@ -8,6 +8,7 @@
 #include "samsung/wasm/elementary_media_packet.h"
 #include "dolby_decoder.hpp"
 #include "opus_dolby_transcoder.hpp"
+#include "../moonlight-common-c/src/SurroundUpmixAvailability.h"
 
 using std::chrono_literals::operator""s;
 using std::chrono_literals::operator""ms;
@@ -46,19 +47,46 @@ static std::vector<int16_t> s_DolbyPcm;
 static bool s_OpusPcmDecoderInitialized = false;
 static bool s_WebAudioFfmpegDecoderInitialized = false;
 static int s_DolbyDecodeErrors = 0;
+static int s_FfmpegAudioInputChannels = 0;
+static int s_FfmpegAudioOutputChannels = 0;
+static void (*s_FfmpegUpmixSetter)(bool) = nullptr;
 
 // Audio backend rendering the stream, latched when the audio stream is initialized so that
 // the decoding callbacks cannot observe a backend change made while a stream is running
 static AudioBackend s_AudioBackend = AudioBackend::Emss;
 
+static void SetOpusPcmDecoderUpmixEnabled(bool enabled) {
+  s_DolbyDecoder.SetUpmixEnabled(enabled);
+}
+
+static void SetOpusDolbyTranscoderUpmixEnabled(bool enabled) {
+  s_OpusDolbyTranscoder.SetUpmixEnabled(enabled);
+}
+
+static void PublishFfmpegAudioConversion(
+    int inputChannels, int outputChannels, void (*upmixSetter)(bool)) {
+  s_FfmpegAudioInputChannels = inputChannels;
+  s_FfmpegAudioOutputChannels = outputChannels;
+  s_FfmpegUpmixSetter = upmixSetter;
+}
+
+static void ClearFfmpegAudioConversion() {
+  s_FfmpegUpmixSetter = nullptr;
+  s_FfmpegAudioInputChannels = 0;
+  s_FfmpegAudioOutputChannels = 0;
+}
+
+bool AudDecIsSurroundUpmixAvailable() {
+  return s_AudioBackend == AudioBackend::Emss &&
+    MoonlightIsSurroundUpmixAvailable(
+      s_FfmpegUpmixSetter != nullptr,
+      s_FfmpegAudioInputChannels,
+      s_FfmpegAudioOutputChannels);
+}
+
 void AudDecSetSurroundUpmixEnabled(bool enabled) {
-  // The optional manual upmix is applied by the Opus-to-Dolby transcoder.
-  // Keep the request independent of the Opus input channel count: stereo
-  // Opus can be expanded to the configured 5.1 E-AC-3 output layout.
-  if (s_AudioBackend == AudioBackend::Emss && g_Instance != nullptr &&
-      g_Instance->IsOpusToDolbyTranscodeEnabled()) {
-    s_OpusDolbyTranscoder.SetUpmixEnabled(enabled);
-  }
+  if (!AudDecIsSurroundUpmixAvailable() || s_FfmpegUpmixSetter == nullptr) return;
+  s_FfmpegUpmixSetter(enabled);
 }
 
 static TimeStamp s_frameDuration;
@@ -254,6 +282,9 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 
   g_Instance->m_SurroundUpmixEnabled.store(false, std::memory_order_release);
   g_Instance->m_OpusSoftwareDecode.store(false, std::memory_order_release);
+  ClearFfmpegAudioConversion();
+  s_OpusPcmDecoderInitialized = false;
+  s_WebAudioFfmpegDecoderInitialized = false;
 
   // Latch the audio backend selected for this streaming session
   s_AudioBackend = g_Instance->m_AudioBackend;
@@ -304,6 +335,9 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
       s_OpusDolbyTranscoder.Cleanup();
       return -1;
     }
+    PublishFfmpegAudioConversion(
+      opusConfig->channelCount, outputChannels,
+      SetOpusDolbyTranscoderUpmixEnabled);
     const double inputPacketDurationMs =
       1000.0 * opusConfig->samplesPerFrame / opusConfig->sampleRate;
     const double outputFrameDurationMs =
@@ -405,6 +439,8 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
     s_WebAudioFfmpegDecoderInitialized = s_AudioBackend == AudioBackend::WebAudio;
     if (s_OpusPcmDecoderInitialized) {
       g_Instance->m_OpusSoftwareDecode.store(true, std::memory_order_release);
+      PublishFfmpegAudioConversion(
+        inputChannels, outputChannels, SetOpusPcmDecoderUpmixEnabled);
     }
     s_DolbyPcm.clear();
     s_DolbyDecodeErrors = 0;
@@ -469,6 +505,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 
 void MoonlightInstance::AudDecCleanup(void) {
   AudDecCompleteSurroundUpmixRequest(false);
+  ClearFfmpegAudioConversion();
   s_OpusDolbyTranscoder.Cleanup();
   s_EncodedDolbyPackets.clear();
   s_OpusDolbyTranscodeErrors = 0;
