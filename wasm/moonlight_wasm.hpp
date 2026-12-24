@@ -495,6 +495,7 @@ MessageResult cancelRequest();
 
 void toggleStats();
 void AudDecSetSurroundUpmixEnabled(bool enabled);
+bool AudDecIsSurroundUpmixAvailable();
 void AudDecCompleteSurroundUpmixRequest(bool success);
 void AudDecCompleteSurroundUpmixRequestForPacket(int callbackId, bool success);
 int AudDecCaptureSurroundUpmixRequest();
