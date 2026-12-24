@@ -2,6 +2,12 @@
 
 All notable changes to the independently maintained fidoboy Moonlight Tizen fork are recorded here.
 
+## v2.1.0
+
+### Changed
+- **H.264 Encoder:** In Moonlight's settings, the frames per second are now limited to 30 if the selected video codec is H.264 and the resolution is higher than 1080p, in order to comply with the specifications and limitations documented by Samsung for its devices.
+- **Dolby Digital:** The output bitrate in the transcoder has been reduced to 384 kps for 6-channel audio 
+
 ## v1.4.0
 
 ### Added
