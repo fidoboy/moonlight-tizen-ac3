@@ -1,4 +1,5 @@
 #include "moonlight_wasm.hpp"
+#include "audio_timing_stats.hpp"
 
 #include <chrono>
 #include <string>
@@ -603,6 +604,8 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       return;
     }
 
+    const bool collectPerformanceStats =
+      g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed);
     if (!s_OpusDolbyTranscoder.Transcode(
           reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
           s_EncodedDolbyPackets)) {
