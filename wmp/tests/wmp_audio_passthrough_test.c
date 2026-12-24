@@ -430,7 +430,11 @@ static void test_dolby_passthrough(int eac3, const audio_test_layout_t *layout)
     AudEsplus_FillCallbacks(&callbacks);
     assert((callbacks.capabilities & CAPABILITY_SUPPORTS_AC3_PASSTHROUGH) != 0);
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
-    assert((AudEsplus_GetSurroundUpmixStatus() & 3) == 0);
+    {
+        const int status = AudEsplus_GetSurroundUpmixStatus();
+        assert((status & 1) == (layout->channels >= 6 ? 1 : 0));
+        assert((status & 2) == 0);
+    }
 
     assert(g_transcoder_init_calls == 0);
     assert(g_audio_info.mime_type ==
@@ -451,6 +455,7 @@ static void test_dolby_passthrough(int eac3, const audio_test_layout_t *layout)
     assert(g_last_packet.duration_ns == 32000000ull);
     assert(AudEsplus_GetActiveAudioCodec() == (eac3 ? 3 : 2));
     callbacks.cleanup();
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) == 0);
 }
 
 static void test_dolby_to_pcm_when_moonlight_processing_is_selected(int eac3,
