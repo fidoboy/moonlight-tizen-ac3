@@ -66,10 +66,11 @@ std::vector<float> DecodeOpusWithFfmpeg(
   ctx->thread_count = 1;
   ctx->sample_rate = kRate;
 
-  // FFmpeg applies the six-channel Vorbis offset {0,2,1,5,3,4} unconditionally.
-  // Its inverse {0,2,1,4,5,3} compensates it, leaving the effective libopus
-  // mapping as identity and preserving FL,FR,FC,LFE,BL,BR.
-  const unsigned char decoderMapping[kChannels] = {0, 2, 1, 4, 5, 3};
+  // Model an arbitrary valid mapping received from the host/OpusHead.
+  // FFmpeg 9.0.2 indexes it using the fixed six-channel Vorbis permutation.
+  const std::array<unsigned char, kChannels> incomingMapping = {0, 1, 2, 3, 4, 5};
+  const std::array<unsigned char, kChannels> decoderMapping =
+    CompensateFfmpegVorbisMapping(incomingMapping);
   ctx->extradata_size = 21 + kChannels;
   ctx->extradata = static_cast<uint8_t*>(
     av_mallocz(static_cast<size_t>(ctx->extradata_size) + AV_INPUT_BUFFER_PADDING_SIZE));
@@ -83,7 +84,7 @@ std::vector<float> DecodeOpusWithFfmpeg(
   head[18] = 255;
   head[19] = 4;
   head[20] = 2;
-  std::memcpy(head + 21, decoderMapping, kChannels);
+  std::memcpy(head + 21, decoderMapping.data(), kChannels);
   Check(avcodec_open2(ctx, codec, nullptr) >= 0,
     "open FFmpeg external libopus decoder");
 
@@ -127,6 +128,52 @@ std::vector<float> DecodeOpusWithFfmpeg(
   av_frame_free(&frame);
   avcodec_free_context(&ctx);
   return pcm;
+}
+
+// FFmpeg libopusdec applies mapping_arr[ch] = OpusHead.mapping[V[ch]],
+// where V is the fixed six-channel Vorbis offset. To preserve an arbitrary
+// incoming mapping M, construct H so H[V[ch]] = M[ch]. Therefore
+// H[j] = M[inverse(V)[j]]. The input is validated as a permutation; no
+// assumption is made that it is identity.
+constexpr std::array<unsigned char, kChannels> kFfmpegVorbisOffset =
+  {0, 2, 1, 5, 3, 4};
+
+std::array<unsigned char, kChannels> CompensateFfmpegVorbisMapping(
+    const std::array<unsigned char, kChannels>& incoming) {
+  std::array<unsigned char, kChannels> inverse = {};
+  std::array<bool, kChannels> seen = {};
+  for (size_t i = 0; i < kChannels; ++i) {
+    const unsigned char value = kFfmpegVorbisOffset[i];
+    Check(value < kChannels && !seen[value],
+      "FFmpeg Vorbis offset is not a valid permutation");
+    inverse[value] = static_cast<unsigned char>(i);
+    seen[value] = true;
+  }
+  seen.fill(false);
+  for (unsigned char value : incoming) {
+    Check(value < kChannels && !seen[value],
+      "incoming Opus channel mapping is not a valid permutation");
+    seen[value] = true;
+  }
+  std::array<unsigned char, kChannels> compensated = {};
+  for (size_t i = 0; i < kChannels; ++i)
+    compensated[i] = incoming[inverse[i]];
+  return compensated;
+}
+
+void VerifyCompensationForEveryPermutation() {
+  std::array<unsigned char, kChannels> mapping = {0, 1, 2, 3, 4, 5};
+  size_t tested = 0;
+  do {
+    const auto compensated = CompensateFfmpegVorbisMapping(mapping);
+    for (size_t ch = 0; ch < kChannels; ++ch) {
+      Check(compensated[kFfmpegVorbisOffset[ch]] == mapping[ch],
+        "dynamic mapping compensation failed permutation composition");
+    }
+    ++tested;
+  } while (std::next_permutation(mapping.begin(), mapping.end()));
+  Check(tested == 720, "did not test all 720 six-channel mapping permutations");
+  std::puts("PASS: dynamic Vorbis compensation preserves all 720 valid six-channel mappings.");
 }
 
 OpusSource MakeAndDecodeOpus(bool stereoOnly = false) {
@@ -305,9 +352,8 @@ std::vector<float> ApplyAutonomousSurroundFilter(const std::vector<float>& input
 
   Check(avfilter_graph_create_filter(&sink, sinkFilter, "upmix_output",
     nullptr, nullptr, graph) >= 0, "create autonomous abuffersink");
-  const AVSampleFormat format = AV_SAMPLE_FMT_FLTP;
-  Check(av_opt_set_array(sink, "sample_formats", AV_OPT_SEARCH_CHILDREN,
-    0, 1, AV_OPT_TYPE_SAMPLE_FMT, &format) >= 0, "set surround sink sample format");
+  // The surround filter only negotiates FLTP. Leave abuffersink's format
+  // list unconstrained and let graph negotiation inherit that supported format.
   Check(avfilter_init_str(sink, nullptr) >= 0, "initialize autonomous sink");
   Check(avfilter_link(source, 0, pan, 0) >= 0, "link source to FL/FR pan");
   Check(avfilter_link(pan, 0, surround, 0) >= 0, "link FL/FR pan to surround");
@@ -540,6 +586,7 @@ std::vector<float> DecodeEac3(
 } // namespace
 
 int main() {
+  VerifyCompensationForEveryPermutation();
   const OpusSource source = MakeAndDecodeOpus();
   const auto opusStats = MeasureInterleaved(source.decodedInterleaved);
   CheckChannelIdentity(opusStats, "Opus decode", 0.05, 0.01);
