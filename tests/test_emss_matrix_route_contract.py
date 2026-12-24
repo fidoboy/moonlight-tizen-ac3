@@ -139,8 +139,9 @@ def main() -> int:
     bypass_route = candidate_transcoder.find(
         "} else if (!writeBypassDirect(decodedAudioFrame))", route_selection
     )
-    require(bypass_writer > normalized_assignment and
-            route_selection > bypass_writer and bypass_route > route_selection and
+    require(0 <= bypass_writer < normalized_assignment and
+            route_selection > normalized_assignment and
+            bypass_route > route_selection and
             "WriteUpmixFifoFrame(m_AudioFifo, frame, frame->nb_samples)" in
             candidate_transcoder[bypass_writer:route_selection] and
             "swr_convert(activeResampler, m_ResampledFrame->extended_data" in
