@@ -108,10 +108,17 @@ bool OpusDolbyTranscoder::Initialize(
   head[17] = 0;
   head[18] = m_InputChannels == 2 ? 0 : 255;
   if (m_InputChannels > 2) {
+    uint8_t compensatedMapping[8] = {};
     head[19] = static_cast<uint8_t>(opusConfig->streams);
     head[20] = static_cast<uint8_t>(opusConfig->coupledStreams);
+    if (!MoonlightCompensateFfmpegOpusMapping(
+          opusConfig->mapping, compensatedMapping, m_InputChannels,
+          opusConfig->streams + opusConfig->coupledStreams)) {
+      Cleanup();
+      return false;
+    }
     for (int i = 0; i < m_InputChannels; ++i) {
-      head[21 + i] = opusConfig->mapping[i];
+      head[21 + i] = compensatedMapping[i];
     }
   }
 
