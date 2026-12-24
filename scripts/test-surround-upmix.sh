@@ -21,6 +21,11 @@ command -v python3 >/dev/null
 
 python3 "$ROOT/tests/test_upmix_state_snapshot.py"
 
+AVAILABILITY_TEST_BINARY="$(mktemp "${TMPDIR:-/tmp}/surround_upmix_availability_test.XXXXXX")"
+cc -std=c11 -Wall -Wextra -Werror "$ROOT/tests/surround_upmix_availability_test.c" -o "$AVAILABILITY_TEST_BINARY"
+"$AVAILABILITY_TEST_BINARY"
+rm -f "$AVAILABILITY_TEST_BINARY"
+
 # The matrix DSP is a standalone C routine: test its gains, channel isolation,
 # 5.1/7.1 channel order, clipping guard and persistent LFE filter state.
 MATRIX_TEST_BINARY="$(mktemp "${TMPDIR:-/tmp}/surround_upmix_matrix_test.XXXXXX")"
