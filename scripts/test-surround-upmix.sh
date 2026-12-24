@@ -230,6 +230,22 @@ for source in opus_dolby_transcoder.hpp opus_dolby_transcoder.cpp surround_upmix
     git show "$BASELINE_SHA:wasm/$source" > "$BASELINE_DIR/$source"
 done
 
+# Keep the historical packet-processing implementation, but use the current
+# production encoder bitrate on both sides. Otherwise the byte comparison
+# measures the intentional 640 -> 384 kbps change rather than route equivalence.
+python3 - "$BASELINE_DIR/opus_dolby_transcoder.cpp" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+old = "m_EncoderContext->bit_rate = 640000;"
+new = "m_EncoderContext->bit_rate = 384000;"
+if source.count(old) != 1:
+    raise SystemExit("Could not locate the historical 640 kbps encoder setting")
+path.write_text(source.replace(old, new))
+PY
+
 # The historical transcoder only accepted FLTP, while this harness's external
 # libopus decoder emits S16. Add a test-only input-format adapter to the extracted
 # baseline so the byte comparison measures the old bypass pipeline, not that
