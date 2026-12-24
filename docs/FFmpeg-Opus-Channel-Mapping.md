@@ -51,14 +51,20 @@ H[j]     = M[inverse(V)[j]]
 The inverse of this fixed Vorbis permutation is
 `inverse(V) = {0, 2, 1, 4, 5, 3}`. The algorithm must calculate the inverse
 (or use that verified fixed inverse) and apply it to the mapping actually
-received. It must validate that the incoming mapping is a permutation of
-`0..5`; it must not assume `M = {0,1,2,3,4,5}`.
+received. It must validate that each non-silent entry references a coded stream in
+`0..5`; Opus's `255` silent-channel marker is preserved. The compensation
+reorders mapping entries; it does not require the host mapping itself to be a
+permutation, and it must not assume `M = {0,1,2,3,4,5}`.
 
 The laboratory now checks the composition for **all 720 possible six-channel
-permutations**, in addition to the end-to-end six-distinct-tone test. This
-proves the compensation rule algebraically for every valid mapping, rather
-than just the identity example. Invalid or duplicate mapping entries must be
-rejected rather than silently rewritten.
+permutations**, in addition to tests for the silent-channel marker and an
+out-of-range coded-stream index. This proves the compensation rule
+algebraically for every six-channel permutation, rather than just the identity
+example. The shared implementation is
+`moonlight-common-c/src/FfmpegOpusMapping.h`; both WMP and EMSS/WASM call it
+when constructing the OpusHead for FFmpeg. The current correction is
+intentionally limited to six-channel Opus; other channel counts are copied
+unchanged pending separate validation.
 
 ## Laboratory pipeline and next test
 
@@ -74,9 +80,11 @@ abuffer -> pan("stereo|c0=FL|c1=FR") -> surround -> abuffersink
 
 The filter settings under test are `chl_in=stereo`, 5.1-back output,
 `lfe=1`, `win_size=1024`, and `overlap=0.5`. The second-phase input has
-signal only in FL and FR; FC, LFE, BL and BR are silent. Its 440-Hz tone is
-checked after the E-AC-3 round trip in FL, FR, FC, BL and BR. LFE is reported
-but is not required to contain that tone.
+signal only in FL and FR; FC, LFE, BL and BR are silent. A 440-Hz programme
+tone is checked after the E-AC-3 round trip in FL, FR, FC, BL and BR. An
+additional 80-Hz bass component in the same stereo programme must be present
+in the synthesized LFE channel. The test requires measurable signal in all
+six E-AC-3 channels after decoding.
 
 Run the complete laboratory with:
 
@@ -84,11 +92,24 @@ Run the complete laboratory with:
 JOBS=2 scripts/test-surround-upmix.sh
 ```
 
-## Applying this in Moonlight
+## Production integration
 
-Do not change the production encoder mapping. The compensation belongs in the
-OpusHead mapping passed to this specific FFmpeg external libopus decoder path.
-Before production adoption, confirm that Moonlight constructs the same OpusHead
-and uses the same FFmpeg decoder implementation/version. Preserve the six-tone
-channel-identity test as a regression test. No production code is changed by
-this laboratory note or its autonomous test.
+The shared compensation helper is used by both production Opus-to-E-AC-3
+transcoders:
+
+- WMP native backend: `wmp/engine/mlclient/opus_eac3_transcoder.cpp`.
+- EMSS/WASM backend: `wasm/opus_dolby_transcoder.cpp`.
+
+The validated surround graph is
+`abuffer -> pan("stereo|c0=FL|c1=FR") -> surround -> abuffersink`,
+with `chl_in=stereo`, the configured 5.1 output layout, `lfe=1`,
+`win_size=1024`, and `overlap=0.5`. Both backends use this graph for the
+manual upmix request. The existing runtime enable/disable control remains
+unchanged; when disabled, decoded multichannel PCM continues through the
+existing bypass path.
+
+The regression harness now exercises the real WMP and EMSS transcoders with
+six-channel Opus whose programme is present only in FL/FR, and checks the
+E-AC-3 decode for the five main-channel programme plus synthesized 80-Hz LFE.
+The independent autonomous test remains the reference for the algorithm and
+the mapping composition.
