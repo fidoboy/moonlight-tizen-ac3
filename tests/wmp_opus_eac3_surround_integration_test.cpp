@@ -1,5 +1,6 @@
 #include "Limelight.h"
 #include "opus_eac3_transcoder.hpp"
+#include "../moonlight-common-c/src/FfmpegOpusMapping.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -46,25 +47,15 @@ OpusFixture MakeOpusFixture() {
   OpusFixture fixture;
   fixture.config.sampleRate = kRate;
   fixture.config.channelCount = kChannels;
-  // Diagnostic mapping permutation: the identity-mapping fixture below
-  // proved that the encoder/decoder pair places input FR in decoded plane 2.
-  // Swap mapping entries 1 and 2 to test whether that restores semantic
-  // FL/FR order through the complete production WMP path.
   fixture.config.streams = 4;
   fixture.config.coupledStreams = 2;
   fixture.config.samplesPerFrame = kFrameSamples;
   const std::array<unsigned char, kChannels> sunshineMapping = {
     0, 1, 2, 3, 4, 5
   };
-  // Sunshine's encoder uses its identity 5.1 speaker mapping. FFmpeg 9.0.2's
-  // libopus decoder then applies vorbis_offset {0,2,1,5,3,4} unconditionally,
-  // including for mapping family 255. Pre-compensate the OpusHead mapping
-  // with the inverse permutation so the AVFrame planes retain speaker order.
-  const std::array<unsigned char, kChannels> ffmpegCompensatedMapping = {
-    0, 2, 1, 4, 5, 3
-  };
-  std::copy(ffmpegCompensatedMapping.begin(), ffmpegCompensatedMapping.end(),
-    fixture.config.mapping);
+  // Keep the host's actual mapping in the fixture. The production WMP
+  // transcoder must compensate it when constructing OpusHead for FFmpeg.
+  std::copy(sunshineMapping.begin(), sunshineMapping.end(), fixture.config.mapping);
 
   int error = OPUS_OK;
   OpusMSEncoder* encoder = opus_multistream_encoder_create(
@@ -82,10 +73,13 @@ OpusFixture MakeOpusFixture() {
     for (int sample = 0; sample < kFrameSamples; ++sample) {
       const int64_t absolute = static_cast<int64_t>(frame) * kFrameSamples + sample;
       const double phase = 2.0 * kPi * kFrequency * absolute / kRate;
+      const double bassPhase = 2.0 * kPi * 80.0 * absolute / kRate;
       pcm[static_cast<size_t>(sample) * kChannels] =
-        static_cast<float>(kAmplitude * std::sin(phase));
+        static_cast<float>(kAmplitude * std::sin(phase) +
+          0.15 * std::sin(bassPhase));
       pcm[static_cast<size_t>(sample) * kChannels + 1] =
-        static_cast<float>(kAmplitude * std::sin(phase + kPi / 2.0));
+        static_cast<float>(kAmplitude * std::sin(phase + kPi / 2.0) +
+          0.15 * std::sin(bassPhase + kPi / 2.0));
       for (int channel = 2; channel < kChannels; ++channel)
         pcm[static_cast<size_t>(sample) * kChannels + channel] = 0.0f;
     }
@@ -127,8 +121,13 @@ std::array<double, kChannels> MeasureDecodedOpusPlanes(const OpusFixture& fixtur
   head[18] = 255;
   head[19] = static_cast<uint8_t>(fixture.config.streams);
   head[20] = static_cast<uint8_t>(fixture.config.coupledStreams);
+  std::array<uint8_t, kChannels> compensatedMapping = {};
+  Check(MoonlightCompensateFfmpegOpusMapping(
+      fixture.config.mapping, compensatedMapping.data(), kChannels,
+      fixture.config.streams + fixture.config.coupledStreams),
+    "compensate mapping for standalone FFmpeg Opus plane check");
   for (int i = 0; i < kChannels; ++i)
-    head[21 + i] = fixture.config.mapping[i];
+    head[21 + i] = compensatedMapping[static_cast<size_t>(i)];
   Check(avcodec_open2(decoder, codec, nullptr) >= 0, "open Opus decoder");
 
   std::array<double, kChannels> sums{};
@@ -215,11 +214,11 @@ std::array<double, kChannels> MeasureDecodedOpusPlanes(const OpusFixture& fixtur
   return rms;
 }
 
-double MeasureTone(const std::vector<float>& samples) {
+double MeasureTone(const std::vector<float>& samples, double frequency = kFrequency) {
   double inPhase = 0.0;
   double quadrature = 0.0;
   for (size_t i = 0; i < samples.size(); ++i) {
-    const double phase = 2.0 * kPi * kFrequency * i / kRate;
+    const double phase = 2.0 * kPi * frequency * i / kRate;
     inPhase += samples[i] * std::cos(phase);
     quadrature += samples[i] * std::sin(phase);
   }
@@ -346,13 +345,14 @@ int main() {
     "FL", "FR", "FC", "LFE", "SL/BL", "SR/BR"
   };
   bool bypassFrontsOnly = true;
-  bool upmixFiveChannels = true;
+  bool bypassLfeClear = true;
+  bool upmixFiveMainChannels = true;
   std::printf("Pipeline: 5.1 PCM -> 5.1 Opus multistream -> production WMP "
     "OpusDolbyTranscoder -> 5.1 E-AC-3 -> FFmpeg E-AC-3 decoder\n");
-  std::printf("Input: 4.020 s, 48 kHz, FL=440 Hz, FR=440 Hz (+90 deg), "
+  std::printf("Input: 4.020 s, 48 kHz, FL/FR=440 Hz (+90 deg) + 80-Hz bass, "
     "FC/LFE/BL/BR=silence; Opus packets=%zu; E-AC-3 frames=%zu\n",
     fixture.packets.size(), upmixedPackets.size());
-  std::printf("Route | channel | samples | non-zero | peak | RMS | 440-Hz amplitude\n");
+  std::printf("Route | channel | samples | non-zero | peak | RMS | 440-Hz | 80-Hz\n");
 
   for (int channel = 0; channel < kChannels; ++channel) {
     for (int route = 0; route < 2; ++route) {
@@ -361,27 +361,30 @@ int main() {
         : upmixed[static_cast<size_t>(channel)];
       const double rms = value.samples.empty() ? 0.0 :
         std::sqrt(value.sumSquares / value.samples.size());
-      const double tone = MeasureTone(value.samples);
-      std::printf("%-6s | %-7s | %7zu | %8zu | %.7f | %.7f | %.7f\n",
+      const double tone = MeasureTone(value.samples, 440.0);
+      const double bass = MeasureTone(value.samples, 80.0);
+      std::printf("%-6s | %-7s | %7zu | %8zu | %.7f | %.7f | %.7f | %.7f\n",
         route == 0 ? "bypass" : "upmix", names[static_cast<size_t>(channel)],
-        value.samples.size(), value.nonZero, value.peak, rms, tone);
+        value.samples.size(), value.nonZero, value.peak, rms, tone, bass);
       if (route == 0) {
         if (channel < 2) {
           if (tone < kMinimumTone) bypassFrontsOnly = false;
         } else if (tone > kMinimumTone) {
           bypassFrontsOnly = false;
         }
-      } else if (channel != 3 &&
-                 (tone < kMinimumTone || rms < kMinimumRms)) {
-        upmixFiveChannels = false;
+        if (channel == 3 && bass > kMinimumTone) bypassLfeClear = false;
+      } else if (channel == 3) {
+        if (bass < kMinimumTone) upmixFiveMainChannels = false;
+      } else if (tone < kMinimumTone || rms < kMinimumRms) {
+        upmixFiveMainChannels = false;
       }
     }
   }
 
-  Check(bypassFrontsOnly,
-    "bypass reference did not preserve the tone only in FL and FR");
-  Check(upmixFiveChannels,
-    "production WMP upmix did not put the 440-Hz tone in all five main channels");
-  std::puts("PASS: WMP Opus 5.1 -> E-AC-3 5.1 upmix produces tone in FL, FR, FC, BL and BR.");
+  Check(bypassFrontsOnly && bypassLfeClear,
+    "bypass reference did not preserve the stereo programme in FL/FR without synthesized LFE");
+  Check(upmixFiveMainChannels,
+    "production WMP surround filter did not expand the programme to all five main channels and synthesize LFE");
+  std::puts("PASS: WMP Opus 5.1 -> E-AC-3 5.1 surround filter expands FL/FR to all six output channels.");
   return 0;
 }
