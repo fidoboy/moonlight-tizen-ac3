@@ -18,22 +18,35 @@ assert.ok(handlerStart >= 0 && statusStart > handlerStart &&
 const upmixFunctions = source.slice(handlerStart, stopStart);
 const buttonState = {disabled: false, ariaDisabled: null, label: ''};
 const snackbars = [];
+const messageCalls = [];
 const context = {
   surroundUpmixFailed: false,
   surroundUpmixFailureReason: null,
   surroundUpmixFailureDiagnostic: null,
   performanceStatsCollectionRequested: false,
   window: {
-    _activeStreamingEngine: 'ESPLUSPLAYER',
+    _activeStreamingEngine: 'EMSS',
+    MoonlightPlatformProbe: {
+      getApplicationBackend: function() { return 'WASM'; }
+    },
     ESPlusPlayerTransport: {
       getSurroundUpmixStatus: function() {
         return Promise.resolve({status: 'ok', payload: {status: 19}});
       }
     }
   },
+  isNativeApplicationBackendRequired: function() {
+    return context.window.MoonlightPlatformProbe.getApplicationBackend() === 'WMP';
+  },
   t: function(key) { return key; },
   snackbarLog: function(message) { snackbars.push(message); },
   sendKeysMenuOption: function(id, label) { return {id: id, text: label, action: function() {}}; },
+  sendMessage: function(name, args) {
+    messageCalls.push({name: name, args: args});
+    if (name === 'getSurroundUpmixStatus') return Promise.resolve(3);
+    if (name === 'setSurroundUpmixEnabled') return Promise.resolve(true);
+    return Promise.reject(new Error('Unexpected message: ' + name));
+  },
   isPerformanceStatsOverlayVisible: function() { return false; },
   togglePerformanceStatsOverlay: function() {},
   console: {error: function() {}},
@@ -66,20 +79,58 @@ function findUpmixOption(status, requestedAudioConfig) {
   return group && group.option;
 }
 
+context.window._activeStreamingEngine = 'WEBAUDIO';
 assert.strictEqual(findUpmixOption(3, '51Surround'), undefined,
-  'EMSS must never expose the manual surround-upmix control');
+  'Web Audio must not expose an upmix control that its decoder path cannot apply');
+context.window._activeStreamingEngine = 'EMSS';
+const emssOption = findUpmixOption(3, '51Surround');
+assert.ok(emssOption,
+  'EMSS must show the control for a host-negotiated multichannel session');
+assert.strictEqual(emssOption.disabled, false,
+  'EMSS enables the control when FFmpeg converts between multichannel layouts');
+emssOption.action();
+assert.ok(messageCalls.some(function(call) {
+  return call.name === 'setSurroundUpmixEnabled' && call.args[0] === true;
+}), 'the EMSS menu action must send the runtime upmix enable request');
+const emssDisableOption = findUpmixOption(7, '51Surround');
+assert.strictEqual(emssDisableOption.text, 'Disable surround upmix');
+emssDisableOption.action();
+assert.ok(messageCalls.some(function(call) {
+  return call.name === 'setSurroundUpmixEnabled' && call.args[0] === false;
+}), 'the EMSS menu action must also send the runtime upmix disable request');
+
+const emssPassthroughOption = findUpmixOption(1, '51Surround');
+assert.ok(emssPassthroughOption,
+  'EMSS must show the control for multichannel host input even when audio is passed directly');
+assert.strictEqual(emssPassthroughOption.disabled, true,
+  'EMSS passthrough must leave the visible control disabled');
+const emssDownmixOption = findUpmixOption(1, 'Stereo');
+assert.ok(emssDownmixOption,
+  'EMSS must keep the control visible when FFmpeg converts multichannel input to stereo');
+assert.strictEqual(emssDownmixOption.disabled, true,
+  'a conversion with fewer than six output channels must not enable the filter');
+assert.strictEqual(findUpmixOption(0, '51Surround'), undefined,
+  'EMSS must hide the control when the host sends fewer than six channels');
+
 context.window._activeStreamingEngine = 'ESPLUSPLAYER';
-assert.strictEqual(findUpmixOption(3, 'Stereo'), undefined,
-  'WMP must hide the control when only stereo was requested from the host');
-assert.strictEqual(findUpmixOption(3, 'Unknown'), undefined,
-  'WMP must hide the control when the requested channel layout is unknown');
+const wmpAvailableOption = findUpmixOption(3, 'Unknown');
+assert.ok(wmpAvailableOption,
+  'WMP visibility must not be reconstructed from the requested output layout');
+assert.strictEqual(wmpAvailableOption.disabled, false,
+  'WMP enables the control for an active multichannel FFmpeg conversion');
+const wmpPassthroughOption = findUpmixOption(1, '51Surround');
+assert.ok(wmpPassthroughOption,
+  'WMP must show the control for multichannel host input with direct passthrough');
+assert.strictEqual(wmpPassthroughOption.disabled, true,
+  'WMP passthrough must leave the visible control disabled');
+assert.strictEqual(findUpmixOption(0, '51Surround'), undefined,
+  'WMP must hide the control when the host sends fewer than six channels');
 
 const availableOption = findUpmixOption(3, '51Surround');
 assert.strictEqual(availableOption.disabled, false,
   'a supported and available upmix control starts enabled');
-
 assert.ok(findUpmixOption(3, '71Surround'),
-  'WMP must expose the control when 7.1 was requested and upmix is available');
+  'the host multichannel layout, not the requested output layout, controls visibility');
 
 const terminalBitOption = findUpmixOption(19, '51Surround');
 assert.strictEqual(terminalBitOption.disabled, true,
@@ -128,9 +179,15 @@ assert.strictEqual(snackbars[4], 'Surround upmix failed (7)',
 context.resetSurroundUpmixFailureState();
 
 
+context.window._activeStreamingEngine = 'EMSS';
 context.getSurroundUpmixStatus().then(function(status) {
+  assert.strictEqual(status, 3,
+    'EMSS status is read through the WASM message bridge');
+  context.window._activeStreamingEngine = 'ESPLUSPLAYER';
+  return context.getSurroundUpmixStatus();
+}).then(function(status) {
   assert.strictEqual(status & 16, 16,
-    'a status response containing bit 16 persists terminal state');
+    'a native status response containing bit 16 persists terminal state');
   return context.setSurroundUpmixEnabled(true).then(function() {
     throw new Error('terminal upmix must reject new enable requests');
   }, function(error) {

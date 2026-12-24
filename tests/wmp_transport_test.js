@@ -41,6 +41,7 @@ const commonNetworkTestHeader = fs.readFileSync(path.join(__dirname, '../common/
 const mdnsBrowserJs = fs.readFileSync(path.join(__dirname, '../wasm/static/js/mdns-browser/main.js'), 'utf8');
 
 const audioOpus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/audio_opus.c'), 'utf8');
+const auddecSource = fs.readFileSync(path.join(__dirname, '../wasm/auddec.cpp'), 'utf8');
 const settingsJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/index.js'), 'utf8');
 const wmpTransport = fs.readFileSync(path.join(__dirname, '../wasm/platform/wmp_transport.js'), 'utf8');
 const emssMain = fs.readFileSync(path.join(__dirname, '../wasm/main.cpp'), 'utf8');
@@ -733,6 +734,32 @@ assert.ok(hostProtocol.includes('audioDepthMs') &&
   hostProtocol.includes('stats.AudioDepthMs == Int32.MinValue') &&
   hostProtocol.includes('stats.AudioDepthMs.ToString(CultureInfo.InvariantCulture)'),
   'WMP status must publish ESPlus audio queue depth and represent unavailable samples as null');
+
+const genericAudioTranscodingConditions = hostProtocol.match(
+  /bool audioTranscoding = audioInputCodec != null && audioInputCodec != audioCodec;|bool audioTranscoding = audioInputCodec != null &&\s*audioInputCodec != audioOutputCodec;/g
+) || [];
+assert.strictEqual(genericAudioTranscodingConditions.length, 2,
+  'WMP session information and stats must identify every input/output codec conversion, not one codec pair');
+assert.ok(/uint displayedAudioBitrate = audioTranscoding\s*\?\s*stream\.AudioOutputBitrateKbps\s*:\s*stream\.AudioBitrateKbps;/.test(hostProtocol) &&
+  /if \(audioTranscoding && audioInputCodec != null\)/.test(hostProtocol),
+  'WMP must show the incoming bitrate beside the input codec and the measured output bitrate for every conversion');
+assert.ok(audioOpus.includes('if (audio_ffmpeg_conversion_active() &&') &&
+  audioOpus.includes('(uint64_t)packet->size, __ATOMIC_RELAXED') &&
+  audioOpus.includes('(uint64_t)samples * (uint64_t)s_channel_count * sizeof(*pcm)'),
+  'WMP must measure accepted FFmpeg output packets for both encoded and PCM routes');
+const ffmpegPcmAppendIndex = auddecSource.indexOf('if (!AppendAudioPacket(&g_Instance->m_AudioTrack, pcmPacket))');
+const ffmpegPcmOutputCountIndex = auddecSource.indexOf('SaturatingAtomicAdd(g_Instance->m_AudioBytesOutput,', ffmpegPcmAppendIndex);
+assert.ok(ffmpegPcmAppendIndex >= 0 && ffmpegPcmOutputCountIndex > ffmpegPcmAppendIndex &&
+  auddecSource.slice(ffmpegPcmAppendIndex, ffmpegPcmOutputCountIndex).includes('return;') &&
+  auddecSource.slice(ffmpegPcmOutputCountIndex, auddecSource.indexOf(');', ffmpegPcmOutputCountIndex) + 2)
+    .includes('s_DolbyPcm.size() * sizeof(int16_t)') &&
+  emssPlayer.includes('const bool audioTranscoding = audioEnabled && audioTrackRegistered &&') &&
+  emssPlayer.includes('const float audioBitrate = audioTranscoding\n      ? stats.receivedAudioOutputBitrateKbps : stats.receivedAudioBitrateKbps;') &&
+  emssPlayer.includes('append("Audio input: %s (%.0f kbps)\\n"'),
+  'EMSS must report the input codec and incoming bitrate, and count the bytes of successfully appended FFmpeg PCM output for all conversions');
+assert.ok(esplusPlayer.includes('case WMP_ESPLUS_AUDIO_MIME_EAC3: registered_codec = 3;') &&
+  esplusPlayer.includes('case WMP_ESPLUS_AUDIO_MIME_PCM_S16LE: registered_codec = 4;'),
+  'ESPlus StreamInfo must identify the registered output codec for conversion detection');
 
 assert.ok(engineApiCs.includes('internal delegate int LastErrorFn([Out] byte[] buffer, int capacity);') &&
   /LastError = Bind<LastErrorFn>\(resolve, "ml_engine_last_error"\)/.test(engineApiCs) &&

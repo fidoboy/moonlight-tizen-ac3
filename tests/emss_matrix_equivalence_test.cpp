@@ -38,13 +38,26 @@ int main(int argc, char** argv) {
   config.streams = 6;
   config.coupledStreams = 0;
   config.samplesPerFrame = 960;
+  unsigned char encoderMapping[6] = {0, 1, 2, 3, 4, 5};
+#ifdef MOONLIGHT_TEST_PRECOMPENSATED_MAPPING
+  // The historical baseline has no production compensation helper. Supply it
+  // the exact OpusHead mapping that the current candidate derives from the
+  // host's identity mapping, so the byte comparison isolates bypass behavior
+  // rather than treating the intentional channel-order correction as a
+  // regression.
+  const unsigned char referenceMapping[6] = {0, 2, 1, 4, 5, 3};
+  for (int channel = 0; channel < config.channelCount; ++channel) {
+    config.mapping[channel] = referenceMapping[channel];
+  }
+#else
   for (int channel = 0; channel < config.channelCount; ++channel) {
     config.mapping[channel] = static_cast<unsigned char>(channel);
   }
+#endif
 
   int error = OPUS_OK;
   OpusMSEncoder* encoder = opus_multistream_encoder_create(
-    48000, 6, 6, 0, config.mapping, OPUS_APPLICATION_AUDIO, &error);
+    48000, 6, 6, 0, encoderMapping, OPUS_APPLICATION_AUDIO, &error);
   Check(encoder != nullptr && error == OPUS_OK, "create deterministic Opus encoder");
 
   std::vector<float> pcm(960 * 6);
@@ -75,8 +88,13 @@ int main(int argc, char** argv) {
     Check(size > 0, "encode deterministic Opus packet");
 
     std::vector<std::vector<uint8_t>> encoded;
+#ifdef MOONLIGHT_TEST_PRECOMPENSATED_MAPPING
     Check(transcoder.Transcode(opusPacket.data(), size, encoded, false),
       "transcode with upmix disabled");
+#else
+    Check(transcoder.Transcode(opusPacket.data(), size, encoded),
+      "transcode with upmix disabled");
+#endif
     for (const auto& packet : encoded) {
       WriteU32(output, static_cast<uint32_t>(packet.size()));
       output.write(reinterpret_cast<const char*>(packet.data()),

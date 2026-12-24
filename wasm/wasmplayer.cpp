@@ -1804,10 +1804,6 @@ void MoonlightInstance::TryPublishPerformanceStatsLayout() {
   layoutRows.push_back("videoFps");
   if (audioEnabled) {
     layoutRows.push_back("audioBitrate");
-    if (opusToDolbyFallback) {
-      layoutRows.push_back("audioInputBitrate");
-      layoutRows.push_back("audioTranscode");
-    }
     layoutRows.push_back("audioFec");
   }
   layoutRows.insert(layoutRows.end(), {
@@ -2376,8 +2372,6 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
   const int registeredAudioCodec = g_Instance->m_AudioTrackCodec.load();
   const int channels = g_Instance->m_AudioTrackChannels.load();
   const bool opusToDolbyFallback = g_Instance->m_OpusToDolbyTranscode.load();
-  const bool ac3Negotiated = LiIsAc3AudioNegotiated();
-  const bool eac3Negotiated = LiIsEac3AudioNegotiated();
   const char* audioCodec = opusToDolbyFallback
     ? (kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3")
     : (registeredAudioCodec == kAudioTrackCodecPcm ? "PCM" :
@@ -2399,16 +2393,9 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
     : "";
   append("Audio stream: %s%s [%s] (%s, %d channels)\n",
     audioCodec, qualityMarker, decodingMode, layout, channels);
-  const bool inputIsAc3 = ac3Negotiated;
-  const bool inputIsEac3 = eac3Negotiated;
-  const int inputCodec = inputIsEac3 ? kAudioTrackCodecEac3 :
-    inputIsAc3 ? kAudioTrackCodecAc3 : kAudioTrackCodecOpus;
-  if (registeredAudioCodec != kAudioTrackCodecUnknown &&
-      inputCodec != registeredAudioCodec) {
-    const char* audioInputCodec = inputIsEac3 ? "E-AC-3" :
-      inputIsAc3 ? "AC-3" : "OPUS";
-    append("Audio input: %s\n", audioInputCodec);
-  }
+
+  // Every codec conversion reports its input codec and measured bitrate in
+  // the live stats row; do not emit a metadata-only duplicate here.
 }
 
 void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int length) {
@@ -2429,8 +2416,18 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
 
   const bool audioEnabled =
     g_Instance != nullptr && g_Instance->m_AudioBackend != AudioBackend::Disabled;
-  const bool opusToDolbyFallback = audioEnabled &&
-    g_Instance->m_OpusToDolbyTranscode.load();
+  const int registeredAudioCodec = audioEnabled
+    ? g_Instance->m_AudioTrackCodec.load(std::memory_order_acquire)
+    : kAudioTrackCodecUnknown;
+  const bool audioTrackRegistered = registeredAudioCodec != kAudioTrackCodecUnknown;
+  const bool inputIsAc3 = audioEnabled && LiIsAc3AudioNegotiated();
+  const bool inputIsEac3 = audioEnabled && LiIsEac3AudioNegotiated();
+  const int inputCodec = inputIsEac3 ? kAudioTrackCodecEac3 :
+    inputIsAc3 ? kAudioTrackCodecAc3 : kAudioTrackCodecOpus;
+  const bool audioTranscoding = audioEnabled && audioTrackRegistered &&
+    inputCodec != registeredAudioCodec;
+  const char* audioInputCodec = inputIsEac3 ? "E-AC-3" :
+    inputIsAc3 ? "AC-3" : "OPUS";
 
   
     if (std::isfinite(stats.totalFps) && stats.totalFps >= 0) {
@@ -2439,52 +2436,23 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
       append("Video FPS: -\n");
     }
 
-    const float audioBitrate = opusToDolbyFallback
-      ? stats.receivedAudioOutputBitrateKbps : stats.receivedAudioBitrateKbps;
-    if (audioEnabled && std::isfinite(audioBitrate) && audioBitrate >= 0) {
-      append("Audio bitrate: %.0f kbps\n", audioBitrate);
-      if (opusToDolbyFallback) {
-        if (std::isfinite(stats.receivedAudioBitrateKbps) &&
-            stats.receivedAudioBitrateKbps >= 0) {
-          append("Audio input bitrate: %.0f kbps\n", stats.receivedAudioBitrateKbps);
-        } else {
-          append("Audio input bitrate: - kbps\n");
-        }
-      }
-    } else if (audioEnabled) {
-      append("Audio bitrate: - kbps\n");
-    }
-    const bool emssUpmixActive = audioEnabled &&
-      g_Instance->m_AudioBackend == AudioBackend::Emss &&
-      g_Instance->m_SurroundUpmixEnabled.load(std::memory_order_relaxed);
-    if (opusToDolbyFallback || emssUpmixActive) {
-      const double transcodeAverage = opusToDolbyFallback
-        ? g_Instance->m_OpusDolbyTranscodeLatencyMs.load(std::memory_order_relaxed)
-        : 0.0;
-      const double callbackMaximumMs =
-        static_cast<double>(g_Instance->m_EmssAudioCallbackTiming.MaxNs()) / 1000000.0;
-      const double callbackP99Ms =
-        static_cast<double>(g_Instance->m_EmssAudioCallbackTiming.Percentile99Ns()) / 1000000.0;
-      const double appendMaximumMs =
-        static_cast<double>(g_Instance->m_EmssAppendPacketTiming.MaxNs()) / 1000000.0;
-      const double appendP99Ms =
-        static_cast<double>(g_Instance->m_EmssAppendPacketTiming.Percentile99Ns()) / 1000000.0;
-      if (opusToDolbyFallback) {
-        append("Audio transcode: %.2f | A(max/p99) %.2f/%.2f | "
-               "AP(max/p99) %.2f/%.2f | F %llu\n",
-          transcodeAverage, callbackMaximumMs, callbackP99Ms,
-          appendMaximumMs, appendP99Ms,
-          static_cast<unsigned long long>(
-            g_Instance->m_EmssAppendPacketFailures.load(std::memory_order_relaxed)));
+    if (audioTranscoding) {
+      if (std::isfinite(stats.receivedAudioBitrateKbps) &&
+          stats.receivedAudioBitrateKbps >= 0) {
+        append("Audio input: %s (%.0f kbps)\n",
+          audioInputCodec, stats.receivedAudioBitrateKbps);
       } else {
-        append("Audio transcode: - | A(max/p99) %.2f/%.2f | "
-               "AP(max/p99) %.2f/%.2f | F %llu\n",
-          callbackMaximumMs, callbackP99Ms, appendMaximumMs, appendP99Ms,
-          static_cast<unsigned long long>(
-            g_Instance->m_EmssAppendPacketFailures.load(std::memory_order_relaxed)));
+        append("Audio input: %s (- kbps)\n", audioInputCodec);
       }
     }
 
+    const float audioBitrate = audioTranscoding
+      ? stats.receivedAudioOutputBitrateKbps : stats.receivedAudioBitrateKbps;
+    if (audioEnabled && std::isfinite(audioBitrate) && audioBitrate >= 0) {
+      append("Audio bitrate: %.0f kbps\n", audioBitrate);
+    } else if (audioEnabled) {
+      append("Audio bitrate: - kbps\n");
+    }
     if (audioEnabled) {
       append("Audio FEC: %u recovered · %u failed · %u out-of-order\n",
         s_AudioFecWindowStats.recoveredPackets,

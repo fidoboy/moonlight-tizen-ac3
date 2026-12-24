@@ -32,6 +32,7 @@ extern "C" {
 #include <chrono>
 #include <cstring>
 #include <limits>
+#include "../../../moonlight-common-c/src/FfmpegOpusMapping.h"
 
 // The FIFO is allocated once in Initialize() with room for the largest
 // upmix staging window plus an encoder frame. Never resize it on the audio
@@ -66,6 +67,20 @@ bool OpusDolbyTranscoder::Initialize(
 ) {
   Cleanup();
   m_UpmixFilter.ResetFailureDiagnostic();
+#ifdef MOONLIGHT_UPMIX_TESTING
+  m_TestInitializeFailureStage = 0;
+  m_TestInitializeAvError = 0;
+  int testInitializeStage = 1;
+  struct TestInitializeDiagnosticGuard {
+    OpusDolbyTranscoder* self;
+    int* stage;
+    bool succeeded = false;
+    ~TestInitializeDiagnosticGuard() {
+      if (!succeeded && self->m_TestInitializeFailureStage == 0)
+        self->m_TestInitializeFailureStage = *stage;
+    }
+  } testInitializeDiagnosticGuard{this, &testInitializeStage};
+#endif
 
   const auto* opusConfig =
     static_cast<const OPUS_MULTISTREAM_CONFIGURATION*>(opusConfiguration);
@@ -86,6 +101,9 @@ bool OpusDolbyTranscoder::Initialize(
     (outputChannels == 8 ? AV_CH_LAYOUT_7POINT1 :
       (useBackSurround ? AV_CH_LAYOUT_5POINT1_BACK : AV_CH_LAYOUT_5POINT1));
 
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 2;
+#endif
   const AVCodec* decoder = avcodec_find_decoder(AV_CODEC_ID_OPUS);
   const AVCodec* encoder = avcodec_find_encoder(eac3 ? AV_CODEC_ID_EAC3 : AV_CODEC_ID_AC3);
   if (decoder == nullptr || encoder == nullptr) {
@@ -93,16 +111,25 @@ bool OpusDolbyTranscoder::Initialize(
     return false;
   }
 
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 3;
+#endif
   m_DecoderContext = avcodec_alloc_context3(decoder);
   m_DecodedFrame = av_frame_alloc();
-  if (m_DecoderContext == nullptr || m_DecodedFrame == nullptr) {
+  m_NormalizedFrame = av_frame_alloc();
+  if (m_DecoderContext == nullptr || m_DecodedFrame == nullptr ||
+      m_NormalizedFrame == nullptr) {
     Cleanup();
     return false;
   }
 
-  // FFmpeg's Opus decoder needs an OpusHead for multistream input. Mapping family 255
-  // preserves Moonlight's already-normalized channel order without a second reordering.
+  // FFmpeg 9.0.2 libopusdec applies its six-channel Vorbis permutation even
+  // to mapping family 255. Compensate the host mapping in OpusHead so decoded
+  // AVFrame planes retain the channel order negotiated by Moonlight.
   const int extradataSize = outputChannels == 2 ? 19 : 21 + outputChannels;
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 4;
+#endif
   m_DecoderContext->extradata = static_cast<uint8_t*>(
     av_mallocz(static_cast<size_t>(extradataSize) + AV_INPUT_BUFFER_PADDING_SIZE));
   if (m_DecoderContext->extradata == nullptr) {
@@ -124,20 +151,37 @@ bool OpusDolbyTranscoder::Initialize(
   head[17] = 0;
   head[18] = outputChannels == 2 ? 0 : 255;
   if (outputChannels > 2) {
+    uint8_t compensatedMapping[8] = {};
     head[19] = static_cast<uint8_t>(opusConfig->streams);
     head[20] = static_cast<uint8_t>(opusConfig->coupledStreams);
+    if (!MoonlightCompensateFfmpegOpusMapping(
+          opusConfig->mapping, compensatedMapping, outputChannels,
+          opusConfig->streams + opusConfig->coupledStreams)) {
+      Cleanup();
+      return false;
+    }
     for (int i = 0; i < outputChannels; ++i) {
-      head[21 + i] = opusConfig->mapping[i];
+      head[21 + i] = compensatedMapping[i];
     }
   }
 
   m_DecoderContext->thread_count = 1;
   m_DecoderContext->sample_rate = 48000;
-  if (avcodec_open2(m_DecoderContext, decoder, nullptr) < 0) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 5;
+#endif
+  const int decoderOpenResult = avcodec_open2(m_DecoderContext, decoder, nullptr);
+  if (decoderOpenResult < 0) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+    m_TestInitializeAvError = decoderOpenResult;
+#endif
     Cleanup();
     return false;
   }
 
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 6;
+#endif
   if (outputChannels == 6 && m_ChannelLayout != AV_CH_LAYOUT_5POINT1_BACK) {
     AVChannelLayout outputLayout = {};
     AVChannelLayout inputLayout = {};
@@ -160,6 +204,9 @@ bool OpusDolbyTranscoder::Initialize(
     }
   }
 
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 7;
+#endif
   m_EncoderContext = avcodec_alloc_context3(encoder);
   m_EncodeFrame = av_frame_alloc();
   m_ResampledFrame = m_Resampler != nullptr ? av_frame_alloc() : nullptr;
@@ -173,19 +220,26 @@ bool OpusDolbyTranscoder::Initialize(
 
   m_EncoderContext->sample_fmt = AV_SAMPLE_FMT_FLTP;
   m_EncoderContext->sample_rate = 48000;
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 8;
+#endif
   if (av_channel_layout_from_mask(&m_EncoderContext->ch_layout, m_ChannelLayout) < 0) {
     Cleanup();
     return false;
   }
   m_EncoderContext->time_base = AVRational{1, 48000};
-  // Use 640 kbps for both AC-3 and E-AC-3, regardless of whether the output
-  // is stereo or 5.1. For E-AC-3 this selects six blocks per frame
-  // (1536 samples / 32 ms at 48 kHz), reducing encoder and packet-delivery
-  // frequency compared with the previous 6144 kbps / one-block configuration.
-  m_EncoderContext->bit_rate = 640000;
+  // Use 384 kbps for the E-AC-3 output, regardless of whether the output
+  // is stereo or 5.1.
+  m_EncoderContext->bit_rate = 384000;
   m_EncoderContext->thread_count = 1;
-  if (avcodec_open2(m_EncoderContext, encoder, nullptr) < 0 ||
-      m_EncoderContext->frame_size <= 0) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 9;
+#endif
+  const int encoderOpenResult = avcodec_open2(m_EncoderContext, encoder, nullptr);
+  if (encoderOpenResult < 0 || m_EncoderContext->frame_size <= 0) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+    if (encoderOpenResult < 0) m_TestInitializeAvError = encoderOpenResult;
+#endif
     Cleanup();
     return false;
   }
@@ -193,6 +247,9 @@ bool OpusDolbyTranscoder::Initialize(
   // Reserve the complete worst-case transaction before entering Transcode():
   // residual FIFO (< one encoder frame) + maximum bypass staging + one packet.
   // The audio thread must never resize this FIFO.
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 10;
+#endif
   const int64_t fifoCapacity64 = outputChannels > 2
     ? std::max<int64_t>(
         static_cast<int64_t>(m_EncoderContext->frame_size) * 2,
@@ -204,6 +261,9 @@ bool OpusDolbyTranscoder::Initialize(
     return false;
   }
   const int fifoCapacity = static_cast<int>(fifoCapacity64);
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 11;
+#endif
   m_AudioFifo = av_audio_fifo_alloc(
     m_EncoderContext->sample_fmt,
     outputChannels,
@@ -214,7 +274,13 @@ bool OpusDolbyTranscoder::Initialize(
   }
 
   m_NextEncoderPts = 0;
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeStage = 12;
+#endif
   PrepareUpmixStaging();
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testInitializeDiagnosticGuard.succeeded = true;
+#endif
   return true;
 }
 
@@ -295,6 +361,46 @@ bool OpusDolbyTranscoder::EnsureBypassShadow() {
     return false;
   }
   m_BypassShadowPrepared = true;
+  return true;
+}
+
+bool OpusDolbyTranscoder::EnsureInputFormatConverter(const AVFrame* input) {
+  if (input == nullptr || input->format < 0 ||
+      av_get_bytes_per_sample(static_cast<AVSampleFormat>(input->format)) <= 0 ||
+      input->sample_rate != 48000) {
+    return false;
+  }
+  if (input->format == AV_SAMPLE_FMT_FLTP) {
+    m_InputSampleFormat = input->format;
+    return true;
+  }
+  if (m_FormatConverter != nullptr && m_InputSampleFormat == input->format) {
+    return true;
+  }
+
+  swr_free(&m_FormatConverter);
+  AVChannelLayout inputLayout = {};
+  AVChannelLayout outputLayout = {};
+  // The Opus decoder uses mapping-family-255 channel order (5.1 back).
+  // This converter changes sample format only; layout remapping remains in
+  // m_Resampler and must not happen as a side effect of format normalization.
+  const uint64_t inputChannelLayout = m_Channels == 8 ? AV_CH_LAYOUT_7POINT1 :
+    (m_Channels == 6 ? AV_CH_LAYOUT_5POINT1_BACK : AV_CH_LAYOUT_STEREO);
+  int result = av_channel_layout_from_mask(&inputLayout, inputChannelLayout);
+  if (result >= 0)
+    result = av_channel_layout_from_mask(&outputLayout, inputChannelLayout);
+  if (result >= 0) {
+    result = swr_alloc_set_opts2(&m_FormatConverter,
+      &outputLayout, AV_SAMPLE_FMT_FLTP, 48000,
+      &inputLayout, static_cast<AVSampleFormat>(input->format), 48000, 0, nullptr);
+  }
+  av_channel_layout_uninit(&inputLayout);
+  av_channel_layout_uninit(&outputLayout);
+  if (result < 0 || m_FormatConverter == nullptr || swr_init(m_FormatConverter) < 0) {
+    swr_free(&m_FormatConverter);
+    return false;
+  }
+  m_InputSampleFormat = input->format;
   return true;
 }
 
@@ -509,9 +615,25 @@ bool OpusDolbyTranscoder::Transcode(
     AVFrame* frame;
     ~DecodedFrameGuard() { if (frame) av_frame_unref(frame); }
   } decodedFrameGuard{m_DecodedFrame};
+  DecodedFrameGuard normalizedFrameGuard{m_NormalizedFrame};
   try {
 #ifdef MOONLIGHT_UPMIX_TESTING
   m_TestLastTranscodeFailureStage = 0;
+  m_TestLastTranscodeAvError = 0;
+  m_TestDecodedFrameFormat = -1;
+  m_TestDecodedFrameChannels = -1;
+  m_TestDecodedFrameRate = -1;
+  m_TestDecodedFrameSamples = -1;
+  bool testTranscodeSucceeded = false;
+  struct TestTranscodeDiagnosticGuard {
+    OpusDolbyTranscoder* self;
+    int* stage;
+    bool* succeeded;
+    ~TestTranscodeDiagnosticGuard() {
+      if (!*succeeded && self->m_TestLastTranscodeFailureStage == 0)
+        self->m_TestLastTranscodeFailureStage = *stage;
+    }
+  } testDiagnosticGuard{this, &exceptionStage, &testTranscodeSucceeded};
   m_TestLastFailureFifoSize = -1;
   m_TestLastFailureFifoSpace = -1;
   m_TestLastBypassStagedSamples = -1;
@@ -521,7 +643,8 @@ bool OpusDolbyTranscoder::Transcode(
     ? std::chrono::steady_clock::now()
     : std::chrono::steady_clock::time_point{};
   if (m_DecoderContext == nullptr || m_EncoderContext == nullptr ||
-      m_DecodedFrame == nullptr || m_AudioFifo == nullptr ||
+      m_DecodedFrame == nullptr || m_NormalizedFrame == nullptr ||
+      m_AudioFifo == nullptr ||
       data == nullptr || size <= 0) {
     return false;
   }
@@ -535,6 +658,9 @@ bool OpusDolbyTranscoder::Transcode(
   exceptionStage = SurroundUpmixStages::TranscoderDecoderSend;
   const int sendResult = avcodec_send_packet(m_DecoderContext, inputPacket.packet);
   if (sendResult < 0) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+    m_TestLastTranscodeAvError = sendResult;
+#endif
     return false;
   }
 
@@ -580,8 +706,19 @@ bool OpusDolbyTranscoder::Transcode(
       break;
     }
     exceptionStage = SurroundUpmixStages::TranscoderDecodedFrameValidation;
+#ifdef MOONLIGHT_UPMIX_TESTING
+    if (receiveResult < 0) {
+      m_TestLastTranscodeAvError = receiveResult;
+    } else {
+      m_TestDecodedFrameFormat = m_DecodedFrame->format;
+      m_TestDecodedFrameChannels = m_DecodedFrame->ch_layout.nb_channels;
+      m_TestDecodedFrameRate = m_DecodedFrame->sample_rate;
+      m_TestDecodedFrameSamples = m_DecodedFrame->nb_samples;
+    }
+#endif
     if (receiveResult < 0 ||
-        m_DecodedFrame->format != AV_SAMPLE_FMT_FLTP ||
+        m_DecodedFrame->format < 0 ||
+        av_get_bytes_per_sample(static_cast<AVSampleFormat>(m_DecodedFrame->format)) <= 0 ||
         m_DecodedFrame->ch_layout.nb_channels != m_Channels ||
         m_DecodedFrame->sample_rate != 48000 ||
         m_DecodedFrame->nb_samples <= 0) {
@@ -600,9 +737,41 @@ bool OpusDolbyTranscoder::Transcode(
       return false;
     }
 
+    av_frame_unref(m_NormalizedFrame);
+    AVFrame* decodedAudioFrame = m_DecodedFrame;
+    if (m_DecodedFrame->format != AV_SAMPLE_FMT_FLTP) {
+      exceptionStage = SurroundUpmixStages::TranscoderDecodedFrameValidation;
+      if (!EnsureInputFormatConverter(m_DecodedFrame)) {
+        av_frame_unref(m_DecodedFrame);
+        return false;
+      }
+      m_NormalizedFrame->format = AV_SAMPLE_FMT_FLTP;
+      m_NormalizedFrame->sample_rate = 48000;
+      m_NormalizedFrame->nb_samples = swr_get_out_samples(
+        m_FormatConverter, m_DecodedFrame->nb_samples);
+      if (m_NormalizedFrame->nb_samples <= 0 ||
+          av_channel_layout_from_mask(&m_NormalizedFrame->ch_layout, inputLayout) < 0 ||
+          av_frame_get_buffer(m_NormalizedFrame, 0) < 0) {
+        av_frame_unref(m_DecodedFrame);
+        av_frame_unref(m_NormalizedFrame);
+        return false;
+      }
+      const int normalizedSamples = swr_convert(m_FormatConverter,
+        m_NormalizedFrame->extended_data, m_NormalizedFrame->nb_samples,
+        const_cast<const uint8_t**>(m_DecodedFrame->extended_data),
+        m_DecodedFrame->nb_samples);
+      if (normalizedSamples <= 0) {
+        av_frame_unref(m_DecodedFrame);
+        av_frame_unref(m_NormalizedFrame);
+        return false;
+      }
+      m_NormalizedFrame->nb_samples = normalizedSamples;
+      decodedAudioFrame = m_NormalizedFrame;
+    }
+
     if (useBypassStaging) {
       exceptionStage = SurroundUpmixStages::TranscoderBypassAppend;
-      if (!AppendBypassFrame(m_DecodedFrame)) {
+      if (!AppendBypassFrame(decodedAudioFrame)) {
         const bool stagingOverflow = m_BypassStagingOverflow;
         if (stagingOverflow) {
           // The fixed staging bound was exceeded. Keep the healthy shadow
@@ -619,27 +788,30 @@ bool OpusDolbyTranscoder::Transcode(
         filterRequested = false;
         flushRequested = false;
         if (!CommitBypassStaging()) {
+          if (decodedAudioFrame != m_DecodedFrame) av_frame_unref(decodedAudioFrame);
           av_frame_unref(m_DecodedFrame);
           return false;
         }
         useBypassStaging = false;
-        if (!AppendNormalBypassFrame(m_DecodedFrame)) {
+        if (!AppendNormalBypassFrame(decodedAudioFrame)) {
+          if (decodedAudioFrame != m_DecodedFrame) av_frame_unref(decodedAudioFrame);
           av_frame_unref(m_DecodedFrame);
           return false;
         }
+        if (decodedAudioFrame != m_DecodedFrame) av_frame_unref(decodedAudioFrame);
         av_frame_unref(m_DecodedFrame);
         continue;
       }
     }
 
     if (filterRequested && !packetFailed) {
-      if (!CanUpmixFrame(packetFrames, packetSamples, m_DecodedFrame->nb_samples)) {
+      if (!CanUpmixFrame(packetFrames, packetSamples, decodedAudioFrame->nb_samples)) {
         MarkUpmixFailed(3, SurroundUpmixStages::TranscoderUpmixPacketLimit, 0); // More than one AVFrame or more than 5760 samples.
         packetFailed = true;
         filterRequested = false;
       } else {
         ++packetFrames;
-        packetSamples += m_DecodedFrame->nb_samples;
+        packetSamples += decodedAudioFrame->nb_samples;
         m_UpmixFilter.SetOutputLayout(m_ChannelLayout);
         bool filtered = false;
         exceptionStage = SurroundUpmixStages::TranscoderUpmixProcess;
@@ -649,7 +821,7 @@ bool OpusDolbyTranscoder::Transcode(
                 SurroundUpmixFilter::TestFailTranscodeExceptionAfterBypassShadow))
             throw std::bad_alloc();
 #endif
-          filtered = m_UpmixFilter.Process(m_DecodedFrame,
+          filtered = m_UpmixFilter.Process(decodedAudioFrame,
             [&](AVFrame* upmixed, int validSamples) {
               return AppendUpmixFrame(upmixed, validSamples);
             });
@@ -681,10 +853,12 @@ bool OpusDolbyTranscoder::Transcode(
       }
     }
 
-    if (!useBypassStaging && !AppendNormalBypassFrame(m_DecodedFrame)) {
+    if (!useBypassStaging && !AppendNormalBypassFrame(decodedAudioFrame)) {
+      if (decodedAudioFrame != m_DecodedFrame) av_frame_unref(decodedAudioFrame);
       av_frame_unref(m_DecodedFrame);
       return false;
     }
+    if (decodedAudioFrame != m_DecodedFrame) av_frame_unref(decodedAudioFrame);
     av_frame_unref(m_DecodedFrame);
   }
 
@@ -760,6 +934,9 @@ bool OpusDolbyTranscoder::Transcode(
     m_ProcessingTimeNs.fetch_add(processingTimeNs, std::memory_order_relaxed);
     m_ProcessedPackets.fetch_add(1, std::memory_order_relaxed);
   }
+#ifdef MOONLIGHT_UPMIX_TESTING
+  testTranscodeSucceeded = true;
+#endif
   return true;
   } catch (const std::bad_alloc&) {
     if (upmixEnabled || m_UpmixFilter.IsActive() || m_BypassStagedSamples > 0)
@@ -833,6 +1010,7 @@ void OpusDolbyTranscoder::Cleanup() {
   av_audio_fifo_free(m_AudioFifo);
   m_AudioFifo = nullptr;
   swr_free(&m_Resampler);
+  swr_free(&m_FormatConverter);
   swr_free(&m_BypassResampler);
   av_frame_free(&m_UpmixStagingFrame);
   av_frame_free(&m_BypassStagingFrame);
@@ -840,10 +1018,12 @@ void OpusDolbyTranscoder::Cleanup() {
   av_frame_free(&m_EncodeFrame);
   av_frame_free(&m_ResampledFrame);
   av_frame_free(&m_DecodedFrame);
+  av_frame_free(&m_NormalizedFrame);
   avcodec_free_context(&m_EncoderContext);
   avcodec_free_context(&m_DecoderContext);
   m_ChannelLayout = 0;
   m_Channels = 0;
+  m_InputSampleFormat = -1;
   m_NextEncoderPts = 0;
   m_UpmixEnabled.store(false, std::memory_order_relaxed);
   m_UpmixFailureCode.store(0, std::memory_order_relaxed);

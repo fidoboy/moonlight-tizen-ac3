@@ -1,5 +1,4 @@
 #include <atomic>
-#include "audio_timing_stats.hpp"
 #include <chrono>
 #include <memory>
 #include <queue>
@@ -154,20 +153,6 @@ class MoonlightInstance {
   }
   void SetSurroundUpmixEnabled(bool enabled) {
     m_SurroundUpmixEnabled.store(enabled, std::memory_order_release);
-  }
-  bool ShouldMeasureEmssAudioTiming() const {
-    return m_AudioBackend == AudioBackend::Emss &&
-      m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
-      m_SurroundUpmixEnabled.load(std::memory_order_relaxed);
-  }
-  void RecordEmssAudioCallbackDuration(uint64_t durationNs) {
-    m_EmssAudioCallbackTiming.Record(durationNs);
-  }
-  void RecordEmssAppendPacketDuration(uint64_t durationNs, bool accepted) {
-    m_EmssAppendPacketTiming.Record(durationNs);
-    if (!accepted) {
-      SaturatingAtomicAdd(m_EmssAppendPacketFailures, 1);
-    }
   }
   MessageResult StopStream();
 
@@ -347,9 +332,6 @@ class MoonlightInstance {
   std::string m_DolbyChannelLayout {"Stereo"};
   std::atomic<uint32_t> m_AudioBytesReceived {0};
   std::atomic<uint32_t> m_AudioBytesOutput {0};
-  AudioTimingHistogram m_EmssAudioCallbackTiming;
-  AudioTimingHistogram m_EmssAppendPacketTiming;
-  std::atomic<uint32_t> m_EmssAppendPacketFailures{0};
   bool m_AudioSyncEnabled;
   int m_AudioJitterMs;
   bool m_PlayHostAudioEnabled;
@@ -445,7 +427,6 @@ class MoonlightInstance {
   // 0=unknown, 1=hardware, 2=software; populated from the active EMSS track.
   std::atomic<int> m_AudioTrackDecodingMode{0};
   std::atomic<bool> m_OpusToDolbyTranscode{false};
-  std::atomic<double> m_OpusDolbyTranscodeLatencyMs{0.0};
   std::atomic<bool> m_VideoStarted;
   std::atomic<bool> m_VideoBootstrapCancelled{false};
   std::atomic<bool> m_VideoBootstrapThreadStarted{false};
@@ -495,6 +476,8 @@ MessageResult cancelRequest();
 
 void toggleStats();
 void AudDecSetSurroundUpmixEnabled(bool enabled);
+bool AudDecHasMultichannelInput();
+bool AudDecIsSurroundUpmixAvailable();
 void AudDecCompleteSurroundUpmixRequest(bool success);
 void AudDecCompleteSurroundUpmixRequestForPacket(int callbackId, bool success);
 int AudDecCaptureSurroundUpmixRequest();

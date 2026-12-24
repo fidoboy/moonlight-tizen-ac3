@@ -59,6 +59,7 @@ extern "C" {
 namespace {
 std::unordered_map<AVCodecContext*, uint64_t> g_counterByDecoder;
 SwrContext* g_failNextSwrConvertContext = nullptr;
+SwrContext* g_counterFormatConverter = nullptr;
 int g_failNextSwrConvertCount = 0;
 AVAudioFifo* g_captureFifo = nullptr;
 AVCodecContext* g_nativeCaptureDecoder = nullptr;
@@ -66,6 +67,43 @@ AVCodecContext* g_nativeCaptureEncoder = nullptr;
 int g_captureChannels = 0;
 bool g_counterInjectionEnabled = false;
 std::vector<std::vector<float>>* g_capturePcm = nullptr;
+struct CounterPacketTrace {
+  int packetIndex = -1;
+  AVCodecContext* decoder = nullptr;
+  SwrContext* resampler = nullptr;
+  int decodedFrames = 0;
+  uint64_t decodedSamples = 0;
+  uint64_t decodedFirst = 0;
+  uint64_t decodedLast = 0;
+  int swrCalls = 0;
+  int swrInputSamples = 0;
+  int swrOutputSamples = 0;
+  uint64_t swrInputFirst[6] = {};
+  uint64_t swrInputLast[6] = {};
+  uint64_t swrOutputFirst[6] = {};
+  uint64_t swrOutputLast[6] = {};
+};
+CounterPacketTrace* g_counterTrace = nullptr;
+
+void InjectCounterSamples(AVCodecContext* context, uint8_t** planes, int samples) {
+  if (!g_counterInjectionEnabled || context == nullptr || planes == nullptr ||
+      samples <= 0 || g_captureChannels != 6) return;
+  uint64_t& counter = g_counterByDecoder[context];
+  const uint64_t firstCounter = counter;
+  for (int sample = 0; sample < samples; ++sample) {
+    for (int channel = 0; channel < 6; ++channel) {
+      const uint64_t exactInteger = counter * 256u + static_cast<uint64_t>(channel);
+      reinterpret_cast<float*>(planes[channel])[sample] =
+        static_cast<float>(exactInteger) * (1.0f / 1048576.0f);
+    }
+    ++counter;
+  }
+  if (g_counterTrace && g_counterTrace->decoder == context) {
+    g_counterTrace->decodedFirst = firstCounter;
+    g_counterTrace->decodedLast = counter - 1;
+  }
+}
+
 uint64_t g_nativeDecodedSamples = 0;
 uint64_t g_nativeDecodedFrames = 0;
 uint64_t g_nativeFifoWrittenSamples = 0;
@@ -79,7 +117,11 @@ extern "C" int moonlight_test_audio_fifo_read(AVAudioFifo*, void**, int);
 extern "C" int moonlight_test_send_frame(AVCodecContext*, const AVFrame*);
 extern "C" int moonlight_test_receive_packet(AVCodecContext*, AVPacket*);
 extern "C" int moonlight_test_swr_convert(SwrContext*, uint8_t**, int, const uint8_t**, int);
+extern "C" int moonlight_test_swr_alloc_set_opts2(
+    SwrContext**, const AVChannelLayout*, AVSampleFormat, int,
+    const AVChannelLayout*, AVSampleFormat, int, int, void*);
 #define swr_convert moonlight_test_swr_convert
+#define swr_alloc_set_opts2 moonlight_test_swr_alloc_set_opts2
 #define avcodec_receive_frame moonlight_test_receive_frame
 #define av_audio_fifo_write moonlight_test_audio_fifo_write
 #define av_audio_fifo_read moonlight_test_audio_fifo_read
@@ -88,6 +130,7 @@ extern "C" int moonlight_test_swr_convert(SwrContext*, uint8_t**, int, const uin
 #include "../wmp/engine/mlclient/opus_eac3_transcoder.cpp"
 #undef avcodec_receive_frame
 #undef swr_convert
+#undef swr_alloc_set_opts2
 #undef av_audio_fifo_write
 #undef av_audio_fifo_read
 #undef avcodec_send_frame
@@ -99,17 +142,15 @@ extern "C" int moonlight_test_receive_frame(AVCodecContext* context, AVFrame* fr
     g_nativeDecodedSamples += static_cast<uint64_t>(frame->nb_samples);
     ++g_nativeDecodedFrames;
   }
-  if (result >= 0 && g_counterInjectionEnabled && frame &&
-      frame->format == AV_SAMPLE_FMT_FLTP &&
-      frame->ch_layout.nb_channels == 6 && frame->sample_rate == 48000) {
-    uint64_t& counter = g_counterByDecoder[context];
-    for (int sample = 0; sample < frame->nb_samples; ++sample) {
-      for (int channel = 0; channel < 6; ++channel) {
-        const uint64_t exactInteger = counter * 256u + static_cast<uint64_t>(channel);
-        reinterpret_cast<float*>(frame->extended_data[channel])[sample] =
-          static_cast<float>(exactInteger) * (1.0f / 1048576.0f);
-      }
-      ++counter;
+  if (result >= 0 && g_counterTrace && g_counterTrace->decoder == context && frame) {
+    ++g_counterTrace->decodedFrames;
+    g_counterTrace->decodedSamples += static_cast<uint64_t>(frame->nb_samples);
+    // Keep decoder accounting format-independent. S16 frames are normalized
+    // by the transcoder before the counter is injected into the FLTP samples.
+    if (g_counterInjectionEnabled && frame->format == AV_SAMPLE_FMT_FLTP &&
+        frame->ch_layout.nb_channels == 6 && frame->sample_rate == 48000 &&
+        g_counterFormatConverter == nullptr) {
+      InjectCounterSamples(context, frame->extended_data, frame->nb_samples);
     }
   }
   return result;
@@ -150,6 +191,25 @@ extern "C" int moonlight_test_receive_packet(AVCodecContext* context, AVPacket* 
   return result;
 }
 
+extern "C" int moonlight_test_swr_alloc_set_opts2(
+    SwrContext** context, const AVChannelLayout* outputLayout,
+    AVSampleFormat outputFormat, int outputRate,
+    const AVChannelLayout* inputLayout, AVSampleFormat inputFormat,
+    int inputRate, int logOffset, void* logContext) {
+  const int result = swr_alloc_set_opts2(context, outputLayout, outputFormat,
+    outputRate, inputLayout, inputFormat, inputRate, logOffset, logContext);
+  if (result >= 0 && g_counterInjectionEnabled && context && *context &&
+      outputFormat == AV_SAMPLE_FMT_FLTP && inputFormat != AV_SAMPLE_FMT_FLTP &&
+      outputRate == 48000 && inputRate == 48000 &&
+      outputLayout && outputLayout->nb_channels == 6 &&
+      inputLayout && inputLayout->nb_channels == 6) {
+    // Capture the converter at its actual lazy-creation point, not before
+    // Transcode(), when m_FormatConverter may still be null.
+    g_counterFormatConverter = *context;
+  }
+  return result;
+}
+
 extern "C" int moonlight_test_swr_convert(
     SwrContext* context, uint8_t** output, int outputSamples,
     const uint8_t** input, int inputSamples) {
@@ -157,7 +217,41 @@ extern "C" int moonlight_test_swr_convert(
     --g_failNextSwrConvertCount;
     return AVERROR_INVALIDDATA;
   }
-  return swr_convert(context, output, outputSamples, input, inputSamples);
+  CounterPacketTrace* trace =
+    g_counterTrace && g_counterTrace->resampler == context ? g_counterTrace : nullptr;
+  if (trace) {
+    ++trace->swrCalls;
+    trace->swrInputSamples += inputSamples;
+    for (int channel = 0; channel < 6; ++channel) {
+      const float* samples = reinterpret_cast<const float*>(input[channel]);
+      if (inputSamples > 0 && samples) {
+        const auto first = static_cast<int64_t>(std::llround(samples[0] * 1048576.0f));
+        const auto last = static_cast<int64_t>(std::llround(samples[inputSamples - 1] * 1048576.0f));
+        trace->swrInputFirst[channel] = static_cast<uint64_t>(first / 256);
+        trace->swrInputLast[channel] = static_cast<uint64_t>(last / 256);
+      }
+    }
+  }
+  const int converted = swr_convert(context, output, outputSamples, input, inputSamples);
+  if (converted > 0 && g_counterInjectionEnabled &&
+      context == g_counterFormatConverter && g_counterTrace) {
+    // Inject only after S16 (or another decoder-native format) has been
+    // normalized to planar FLTP by the production input-format converter.
+    InjectCounterSamples(g_counterTrace->decoder, output, converted);
+  }
+  if (trace && converted > 0) {
+    trace->swrOutputSamples += converted;
+    for (int channel = 0; channel < 6; ++channel) {
+      const float* samples = reinterpret_cast<const float*>(output[channel]);
+      if (samples) {
+        const auto first = static_cast<int64_t>(std::llround(samples[0] * 1048576.0f));
+        const auto last = static_cast<int64_t>(std::llround(samples[converted - 1] * 1048576.0f));
+        trace->swrOutputFirst[channel] = static_cast<uint64_t>(first / 256);
+        trace->swrOutputLast[channel] = static_cast<uint64_t>(last / 256);
+      }
+    }
+  }
+  return converted;
 }
 #endif
 
@@ -182,7 +276,7 @@ struct Encoder {
     avcodec_free_context(&context);
   }
 
-  void Initialize(uint64_t layout, int bitrate = 640000) {
+  void Initialize(uint64_t layout, int bitrate = 384000) {
     const AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_EAC3);
     Check(codec != nullptr, "E-AC-3 encoder unavailable");
     context = avcodec_alloc_context3(codec);
@@ -357,14 +451,85 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
   std::vector<std::vector<uint8_t>> packets;
   for (int i = 0; i < 4; ++i) packets.push_back(source.Encode(i));
 
+  // Probe the direct C++ bypass both before and after the C ABI singleton is
+  // initialized. Each probe has an independent decoder/encoder state.
+  auto probeBaseline = [&](const char* label) {
+    OpusDolbyTranscoder probe;
+    const bool initializeOk = probe.Initialize(&source.config, 6, true, true);
+    if (!initializeOk) {
+      char initErrorText[AV_ERROR_MAX_STRING_SIZE] = {};
+      const int initError = probe.GetTestInitializeAvError();
+      if (initError < 0) av_strerror(initError, initErrorText, sizeof(initErrorText));
+      std::printf("NATIVE-ABI-DIAG %s: initialize=0 init-stage=%d init-averror=%d(%s)\n",
+        label, probe.GetTestInitializeFailureStage(), initError,
+        initErrorText[0] ? initErrorText : "none");
+      return false;
+    }
+    std::vector<std::vector<uint8_t>> probePackets;
+    const bool ok = probe.Transcode(packets[0].data(),
+      static_cast<int>(packets[0].size()), probePackets, false);
+    int frameFormat=-1, frameChannels=-1, frameRate=-1, frameSamples=-1;
+    probe.GetTestDecodedFrameDetails(&frameFormat, &frameChannels, &frameRate, &frameSamples);
+    Check(frameFormat == AV_SAMPLE_FMT_S16,
+          "native Opus regression fixture no longer exercises S16 decoder output");
+    const int avError = probe.GetTestLastTranscodeAvError();
+    char avErrorText[AV_ERROR_MAX_STRING_SIZE] = {};
+    if (avError < 0) av_strerror(avError, avErrorText, sizeof(avErrorText));
+    std::printf("NATIVE-ABI-DIAG %s: initialize=1 init-stage=%d decoder=%s transcode=%d packets=%zu stage=%d averror=%d(%s) frame-format=%d frame-channels=%d frame-rate=%d frame-samples=%d fifo-size=%d fifo-space=%d bypass-staged=%d filter-process-calls=%llu\n",
+      label, probe.GetTestInitializeFailureStage(),
+      probe.m_DecoderContext && probe.m_DecoderContext->codec
+        ? probe.m_DecoderContext->codec->name : "none",
+      ok ? 1 : 0, probePackets.size(),
+      probe.GetTestLastTranscodeFailureStage(), avError,
+      avErrorText[0] ? avErrorText : "none",
+      frameFormat, frameChannels, frameRate, frameSamples,
+      [&]() { int a=-1,b=-1,c=-1; probe.GetTestLastFailureDetails(&a,&b,&c); return a; }(),
+      [&]() { int a=-1,b=-1,c=-1; probe.GetTestLastFailureDetails(&a,&b,&c); return b; }(),
+      [&]() { int a=-1,b=-1,c=-1; probe.GetTestLastFailureDetails(&a,&b,&c); return c; }(),
+      static_cast<unsigned long long>(SurroundUpmixFilter::GetTestProcessCalls()));
+    return ok;
+  };
+  const bool beforeAbiOk = probeBaseline("before-abi-init");
+
+  // Exercise the healthy native upmix route with the same S16 decoder output.
+  OpusDolbyTranscoder upmixProbe;
+  Check(upmixProbe.Initialize(&source.config, 6, true, true),
+        "native S16 upmix probe initialization failed");
+  upmixProbe.SetUpmixEnabled(true);
+  std::vector<std::vector<uint8_t>> upmixedPackets;
+  SurroundUpmixFilter::ResetTestProcessCalls();
+  Check(upmixProbe.Transcode(packets[0].data(),
+        static_cast<int>(packets[0].size()), upmixedPackets, false),
+        "native S16 upmix probe failed to transcode");
+  int upmixFrameFormat=-1, upmixFrameChannels=-1, upmixFrameRate=-1, upmixFrameSamples=-1;
+  upmixProbe.GetTestDecodedFrameDetails(&upmixFrameFormat, &upmixFrameChannels,
+    &upmixFrameRate, &upmixFrameSamples);
+  Check(upmixFrameFormat == AV_SAMPLE_FMT_S16 &&
+        SurroundUpmixFilter::GetTestProcessCalls() > 0 &&
+        upmixProbe.GetUpmixFailureCode() == 0,
+        "native S16 upmix did not process the decoded frame successfully");
+  std::puts("PASS: native S16 Opus frame normalized for healthy upmix");
+
   OpusDolbyTranscoder baseline;
   Check(baseline.Initialize(&source.config, 6, true, true),
         "native ABI baseline transcoder initialization failed");
+  std::vector<std::vector<uint8_t>> baselinePackets;
+  const bool referenceOk = baseline.Transcode(packets[0].data(),
+    static_cast<int>(packets[0].size()), baselinePackets, false);
+  std::printf("NATIVE-ABI-DIAG direct-reference: transcode=%d packets=%zu stage=%d averror=%d\n",
+    referenceOk ? 1 : 0, baselinePackets.size(),
+    baseline.GetTestLastTranscodeFailureStage(),
+    baseline.GetTestLastTranscodeAvError());
   Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
         "native ABI transcoder initialization failed");
   struct CleanupNativeTranscoder {
     ~CleanupNativeTranscoder() { opus_eac3_transcoder_cleanup(); }
   } cleanup;
+  const bool afterAbiOk = probeBaseline("after-abi-init");
+  std::printf("NATIVE-ABI-DIAG comparison: before=%d direct-reference=%d after=%d\n",
+    beforeAbiOk ? 1 : 0, referenceOk ? 1 : 0, afterAbiOk ? 1 : 0);
+  Check(beforeAbiOk && referenceOk && afterAbiOk,
+        "native Opus direct probes disagree with expected successful reference processing");
 
   Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
         "native ABI failed to enable upmix");
@@ -373,13 +538,40 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
   const uint8_t* outputData[capacity] = {};
   int outputSizes[capacity] = {};
   int outputCount = 0;
+  SurroundUpmixFilter::ResetTestProcessCalls();
+  // Use a fresh C++ reference for the injected-failure comparison. The earlier
+  // diagnostic reference has already consumed packet 0, so it cannot be reused
+  // against the newly initialized ABI singleton without desynchronizing state.
+  OpusDolbyTranscoder injectedBaseline;
+  Check(injectedBaseline.Initialize(&source.config, 6, true, true),
+        "native ABI injected-failure reference initialization failed");
+  // Both independent transcoders must request upmix. The injected failure
+  // is one-shot and global, so consume it once in the C++ reference, then
+  // re-arm it for the ABI instance before comparing their bypass outputs.
+  injectedBaseline.SetUpmixEnabled(true);
   SurroundUpmixFilter::SetTestFailurePoint(
     SurroundUpmixFilter::TestFailSourceSend);
 
   std::vector<std::vector<uint8_t>> expected;
-  Check(baseline.Transcode(packets[0].data(),
-        static_cast<int>(packets[0].size()), expected, false),
-        "native ABI baseline failed on injected-failure packet");
+  const bool baselineOk = injectedBaseline.Transcode(packets[0].data(),
+        static_cast<int>(packets[0].size()), expected, false);
+  int baselineFifoSize = -1, baselineFifoSpace = -1, baselineBypassSamples = -1;
+  injectedBaseline.GetTestLastFailureDetails(&baselineFifoSize, &baselineFifoSpace,
+                                     &baselineBypassSamples);
+  std::printf("NATIVE-ABI-DIAG injected-baseline: transcode=%d packets=%zu stage=%d fifo-size=%d fifo-space=%d bypass-staged=%d filter-process-calls=%llu failpoint-pending=%d\n",
+      baselineOk ? 1 : 0, expected.size(),
+      injectedBaseline.GetTestLastTranscodeFailureStage(), baselineFifoSize,
+      baselineFifoSpace, baselineBypassSamples,
+      static_cast<unsigned long long>(SurroundUpmixFilter::GetTestProcessCalls()),
+      SurroundUpmixFilter::GetTestFailurePoint());
+  Check(baselineOk, "native ABI baseline failed on injected-failure packet");
+  Check(SurroundUpmixFilter::GetTestProcessCalls() > 0 &&
+        SurroundUpmixFilter::GetTestFailurePoint() ==
+          SurroundUpmixFilter::TestFailNone &&
+        injectedBaseline.GetUpmixFailureCode() == 6,
+        "native C++ reference did not consume the injected upmix failure");
+  SurroundUpmixFilter::SetTestFailurePoint(
+    SurroundUpmixFilter::TestFailSourceSend);
   Check(opus_eac3_transcoder_process(packets[0].data(),
         static_cast<int>(packets[0].size()), 0, outputData, outputSizes,
         capacity, &outputCount) == 0,
@@ -414,7 +606,7 @@ void TestNativeOpusTranscoderAbiFailureRecovery() {
     expected.clear();
     actual.clear();
     outputCount = 0;
-    Check(baseline.Transcode(packets[packetIndex].data(),
+    Check(injectedBaseline.Transcode(packets[packetIndex].data(),
           static_cast<int>(packets[packetIndex].size()), expected, false),
           "native ABI baseline failed on a post-failure packet");
     Check(opus_eac3_transcoder_process(packets[packetIndex].data(),
@@ -787,7 +979,7 @@ void RunNativeOpusShortPacketFailureScenario(int packetSamples, int packetCount)
     "PASS: native ABI short-packet recovery: packet_samples=%d packets=%d failure_packet=%d "
     "received=%llu filter_pending_discarded=%llu bypass_uncommitted=%llu "
     "fifo_written=%llu fifo_read_encoded=%llu eac3_packets=%llu "
-    "eac3_samples=%llu fifo_pending=%d frame_samples=%d\\n",
+    "eac3_samples=%llu fifo_pending=%d frame_samples=%d\n",
     packetSamples, packetCount, failurePacketIndex,
     static_cast<unsigned long long>(receivedSamples),
     static_cast<unsigned long long>(filterSamplesDiscardedAtFailure),
@@ -1896,15 +2088,26 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
 
   auto captureCall = [&](OpusDolbyTranscoder& decoder,
                          const std::vector<uint8_t>& packet,
-                         std::vector<std::vector<uint8_t>>& encoded) {
+                         std::vector<std::vector<uint8_t>>& encoded,
+                         CounterPacketTrace* trace, int packetIndex) {
     CallPcm pcm(6);
     g_counterByDecoder.try_emplace(decoder.m_DecoderContext, 0);
+    if (trace) {
+      *trace = CounterPacketTrace{};
+      trace->packetIndex = packetIndex;
+      trace->decoder = decoder.m_DecoderContext;
+      trace->resampler = decoder.m_Resampler;
+    }
+    g_counterFormatConverter = decoder.m_FormatConverter;
+    g_counterTrace = trace;
     g_captureFifo = decoder.m_AudioFifo;
     g_captureChannels = 6;
     g_capturePcm = &pcm;
     g_counterInjectionEnabled = true;
     const bool ok = decoder.Transcode(packet.data(), static_cast<int>(packet.size()), encoded, false);
     g_counterInjectionEnabled = false;
+    g_counterTrace = nullptr;
+    g_counterFormatConverter = nullptr;
     g_capturePcm = nullptr;
     g_captureFifo = nullptr;
     Check(ok, "counter characterization Transcode failed");
@@ -1927,13 +2130,27 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
   auto resetCounter = [](OpusDolbyTranscoder& decoder) {
     g_counterByDecoder[decoder.m_DecoderContext] = 0;
   };
-  auto decodeCounter = [](float value, uint64_t& index, int& sourceChannel) {
+  auto decodeCounter = [](float value, uint64_t& index, int& sourceChannel,
+                           const char* stream, int packet, int channel, size_t sample) {
     const float scaled = value * 1048576.0f;
+    if (!std::isfinite(scaled) || scaled < 0.0f ||
+        scaled >= static_cast<float>(1 << 24)) {
+      std::fprintf(stderr,
+        "COUNTER-RANGE stream=%s packet=%d channel=%d sample=%zu value=%a scaled=%a "
+        "scaled-decimal=%.9g limit=%u\n",
+        stream, packet, channel, sample, static_cast<double>(value),
+        static_cast<double>(scaled), static_cast<double>(scaled), 1u << 24);
+      Fail("counter exceeds exact float integer range");
+    }
     const int64_t integer = static_cast<int64_t>(std::llround(scaled));
-    Check(std::fabs(scaled - static_cast<float>(integer)) < 0.0001f,
-          "counter is not exactly representable after bypass");
-    Check(integer >= 0 && integer < (1 << 24),
-          "counter exceeds exact float integer range");
+    if (std::fabs(scaled - static_cast<float>(integer)) >= 0.0001f) {
+      std::fprintf(stderr,
+        "COUNTER-INEXACT stream=%s packet=%d channel=%d sample=%zu value=%a scaled=%a "
+        "rounded=%lld\n",
+        stream, packet, channel, sample, static_cast<double>(value),
+        static_cast<double>(scaled), static_cast<long long>(integer));
+      Fail("counter is not exactly representable after bypass");
+    }
     sourceChannel = static_cast<int>(integer % 256);
     index = static_cast<uint64_t>(integer / 256);
   };
@@ -1944,10 +2161,15 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         "instrument validity initialization failed");
   resetCounter(refA); resetCounter(refB);
   std::vector<CallPcm> referenceCallsA, referenceCallsB;
+  std::vector<CounterPacketTrace> tracesA, tracesB;
   std::vector<std::vector<uint8_t>> encodedA, encodedB;
-  for (const auto& packet : packets) {
-    referenceCallsA.push_back(captureCall(refA, packet, encodedA));
-    referenceCallsB.push_back(captureCall(refB, packet, encodedB));
+  for (size_t packetIndex = 0; packetIndex < packets.size(); ++packetIndex) {
+    tracesA.emplace_back();
+    tracesB.emplace_back();
+    referenceCallsA.push_back(captureCall(
+      refA, packets[packetIndex], encodedA, &tracesA.back(), static_cast<int>(packetIndex)));
+    referenceCallsB.push_back(captureCall(
+      refB, packets[packetIndex], encodedB, &tracesB.back(), static_cast<int>(packetIndex)));
   }
   Check(referenceCallsA == referenceCallsB,
         "reference/reference PCM differs sample by sample");
@@ -1956,22 +2178,61 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
   std::vector<bool> seen(6, false);
   unsigned channelMask = 0;
   uint64_t totalSamples = 0;
-  for (const auto& call : referenceCallsA) {
+  for (size_t packetIndex = 0; packetIndex < referenceCallsA.size(); ++packetIndex) {
+    const auto& call = referenceCallsA[packetIndex];
     for (int channel = 0; channel < 6; ++channel) {
-      for (float value : call[channel]) {
+      for (size_t sampleIndex = 0; sampleIndex < call[channel].size(); ++sampleIndex) {
         uint64_t index = 0; int sourceChannel = -1;
-        decodeCounter(value, index, sourceChannel);
-        Check(sourceChannel < 6, "Back-to-Side remap created an invalid source channel");
+        decodeCounter(call[channel][sampleIndex], index, sourceChannel,
+                      "reference", static_cast<int>(packetIndex), channel, sampleIndex);
+        if (sourceChannel >= 6) {
+          std::fprintf(stderr,
+            "COUNTER-INVALID packet=%zu channel=%d sample=%zu source-channel=%d\n",
+            packetIndex, channel, sampleIndex, sourceChannel);
+          Fail("Back-to-Side remap created an invalid source channel");
+        }
         if (sourceChannelForOutput[channel] < 0)
           sourceChannelForOutput[channel] = sourceChannel;
-        Check(sourceChannelForOutput[channel] == sourceChannel,
-              "channel remap changed source-channel identity");
+        if (sourceChannelForOutput[channel] != sourceChannel) {
+          std::fprintf(stderr,
+            "COUNTER-CHANNEL-CHANGE packet=%zu channel=%d sample=%zu expected-source=%d actual-source=%d\n",
+            packetIndex, channel, sampleIndex, sourceChannelForOutput[channel], sourceChannel);
+          Fail("channel remap changed source-channel identity");
+        }
         channelMask |= 1u << sourceChannel;
-        if (seen[channel])
-          Check(index == lastIndex[channel] + 1,
-                "known bypass counter has a gap, duplicate, or reordering");
-        else
-          Check(index == 0, "known bypass counter did not begin at sample zero");
+        if (seen[channel] && index != lastIndex[channel] + 1) {
+          const auto& trace = tracesA[packetIndex];
+          std::fprintf(stderr,
+            "COUNTER-GAP packet=%zu channel=%d sample=%zu previous=%llu actual=%llu expected=%llu\n",
+            packetIndex, channel, sampleIndex,
+            static_cast<unsigned long long>(lastIndex[channel]),
+            static_cast<unsigned long long>(index),
+            static_cast<unsigned long long>(lastIndex[channel] + 1));
+          std::fprintf(stderr,
+            "COUNTER-STAGES packet=%d decoded-frames=%d decoded-samples=%llu decoded-range=%llu..%llu "
+            "swr-calls=%d swr-input=%d swr-output=%d\n",
+            trace.packetIndex, trace.decodedFrames,
+            static_cast<unsigned long long>(trace.decodedSamples),
+            static_cast<unsigned long long>(trace.decodedFirst),
+            static_cast<unsigned long long>(trace.decodedLast),
+            trace.swrCalls, trace.swrInputSamples, trace.swrOutputSamples);
+          for (int ch = 0; ch < 6; ++ch) {
+            std::fprintf(stderr,
+              "COUNTER-STAGE-CHANNEL ch=%d swr-in=%llu..%llu swr-out=%llu..%llu\n",
+              ch,
+              static_cast<unsigned long long>(trace.swrInputFirst[ch]),
+              static_cast<unsigned long long>(trace.swrInputLast[ch]),
+              static_cast<unsigned long long>(trace.swrOutputFirst[ch]),
+              static_cast<unsigned long long>(trace.swrOutputLast[ch]));
+          }
+          Fail("known bypass counter has a gap, duplicate, or reordering");
+        }
+        if (!seen[channel] && index != 0) {
+          std::fprintf(stderr,
+            "COUNTER-FIRST packet=%zu channel=%d sample=%zu actual=%llu expected=0\n",
+            packetIndex, channel, sampleIndex, static_cast<unsigned long long>(index));
+          Fail("known bypass counter did not begin at sample zero");
+        }
         lastIndex[channel] = index;
         seen[channel] = true;
         ++totalSamples;
@@ -1983,7 +2244,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
     Check(seen[channel] && lastIndex[channel] == 80u * 120u - 1u,
           "bypass did not recover the complete known counter");
   std::printf("PASS: instrument validity; ref/ref exact; 1.0 gain; channel permutation; "
-              "samples/channel=%llu cumulative_samples_all_channels=%llu\\n",
+              "samples/channel=%llu cumulative_samples_all_channels=%llu\n",
     static_cast<unsigned long long>(lastIndex[0] + 1),
     static_cast<unsigned long long>(totalSamples));
 
@@ -1994,6 +2255,10 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
           "aligned transition initialization failed");
     resetCounter(reference); resetCounter(candidate);
     std::vector<CallPcm> refCalls(80), candidateCalls(80);
+    // Counter injection is tied to a per-call trace. Passing nullptr disables
+    // injection, causing real decoded audio to be misread as counter samples
+    // in the post-transition continuity checks.
+    std::vector<CounterPacketTrace> refTraces(80), candidateTraces(80);
     std::vector<std::vector<uint8_t>> refEncoded, candidateEncoded;
     candidate.SetUpmixEnabled(true);
     int pendingBeforeTransition = 0;
@@ -2008,11 +2273,11 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         else
           candidate.SetUpmixEnabled(false);
       }
-      refCalls[i] = captureCall(reference, packets[i], refEncoded);
+      refCalls[i] = captureCall(reference, packets[i], refEncoded, &refTraces[i], i);
 #ifdef EXPECT_NO_STEADY_COPY
       const uint64_t stagedCallsBefore = OpusDolbyTranscoder::GetTestAppendBypassCalls();
 #endif
-      candidateCalls[i] = captureCall(candidate, packets[i], candidateEncoded);
+      candidateCalls[i] = captureCall(candidate, packets[i], candidateEncoded, &candidateTraces[i], i);
 #ifdef EXPECT_NO_STEADY_COPY
       if (i > 8)
         Check(OpusDolbyTranscoder::GetTestAppendBypassCalls() == stagedCallsBefore,
@@ -2055,7 +2320,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         int sourceCandidate = -1, sourceReference = -1;
         for (size_t n = 0; n < actual.size(); ++n) {
           uint64_t index = 0; int sourceChannel = -1;
-          decodeCounter(actual[n], index, sourceChannel);
+          decodeCounter(actual[n], index, sourceChannel, "candidate", packet, channel, n);
           if (n == 0) { firstCandidate = index; sourceCandidate = sourceChannel; }
           if (haveCandidate && n == 0 && index != previousCandidate + 1)
             steadyContiguous = false;
@@ -2064,7 +2329,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         }
         for (size_t n = 0; n < expected.size(); ++n) {
           uint64_t index = 0; int sourceChannel = -1;
-          decodeCounter(expected[n], index, sourceChannel);
+          decodeCounter(expected[n], index, sourceChannel, "reference", packet, channel, n);
           if (n == 0) { firstReference = index; sourceReference = sourceChannel; }
           if (haveReference && n == 0 && index != previousReference + 1)
             steadyContiguous = false;
@@ -2110,7 +2375,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
       "candidate_before=%llu reference_before=%llu pending_filter=%llu "
       "flush_real_output=%llu current_bypass=%llu candidate_transition=%llu "
       "reference_transition=%llu candidate_total=%llu reference_total=%llu "
-      "timeline_gap=%llu\\n",
+      "timeline_gap=%llu\n",
       failed ? "FAILED" : "DISABLE",
       static_cast<unsigned long long>(candidateBeforeTransition),
       static_cast<unsigned long long>(referenceBeforeTransition),
@@ -2206,7 +2471,7 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
         comparedSamples += legacyPcm[channel].size();
     }
     std::printf("PASS: 0bfe953 legacy staging vs corrected direct bypass PCM identical; "
-                "scenario=%s samples=%llu\\n",
+                "scenario=%s samples=%llu\n",
       failedScenario ? "FAILED" : "DISABLE",
       static_cast<unsigned long long>(comparedSamples));
   };
@@ -2532,7 +2797,7 @@ void TestOpusTranscoderFlushFailure() {
   const int expectedFifoRemainder =
     (fifoBeforeFlush + bypassPendingBeforeFlush + decodedThisCall) % encoderFrameSamples;
   std::printf("FLUSH-FAIL accounting: fifo_before=%d bypass_before=%d filter_pending_before=%d "
-              "decoded_this_call=%d expected_remainder=%d actual_remainder=%d bypass_after=%d code=%d\\n",
+              "decoded_this_call=%d expected_remainder=%d actual_remainder=%d bypass_after=%d code=%d\n",
     fifoBeforeFlush, bypassPendingBeforeFlush, filterPendingBeforeFlush,
     decodedThisCall, expectedFifoRemainder, av_audio_fifo_size(candidate.m_AudioFifo),
     candidate.m_BypassStagedSamples, candidate.GetUpmixFailureCode());
@@ -2563,9 +2828,9 @@ void CheckSha256(const uint8_t digest[32], const char* expected) {
 }
 
 void RunLayout(const char* name, uint64_t inputLayout, int channels,
-               const char* expectedSha256) {
+               int bitrate, const char* expectedSha256) {
   Encoder encoder;
-  encoder.Initialize(inputLayout);
+  encoder.Initialize(inputLayout, bitrate);
 
   DolbyPcmDecoder before;
   DolbyPcmDecoder after;
@@ -2599,9 +2864,10 @@ void RunLayout(const char* name, uint64_t inputLayout, int channels,
   uint8_t digest[32];
   av_sha_final(sha, digest);
   av_free(sha);
-  CheckSha256(digest, expectedSha256);
-  std::printf("BYPASS-EQUIVALENCE %s: packets=%d samples=%llu bytes=%llu sha256=",
-    name, kPacketCount, static_cast<unsigned long long>(totalSamples),
+  if (expectedSha256 != nullptr)
+    CheckSha256(digest, expectedSha256);
+  std::printf("BYPASS-EQUIVALENCE %s (%d kbps): packets=%d samples=%llu bytes=%llu sha256=",
+    name, bitrate / 1000, kPacketCount, static_cast<unsigned long long>(totalSamples),
     static_cast<unsigned long long>(totalBytes));
   for (uint8_t byte : digest) std::printf("%02x", byte);
   std::puts(" result=IDENTICAL");
@@ -2738,7 +3004,7 @@ void TestEac3BlockDurations() {
     {1, 256, 6144000},
     {2, 512, 2500000},
     {3, 768, 1500000},
-    {6, 1536, 640000}
+    {6, 1536, 384000}
   };
   for (const auto& test : cases) {
     Encoder encoder;
@@ -3286,8 +3552,14 @@ int main() {
   // negotiated decoder output layout. Back-to-Side is tested directly through
   // the real class AppendPcm/SwrContext below. 7.1 E-AC-3 output is not available
   // from the vendored encoder; the separate EMSS integration test covers 7.1 Opus input.
+  // Keep the pre-change 640-kbps characterization intact and exercise the
+  // production 384-kbps bitrate separately. Its digest is reported for
+  // characterization, while the two real decoder instances are still
+  // compared packet-by-packet; the historical 640-kbps golden stays intact.
   RunLayout("5.1-EAC3-decoder-output-layout", AV_CH_LAYOUT_5POINT1_BACK, 6,
-            "a2ae74196f53b5771b480fae99a1bbb10e163723845835c550752b99f522c45f");
+            640000, "a2ae74196f53b5771b480fae99a1bbb10e163723845835c550752b99f522c45f");
+  RunLayout("5.1-EAC3-decoder-output-layout", AV_CH_LAYOUT_5POINT1_BACK, 6,
+            384000, nullptr);
   RunDirectSwrLayout("5.1-back-to-side", AV_CH_LAYOUT_5POINT1_BACK, 6,
       "d1cc56d56ae8147317c809463687b0bf7b6d6c10639c31d7815365367d7b9617");
   // The vendored E-AC-3 encoder cannot produce a 7.1 output bitstream. Exercise

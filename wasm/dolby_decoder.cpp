@@ -2,6 +2,7 @@
 #include "surround_upmix.hpp"
 #include "surround_upmix_mode.hpp"
 #include "surround_upmix_matrix_avframe.hpp"
+#include "../moonlight-common-c/src/FfmpegOpusMapping.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -22,12 +23,14 @@ DolbySoftwareDecoder::~DolbySoftwareDecoder() {
 }
 
 void DolbySoftwareDecoder::SetUpmixEnabled(bool enabled) {
+  const bool available = m_InputChannels >= 6 && m_OutputChannels >= 6;
+  const bool nextEnabled = enabled && available;
   const bool wasEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
-  if (enabled && !wasEnabled) {
+  if (nextEnabled && !wasEnabled) {
     // Publish the reset before enabling so AudioRecv observes both atomics in order.
     m_MatrixResetRequested.store(true, std::memory_order_release);
   }
-  m_UpmixEnabled.store(enabled, std::memory_order_release);
+  m_UpmixEnabled.store(nextEnabled, std::memory_order_release);
 }
 
 bool DolbySoftwareDecoder::InitializeOpus(
@@ -68,9 +71,17 @@ bool DolbySoftwareDecoder::InitializeOpus(
   head[16] = head[17] = 0;
   head[18] = inputChannels == 2 ? 0 : 255;
   if (inputChannels > 2) {
+    uint8_t compensatedMapping[8] = {};
+    const int codedChannels = streams + coupledStreams;
+    if (!MoonlightCompensateFfmpegOpusMapping(
+          mapping, compensatedMapping, inputChannels, codedChannels)) {
+      Cleanup();
+      m_UpmixEnabled.store(upmixEnabled, std::memory_order_release);
+      return false;
+    }
     head[19] = static_cast<uint8_t>(streams);
     head[20] = static_cast<uint8_t>(coupledStreams);
-    for (int i = 0; i < inputChannels; ++i) head[21 + i] = mapping[i];
+    for (int i = 0; i < inputChannels; ++i) head[21 + i] = compensatedMapping[i];
   }
 
   m_CodecContext->thread_count = 1;
@@ -104,6 +115,7 @@ bool DolbySoftwareDecoder::InitializeOpus(
       break;
   }
 
+  m_InputChannels = inputChannels;
   m_OutputChannels = outputChannels;
   m_IsOpus = true;
   // The Opus input layout is only known from the decoded packet configuration.
@@ -143,6 +155,7 @@ bool DolbySoftwareDecoder::Initialize(bool eac3, int outputChannels, bool useBac
     return false;
   }
 
+  m_InputChannels = outputChannels;
   m_OutputChannels = outputChannels;
   switch (outputChannels) {
     case 2:
@@ -297,6 +310,7 @@ bool DolbySoftwareDecoder::Decode(
   if (m_CodecContext == nullptr || m_Frame == nullptr || data == nullptr || size <= 0) {
     return false;
   }
+  const bool upmixEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
 
   AVPacket* packet = av_packet_alloc();
   if (packet == nullptr || av_new_packet(packet, size) < 0) {
@@ -328,10 +342,14 @@ bool DolbySoftwareDecoder::Decode(
       }
     }
 
-    // Every conversion to a larger speaker layout uses FFmpeg's surround
-    // upmixer. It supports stereo -> 3.1/5.1/7.1 and 5.1 -> 7.1 while
-    // retaining the original multichannel content in the latter case.
-    if (m_OutputChannels > m_Frame->ch_layout.nb_channels) {
+    // The optional virtual-surround filter is available only for
+    // multichannel-to-multichannel FFmpeg conversions. Preserve the existing
+    // automatic layout expansion for stereo input, which is not user-toggleable.
+    const bool manualUpmix = upmixEnabled &&
+      m_InputChannels >= 6 && m_OutputChannels >= 6;
+    const bool automaticLayoutExpansion = m_InputChannels < 6 &&
+      m_OutputChannels > m_Frame->ch_layout.nb_channels;
+    if (manualUpmix || automaticLayoutExpansion) {
 #if MOONLIGHT_SURROUND_UPMIX_USE_MATRIX
       if (m_MatrixResetRequested.exchange(false, std::memory_order_acq_rel)) {
         surround_matrix_init(&m_MatrixState, 48000);

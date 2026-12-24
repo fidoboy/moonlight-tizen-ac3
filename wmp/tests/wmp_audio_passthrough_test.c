@@ -3,6 +3,15 @@
 #include <string.h>
 #include <errno.h>
 
+#ifdef MOONLIGHT_REAL_DECODER
+#include <math.h>
+#include <libavcodec/avcodec.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/frame.h>
+#include <libavutil/mem.h>
+#include <libavutil/samplefmt.h>
+#endif
+
 #include "Limelight.h"
 #include "esplus_player.h"
 #include "../engine/mlclient/esplus_stats.h"
@@ -101,6 +110,7 @@ int opus_eac3_transcoder_get_upmix_failure_diagnostic(
 
 #endif
 
+#ifndef MOONLIGHT_REAL_DECODER
 int dolby_pcm_decoder_init_opus(const void *configuration, int channels)
 {
     assert(configuration != NULL);
@@ -187,7 +197,38 @@ int dolby_pcm_decoder_get_upmix_failure(int *failure_code, uint32_t *failure_cou
     if (failure_count) *failure_count = 0;
     return 0;
 }
+#endif /* !MOONLIGHT_REAL_DECODER */
 
+#ifdef MOONLIGHT_REAL_DECODER
+int pulseaudio_backend_open(int sample_rate, int channels,
+                            pulseaudio_backend_error_cb error_cb, void *userdata)
+{
+    g_pulseaudio_error_callback = error_cb;
+    g_pulseaudio_error_userdata = userdata;
+    ++g_pulseaudio_open_calls;
+    g_pulseaudio_sample_rate = sample_rate;
+    g_pulseaudio_channels = channels;
+    return g_pulseaudio_open_result;
+}
+int pulseaudio_backend_write(const int16_t *pcm, int samples_per_channel)
+{
+    assert(pcm != NULL && samples_per_channel > 0);
+    ++g_pulseaudio_write_calls;
+    return g_pulseaudio_write_result;
+}
+void pulseaudio_backend_close(void) { ++g_pulseaudio_close_calls; }
+void pulseaudio_backend_get_last_error(char *operation, size_t operation_size,
+                                       int *error_code)
+{
+    if (operation != NULL && operation_size > 0) operation[0] = 0;
+    if (error_code != NULL) *error_code = 0;
+}
+void mldiag_pulseaudio_error(const char *operation, int error_code,
+                             int channels, int sample_rate)
+{
+    (void)operation; (void)error_code; (void)channels; (void)sample_rate;
+}
+#endif
 
 int esplus_opus_fallback_ready(void) { return g_fallback_ready; }
 
@@ -196,6 +237,10 @@ static int g_ac3, g_eac3, g_submit_count, g_registration_result, g_audio_registe
 static int g_next_submit_status = -1;
 static unsigned char g_submitted_first_byte[32];
 static uint64_t g_submitted_pts[32];
+static uint64_t g_submitted_hash[32];
+#ifdef MOONLIGHT_REAL_DECODER
+static uint8_t g_last_packet_payload[65536];
+#endif
 static uint64_t g_clock_pts_ns;
 static wmp_esplus_audio_info_t g_audio_info;
 static wmp_esplus_packet_t g_last_packet;
@@ -246,6 +291,18 @@ void esplus_stream_clock_start(void)
      * a non-zero shared-clock origin even when video has not arrived. */
     if (g_clock_pts_ns == 0) g_clock_pts_ns = 1;
 }
+static uint64_t test_packet_hash(const void *data, uint32_t size)
+{
+    const uint8_t *bytes = (const uint8_t *)data;
+    uint64_t hash = 14695981039346656037ull;
+    uint32_t i;
+    for (i = 0; i < size; ++i) {
+        hash ^= bytes[i];
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
 wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
 {
     wmp_esplus_submit_result_t result;
@@ -264,10 +321,19 @@ wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
     result.status = WMP_ESPLUS_SUBMIT_SUCCESS;
     result.raw_status = 4;
     g_last_packet = *packet;
+#ifdef MOONLIGHT_REAL_DECODER
+    assert(packet->size <= sizeof(g_last_packet_payload));
+    if (packet->size > 0) {
+        assert(packet->data != NULL);
+        memcpy(g_last_packet_payload, packet->data, packet->size);
+    }
+    g_last_packet.data = g_last_packet_payload;
+#endif
     if (g_submit_count < (int)(sizeof(g_submitted_first_byte) / sizeof(g_submitted_first_byte[0]))) {
         g_submitted_first_byte[g_submit_count] =
             packet->size ? ((const unsigned char *)packet->data)[0] : 0;
         g_submitted_pts[g_submit_count] = packet->pts_ns;
+        g_submitted_hash[g_submit_count] = test_packet_hash(packet->data, packet->size);
     }
     ++g_submit_count;
     return result;
@@ -279,9 +345,13 @@ static void reset_capture(void)
     AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
     memset(&g_audio_info, 0, sizeof(g_audio_info));
     memset(&g_last_packet, 0, sizeof(g_last_packet));
+#ifdef MOONLIGHT_REAL_DECODER
+    memset(g_last_packet_payload, 0, sizeof(g_last_packet_payload));
+#endif
     g_submit_count = 0;
     memset(g_submitted_first_byte, 0, sizeof(g_submitted_first_byte));
     memset(g_submitted_pts, 0, sizeof(g_submitted_pts));
+    memset(g_submitted_hash, 0, sizeof(g_submitted_hash));
     g_next_submit_status = -1;
     g_registration_result = 0;
     g_audio_registered = 0;
@@ -360,6 +430,11 @@ static void test_dolby_passthrough(int eac3, const audio_test_layout_t *layout)
     AudEsplus_FillCallbacks(&callbacks);
     assert((callbacks.capabilities & CAPABILITY_SUPPORTS_AC3_PASSTHROUGH) != 0);
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+    {
+        const int status = AudEsplus_GetSurroundUpmixStatus();
+        assert((status & 1) == (layout->channels >= 6 ? 1 : 0));
+        assert((status & 2) == 0);
+    }
 
     assert(g_transcoder_init_calls == 0);
     assert(g_audio_info.mime_type ==
@@ -380,6 +455,7 @@ static void test_dolby_passthrough(int eac3, const audio_test_layout_t *layout)
     assert(g_last_packet.duration_ns == 32000000ull);
     assert(AudEsplus_GetActiveAudioCodec() == (eac3 ? 3 : 2));
     callbacks.cleanup();
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) == 0);
 }
 
 static void test_dolby_to_pcm_when_moonlight_processing_is_selected(int eac3,
@@ -398,6 +474,8 @@ static void test_dolby_to_pcm_when_moonlight_processing_is_selected(int eac3,
     AudEsplus_FillCallbacks(&callbacks);
     assert((callbacks.capabilities & CAPABILITY_SUPPORTS_AC3_PASSTHROUGH) != 0);
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) ==
+        (layout->channels >= 6 ? 3 : 0));
 
     assert(g_dolby_decoder_init_calls == 1);
     assert(g_dolby_decoder_eac3 == eac3);
@@ -440,6 +518,8 @@ static void test_pulseaudio_native_pcm_route(int dd_enabled, int host_codec,
     AudEsplus_SetDolbyPassthroughEnabled(dd_enabled);
     AudEsplus_FillCallbacks(&callbacks);
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) ==
+        (layout->channels >= 6 ? 3 : 0));
 
     assert(AudEsplus_UsesPulseAudio());
     assert(g_pulseaudio_open_calls == 1);
@@ -669,6 +749,8 @@ static void test_opus_passthrough(const audio_test_layout_t *layout)
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
 
     assert(g_audio_info.mime_type == WMP_ESPLUS_AUDIO_MIME_OPUS);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) ==
+        (layout->channels >= 6 ? 1 : 0));
     assert(g_audio_info.channels == (uint32_t)layout->channels && g_audio_info.sample_rate == 48000);
     assert(g_audio_info.codec_data_size == (layout->channels == 2 ? 19u : 21u + (uint32_t)layout->channels));
     assert(memcmp(g_audio_info.codec_data, "OpusHead", 8) == 0);
@@ -736,7 +818,8 @@ static void test_audio_pts_follow_packet_duration_not_callback_time(
     callbacks.cleanup();
 }
 
-static void test_opus_to_eac3_when_dd_is_requested(const audio_test_layout_t *layout)
+static void test_opus_to_eac3_when_dd_is_requested(const audio_test_layout_t *layout,
+    int playback_mode)
 {
     AUDIO_RENDERER_CALLBACKS callbacks;
     OPUS_MULTISTREAM_CONFIGURATION opus;
@@ -746,16 +829,21 @@ static void test_opus_to_eac3_when_dd_is_requested(const audio_test_layout_t *la
     make_opus_config(&opus, layout->channels);
     g_ac3 = 0;
     g_eac3 = 0;
+    AudEsplus_SetAudioPlaybackMode(playback_mode);
     AudEsplus_SetDolbyPassthroughEnabled(1);
     AudEsplus_FillCallbacks(&callbacks);
     assert((callbacks.capabilities & CAPABILITY_SUPPORTS_AC3_PASSTHROUGH) != 0);
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) ==
+        (layout->channels >= 6 ? 3 : 0));
 
     /* DD is requested, but the host selected only OPUS: register software E-AC-3. */
     assert(g_transcoder_init_calls == 1);
     assert(g_transcoder_init_channels == layout->channels);
+    assert(g_opus_ffmpeg_init_calls == 0);
+    assert(g_dolby_decoder_init_calls == 0);
     assert(g_audio_info.mime_type == WMP_ESPLUS_AUDIO_MIME_EAC3);
-    assert(g_audio_info.bitrate == 640000);
+    assert(g_audio_info.bitrate == 384000);
     assert(g_audio_info.channels == (uint32_t)layout->channels && g_audio_info.sample_rate == 48000);
     assert(g_audio_info.codec_data == NULL && g_audio_info.codec_data_size == 0);
 
@@ -776,6 +864,7 @@ static void test_opus_to_eac3_when_dd_is_requested(const audio_test_layout_t *la
     assert(esplus_stats.audio_transcode_latency_us == 2300);
     callbacks.cleanup();
     assert(g_transcoder_cleanup_calls >= 1);
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
 }
 
 static void test_opus_to_eac3_is_not_selected_when_dd_is_off(const audio_test_layout_t *layout)
@@ -816,8 +905,8 @@ static void test_opus_to_ffmpeg_pcm_when_moonlight_processing_is_selected(
     assert(g_audio_info.channels == (uint32_t)layout->channels);
     assert(g_audio_info.sample_rate == 48000);
     assert(AudEsplus_GetAudioProcessingRoute() == 2);
-    if (layout->channels > 2)
-        assert((AudEsplus_GetSurroundUpmixStatus() & 3) == 3);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) ==
+        (layout->channels >= 6 ? 3 : 0));
 
     g_clock_pts_ns = 20000000ull;
     submit_audio_sample(&callbacks, (char *)frame, sizeof(frame));
@@ -843,6 +932,8 @@ static void test_opus_ffmpeg_fallback(const audio_test_layout_t *layout)
     AudEsplus_SetDolbyPassthroughEnabled(0);
     AudEsplus_FillCallbacks(&callbacks);
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) ==
+        (layout->channels >= 6 ? 1 : 0));
     /* Keep the FFmpeg Opus decoder ready, but do not use it unless ESPlus rejects OPUS. */
     assert(g_opus_ffmpeg_init_calls == 1);
     assert(g_decoder_is_opus == 1);
@@ -890,6 +981,8 @@ static void test_opus_ffmpeg_fallback(const audio_test_layout_t *layout)
     assert(g_last_packet.size == 480u * (uint32_t)layout->channels * sizeof(int16_t));
     assert(g_last_packet.duration_ns == 10000000ull);
     assert(g_last_packet.pts_ns == 20000000ull);
+    assert((AudEsplus_GetSurroundUpmixStatus() & 3) ==
+        (layout->channels >= 6 ? 3 : 0));
     assert(AudEsplus_GetActiveAudioCodec() == 4);
     assert(__atomic_load_n(&esplus_stats.audio_input_codec, __ATOMIC_RELAXED) == 1u);
 
@@ -937,6 +1030,324 @@ static void test_audio_processing_route_classification(void)
 }
 
 #ifdef MOONLIGHT_REAL_TRANSCODER
+#ifdef MOONLIGHT_REAL_DECODER
+typedef struct {
+    AVCodecContext *context;
+    AVFrame *frame;
+    AVPacket *packet;
+    int channels;
+} test_eac3_encoder_t;
+
+static void test_eac3_encoder_init(test_eac3_encoder_t *encoder, int channels)
+{
+    const AVCodec *codec = avcodec_find_encoder(AV_CODEC_ID_EAC3);
+    memset(encoder, 0, sizeof(*encoder));
+    assert(codec != NULL);
+    encoder->context = avcodec_alloc_context3(codec);
+    assert(encoder->context != NULL);
+    encoder->context->sample_rate = 48000;
+    encoder->context->sample_fmt = AV_SAMPLE_FMT_FLTP;
+    encoder->context->bit_rate = channels == 2 ? 384000 : 640000;
+    encoder->context->time_base.num = 1;
+    encoder->context->time_base.den = 48000;
+    assert(av_channel_layout_from_mask(&encoder->context->ch_layout,
+        channels == 2 ? AV_CH_LAYOUT_STEREO : AV_CH_LAYOUT_5POINT1) >= 0);
+    assert(avcodec_open2(encoder->context, codec, NULL) >= 0);
+    encoder->frame = av_frame_alloc();
+    encoder->packet = av_packet_alloc();
+    assert(encoder->frame != NULL && encoder->packet != NULL);
+    encoder->frame->format = encoder->context->sample_fmt;
+    encoder->frame->sample_rate = 48000;
+    encoder->frame->nb_samples = encoder->context->frame_size;
+    assert(av_channel_layout_copy(&encoder->frame->ch_layout,
+        &encoder->context->ch_layout) >= 0);
+    assert(av_frame_get_buffer(encoder->frame, 0) >= 0);
+    encoder->channels = channels;
+}
+
+static int test_eac3_encode(test_eac3_encoder_t *encoder, int frame_index,
+                            uint8_t *output, int output_capacity)
+{
+    int channel, sample, result;
+    assert(av_frame_make_writable(encoder->frame) >= 0);
+    for (channel = 0; channel < encoder->channels; ++channel) {
+        float *plane = (float *)encoder->frame->extended_data[channel];
+        for (sample = 0; sample < encoder->frame->nb_samples; ++sample) {
+            unsigned value = (unsigned)(frame_index * 7919 + sample * 31 + channel * 997);
+            plane[sample] = ((float)(value % 2001) / 1000.0f - 1.0f) * 0.15f;
+        }
+    }
+    encoder->frame->pts = (int64_t)frame_index * encoder->frame->nb_samples;
+    assert(avcodec_send_frame(encoder->context, encoder->frame) >= 0);
+    result = avcodec_receive_packet(encoder->context, encoder->packet);
+    if (result < 0) return 0;
+    assert(encoder->packet->size > 0 && encoder->packet->size <= output_capacity);
+    memcpy(output, encoder->packet->data, (size_t)encoder->packet->size);
+    result = encoder->packet->size;
+    av_packet_unref(encoder->packet);
+    return result;
+}
+
+static void test_eac3_encoder_cleanup(test_eac3_encoder_t *encoder)
+{
+    av_packet_free(&encoder->packet);
+    av_frame_free(&encoder->frame);
+    avcodec_free_context(&encoder->context);
+}
+
+static OpusMSEncoder *test_make_opus_encoder(int channels, int *error)
+{
+    unsigned char mapping[8];
+    int i, streams = channels == 2 ? 1 : 4;
+    int coupled = channels == 2 ? 1 : 2;
+    for (i = 0; i < channels; ++i) mapping[i] = (unsigned char)i;
+    return opus_multistream_encoder_create(48000, channels, streams, coupled,
+        mapping, OPUS_APPLICATION_AUDIO, error);
+}
+
+static int test_encode_opus(OpusMSEncoder *encoder, int channels, int frame_index,
+                            uint8_t *output, int output_capacity)
+{
+    float pcm[960 * 6];
+    int sample, channel;
+    for (sample = 0; sample < 960; ++sample) {
+        for (channel = 0; channel < channels; ++channel) {
+            double phase = (frame_index * 960 + sample) *
+                (440.0 + channel * 37.0) * 6.283185307179586 / 48000.0;
+            pcm[sample * channels + channel] = (float)(sin(phase) * 0.12);
+        }
+    }
+    return opus_multistream_encode_float(encoder, pcm, 960, output, output_capacity);
+}
+
+static void test_real_opus_to_pcm_route(int channels)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    OpusMSEncoder *encoder;
+    uint8_t encoded[8192];
+    int error = OPUS_OK, bytes, i;
+    reset_capture();
+    make_opus_config(&opus, channels);
+    opus.samplesPerFrame = 960;
+    encoder = test_make_opus_encoder(channels, &error);
+    assert(encoder != NULL && error == OPUS_OK);
+    g_ac3 = g_eac3 = 0;
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_MOONLIGHT_PCM);
+    AudEsplus_SetDolbyPassthroughEnabled(0);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(channels == 2 ? AUDIO_CONFIGURATION_STEREO :
+        AUDIO_CONFIGURATION_51_SURROUND, &opus, NULL, 0) == 0);
+    bytes = test_encode_opus(encoder, channels, 0, encoded, sizeof(encoded));
+    assert(bytes > 0);
+    submit_audio_sample(&callbacks, (char *)encoded, bytes);
+    assert(g_submit_count == 1);
+    assert(g_audio_info.mime_type == WMP_ESPLUS_AUDIO_MIME_PCM_S16LE);
+    assert(g_audio_info.channels == (uint32_t)channels && g_audio_info.sample_rate == 48000);
+    assert(g_last_packet.type == WMP_ESPLUS_STREAM_AUDIO);
+    assert(g_last_packet.size > 0 && g_last_packet.size % (channels * sizeof(int16_t)) == 0);
+    assert(g_submitted_hash[0] != 0);
+    assert(g_last_packet.duration_ns ==
+        (uint64_t)(g_last_packet.size / (channels * sizeof(int16_t))) * 1000000000ull / 48000ull);
+    assert(g_last_packet.duration_ns >= 19000000ull && g_last_packet.duration_ns <= 21000000ull);
+    assert(g_last_packet.data != encoded);
+    for (i = 0; i < (int)g_last_packet.size; ++i)
+        if (((const uint8_t *)g_last_packet.data)[i] != 0) break;
+    assert(i < (int)g_last_packet.size);
+    callbacks.cleanup();
+    opus_multistream_encoder_destroy(encoder);
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+    printf("PASS: WMP Opus->PCM real decoder channels=%d samples=%u duration_ns=%llu\n",
+        channels, (unsigned)(g_last_packet.size / (channels * sizeof(int16_t))),
+        (unsigned long long)g_last_packet.duration_ns);
+}
+
+static void test_real_dolby_to_pcm_route(int channels)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    test_eac3_encoder_t source;
+    uint8_t encoded[16384];
+    int bytes, i;
+    reset_capture();
+    make_opus_config(&opus, channels);
+    test_eac3_encoder_init(&source, channels);
+    bytes = test_eac3_encode(&source, 0, encoded, sizeof(encoded));
+    assert(bytes > 0 && bytes >= 6 && encoded[0] == 0x0b && encoded[1] == 0x77);
+    g_ac3 = 0;
+    g_eac3 = 1;
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_MOONLIGHT_PCM);
+    AudEsplus_SetDolbyPassthroughEnabled(1);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(channels == 2 ? AUDIO_CONFIGURATION_STEREO :
+        AUDIO_CONFIGURATION_51_SURROUND, &opus, NULL, 0) == 0);
+    submit_audio_sample(&callbacks, (char *)encoded, bytes);
+    assert(g_submit_count == 1);
+    assert(g_audio_info.mime_type == WMP_ESPLUS_AUDIO_MIME_PCM_S16LE);
+    assert(g_audio_info.channels == (uint32_t)channels && g_audio_info.sample_rate == 48000);
+    assert(g_last_packet.type == WMP_ESPLUS_STREAM_AUDIO);
+    assert(g_last_packet.size > 0 && g_last_packet.size % (channels * sizeof(int16_t)) == 0);
+    assert(g_submitted_hash[0] != 0);
+    assert(g_last_packet.duration_ns ==
+        (uint64_t)(g_last_packet.size / (channels * sizeof(int16_t))) * 1000000000ull / 48000ull);
+    assert(g_last_packet.duration_ns >= 30000000ull && g_last_packet.duration_ns <= 33000000ull);
+    assert(g_last_packet.data != encoded);
+    for (i = 0; i < (int)g_last_packet.size; ++i)
+        if (((const uint8_t *)g_last_packet.data)[i] != 0) break;
+    assert(i < (int)g_last_packet.size);
+    callbacks.cleanup();
+    test_eac3_encoder_cleanup(&source);
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+    printf("PASS: WMP E-AC-3->PCM real decoder channels=%d samples=%u duration_ns=%llu\n",
+        channels, (unsigned)(g_last_packet.size / (channels * sizeof(int16_t))),
+        (unsigned long long)g_last_packet.duration_ns);
+}
+
+static void test_real_opus_to_eac3_route(void)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    OpusMSEncoder *encoder;
+    uint8_t encoded[8192];
+    int error = OPUS_OK, bytes, packet;
+    reset_capture();
+    make_opus_config(&opus, 6);
+    opus.samplesPerFrame = 960;
+    encoder = test_make_opus_encoder(6, &error);
+    assert(encoder != NULL && error == OPUS_OK);
+    g_ac3 = g_eac3 = 0;
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+    AudEsplus_SetDolbyPassthroughEnabled(1);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(AUDIO_CONFIGURATION_51_SURROUND, &opus, NULL, 0) == 0);
+    assert(g_audio_info.mime_type == WMP_ESPLUS_AUDIO_MIME_EAC3);
+    assert(g_audio_info.channels == 6 && g_audio_info.sample_rate == 48000);
+    for (packet = 0; packet < 3; ++packet) {
+        bytes = test_encode_opus(encoder, 6, packet, encoded, sizeof(encoded));
+        assert(bytes > 0);
+        submit_audio_sample(&callbacks, (char *)encoded, bytes);
+    }
+    assert(g_submit_count > 0);
+    assert(g_last_packet.type == WMP_ESPLUS_STREAM_AUDIO);
+    assert(g_last_packet.size >= 6);
+    assert(g_submitted_hash[g_submit_count - 1] != 0);
+    assert(((const uint8_t *)g_last_packet.data)[0] == 0x0b &&
+           ((const uint8_t *)g_last_packet.data)[1] == 0x77);
+    assert(g_last_packet.duration_ns == 32000000ull);
+    assert(g_last_packet.data != encoded);
+    callbacks.cleanup();
+    opus_multistream_encoder_destroy(encoder);
+    printf("PASS: WMP Opus->E-AC-3 real transcoder packets=%d size=%u duration_ns=%llu\n",
+        g_submit_count, g_last_packet.size, (unsigned long long)g_last_packet.duration_ns);
+}
+
+static void test_real_decoder_processing_failure_recovers(void)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    OpusMSEncoder *encoder;
+    uint8_t encoded[8192];
+    int error = OPUS_OK, bytes;
+    reset_capture();
+    make_opus_config(&opus, 2);
+    opus.samplesPerFrame = 960;
+    encoder = test_make_opus_encoder(2, &error);
+    assert(encoder != NULL && error == OPUS_OK);
+    g_ac3 = g_eac3 = 0;
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_MOONLIGHT_PCM);
+    AudEsplus_SetDolbyPassthroughEnabled(0);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(AUDIO_CONFIGURATION_STEREO, &opus, NULL, 0) == 0);
+    {
+        uint8_t corrupt[32];
+        memset(corrupt, 0xff, sizeof(corrupt));
+        submit_audio_sample(&callbacks, (char *)corrupt, sizeof(corrupt));
+    }
+    assert(g_video_renderer_error_count == 1);
+    bytes = test_encode_opus(encoder, 2, 0, encoded, sizeof(encoded));
+    assert(bytes > 0);
+    submit_audio_sample(&callbacks, (char *)encoded, bytes);
+    assert(g_submit_count == 1);
+    assert(g_last_packet.size > 0);
+    assert(g_video_renderer_error_count == 1);
+    callbacks.cleanup();
+    opus_multistream_encoder_destroy(encoder);
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+    puts("PASS: WMP real PCM decoder reports corrupt packet and recovers on valid Opus");
+}
+
+static void test_real_dolby_decoder_processing_failure_recovers(void)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    test_eac3_encoder_t source;
+    uint8_t encoded[16384];
+    int bytes;
+    reset_capture();
+    make_opus_config(&opus, 2);
+    test_eac3_encoder_init(&source, 2);
+    g_ac3 = 0;
+    g_eac3 = 1;
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_MOONLIGHT_PCM);
+    AudEsplus_SetDolbyPassthroughEnabled(1);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(AUDIO_CONFIGURATION_STEREO, &opus, NULL, 0) == 0);
+    {
+        uint8_t corrupt[32];
+        memset(corrupt, 0xff, sizeof(corrupt));
+        submit_audio_sample(&callbacks, (char *)corrupt, sizeof(corrupt));
+    }
+    assert(g_video_renderer_error_count == 1);
+    bytes = test_eac3_encode(&source, 0, encoded, sizeof(encoded));
+    assert(bytes > 0);
+    submit_audio_sample(&callbacks, (char *)encoded, bytes);
+    assert(g_submit_count == 1);
+    assert(g_last_packet.size > 0);
+    assert(g_video_renderer_error_count == 1);
+    callbacks.cleanup();
+    test_eac3_encoder_cleanup(&source);
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+    puts("PASS: WMP real Dolby PCM decoder reports corrupt E-AC-3 and recovers");
+}
+
+static void test_real_pcm_backpressure_recovers(void)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    OpusMSEncoder *encoder;
+    uint8_t encoded[8192];
+    int error = OPUS_OK, bytes;
+    reset_capture();
+    make_opus_config(&opus, 2);
+    opus.samplesPerFrame = 960;
+    encoder = test_make_opus_encoder(2, &error);
+    assert(encoder != NULL && error == OPUS_OK);
+    g_ac3 = g_eac3 = 0;
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_MOONLIGHT_PCM);
+    AudEsplus_SetDolbyPassthroughEnabled(0);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(AUDIO_CONFIGURATION_STEREO, &opus, NULL, 0) == 0);
+    bytes = test_encode_opus(encoder, 2, 0, encoded, sizeof(encoded));
+    assert(bytes > 0);
+    g_next_submit_status = WMP_ESPLUS_SUBMIT_BACKPRESSURE;
+    submit_audio_sample(&callbacks, (char *)encoded, bytes);
+    assert(g_submit_count == 0);
+    bytes = test_encode_opus(encoder, 2, 1, encoded, sizeof(encoded));
+    assert(bytes > 0);
+    submit_audio_sample(&callbacks, (char *)encoded, bytes);
+    assert(g_submit_count == 2);
+    assert(g_submitted_hash[0] != 0 && g_submitted_hash[1] != 0);
+    assert(g_submitted_hash[0] != g_submitted_hash[1]);
+    assert(g_submitted_pts[0] == 0);
+    assert(g_submitted_pts[1] == 20000000ull);
+    callbacks.cleanup();
+    opus_multistream_encoder_destroy(encoder);
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+    puts("PASS: WMP real PCM output backpressure drains in order");
+}
+
+#endif /* MOONLIGHT_REAL_DECODER */
+
 extern void opus_eac3_transcoder_test_fail_graph_config(void);
 extern int opus_eac3_transcoder_test_graph_config_error(void);
 extern int opus_eac3_transcoder_test_last_failure_stage(void);
@@ -1034,11 +1445,21 @@ static void run_real_upmix_graph_failure_case(int packet_samples, int activate_m
 
 int main(void)
 {
+#ifdef MOONLIGHT_REAL_DECODER
+    test_real_opus_to_eac3_route();
+    test_real_opus_to_pcm_route(2);
+    test_real_opus_to_pcm_route(6);
+    test_real_dolby_to_pcm_route(2);
+    test_real_dolby_to_pcm_route(6);
+    test_real_decoder_processing_failure_recovers();
+    test_real_dolby_decoder_processing_failure_recovers();
+    test_real_pcm_backpressure_recovers();
+#endif
     run_real_upmix_graph_failure_case(240, 0);
     run_real_upmix_graph_failure_case(480, 0);
     run_real_upmix_graph_failure_case(240, 1);
     run_real_upmix_graph_failure_case(480, 1);
-    puts("WMP ar_decodePlay + native Opus ABI graph-failure harness passed.");
+    puts("WMP real native audio integration harness passed.");
     return 0;
 }
 #else
@@ -1081,8 +1502,12 @@ int main(void)
         test_opus_to_eac3_is_not_selected_when_dd_is_off(layout);
         test_opus_to_ffmpeg_pcm_when_moonlight_processing_is_selected(layout);
         test_opus_ffmpeg_fallback(layout);
-        if (layout->channels == 2 || layout->channels == 6)
-            test_opus_to_eac3_when_dd_is_requested(layout);
+        if (layout->channels == 2 || layout->channels == 6) {
+            test_opus_to_eac3_when_dd_is_requested(
+                layout, ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+            test_opus_to_eac3_when_dd_is_requested(
+                layout, ML_ENGINE_AUDIO_PLAYBACK_MOONLIGHT_PCM);
+        }
     }
     test_opus_to_eac3_unsupported_layout_rejects_audio();
     test_pulseaudio_preserves_mono_and_opus_sample_rate();

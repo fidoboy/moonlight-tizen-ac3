@@ -33,7 +33,7 @@ typedef struct {
   volatile uint32_t audio_codec, audio_channels, audio_sample_rate;
   volatile uint32_t audio_input_channels, audio_transcode_latency_us;
   volatile uint32_t audio_input_codec; /* Original compressed codec: 1=OPUS, 2=AC-3, 3=E-AC-3. */
-  volatile uint64_t video_bytes_received, audio_bytes_received;
+  volatile uint64_t video_bytes_received, audio_bytes_received, audio_bytes_output;
   volatile uint64_t video_frames_received, video_frames_decoded, video_frames_rendered;
   volatile uint64_t video_total_frames, video_network_dropped_frames;
   volatile uint64_t total_reassembly_us, total_decode_us, total_render_us;

@@ -184,6 +184,11 @@ const SyncFunctions = {
   'makeCert': (...args) => Module.makeCert(...args),
   // cert, privateKey, myUniqueid
   'httpInit': (...args) => Module.httpInit(...args),
+  // no parameters; return the native status through the synchronous message contract
+  'getSurroundUpmixStatus': (...args) => ({
+    type: 'resolve',
+    ret: Module.getSurroundUpmixStatus(...args)
+  }),
   /* host, httpPort, width, height, fps, bitrate, rikey, rikeyid, appversion, gfeversion, rtspurl, serverCodecModeSupport,
   EMSS framePacing, optimizeGames, rumbleFeedback, mouseEmulation, flipABfaceButtons, flipXYfaceButtons, audioBackend,
   audioConfig, opticalOutputEnabled, audioSync, audioJitter, playHostAudio, decryptHostAudio, videoCodec, hdrMode,
@@ -518,15 +523,15 @@ var performanceStatsNetworkStatusReady = false;
 var performanceStatsGameModeStatusReady = false;
 var performanceStatsSlowOpusStatusReady = false;
 
-// Use 80% panel opacity when no saved preference is available.
+// Use 85% panel opacity when no saved preference is available.
 if (window._performanceStatsOverlayOpacity == null) {
-  window._performanceStatsOverlayOpacity = 80;
+  window._performanceStatsOverlayOpacity = 85;
 }
 
 function getPerformanceStatsOverlayBackground() {
   if (performanceStatsOverlayBackground !== null) return performanceStatsOverlayBackground;
   var opacity = Number(window._performanceStatsOverlayOpacity);
-  if (!Number.isFinite(opacity)) opacity = 80;
+  if (!Number.isFinite(opacity)) opacity = 85;
   opacity = Math.max(0, Math.min(100, opacity));
   performanceStatsOverlayBackground = 'rgba(0, 0, 0, ' + (opacity / 100) + ')';
   return performanceStatsOverlayBackground;
@@ -2050,8 +2055,6 @@ function getPerformanceStatsRowLabel(rowId) {
     audioInput: 'Audio input:',
     videoFps: 'Video FPS:',
     audioBitrate: 'Audio bitrate:',
-    audioInputBitrate: 'Audio input bitrate:',
-    audioTranscode: 'Audio transcode:',
     dolbyDecode: 'Dolby decode:',
     audioDelay: 'Audio delay:',
     audioFec: 'Audio FEC:',
@@ -2075,8 +2078,6 @@ function getPerformanceStatsRowId(sourceLine) {
     case 'Audio input': return 'audioInput';
     case 'Video FPS': return 'videoFps';
     case 'Audio bitrate': return 'audioBitrate';
-    case 'Audio input bitrate': return 'audioInputBitrate';
-    case 'Audio transcode': return 'audioTranscode';
     case 'Dolby decode': return 'dolbyDecode';
     case 'Audio delay': return 'audioDelay';
     case 'Audio FEC': return 'audioFec';
@@ -2135,11 +2136,12 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
       window._esplusActiveAudioCodec && window._esplusActiveAudioInputCodec) {
     var activeOutputLabel = window._esplusActiveAudioCodec;
     var activeInputLabel = window._esplusActiveAudioInputCodec;
-    var sourceRows = String(sourceText || '').split('\n')
-      .filter(function(line) { return line.indexOf('Audio input:') !== 0; });
-    var renderedRows = String(text || '').split('\n')
-      .filter(function(line) { return line.indexOf(t('Audio input:')) !== 0; });
-    if (activeInputLabel !== activeOutputLabel) {
+    var sourceRows = String(sourceText || '').split('\n');
+    var renderedRows = String(text || '').split('\n');
+    var hasInputRow = sourceRows.some(function(line) {
+      return line.indexOf('Audio input:') === 0;
+    });
+    if (!hasInputRow && activeInputLabel !== activeOutputLabel) {
       var audioRowIndex = sourceRows.findIndex(function(line) {
         return line.indexOf('Audio stream:') === 0;
       });
@@ -3838,7 +3840,7 @@ function handleMessage(msg) {
     }
     var allowedLayoutRows = [
       'videoStream', 'audioStream', 'audioInput', 'videoFps', 'audioBitrate',
-      'audioInputBitrate', 'audioTranscode', 'dolbyDecode', 'audioDelay',
+      'dolbyDecode', 'audioDelay',
       'audioFec', 'frameRates', 'incomingBitrate', 'framesMissing',
       'networkLatency', 'decodingTime', 'frameQueueDelay', 'rendererSubmitTime',
       'captureTiming'
@@ -3851,15 +3853,11 @@ function handleMessage(msg) {
       }) &&
       (layoutContract.audioEnabled ||
         !layoutContract.rows.some(function(rowId) {
-          return ['audioStream', 'audioInput', 'audioBitrate', 'audioInputBitrate',
-            'audioTranscode', 'dolbyDecode', 'audioDelay', 'audioFec'].indexOf(rowId) !== -1;
+          return ['audioStream', 'audioInput', 'audioBitrate',
+            'dolbyDecode', 'audioDelay', 'audioFec'].indexOf(rowId) !== -1;
         })) &&
       (layoutContract.rows.indexOf('audioInput') === -1 ||
         layoutContract.rows.indexOf('audioStream') !== -1) &&
-      (layoutContract.rows.indexOf('audioInputBitrate') === -1 ||
-        layoutContract.rows.indexOf('audioTranscode') !== -1) &&
-      (layoutContract.rows.indexOf('audioTranscode') === -1 ||
-        layoutContract.rows.indexOf('audioInputBitrate') !== -1) &&
       layoutContract.rows.indexOf('videoStream') !== -1 &&
       layoutContract.rows.indexOf('videoFps') !== -1 &&
       layoutContract.rows.indexOf('frameRates') !== -1 &&

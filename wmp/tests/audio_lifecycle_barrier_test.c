@@ -1175,7 +1175,11 @@ static bool test_surround_upmix_failed_status(void)
     int saved_accepting = s_audio_accepting;
     int saved_rebuilding = s_audio_rebuilding;
     int saved_closing = s_audio_closing;
-    int saved_channels = s_requested_channel_count;
+    int saved_host_input_channels = __atomic_load_n(&s_host_input_channels, __ATOMIC_ACQUIRE);
+    int saved_input_channels = __atomic_load_n(&s_ffmpeg_input_channels, __ATOMIC_RELAXED);
+    int saved_output_channels = __atomic_load_n(&s_ffmpeg_output_channels, __ATOMIC_RELAXED);
+    int (*saved_upmix_setter)(int) =
+        __atomic_load_n(&s_ffmpeg_upmix_setter, __ATOMIC_ACQUIRE);
     int saved_enabled = __atomic_load_n(&s_surround_upmix_enabled, __ATOMIC_ACQUIRE);
     uint64_t saved_request = __atomic_load_n(&s_surround_upmix_request_id, __ATOMIC_ACQUIRE);
     int saved_failure = g_stub_upmix_failure_code;
@@ -1189,7 +1193,9 @@ static bool test_surround_upmix_failed_status(void)
     s_audio_accepting = 1;
     s_audio_rebuilding = 0;
     s_audio_closing = 0;
-    s_requested_channel_count = 6;
+    /* Model a session whose host-negotiated input is multichannel. */
+    __atomic_store_n(&s_host_input_channels, 6, __ATOMIC_RELEASE);
+    audio_publish_ffmpeg_conversion(6, 6, audio_set_pcm_decoder_upmix);
     g_stub_upmix_failure_code = 7;
     g_inject_failure_on_getter = 0;
     __atomic_store_n(&s_surround_upmix_enabled, 1, __ATOMIC_RELEASE);
@@ -1207,7 +1213,10 @@ static bool test_surround_upmix_failed_status(void)
     s_audio_accepting = saved_accepting;
     s_audio_rebuilding = saved_rebuilding;
     s_audio_closing = saved_closing;
-    s_requested_channel_count = saved_channels;
+    __atomic_store_n(&s_host_input_channels, saved_host_input_channels, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_ffmpeg_input_channels, saved_input_channels, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_ffmpeg_output_channels, saved_output_channels, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_ffmpeg_upmix_setter, saved_upmix_setter, __ATOMIC_RELEASE);
     __atomic_store_n(&s_surround_upmix_enabled, saved_enabled, __ATOMIC_RELEASE);
     __atomic_store_n(&s_surround_upmix_request_id, saved_request, __ATOMIC_RELEASE);
     g_stub_upmix_failure_code = saved_failure;

@@ -4735,6 +4735,7 @@ function showSettings() {
     refreshPanelResolutionCapabilities();
     refreshHdrCapability();
     updateVideoResolutionAvailability();
+    updateHighResolutionH264FramerateAvailability();
     updateHdrControlState();
 
     // Hide the spinner after successfully retrieving the setting list
@@ -8727,13 +8728,12 @@ function handleSurroundUpmixFailure(reason, stage, avError) {
   snackbarLog(failureMessage);
 }
 
-function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
+function getStreamMenuOptions(surroundStatus) {
   if (surroundUpmixFailed) surroundStatus |= 16;
-  var isWmpEngine = window._activeStreamingEngine === 'ESPLUSPLAYER';
-  var requestedMultichannelAudio = requestedAudioConfig === '51Surround' ||
-    requestedAudioConfig === '71Surround';
-  var showSurroundUpmix = isWmpEngine && requestedMultichannelAudio &&
-    !!(surroundStatus & 1);
+  var supportsSurroundUpmixControl = isNativeApplicationBackendRequired() ||
+    window._activeStreamingEngine === 'ESPLUSPLAYER' ||
+    window._activeStreamingEngine === 'EMSS';
+  var showSurroundUpmix = supportsSurroundUpmixControl && !!(surroundStatus & 1);
   return [
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendWin', 'WIN', [0x5B]) },
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendAltTab', 'ALT + TAB', [0xA4, 0x09]) },
@@ -8812,9 +8812,19 @@ function getSurroundUpmixStatus() {
       return status | (surroundUpmixFailed ? 16 : 0);
     });
   }
-  // The manual surround-upmix control is native-engine-only. EMSS uses
-  // FFmpeg's standard channel-layout conversion and must not expose this menu item.
-  return Promise.resolve(0);
+  // EMSS exposes the same status through the WASM message bridge. The native
+  // application backend and WMP streaming engine use their dedicated transport.
+  if (typeof sendMessage !== 'function') {
+    return Promise.reject(new Error('Surround upmix status channel is unavailable.'));
+  }
+  return sendMessage('getSurroundUpmixStatus', []).then(function(status) {
+    status = Number(status);
+    if (!Number.isFinite(status)) {
+      throw new Error('Surround upmix status response is invalid.');
+    }
+    if (status & 16) surroundUpmixFailed = true;
+    return status | (surroundUpmixFailed ? 16 : 0);
+  });
 }
 
 function setSurroundUpmixEnabled(enabled) {
@@ -9628,12 +9638,47 @@ function saveStreamingEngine() {
   });
 }
 
+function updateHighResolutionH264FramerateAvailability() {
+  var resolution = $('#selectResolution').attr('data-value') || $('#selectResolution').data('value') || '';
+  var dimensions = resolution.split(':');
+  var width = parseInt(dimensions[0], 10);
+  var height = parseInt(dimensions[1], 10);
+  var codec = $('#selectCodec').attr('data-value') || $('#selectCodec').data('value');
+  var requiresThirtyFps = codec === 'H264' &&
+    Number.isFinite(width) && Number.isFinite(height) &&
+    width > 1920 && height > 1080;
+  var selector = document.getElementById('selectFramerate');
+
+  if (!selector) return;
+
+  if (requiresThirtyFps) {
+    var thirtyFpsOption = $('.videoFramerateMenu li').filter(function() {
+      return String($(this).data('value')) === '30';
+    }).first();
+    var thirtyFpsLabel = thirtyFpsOption.length ? thirtyFpsOption.text() : '30 FPS';
+    selector.textContent = thirtyFpsLabel;
+    selector.setAttribute('data-value', '30');
+    $(selector).data('value', '30');
+    storeData('frameRate', '30', null);
+  }
+
+  selector.disabled = requiresThirtyFps;
+  selector.classList.toggle('mdl-button--disabled', requiresThirtyFps);
+  selector.classList.toggle('is-disabled', requiresThirtyFps);
+  selector.setAttribute('aria-disabled', requiresThirtyFps ? 'true' : 'false');
+  selector.setAttribute('tabindex', requiresThirtyFps ? '-1' : '0');
+
+  if (requiresThirtyFps && typeof closePopupMenu === 'function') {
+    closePopupMenu('selectFramerate');
+  }
+}
+
 function saveResolution() {
   var chosenResolution = $(this).data('value');
   $('#selectResolution').text($(this).text()).attr('data-value', chosenResolution).data('value', chosenResolution);
   console.log('%c[index.js, saveResolution]', 'color: green;', 'Saving resolution value: ' + chosenResolution);
   storeData('resolution', chosenResolution, null);
-
+  updateHighResolutionH264FramerateAvailability();
 
   // Preserve the manually selected bitrate when video settings change.
   // Trigger warning check after changing video resolution
@@ -9641,6 +9686,8 @@ function saveResolution() {
 }
 
 function saveFramerate() {
+  var framerateSelector = document.getElementById('selectFramerate');
+  if (framerateSelector && framerateSelector.disabled) return;
   var chosenFramerate = $(this).data('value');
   $('#selectFramerate').text($(this).text()).attr('data-value', chosenFramerate).data('value', chosenFramerate);
   console.log('%c[index.js, saveFramerate]', 'color: green;', 'Saving framerate value: ' + chosenFramerate);
@@ -11406,6 +11453,7 @@ function updateHdrControlState() {
 function updateVideoCodec(chosenCodecId, chosenCodecValue) {
   $('#selectCodec').text($(chosenCodecId).text()).attr('data-value', chosenCodecValue).data('value', chosenCodecValue);
   console.log('%c[index.js, updateVideoCodec]', 'color: green;', 'Saving video codec value: ' + chosenCodecValue);
+  updateHighResolutionH264FramerateAvailability();
 
   return storeData('videoCodec', chosenCodecValue, null).then(function() {
 
@@ -11649,7 +11697,7 @@ function savePerformanceStatsPosition() {
 
 function setPerformanceStatsOverlayOpacity(value, persist) {
   var opacity = Number(value);
-  if (!Number.isFinite(opacity)) opacity = 70;
+  if (!Number.isFinite(opacity)) opacity = 85;
   opacity = Math.max(0, Math.min(100, Math.round(opacity / 5) * 5));
 
   window._performanceStatsOverlayOpacity = opacity;
@@ -11930,7 +11978,7 @@ function restoreDefaultsSettingsValues() {
   storeData('hostUsageStats', defaultHostUsageStats, null);
 
   setPerformanceStatsPosition('top-left', true);
-  setPerformanceStatsOverlayOpacity(70, true);
+  setPerformanceStatsOverlayOpacity(85, true);
 
   const defaultAutomaticUpdateChecks = true;
   document.querySelector('#automaticUpdateChecksBtn').MaterialSwitch.on();
@@ -12728,7 +12776,7 @@ function loadDirectSmartHubStreamSettings() {
         stored.quitAppAfterDisconnect === 'true' || stored.quitAppAfterDisconnect === 1,
       performanceStatsPosition: stored.performanceStatsPosition || 'top-left',
       performanceStatsOverlayOpacity: stored.performanceStatsOverlayOpacity == null
-        ? 70 : stored.performanceStatsOverlayOpacity
+        ? 85 : stored.performanceStatsOverlayOpacity
     });
     setPerformanceStatsOverlayOpacity(
       _directSmartHubStreamSettings.performanceStatsOverlayOpacity, false
@@ -12765,6 +12813,16 @@ function loadUserData() {
 }
 
 function loadUserDataCb() {
+  var videoResolutionPreferenceLoaded = false;
+  var videoCodecPreferenceLoaded = false;
+  var videoFrameratePreferenceLoaded = false;
+  function applyVideoFramerateConstraintWhenReady() {
+    if (videoResolutionPreferenceLoaded && videoCodecPreferenceLoaded &&
+        videoFrameratePreferenceLoaded) {
+      updateHighResolutionH264FramerateAvailability();
+    }
+  }
+
   // Load Ambilight preferences with the rest of Moonlight's saved settings.
   getData('ambilightEnabled', function(value) {
     ambilightPreferences.ambilightEnabled = value.ambilightEnabled === true;
@@ -12843,6 +12901,8 @@ function loadUserDataCb() {
         }
       });
     }
+    videoResolutionPreferenceLoaded = true;
+    applyVideoFramerateConstraintWhenReady();
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored unlockAllFps preferences.');
@@ -12868,6 +12928,8 @@ function loadUserDataCb() {
         }
       });
     }
+    videoFrameratePreferenceLoaded = true;
+    applyVideoFramerateConstraintWhenReady();
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored bitrate preferences.');
@@ -13151,6 +13213,8 @@ function loadUserDataCb() {
         }
       });
     }
+    videoCodecPreferenceLoaded = true;
+    applyVideoFramerateConstraintWhenReady();
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored hdrMode preferences.');
@@ -13228,7 +13292,7 @@ function loadUserDataCb() {
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored performance overlay opacity.');
   getData('performanceStatsOverlayOpacity', function(opacityValue) {
     var savedOpacity = opacityValue && opacityValue.performanceStatsOverlayOpacity;
-    setPerformanceStatsOverlayOpacity(savedOpacity == null ? 70 : savedOpacity, false);
+    setPerformanceStatsOverlayOpacity(savedOpacity == null ? 85 : savedOpacity, false);
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored host usage stats preferences.');

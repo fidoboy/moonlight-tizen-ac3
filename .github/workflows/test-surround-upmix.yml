@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - canary
       - feature/ffmpeg-surround-filter
       - diag/surround-create-log
   pull_request:
@@ -49,7 +50,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 26
 
       - name: Test real WMP MessagePort transport
         run: node tests/wmp_transport_test.js
@@ -92,14 +93,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             build-essential \
-            pkg-config \
-            libopus-dev
+            pkg-config
 
-      - name: Cache FFmpeg 9.0.2 host build
-        uses: actions/cache@v6
+      - name: Restore FFmpeg 9.0.2 host build cache
+        id: cache-ffmpeg
+        uses: actions/cache/restore@v6
         with:
           path: .cache/surround-upmix-ffmpeg
-          key: ${{ runner.os }}-ffmpeg-9.0.2-host-${{ hashFiles('ffmpeg/**', 'scripts/test-surround-upmix.sh') }}
+          key: ${{ runner.os }}-ffmpeg-9.0.2-host-libopus-static-v1-${{ hashFiles('ffmpeg/**', 'opus/**', 'scripts/build-ffmpeg.sh', 'scripts/test-surround-upmix.sh') }}
 
       - name: Build FFmpeg 9.0.2 and run tests
         env:
@@ -107,6 +108,13 @@ jobs:
         run: |
           chmod +x scripts/test-surround-upmix.sh
           JOBS=2 scripts/test-surround-upmix.sh
+
+      - name: Save FFmpeg 9.0.2 host build cache
+        if: always() && steps.cache-ffmpeg.outputs.cache-hit != 'true' && hashFiles('.cache/surround-upmix-ffmpeg/.ffmpeg-version') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: .cache/surround-upmix-ffmpeg
+          key: ${{ steps.cache-ffmpeg.outputs.cache-primary-key }}
 
       - name: Build and run Dolby bypass equivalence under ASan/LSan
         env:

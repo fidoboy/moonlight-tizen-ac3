@@ -2208,7 +2208,8 @@ namespace MoonlightWmpHost
             string audioInputCodec = stream.AudioInputCodec == 1 ? "OPUS" :
                 stream.AudioInputCodec == 2 ? "AC-3" :
                 stream.AudioInputCodec == 3 ? "E-AC-3" : null;
-            if (audioInputCodec != null && audioInputCodec != audioCodec)
+            bool audioTranscoding = audioInputCodec != null && audioInputCodec != audioCodec;
+            if (!audioTranscoding && audioInputCodec != null && audioInputCodec != audioCodec)
                 text.Append("Audio input: ").Append(audioInputCodec).Append("\n");
             return text.ToString();
         }
@@ -2227,21 +2228,27 @@ namespace MoonlightWmpHost
 
                 if (request.AudioEnabled != 0 && stream.AudioCodec != 0)
                 {
-                    uint displayedAudioBitrate = stream.AudioCodec == 5
+                    string audioInputCodec = stream.AudioInputCodec == 1 ? "OPUS" :
+                        stream.AudioInputCodec == 2 ? "AC-3" :
+                        stream.AudioInputCodec == 3 ? "E-AC-3" : null;
+                    string audioOutputCodec = stream.AudioCodec == 3 || stream.AudioCodec == 5 ? "E-AC-3" :
+                        stream.AudioCodec == 2 ? "AC-3" :
+                        stream.AudioCodec == 1 ? "OPUS" :
+                        stream.AudioCodec == 4 || stream.AudioCodec == 6 || stream.AudioCodec == 7 ? "PCM" : "UNKNOWN";
+                    bool audioTranscoding = audioInputCodec != null &&
+                        audioInputCodec != audioOutputCodec;
+                    if (audioTranscoding && audioInputCodec != null)
+                        text.Append("Audio input: ").Append(audioInputCodec).Append(" (")
+                            .Append(stream.AudioBitrateKbps.ToString(CultureInfo.InvariantCulture))
+                            .Append(" kbps)\n");
+
+                    uint displayedAudioBitrate = audioTranscoding
                         ? stream.AudioOutputBitrateKbps : stream.AudioBitrateKbps;
                     text.Append("Audio bitrate: ")
                         .Append(displayedAudioBitrate.ToString(CultureInfo.InvariantCulture))
                         .Append(" kbps\n");
-                    if (stream.AudioCodec == 5)
-                        text.Append("Audio input bitrate: ")
-                            .Append(stream.AudioBitrateKbps.ToString(CultureInfo.InvariantCulture))
-                            .Append(" kbps\n");
                 }
 
-                if (stream.AudioCodec == 5)
-                    text.Append("Audio transcode: ")
-                        .Append((stream.AudioTranscodeLatencyUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture))
-                        .Append(" ms avg\n");
                 if (request.AudioEnabled != 0)
                     text.Append("Audio FEC: ")
                         .Append(stream.AudioFecRecovered.ToString(CultureInfo.InvariantCulture)).Append(" recovered · ")
@@ -3397,11 +3404,6 @@ namespace MoonlightWmpHost
                             {
                                 if (outputCodecName != null)
                                     layoutRows.Add("audioBitrate");
-                                if (outputCodec == 5)
-                                {
-                                    layoutRows.Add("audioInputBitrate");
-                                    layoutRows.Add("audioTranscode");
-                                }
                                 else if (outputCodec == 6 || outputCodec == 7)
                                     layoutRows.Add("dolbyDecode");
                                 else if (outputCodec == 4 && layoutStreamInfo.AudioInputCodec == 1)
