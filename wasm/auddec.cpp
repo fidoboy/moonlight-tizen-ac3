@@ -765,5 +765,5 @@ AUDIO_RENDERER_CALLBACKS MoonlightInstance::s_ArCallbacks = {
   .init = MoonlightInstance::AudDecInit,
   .cleanup = MoonlightInstance::AudDecCleanup,
   .decodeAndPlaySample = MoonlightInstance::AudDecDecodeAndPlaySample,
-  .capabilities = CAPABILITY_DIRECT_SUBMIT,
+  .capabilities = 0,
 };
