@@ -95,10 +95,11 @@ def main() -> int:
             "WASM FFmpeg build must include the pan and aresample filters used by EMSS")
     require('"chl_in=stereo:chl_out=%s:lfe=1:win_size=1024:overlap=0.5"' in wasm_filter,
             "EMSS surround graph options differ from the validated autonomous pipeline")
-    require("avfilter_link(source, 0, format, 0)" in wasm_filter and
-            "avfilter_link(format, 0, pan, 0)" in wasm_filter and
-            "avfilter_link(pan, 0, surround, 0)" in wasm_filter,
-            "EMSS filter graph must normalize format, then route source -> FL/FR pan -> surround")
+    require("avfilter_link(source, 0, pan, 0)" in wasm_filter and
+            "avfilter_link(pan, 0, surround, 0)" in wasm_filter and
+            "avfilter_link(source, 0, format, 0)" not in wasm_filter and
+            "avfilter_link(format, 0, pan, 0)" not in wasm_filter,
+            "EMSS filter graph must route source -> FL/FR pan -> surround without an explicit aresample stage")
     candidate_transcoder = function_text(
         candidate_transcoder_source,
         "bool OpusDolbyTranscoder::Transcode(",
