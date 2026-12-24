@@ -905,6 +905,7 @@ static void pulseaudio_renderer_error(int error_code, void *userdata)
     pulseaudio_backend_get_last_error(operation, sizeof(operation), &native_error);
     mldiag_pulseaudio_error(operation, native_error, s_channel_count, s_sample_rate);
     __atomic_store_n(&s_pulseaudio_failed, 1, __ATOMIC_RELEASE);
+    audio_clear_ffmpeg_conversion();
     ALOG("PulseAudio output failed asynchronously: %s returned %d; terminating stream\n",
          operation, native_error);
     LiReportVideoRendererError();
@@ -917,6 +918,7 @@ void AudEsplus_SetDolbyPassthroughEnabled(int enabled)
     audio_clear_ffmpeg_conversion();
     s_dolby = 0;
     s_opus_head_size = 0;
+    audio_clear_ffmpeg_conversion();
     __atomic_store_n(&s_pulseaudio_failed, 0, __ATOMIC_RELEASE);
     opus_fallback_decoder_destroy();
     s_dolby_software_active = 0;
@@ -1166,6 +1168,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     MLT_DIAG("audio renderer calling esplus_create_open");
     if (!esplus_create_open()) {
         ALOG("ESPlus player unavailable during audio init\n");
+        audio_clear_ffmpeg_conversion();
         opus_eac3_transcoder_cleanup();
         s_opus_eac3_transcoding = 0;
         esplus_audio_registration_complete(0);
@@ -1206,6 +1209,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
         result);
     if (result != 0 && s_opus_eac3_transcoding) {
         ALOG("ESPlus rejected E-AC-3 registration; refusing to fall back to OPUS because Dolby output was requested\n");
+        audio_clear_ffmpeg_conversion();
         opus_eac3_transcoder_cleanup();
         s_opus_eac3_transcoding = 0;
         esplus_audio_registration_complete(0);
@@ -1213,6 +1217,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     }
     if (result != 0) {
         ALOG("ESPlus audio stream registration failed: %d\n", result);
+        audio_clear_ffmpeg_conversion();
         opus_eac3_transcoder_cleanup();
         s_opus_eac3_transcoding = 0;
         esplus_audio_registration_complete(0);
@@ -1356,6 +1361,7 @@ static void ar_decodePlay(char *data, int len)
         if (decode_result != 0) {
             audio_surround_upmix_complete(upmix_request_id, 0);
             __atomic_store_n(&s_pulseaudio_failed, 1, __ATOMIC_RELEASE);
+            audio_clear_ffmpeg_conversion();
             mldiag_pulseaudio_error("ffmpeg_decode", decode_result,
                                     s_channel_count, s_sample_rate);
             ALOG("FFmpeg native PCM decode failed; terminating stream without fallback\n");
@@ -1366,6 +1372,7 @@ static void ar_decodePlay(char *data, int len)
         if (samples > 0 && pcm != NULL &&
             pulseaudio_backend_write(pcm, samples) != 0) {
             __atomic_store_n(&s_pulseaudio_failed, 1, __ATOMIC_RELEASE);
+            audio_clear_ffmpeg_conversion();
             mldiag_pulseaudio_error("audio_queue_write", -1,
                                     s_channel_count, s_sample_rate);
             ALOG("PulseAudio PCM queue rejected data; terminating stream without fallback\n");
@@ -1414,6 +1421,7 @@ static void ar_decodePlay(char *data, int len)
         uint64_t decode_end_ns = measure_opus_fallback ? opus_monotonic_ns() : 0;
         if (decode_result != 0) {
             audio_surround_upmix_complete(upmix_request_id, 0);
+            audio_clear_ffmpeg_conversion();
             ALOG("%s packet decode failed\n", (s_opus_ffmpeg_active || s_opus_fallback_ffmpeg_active) ? "FFmpeg Opus-to-PCM" : "FFmpeg Dolby-to-PCM");
             LiReportVideoRendererError();
             goto producer_done;
@@ -1451,6 +1459,7 @@ static void ar_decodePlay(char *data, int len)
         if (opus_eac3_transcoder_process((const uint8_t *)data, len,
                 collect_transcode_stats, encoded_data, encoded_sizes, 8, &encoded_count) != 0) {
             audio_surround_upmix_complete(upmix_request_id, 0);
+            audio_clear_ffmpeg_conversion();
             __atomic_store_n(&s_opus_eac3_failed, 1, __ATOMIC_RELEASE);
             ALOG("FFmpeg OPUS -> E-AC-3 transcode failed; terminating the audio renderer\n");
             LiReportVideoRendererError();
@@ -1459,6 +1468,7 @@ static void ar_decodePlay(char *data, int len)
         frame_samples = opus_eac3_transcoder_frame_samples();
         if (frame_samples <= 0) {
             audio_surround_upmix_complete(upmix_request_id, 0);
+            audio_clear_ffmpeg_conversion();
             __atomic_store_n(&s_opus_eac3_failed, 1, __ATOMIC_RELEASE);
             ALOG("FFmpeg E-AC-3 encoder returned an invalid frame size\n");
             LiReportVideoRendererError();
