@@ -1,7 +1,6 @@
 #pragma once
 
 #include <atomic>
-#include "audio_timing_stats.hpp"
 #include "surround_upmix.hpp"
 #include "surround_upmix_matrix.h"
 #include <cstdint>
@@ -25,9 +24,8 @@ public:
     bool useBackSurround, bool eac3);
   void SetUpmixEnabled(bool enabled);
   bool Transcode(const uint8_t* data, int size,
-    std::vector<std::vector<uint8_t>>& encodedPackets, bool measurePerformance);
+    std::vector<std::vector<uint8_t>>& encodedPackets);
   void Cleanup();
-  double GetAverageProcessingLatencyMs() const;
   int GetOutputFrameSamples() const;
 
 private:
@@ -56,6 +54,4 @@ private:
   int m_InputSampleFormat = -1;
   int m_Channels = 0;
   int64_t m_NextEncoderPts = 0;
-  std::atomic<uint32_t> m_ProcessingTimeUs{0};
-  std::atomic<uint32_t> m_ProcessedPackets{0};
 };
