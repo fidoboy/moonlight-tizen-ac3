@@ -1129,7 +1129,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
         info.sample_rate = DOLBY_SAMPLE_RATE;
     } else if (s_opus_eac3_transcoding) {
         info.mime_type = WMP_ESPLUS_AUDIO_MIME_EAC3;
-        info.bitrate = 640000;
+        info.bitrate = 384000;
         info.channels = (uint32_t)s_channel_count;
         info.sample_rate = DOLBY_SAMPLE_RATE;
     } else {
