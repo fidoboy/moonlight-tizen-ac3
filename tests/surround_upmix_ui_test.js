@@ -96,13 +96,17 @@ emssDisableOption.action();
 assert.ok(messageCalls.some(function(call) {
   return call.name === 'setSurroundUpmixEnabled' && call.args[0] === false;
 }), 'the EMSS menu action must also send the runtime upmix disable request');
-assert.strictEqual(findUpmixOption(3, 'Stereo'), undefined,
-  'EMSS must hide the control when only stereo was requested from the host');
+assert.ok(findUpmixOption(3, 'Stereo'),
+  'EMSS visibility must follow the active FFmpeg conversion, not the requested layout');
+assert.strictEqual(findUpmixOption(0, '51Surround'), undefined,
+  'EMSS must hide the control when no eligible FFmpeg conversion is active');
 context.window._activeStreamingEngine = 'ESPLUSPLAYER';
-assert.strictEqual(findUpmixOption(3, 'Stereo'), undefined,
-  'WMP must hide the control when only stereo was requested from the host');
-assert.strictEqual(findUpmixOption(3, 'Unknown'), undefined,
-  'WMP must hide the control when the requested channel layout is unknown');
+assert.ok(findUpmixOption(3, 'Stereo'),
+  'WMP visibility must follow the active FFmpeg conversion, not the requested layout');
+assert.ok(findUpmixOption(3, 'Unknown'),
+  'WMP must not reconstruct active conversion state from an unknown requested layout');
+assert.strictEqual(findUpmixOption(0, '51Surround'), undefined,
+  'direct Dolby passthrough must not expose a control without FFmpeg conversion');
 
 const availableOption = findUpmixOption(3, '51Surround');
 assert.strictEqual(availableOption.disabled, false,
