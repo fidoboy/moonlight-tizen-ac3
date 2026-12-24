@@ -5,7 +5,6 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
-#include <libavutil/error.h>
 #include <libavutil/mem.h>
 #include <opus_multistream.h>
 }
@@ -57,7 +56,7 @@ OpusFixture MakeOpusFixture() {
     fixture.config.mapping, OPUS_APPLICATION_AUDIO, &error);
   Check(encoder != nullptr && error == OPUS_OK,
     "create 5.1 Opus multistream encoder");
-  Check(opus_multistream_encoder_ctl(encoder, OPUS_SET_BITRATE(512000)) == OPUS_OK,
+  Check(opus_multistream_encoder_ctl(encoder, OPUS_SET_BITRATE(384000)) == OPUS_OK,
     "set Opus multistream bitrate");
 
   std::vector<float> pcm(static_cast<size_t>(kFrameSamples) * kChannels);
