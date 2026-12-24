@@ -7,6 +7,7 @@ extern "C" {
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
 #include <libavutil/mem.h>
+#include <libavutil/samplefmt.h>
 }
 
 #include <algorithm>
@@ -40,6 +41,90 @@ struct OpusSource {
   std::vector<float> decodedInterleaved;
 };
 
+float ReadPcmSample(const uint8_t* p, AVSampleFormat format) {
+  switch (av_get_packed_sample_fmt(format)) {
+    case AV_SAMPLE_FMT_U8: return (static_cast<int>(*p) - 128) / 128.0f;
+    case AV_SAMPLE_FMT_S16: { int16_t v; std::memcpy(&v,p,sizeof(v)); return v/32768.0f; }
+    case AV_SAMPLE_FMT_S32: { int32_t v; std::memcpy(&v,p,sizeof(v)); return static_cast<float>(v/2147483648.0); }
+    case AV_SAMPLE_FMT_FLT: { float v; std::memcpy(&v,p,sizeof(v)); return v; }
+    case AV_SAMPLE_FMT_DBL: { double v; std::memcpy(&v,p,sizeof(v)); return static_cast<float>(v); }
+    default: Fail("unsupported FFmpeg Opus decoder sample format");
+  }
+}
+
+std::vector<float> DecodeOpusWithFfmpeg(
+    const std::vector<std::vector<unsigned char>>& packets) {
+  const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_OPUS);
+  Check(codec != nullptr, "FFmpeg external libopus decoder unavailable");
+  AVCodecContext* ctx = avcodec_alloc_context3(codec);
+  AVFrame* frame = av_frame_alloc();
+  Check(ctx && frame, "allocate FFmpeg Opus decoder resources");
+  ctx->thread_count = 1;
+  ctx->sample_rate = kRate;
+
+  // Family 255 has no universal speaker order. FFmpeg 9.0.2 applies its
+  // Vorbis six-channel offset while parsing this header; use the inverse
+  // permutation here so decoded planes are FL, FR, FC, LFE, BL, BR.
+  const unsigned char decoderMapping[kChannels] = {0, 2, 1, 4, 5, 3};
+  ctx->extradata_size = 21 + kChannels;
+  ctx->extradata = static_cast<uint8_t*>(
+    av_mallocz(static_cast<size_t>(ctx->extradata_size) + AV_INPUT_BUFFER_PADDING_SIZE));
+  Check(ctx->extradata != nullptr, "allocate OpusHead extradata");
+  uint8_t* head = ctx->extradata;
+  std::memcpy(head, "OpusHead", 8);
+  head[8] = 1;
+  head[9] = kChannels;
+  head[12] = 0x80;
+  head[13] = 0xBB;
+  head[18] = 255;
+  head[19] = 4;
+  head[20] = 2;
+  std::memcpy(head + 21, decoderMapping, kChannels);
+  Check(avcodec_open2(ctx, codec, nullptr) >= 0,
+    "open FFmpeg external libopus decoder");
+
+  std::vector<float> pcm;
+  auto drain = [&]() {
+    while (true) {
+      const int ret = avcodec_receive_frame(ctx, frame);
+      if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) return;
+      Check(ret >= 0, "decode Opus packet with FFmpeg/libopus");
+      Check(frame->ch_layout.nb_channels == kChannels && frame->sample_rate == kRate,
+        "FFmpeg Opus decoder did not return six channels at 48 kHz");
+      const AVSampleFormat format = static_cast<AVSampleFormat>(frame->format);
+      const bool planar = av_sample_fmt_is_planar(format) != 0;
+      const int bytesPerSample = av_get_bytes_per_sample(format);
+      Check(bytesPerSample > 0, "invalid FFmpeg Opus decoder sample format");
+      for (int i = 0; i < frame->nb_samples; ++i) {
+        for (int ch = 0; ch < kChannels; ++ch) {
+          const uint8_t* plane = planar ? frame->extended_data[ch] : frame->extended_data[0];
+          const int sampleIndex = planar ? i : i * kChannels + ch;
+          pcm.push_back(ReadPcmSample(
+            plane + static_cast<size_t>(sampleIndex) * bytesPerSample, format));
+        }
+      }
+      av_frame_unref(frame);
+    }
+  };
+
+  for (const auto& bytes : packets) {
+    AVPacket* packet = av_packet_alloc();
+    Check(packet != nullptr, "allocate Opus AVPacket");
+    Check(av_new_packet(packet, static_cast<int>(bytes.size())) >= 0,
+      "allocate Opus packet payload");
+    std::memcpy(packet->data, bytes.data(), bytes.size());
+    const int ret = avcodec_send_packet(ctx, packet);
+    av_packet_free(&packet);
+    Check(ret >= 0, "submit Opus packet to FFmpeg decoder");
+    drain();
+  }
+  Check(avcodec_send_packet(ctx, nullptr) >= 0, "flush FFmpeg Opus decoder");
+  drain();
+  av_frame_free(&frame);
+  avcodec_free_context(&ctx);
+  return pcm;
+}
+
 OpusSource MakeAndDecodeOpus() {
   // Sunshine's normal 5.1 encoder arrangement: 4 elementary streams,
   // 2 coupled streams, and identity speaker mapping FL FR FC LFE BL BR.
@@ -53,16 +138,11 @@ OpusSource MakeAndDecodeOpus() {
   Check(opus_multistream_encoder_ctl(encoder, OPUS_SET_VBR(0)) == OPUS_OK,
     "configure Opus CBR mode");
 
-  OpusMSDecoder* decoder = opus_multistream_decoder_create(
-    kRate, kChannels, 4, 2, mapping, &error);
-  Check(decoder && error == OPUS_OK, "create 5.1 Opus multistream decoder");
-
   OpusSource result;
   result.packets.reserve(kOpusPackets);
   result.decodedInterleaved.reserve(
     static_cast<size_t>(kOpusPackets) * kOpusFrameSamples * kChannels);
   std::array<float, kOpusFrameSamples * kChannels> source{};
-  std::array<float, kOpusFrameSamples * kChannels> decoded{};
   std::array<unsigned char, 4096> packet{};
 
   for (int frame = 0; frame < kOpusPackets; ++frame) {
@@ -82,16 +162,11 @@ OpusSource MakeAndDecodeOpus() {
     Check(bytes > 0, "encode an Opus 5.1 packet");
     result.packets.emplace_back(packet.begin(), packet.begin() + bytes);
 
-    const int samples = opus_multistream_decode_float(
-      decoder, packet.data(), bytes, decoded.data(), kOpusFrameSamples, 0);
-    Check(samples == kOpusFrameSamples, "decode Opus packet to 960 samples");
-    result.decodedInterleaved.insert(result.decodedInterleaved.end(),
-      decoded.begin(), decoded.begin() + samples * kChannels);
   }
 
-  opus_multistream_decoder_destroy(decoder);
   opus_multistream_encoder_destroy(encoder);
   Check(result.packets.size() == kOpusPackets, "Opus packet count mismatch");
+  result.decodedInterleaved = DecodeOpusWithFfmpeg(result.packets);
   Check(result.decodedInterleaved.size() ==
     static_cast<size_t>(kOpusPackets) * kOpusFrameSamples * kChannels,
     "decoded Opus PCM sample count mismatch");
@@ -286,7 +361,7 @@ int main() {
   std::printf("AUTONOMOUS PIPELINE: libopus multistream -> libopus decode -> "
     "FFmpeg E-AC-3 encode -> FFmpeg E-AC-3 decode\n");
   std::printf("Input: %d Opus packets, %d ms each, 48 kHz, 5.1, "
-    "mapping=identity, streams=4, coupled=2\n",
+    "encoder mapping=identity, streams=4, coupled=2; FFmpeg OpusHead mapping compensated for its family-255 channel permutation\n",
     kOpusPackets, kOpusFrameSamples * 1000 / kRate);
   std::printf("Output: %zu E-AC-3 access units, %d kbps, 48 kHz, 5.1-back\n",
     eac3Packets.size(), kBitrate / 1000);
