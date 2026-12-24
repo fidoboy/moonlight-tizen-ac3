@@ -8730,9 +8730,12 @@ function handleSurroundUpmixFailure(reason, stage, avError) {
 
 function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
   if (surroundUpmixFailed) surroundStatus |= 16;
+  var supportsSurroundUpmixControl = isNativeApplicationBackendRequired() ||
+    window._activeStreamingEngine === 'ESPLUSPLAYER' ||
+    window._activeStreamingEngine === 'EMSS';
   var requestedMultichannelAudio = requestedAudioConfig === '51Surround' ||
     requestedAudioConfig === '71Surround';
-  var showSurroundUpmix = requestedMultichannelAudio &&
+  var showSurroundUpmix = supportsSurroundUpmixControl && requestedMultichannelAudio &&
     !!(surroundStatus & 1);
   return [
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendWin', 'WIN', [0x5B]) },
