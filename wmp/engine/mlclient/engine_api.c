@@ -124,6 +124,7 @@ static volatile int g_video_ready_latched; /* 1 once ESPlus readiness is confirm
 static volatile int g_started;   /* 1 once LiStartConnection succeeded (needs LiStop) */
 
 static uint64_t g_stream_info_last_time_ms, g_stream_info_last_video_bytes, g_stream_info_last_audio_bytes;
+static uint64_t g_stream_info_last_audio_output_bytes;
 static uint64_t g_stream_info_last_received, g_stream_info_last_decoded, g_stream_info_last_rendered;
 static uint64_t g_stream_info_last_total_frames, g_stream_info_last_dropped;
 static uint64_t g_stream_info_last_reassembly_us, g_stream_info_last_decode_us, g_stream_info_last_render_us;
@@ -249,6 +250,7 @@ static int start_connection(void) {
   g_stream_info_last_time_ms = 0;  /* First poll establishes the post-handshake baseline. */
   g_stream_info_last_video_bytes = 0;
   g_stream_info_last_audio_bytes = 0;
+  g_stream_info_last_audio_output_bytes = 0;
   g_stream_info_last_received = 0;
   g_stream_info_last_decoded = 0;
   g_stream_info_last_rendered = 0;
@@ -281,6 +283,7 @@ static int start_connection(void) {
   __atomic_store_n(&esplus_stats.audio_transcode_latency_us, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&esplus_stats.video_bytes_received, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&esplus_stats.audio_bytes_received, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&esplus_stats.audio_bytes_output, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&esplus_stats.video_frames_received, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&esplus_stats.video_frames_decoded, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&esplus_stats.video_frames_rendered, 0, __ATOMIC_RELAXED);
@@ -366,6 +369,7 @@ void ml_engine_set_performance_stats_enabled(int enabled) {
   g_stream_info_last_time_ms = 0;
   g_stream_info_last_video_bytes = 0;
   g_stream_info_last_audio_bytes = 0;
+  g_stream_info_last_audio_output_bytes = 0;
   g_stream_info_last_received = g_stream_info_last_decoded = g_stream_info_last_rendered = 0;
   g_stream_info_last_total_frames = g_stream_info_last_dropped = 0;
   g_stream_info_last_reassembly_us = g_stream_info_last_decode_us = g_stream_info_last_render_us = 0;
@@ -510,7 +514,7 @@ int ml_engine_get_nudge_diagnostic(ml_engine_nudge_diagnostic *out) {
 
 int ml_engine_get_stream_info(ml_engine_stream_info *out) {
   struct timespec ts;
-  uint64_t now_ms, elapsed_ms = 0, video_bytes, audio_bytes;
+  uint64_t now_ms, elapsed_ms = 0, video_bytes, audio_bytes, audio_output_bytes;
   uint64_t received, decoded, rendered, total_frames, dropped_frames;
   uint64_t reassembly_us, decode_us, render_us;
   uint64_t interval_received = 0, interval_decoded = 0, interval_rendered = 0;
@@ -585,6 +589,7 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
   now_ms = (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
   video_bytes = __atomic_load_n(&esplus_stats.video_bytes_received, __ATOMIC_RELAXED);
   audio_bytes = __atomic_load_n(&esplus_stats.audio_bytes_received, __ATOMIC_RELAXED);
+  audio_output_bytes = __atomic_load_n(&esplus_stats.audio_bytes_output, __ATOMIC_RELAXED);
   received = __atomic_load_n(&esplus_stats.video_frames_received, __ATOMIC_RELAXED);
   decoded = __atomic_load_n(&esplus_stats.video_frames_decoded, __ATOMIC_RELAXED);
   rendered = __atomic_load_n(&esplus_stats.video_frames_rendered, __ATOMIC_RELAXED);
@@ -620,6 +625,7 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
 
   if (g_stream_info_last_time_ms && now_ms > g_stream_info_last_time_ms &&
       video_bytes >= g_stream_info_last_video_bytes && audio_bytes >= g_stream_info_last_audio_bytes &&
+      audio_output_bytes >= g_stream_info_last_audio_output_bytes &&
       received >= g_stream_info_last_received && decoded >= g_stream_info_last_decoded &&
       rendered >= g_stream_info_last_rendered && total_frames >= g_stream_info_last_total_frames &&
       dropped_frames >= g_stream_info_last_dropped &&
@@ -637,8 +643,12 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
 
     uint64_t video_rate = ((video_bytes - g_stream_info_last_video_bytes) * 8ull) / elapsed_ms;
     uint64_t audio_rate = ((audio_bytes - g_stream_info_last_audio_bytes) * 8ull) / elapsed_ms;
+    uint64_t audio_output_rate =
+        ((audio_output_bytes - g_stream_info_last_audio_output_bytes) * 8ull) / elapsed_ms;
     out->video_bitrate_kbps = video_rate > UINT32_MAX ? UINT32_MAX : (uint32_t)video_rate;
     out->audio_bitrate_kbps = audio_rate > UINT32_MAX ? UINT32_MAX : (uint32_t)audio_rate;
+    out->audio_output_bitrate_kbps = audio_output_rate > UINT32_MAX
+        ? UINT32_MAX : (uint32_t)audio_output_rate;
     out->video_dropped_frames_interval = interval_dropped;
   } else if (g_stream_info_last_time_ms) {
     /* A counter reset invalidates the rolling window; begin a fresh baseline. */
@@ -726,6 +736,7 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
   g_stream_info_last_time_ms = now_ms;
   g_stream_info_last_video_bytes = video_bytes;
   g_stream_info_last_audio_bytes = audio_bytes;
+  g_stream_info_last_audio_output_bytes = audio_output_bytes;
   g_stream_info_last_received = received;
   g_stream_info_last_decoded = decoded;
   g_stream_info_last_rendered = rendered;
