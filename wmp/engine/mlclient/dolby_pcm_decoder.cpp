@@ -1,6 +1,7 @@
 #include "dolby_pcm_decoder.h"
 #include "surround_upmix.hpp"
 #include "Limelight.h"
+#include "../../../moonlight-common-c/src/FfmpegOpusMapping.h"
 #include <chrono>
 #include <cstdint>
 #include <limits>
@@ -79,9 +80,16 @@ public:
     head[16] = head[17] = 0;
     head[18] = channels <= 2 ? 0 : 255;
     if (channels > 2) {
+      uint8_t compensatedMapping[8] = {};
+      const int codedChannels = config->streams + config->coupledStreams;
+      if (!MoonlightCompensateFfmpegOpusMapping(
+            config->mapping, compensatedMapping, channels, codedChannels)) {
+        Cleanup();
+        return false;
+      }
       head[19] = static_cast<uint8_t>(config->streams);
       head[20] = static_cast<uint8_t>(config->coupledStreams);
-      for (int i = 0; i < channels; ++i) head[21 + i] = config->mapping[i];
+      for (int i = 0; i < channels; ++i) head[21 + i] = compensatedMapping[i];
     }
     m_Context->thread_count = 1;
     m_Context->sample_rate = 48000;
