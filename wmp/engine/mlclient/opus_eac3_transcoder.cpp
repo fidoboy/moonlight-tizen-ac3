@@ -123,8 +123,9 @@ bool OpusDolbyTranscoder::Initialize(
     return false;
   }
 
-  // FFmpeg's Opus decoder needs an OpusHead for multistream input. Mapping family 255
-  // preserves Moonlight's already-normalized channel order without a second reordering.
+  // FFmpeg 9.0.2 libopusdec applies its six-channel Vorbis permutation even
+  // to mapping family 255. Compensate the host mapping in OpusHead so decoded
+  // AVFrame planes retain the channel order negotiated by Moonlight.
   const int extradataSize = outputChannels == 2 ? 19 : 21 + outputChannels;
 #ifdef MOONLIGHT_UPMIX_TESTING
   testInitializeStage = 4;
