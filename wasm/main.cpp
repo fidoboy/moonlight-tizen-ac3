@@ -1056,8 +1056,10 @@ static std::atomic<bool> g_SurroundUpmixPreviousEnabled{false};
 
 int getSurroundUpmixStatus() {
   if (g_Instance == nullptr) return 0;
+  const bool visible = AudDecHasMultichannelInput();
   const bool available = AudDecIsSurroundUpmixAvailable();
-  int status = available ? 3 : 0;
+  int status = visible ? 1 : 0;
+  if (available) status |= 2;
   if (g_Instance->IsSurroundUpmixEnabled()) status |= 4;
   if (g_SurroundUpmixCallbackId.load(std::memory_order_acquire) != -1) status |= 8;
   return status;
