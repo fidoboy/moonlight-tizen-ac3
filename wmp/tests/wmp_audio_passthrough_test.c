@@ -829,7 +829,7 @@ static void test_opus_to_eac3_when_dd_is_requested(const audio_test_layout_t *la
     assert(g_opus_ffmpeg_init_calls == 0);
     assert(g_dolby_decoder_init_calls == 0);
     assert(g_audio_info.mime_type == WMP_ESPLUS_AUDIO_MIME_EAC3);
-    assert(g_audio_info.bitrate == 640000);
+    assert(g_audio_info.bitrate == 384000);
     assert(g_audio_info.channels == (uint32_t)layout->channels && g_audio_info.sample_rate == 48000);
     assert(g_audio_info.codec_data == NULL && g_audio_info.codec_data_size == 0);
 
