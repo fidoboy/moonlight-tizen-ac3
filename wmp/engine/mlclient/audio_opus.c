@@ -29,7 +29,6 @@
 
 static int s_sample_rate = 48000;
 static int s_channel_count;
-static int s_requested_channel_count;
 static int s_ffmpeg_input_channels;
 static int s_ffmpeg_output_channels;
 static int s_samples_per_frame = 240;
@@ -908,7 +907,6 @@ void AudEsplus_SetDolbyPassthroughEnabled(int enabled)
     audio_clear_ffmpeg_conversion();
     s_dolby = 0;
     s_opus_head_size = 0;
-    audio_clear_ffmpeg_conversion();
     __atomic_store_n(&s_pulseaudio_failed, 0, __ATOMIC_RELEASE);
     opus_fallback_decoder_destroy();
     s_dolby_software_active = 0;
@@ -996,7 +994,6 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     }
     audio_pending_clear("renderer_init", 0);
     audio_diag_reset_session();
-    s_requested_channel_count = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(audioConfig);
     s_audio_accepting = 1;
     s_audio_rebuilding = 0;
     s_audio_closing = 0;
