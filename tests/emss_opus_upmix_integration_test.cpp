@@ -117,7 +117,7 @@ std::vector<int16_t> RunPcmDecode(const OpusFixture& fixture, bool upmixEnabled)
   Check(decoder.InitializeOpus(
     kSampleRate, fixture.config.channelCount, fixture.config.channelCount,
     fixture.config.streams, fixture.config.coupledStreams, fixture.config.mapping,
-    DolbyOpusOutputLayout::Discrete),
+    fixture.config.channelCount == 6 ? DolbyOpusOutputLayout::FiveOne : DolbyOpusOutputLayout::SevenOne),
     "initialize EMSS Opus-to-PCM decoder");
   decoder.SetUpmixEnabled(upmixEnabled);
 
