@@ -31,6 +31,7 @@ static int s_sample_rate = 48000;
 static int s_channel_count;
 static int s_ffmpeg_input_channels;
 static int s_ffmpeg_output_channels;
+static int (*s_ffmpeg_upmix_setter)(int);
 static int s_samples_per_frame = 240;
 static unsigned char s_opus_head[21 + AUDIO_CONFIGURATION_MAX_CHANNEL_COUNT];
 static uint32_t s_opus_head_size;
@@ -54,30 +55,43 @@ static int s_audio_playback_mode = ML_ENGINE_AUDIO_PLAYBACK_DIRECT;
 
 /* The route flags describe the active converter; these channel counts describe
  * the actual input and output layouts published when that converter initializes. */
-static void audio_publish_ffmpeg_conversion(int input_channels, int output_channels)
+static int audio_set_pcm_decoder_upmix(int enabled)
 {
-    s_ffmpeg_input_channels = input_channels;
-    s_ffmpeg_output_channels = output_channels;
+    return dolby_pcm_decoder_set_upmix_enabled(enabled != 0);
+}
+
+static int audio_set_opus_eac3_upmix(int enabled)
+{
+    return opus_eac3_transcoder_set_upmix_enabled(enabled != 0);
+}
+
+/* Publish one active FFmpeg converter and the function that controls its filter.
+ * The setter pointer is the authoritative active-conversion flag. */
+static void audio_publish_ffmpeg_conversion(
+    int input_channels, int output_channels, int (*upmix_setter)(int))
+{
+    __atomic_store_n(&s_ffmpeg_input_channels, input_channels, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_ffmpeg_output_channels, output_channels, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_ffmpeg_upmix_setter, upmix_setter, __ATOMIC_RELEASE);
 }
 
 static void audio_clear_ffmpeg_conversion(void)
 {
-    s_ffmpeg_input_channels = 0;
-    s_ffmpeg_output_channels = 0;
+    __atomic_store_n(&s_ffmpeg_upmix_setter, (int (*)(int))0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_ffmpeg_input_channels, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_ffmpeg_output_channels, 0, __ATOMIC_RELAXED);
 }
 
 static int audio_ffmpeg_conversion_active(void)
 {
-    return (s_pulseaudio_active && !s_pulseaudio_failed) ||
-        s_dolby_software_active || s_opus_ffmpeg_active ||
-        s_opus_fallback_ffmpeg_active ||
-        (s_opus_eac3_transcoding && !__atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE));
+    return __atomic_load_n(&s_ffmpeg_upmix_setter, __ATOMIC_ACQUIRE) != 0;
 }
 
 static int audio_surround_upmix_available(void)
 {
     return MoonlightIsSurroundUpmixAvailable(audio_ffmpeg_conversion_active(),
-        s_ffmpeg_input_channels, s_ffmpeg_output_channels);
+        __atomic_load_n(&s_ffmpeg_input_channels, __ATOMIC_RELAXED),
+        __atomic_load_n(&s_ffmpeg_output_channels, __ATOMIC_RELAXED));
 }
 
 static int audio_pcm_decoder_route_active(void)
@@ -88,14 +102,10 @@ static int audio_pcm_decoder_route_active(void)
 
 static int audio_apply_upmix_state(int enabled, int rollback_enabled)
 {
-    if (audio_pcm_decoder_route_active() &&
-        dolby_pcm_decoder_set_upmix_enabled(enabled != 0) != 0) {
-        return -1;
-    }
-    if (s_opus_eac3_transcoding &&
-        opus_eac3_transcoder_set_upmix_enabled(enabled != 0) != 0) {
-        if (audio_pcm_decoder_route_active())
-            dolby_pcm_decoder_set_upmix_enabled(rollback_enabled != 0);
+    int (*setter)(int) = __atomic_load_n(&s_ffmpeg_upmix_setter, __ATOMIC_ACQUIRE);
+    if (setter == 0) return -1;
+    if (setter(enabled != 0) != 0) {
+        if (rollback_enabled != enabled) setter(rollback_enabled != 0);
         return -1;
     }
     return 0;
@@ -1099,7 +1109,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
             return -1;
         }
         s_pulseaudio_active = 1;
-        audio_publish_ffmpeg_conversion(s_channel_count, s_channel_count);
+        audio_publish_ffmpeg_conversion(s_channel_count, s_channel_count, audio_set_pcm_decoder_upmix);
         __atomic_store_n(&s_pulseaudio_failed, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_audio_codec_candidate, 4, __ATOMIC_RELEASE);
         __atomic_store_n(&s_audio_codec_active, 4, __ATOMIC_RELEASE);
@@ -1123,7 +1133,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
                 return -1;
             }
             s_dolby_software_active = 1;
-            audio_publish_ffmpeg_conversion(s_channel_count, s_channel_count);
+            audio_publish_ffmpeg_conversion(s_channel_count, s_channel_count, audio_set_pcm_decoder_upmix);
         } else if (!s_dolby_passthrough_enabled) {
             /* When Dolby output is requested, the Opus fallback is encoded
              * as E-AC-3 below; do not also initialize the PCM processing path. */
@@ -1133,7 +1143,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
                 return -1;
             }
             s_opus_ffmpeg_active = 1;
-            audio_publish_ffmpeg_conversion(config->channelCount, s_channel_count);
+            audio_publish_ffmpeg_conversion(config->channelCount, s_channel_count, audio_set_pcm_decoder_upmix);
         }
     }
 
@@ -1149,7 +1159,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
             return -1;
         }
         s_opus_eac3_transcoding = 1;
-        audio_publish_ffmpeg_conversion(config->channelCount, s_channel_count);
+        audio_publish_ffmpeg_conversion(config->channelCount, s_channel_count, audio_set_opus_eac3_upmix);
         MLT("OPUS -> E-AC-3 fallback selected: %d channels", s_channel_count);
     }
 
@@ -1384,7 +1394,7 @@ static void ar_decodePlay(char *data, int len)
         /* Discard compressed packets belonging to the rejected player before PCM takes over. */
         audio_pending_clear("opus_to_pcm_fallback", 1);
         s_opus_fallback_ffmpeg_active = 1;
-        audio_publish_ffmpeg_conversion(s_channel_count, s_channel_count);
+        audio_publish_ffmpeg_conversion(s_channel_count, s_channel_count, audio_set_pcm_decoder_upmix);
         __atomic_store_n(&esplus_stats.opus_decode_window, 0, __ATOMIC_RELAXED);
         __atomic_store_n(&s_audio_codec_candidate, 4, __ATOMIC_RELEASE);
         __atomic_store_n(&s_audio_codec_active, 4, __ATOMIC_RELEASE);
