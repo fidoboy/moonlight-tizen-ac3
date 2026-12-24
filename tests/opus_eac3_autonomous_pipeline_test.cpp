@@ -67,6 +67,7 @@ std::vector<float> DecodeOpusWithFfmpeg(
   // 9.0.2 applies its Vorbis six-channel offset to this custom mapping too;
   // the resulting plane permutation is intentionally preserved in this
   // baseline so phase 2 can configure the filter against the real input.
+  const unsigned char decoderMapping[kChannels] = {0, 1, 2, 3, 4, 5};
   ctx->extradata_size = 21 + kChannels;
   ctx->extradata = static_cast<uint8_t*>(
     av_mallocz(static_cast<size_t>(ctx->extradata_size) + AV_INPUT_BUFFER_PADDING_SIZE));
