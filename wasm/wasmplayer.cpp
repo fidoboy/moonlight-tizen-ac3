@@ -1476,11 +1476,6 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
           g_Instance->m_AudioTrackCodec.store(registeredAudioCodec(targetSampleFormat));
           g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout, trackChannelCount));
           g_Instance->m_OpusToDolbyTranscode.store(true);
-          // FFmpeg transcoding must not run on Moonlight's UDP receive thread.
-          // The audio callback is started after this video setup callback returns.
-          MoonlightInstance::s_ArCallbacks.capabilities &= ~CAPABILITY_DIRECT_SUBMIT;
-          ClLogMessage("Disabled direct audio submission for FFmpeg Opus-to-%s transcoding; using Moonlight's audio queue and decoder thread\n",
-            targetCodecName);
         }
       } else if (g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_HARDWARE" ||
                  g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_HARDWARE_FALLBACK" ||
