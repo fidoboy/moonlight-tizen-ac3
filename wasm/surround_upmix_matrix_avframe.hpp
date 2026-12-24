@@ -14,13 +14,16 @@ static inline bool ApplySurroundUpmixMatrix(
   SurroundUpmixMatrixState* state,
   const AVFrame* input,
   AVFrame* output,
-  uint64_t outputLayoutMask
+  uint64_t outputLayoutMask,
+  int outputSampleOffset = 0
 ) {
   if (state == nullptr || input == nullptr || output == nullptr ||
       input->format != AV_SAMPLE_FMT_FLTP ||
       output->format != AV_SAMPLE_FMT_FLTP ||
       input->sample_rate != 48000 || output->sample_rate != 48000 ||
-      input->nb_samples <= 0 || input->nb_samples > 8192 ||
+      input->nb_samples <= 0 || outputSampleOffset < 0 ||
+      outputSampleOffset > 8192 ||
+      input->nb_samples > 8192 - outputSampleOffset ||
       input->ch_layout.nb_channels < 2 ||
       input->ch_layout.nb_channels > 8 ||
       (output->ch_layout.nb_channels != 6 &&
@@ -54,10 +57,10 @@ static inline bool ApplySurroundUpmixMatrix(
   }
   for (int channel = 0; channel < output->ch_layout.nb_channels; ++channel) {
     outputPlanes[channel] =
-      reinterpret_cast<float*>(output->extended_data[channel]);
+      reinterpret_cast<float*>(output->extended_data[channel]) + outputSampleOffset;
   }
 
-  output->nb_samples = input->nb_samples;
+  output->nb_samples = outputSampleOffset + input->nb_samples;
   return surround_upmix_matrix_process(
     state, inputPlanes, input->ch_layout.nb_channels, inputFl, inputFr,
     outputPlanes, output->ch_layout.nb_channels, layout, input->nb_samples) != 0;

@@ -564,10 +564,10 @@ bool OpusDolbyTranscoder::Transcode(
           surround_matrix_init(&m_MatrixState, 48000);
         if (!EnsureMatrixFrame() ||
             !ApplySurroundUpmixMatrix(&m_MatrixState, decodedAudioFrame,
-              m_MatrixFrame, m_ChannelLayout)) {
+              m_MatrixFrame, m_ChannelLayout, staging.upmixSamples)) {
           upmixFailed = true;
         } else {
-          staging.upmixSamples = decodedAudioFrame->nb_samples;
+          staging.upmixSamples += decodedAudioFrame->nb_samples;
         }
 #else
         m_UpmixFilter.SetOutputLayout(m_ChannelLayout);
