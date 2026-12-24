@@ -806,7 +806,8 @@ static void test_audio_pts_follow_packet_duration_not_callback_time(
     callbacks.cleanup();
 }
 
-static void test_opus_to_eac3_when_dd_is_requested(const audio_test_layout_t *layout)
+static void test_opus_to_eac3_when_dd_is_requested(const audio_test_layout_t *layout,
+    int playback_mode)
 {
     AUDIO_RENDERER_CALLBACKS callbacks;
     OPUS_MULTISTREAM_CONFIGURATION opus;
@@ -816,6 +817,7 @@ static void test_opus_to_eac3_when_dd_is_requested(const audio_test_layout_t *la
     make_opus_config(&opus, layout->channels);
     g_ac3 = 0;
     g_eac3 = 0;
+    AudEsplus_SetAudioPlaybackMode(playback_mode);
     AudEsplus_SetDolbyPassthroughEnabled(1);
     AudEsplus_FillCallbacks(&callbacks);
     assert((callbacks.capabilities & CAPABILITY_SUPPORTS_AC3_PASSTHROUGH) != 0);
@@ -824,6 +826,8 @@ static void test_opus_to_eac3_when_dd_is_requested(const audio_test_layout_t *la
     /* DD is requested, but the host selected only OPUS: register software E-AC-3. */
     assert(g_transcoder_init_calls == 1);
     assert(g_transcoder_init_channels == layout->channels);
+    assert(g_opus_ffmpeg_init_calls == 0);
+    assert(g_dolby_decoder_init_calls == 0);
     assert(g_audio_info.mime_type == WMP_ESPLUS_AUDIO_MIME_EAC3);
     assert(g_audio_info.bitrate == 640000);
     assert(g_audio_info.channels == (uint32_t)layout->channels && g_audio_info.sample_rate == 48000);
@@ -846,6 +850,7 @@ static void test_opus_to_eac3_when_dd_is_requested(const audio_test_layout_t *la
     assert(esplus_stats.audio_transcode_latency_us == 2300);
     callbacks.cleanup();
     assert(g_transcoder_cleanup_calls >= 1);
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
 }
 
 static void test_opus_to_eac3_is_not_selected_when_dd_is_off(const audio_test_layout_t *layout)
@@ -1479,8 +1484,12 @@ int main(void)
         test_opus_to_eac3_is_not_selected_when_dd_is_off(layout);
         test_opus_to_ffmpeg_pcm_when_moonlight_processing_is_selected(layout);
         test_opus_ffmpeg_fallback(layout);
-        if (layout->channels == 2 || layout->channels == 6)
-            test_opus_to_eac3_when_dd_is_requested(layout);
+        if (layout->channels == 2 || layout->channels == 6) {
+            test_opus_to_eac3_when_dd_is_requested(
+                layout, ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+            test_opus_to_eac3_when_dd_is_requested(
+                layout, ML_ENGINE_AUDIO_PLAYBACK_MOONLIGHT_PCM);
+        }
     }
     test_opus_to_eac3_unsupported_layout_rejects_audio();
     test_pulseaudio_preserves_mono_and_opus_sample_rate();
