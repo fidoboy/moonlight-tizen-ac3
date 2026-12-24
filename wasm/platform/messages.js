@@ -518,15 +518,15 @@ var performanceStatsNetworkStatusReady = false;
 var performanceStatsGameModeStatusReady = false;
 var performanceStatsSlowOpusStatusReady = false;
 
-// Use 80% panel opacity when no saved preference is available.
+// Use 85% panel opacity when no saved preference is available.
 if (window._performanceStatsOverlayOpacity == null) {
-  window._performanceStatsOverlayOpacity = 80;
+  window._performanceStatsOverlayOpacity = 85;
 }
 
 function getPerformanceStatsOverlayBackground() {
   if (performanceStatsOverlayBackground !== null) return performanceStatsOverlayBackground;
   var opacity = Number(window._performanceStatsOverlayOpacity);
-  if (!Number.isFinite(opacity)) opacity = 80;
+  if (!Number.isFinite(opacity)) opacity = 85;
   opacity = Math.max(0, Math.min(100, opacity));
   performanceStatsOverlayBackground = 'rgba(0, 0, 0, ' + (opacity / 100) + ')';
   return performanceStatsOverlayBackground;
