@@ -1093,7 +1093,8 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
 
     /* Direct mode must still deliver Dolby when the host falls back to Opus.
      * Never silently register Opus as the output while Dolby was requested. */
-    if (s_audio_playback_mode == ML_ENGINE_AUDIO_PLAYBACK_DIRECT &&
+    if ((s_audio_playback_mode == ML_ENGINE_AUDIO_PLAYBACK_DIRECT ||
+         s_audio_playback_mode == ML_ENGINE_AUDIO_PLAYBACK_MOONLIGHT_PCM) &&
         !s_dolby && s_dolby_passthrough_enabled) {
         if (opus_eac3_transcoder_init(config, s_channel_count) != 0) {
             ALOG("Cannot adapt the host Opus fallback to E-AC-3 for %d channels; refusing an Opus output while Dolby is requested\n",
