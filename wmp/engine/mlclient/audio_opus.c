@@ -29,6 +29,8 @@
 
 static int s_sample_rate = 48000;
 static int s_channel_count;
+/* Host-negotiated input channels are session metadata, independent of FFmpeg. */
+static int s_host_input_channels;
 static int s_ffmpeg_input_channels;
 static int s_ffmpeg_output_channels;
 static int (*s_ffmpeg_upmix_setter)(int);
@@ -655,9 +657,9 @@ int AudEsplus_GetSurroundUpmixStatus(void)
     failure_code = audio_surround_upmix_failure_code();
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
 
-    /* Visibility and availability come from the active FFmpeg conversion,
-     * never from the audio configuration requested before negotiation. */
-    if (audio_accepting && available) status |= 1;
+    /* Visibility follows the host-negotiated input layout for this session.
+     * Availability additionally requires an active multichannel FFmpeg conversion. */
+    if (__atomic_load_n(&s_host_input_channels, __ATOMIC_ACQUIRE) >= 6) status |= 1;
     if (audio_accepting && available && failure_code == 0) status |= 2;
     if (failure_code == 0 && __atomic_load_n(&s_surround_upmix_enabled, __ATOMIC_ACQUIRE)) status |= 4;
     if (__atomic_load_n(&s_surround_upmix_request_id, __ATOMIC_ACQUIRE) != 0) status |= 8;
@@ -1020,6 +1022,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     __atomic_store_n(&s_pulseaudio_failed, 0, __ATOMIC_RELEASE);
     s_opus_head_size = 0;
     audio_clear_ffmpeg_conversion();
+    __atomic_store_n(&s_host_input_channels, 0, __ATOMIC_RELEASE);
     opus_fallback_decoder_destroy();
     s_dolby_software_active = 0;
     opus_eac3_transcoder_cleanup();
@@ -1067,6 +1070,9 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
             esplus_audio_registration_complete(0);
         return -1;
     }
+    /* s_channel_count is the negotiated host input count here, before any
+     * output routing or FFmpeg conversion is selected. */
+    __atomic_store_n(&s_host_input_channels, s_channel_count, __ATOMIC_RELEASE);
 
     /* Native PulseAudio mode decodes whichever codec the host negotiated to
      * PCM and deliberately omits an audio track from ESPlus. */
@@ -1303,6 +1309,7 @@ static void ar_cleanup(void)
 
     s_dolby = 0;
     s_opus_head_size = 0;
+    __atomic_store_n(&s_host_input_channels, 0, __ATOMIC_RELEASE);
     audio_clear_ffmpeg_conversion();
     __atomic_store_n(&s_pulseaudio_failed, 0, __ATOMIC_RELEASE);
     opus_fallback_decoder_destroy();
