@@ -28,23 +28,37 @@ multichannel Opus. With an identity mapping in OpusHead, the measured output
 does not retain the intended channel identity: the 300-Hz FR test tone is
 reported in the FC plane, and the FR plane is silent.
 
-## Verified compensation
+## General compensation algorithm
 
-For this exact decoder path, supply the inverse permutation in OpusHead:
+Do not hardcode the inverse mapping as though the incoming mapping were always
+identity. Let:
+
+- `M` be the six-entry mapping received from the host/OpusHead before the
+  FFmpeg-specific compensation.
+- `V = {0, 2, 1, 5, 3, 4}` be FFmpeg's fixed six-channel Vorbis offset.
+- `H` be the mapping written into the OpusHead consumed by this FFmpeg
+  decoder.
+
+FFmpeg constructs its effective mapping as `E[ch] = H[V[ch]]`. To preserve
+the actual incoming mapping for any valid six-channel permutation, require
+`E[ch] = M[ch]`. Thus:
 
 ```text
-Encoder mapping:             {0, 1, 2, 3, 4, 5}
-FFmpeg OpusHead mapping:     {0, 2, 1, 4, 5, 3}
-FFmpeg decoder permutation: {0, 2, 1, 5, 3, 4}
-Effective mapping:           {0, 1, 2, 3, 4, 5}
+H[V[ch]] = M[ch]
+H[j]     = M[inverse(V)[j]]
 ```
 
-The autonomous test generates a distinct sine tone on every input channel
-(FL 200 Hz, FR 300 Hz, FC 400 Hz, LFE 500 Hz, BL 600 Hz, BR 700 Hz). It then
-checks channel identity after FFmpeg/libopus decoding and again after the
-384-kbps E-AC-3 encode/decode round trip. All six tones remain in their
-original channels. The measured output amplitudes are close to the decoded
-Opus amplitudes.
+The inverse of this fixed Vorbis permutation is
+`inverse(V) = {0, 2, 1, 4, 5, 3}`. The algorithm must calculate the inverse
+(or use that verified fixed inverse) and apply it to the mapping actually
+received. It must validate that the incoming mapping is a permutation of
+`0..5`; it must not assume `M = {0,1,2,3,4,5}`.
+
+The laboratory now checks the composition for **all 720 possible six-channel
+permutations**, in addition to the end-to-end six-distinct-tone test. This
+proves the compensation rule algebraically for every valid mapping, rather
+than just the identity example. Invalid or duplicate mapping entries must be
+rejected rather than silently rewritten.
 
 ## Laboratory pipeline and next test
 
