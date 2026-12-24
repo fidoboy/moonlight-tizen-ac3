@@ -47,6 +47,8 @@ static std::vector<int16_t> s_DolbyPcm;
 static bool s_OpusPcmDecoderInitialized = false;
 static bool s_WebAudioFfmpegDecoderInitialized = false;
 static int s_DolbyDecodeErrors = 0;
+/* Host-negotiated input channels define per-session UI visibility, even on passthrough. */
+static std::atomic<int> s_HostAudioInputChannels{0};
 static std::atomic<int> s_FfmpegAudioInputChannels{0};
 static std::atomic<int> s_FfmpegAudioOutputChannels{0};
 using FfmpegUpmixSetter = void (*)(bool);
@@ -75,6 +77,10 @@ static void ClearFfmpegAudioConversion() {
   s_FfmpegUpmixSetter.store(nullptr, std::memory_order_release);
   s_FfmpegAudioInputChannels.store(0, std::memory_order_relaxed);
   s_FfmpegAudioOutputChannels.store(0, std::memory_order_relaxed);
+}
+
+bool AudDecHasMultichannelInput() {
+  return s_HostAudioInputChannels.load(std::memory_order_acquire) >= 6;
 }
 
 bool AudDecIsSurroundUpmixAvailable() {
@@ -288,6 +294,11 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
   g_Instance->m_SurroundUpmixEnabled.store(false, std::memory_order_release);
   g_Instance->m_OpusSoftwareDecode.store(false, std::memory_order_release);
   ClearFfmpegAudioConversion();
+  const int hostInputChannels =
+    (LiIsAc3AudioNegotiated() || LiIsEac3AudioNegotiated())
+      ? CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(audioConfiguration)
+      : (opusConfig != nullptr ? opusConfig->channelCount : 0);
+  s_HostAudioInputChannels.store(hostInputChannels, std::memory_order_release);
   s_OpusPcmDecoderInitialized = false;
   s_WebAudioFfmpegDecoderInitialized = false;
 
@@ -511,6 +522,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 void MoonlightInstance::AudDecCleanup(void) {
   AudDecCompleteSurroundUpmixRequest(false);
   ClearFfmpegAudioConversion();
+  s_HostAudioInputChannels.store(0, std::memory_order_release);
   s_OpusDolbyTranscoder.Cleanup();
   s_EncodedDolbyPackets.clear();
   s_OpusDolbyTranscodeErrors = 0;
