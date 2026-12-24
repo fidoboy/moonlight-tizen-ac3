@@ -27,7 +27,8 @@ constexpr int kPacketCount = 201; // 4.02 seconds; enough to cover the filter ho
 constexpr double kFrequency = 440.0;
 constexpr double kAmplitude = 0.25;
 constexpr double kPi = 3.14159265358979323846;
-constexpr double kMinimumTone = 0.0001;
+constexpr double kMinimumTone = 0.001;
+constexpr double kMinimumRms = 0.001;
 
 void Check(bool ok, const char* message) {
   if (!ok) {
@@ -45,11 +46,17 @@ OpusFixture MakeOpusFixture() {
   OpusFixture fixture;
   fixture.config.sampleRate = kRate;
   fixture.config.channelCount = kChannels;
-  fixture.config.streams = kChannels;
-  fixture.config.coupledStreams = 0;
+  // Match Moonlight's hard-coded 5.1 normal-quality Opus configuration
+  // from RtspConnection.c: four streams, two coupled streams, with its
+  // normalized FL, FR, FC, LFE, BL, BR channel mapping.
+  fixture.config.streams = 4;
+  fixture.config.coupledStreams = 2;
   fixture.config.samplesPerFrame = kFrameSamples;
-  for (int i = 0; i < kChannels; ++i)
-    fixture.config.mapping[i] = static_cast<unsigned char>(i);
+  const std::array<unsigned char, kChannels> moonlightMapping = {
+    0, 4, 1, 5, 2, 3
+  };
+  std::copy(moonlightMapping.begin(), moonlightMapping.end(),
+    fixture.config.mapping);
 
   int error = OPUS_OK;
   OpusMSEncoder* encoder = opus_multistream_encoder_create(
@@ -242,7 +249,8 @@ int main() {
         } else if (tone > kMinimumTone) {
           bypassFrontsOnly = false;
         }
-      } else if (channel != 3 && tone < kMinimumTone) {
+      } else if (channel != 3 &&
+                 (tone < kMinimumTone || rms < kMinimumRms)) {
         upmixFiveChannels = false;
       }
     }
