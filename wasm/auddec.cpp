@@ -711,6 +711,10 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       ClLogMessage("Append FFmpeg-decoded Opus PCM packet failed\n");
       return;
     }
+    if (g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
+      SaturatingAtomicAdd(g_Instance->m_AudioBytesOutput,
+        static_cast<uint32_t>(pcmPacket.size));
+    }
     AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, true);
     s_DolbyDecodeErrors = 0;
     s_pktPts = packetPts + decodedDuration;
