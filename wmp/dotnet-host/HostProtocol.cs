@@ -2247,10 +2247,6 @@ namespace MoonlightWmpHost
                         .Append(" kbps\n");
                 }
 
-                if (stream.AudioCodec == 5)
-                    text.Append("Audio transcode: ")
-                        .Append((stream.AudioTranscodeLatencyUs / 1000.0).ToString("0.00", CultureInfo.InvariantCulture))
-                        .Append(" ms avg\n");
                 if (request.AudioEnabled != 0)
                     text.Append("Audio FEC: ")
                         .Append(stream.AudioFecRecovered.ToString(CultureInfo.InvariantCulture)).Append(" recovered · ")
@@ -3406,8 +3402,6 @@ namespace MoonlightWmpHost
                             {
                                 if (outputCodecName != null)
                                     layoutRows.Add("audioBitrate");
-                                if (outputCodec == 5)
-                                    layoutRows.Add("audioTranscode");
                                 else if (outputCodec == 6 || outputCodec == 7)
                                     layoutRows.Add("dolbyDecode");
                                 else if (outputCodec == 4 && layoutStreamInfo.AudioInputCodec == 1)
