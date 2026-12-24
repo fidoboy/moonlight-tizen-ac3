@@ -3,10 +3,14 @@
 extern "C" {
 #include <opus_multistream.h>
 #include <libavcodec/avcodec.h>
+#include <libavfilter/avfilter.h>
+#include <libavfilter/buffersink.h>
+#include <libavfilter/buffersrc.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
 #include <libavutil/mem.h>
+#include <libavutil/opt.h>
 #include <libavutil/samplefmt.h>
 }
 
@@ -125,7 +129,7 @@ std::vector<float> DecodeOpusWithFfmpeg(
   return pcm;
 }
 
-OpusSource MakeAndDecodeOpus() {
+OpusSource MakeAndDecodeOpus(bool stereoOnly = false) {
   // Sunshine's normal 5.1 encoder arrangement: 4 elementary streams,
   // 2 coupled streams, and identity speaker mapping FL FR FC LFE BL BR.
   const unsigned char mapping[kChannels] = {0, 1, 2, 3, 4, 5};
@@ -149,9 +153,16 @@ OpusSource MakeAndDecodeOpus() {
     for (int sample = 0; sample < kOpusFrameSamples; ++sample) {
       const int64_t n = static_cast<int64_t>(frame) * kOpusFrameSamples + sample;
       for (int ch = 0; ch < kChannels; ++ch) {
-        const double phase = 2.0 * kPi * kFrequencies[static_cast<size_t>(ch)] * n / kRate;
-        source[static_cast<size_t>(sample) * kChannels + ch] =
-          static_cast<float>(kAmplitude * std::sin(phase));
+        if (stereoOnly) {
+          const double phase = 2.0 * kPi * 440.0 * n / kRate +
+            (ch == 1 ? kPi / 2.0 : 0.0);
+          source[static_cast<size_t>(sample) * kChannels + ch] =
+            ch < 2 ? static_cast<float>(kAmplitude * std::sin(phase)) : 0.0f;
+        } else {
+          const double phase = 2.0 * kPi * kFrequencies[static_cast<size_t>(ch)] * n / kRate;
+          source[static_cast<size_t>(sample) * kChannels + ch] =
+            static_cast<float>(kAmplitude * std::sin(phase));
+        }
       }
     }
     const int bytes = opus_multistream_encode_float(
@@ -221,6 +232,168 @@ void CheckChannelIdentity(const std::array<ChannelStats, kChannels>& stats, cons
     }
   }
 }
+
+double MeasureTone(const std::vector<float>& pcm, int channel, double frequency) {
+  const size_t frames = pcm.size() / kChannels;
+  if (frames == 0) return 0.0;
+  double inPhase = 0.0;
+  double quadrature = 0.0;
+  for (size_t i = 0; i < frames; ++i) {
+    const double phase = 2.0 * kPi * frequency * static_cast<double>(i) / kRate;
+    const double value = pcm[i * kChannels + static_cast<size_t>(channel)];
+    inPhase += value * std::cos(phase);
+    quadrature += value * std::sin(phase);
+  }
+  return 2.0 * std::hypot(inPhase, quadrature) / static_cast<double>(frames);
+}
+
+// Autonomous equivalent of the production graph:
+// abuffer -> pan(stereo FL/FR) -> surround -> abuffersink.
+// It deliberately does not include or link any Moonlight source/header.
+std::vector<float> ApplyAutonomousSurroundFilter(const std::vector<float>& input) {
+  Check(input.size() % kChannels == 0, "upmix input is not complete 5.1 frames");
+  AVFilterGraph* graph = avfilter_graph_alloc();
+  Check(graph != nullptr, "allocate autonomous surround filter graph");
+  AVFilterContext *source = nullptr, *pan = nullptr, *surround = nullptr, *sink = nullptr;
+  AVFrame* frame = av_frame_alloc();
+  AVFrame* silence = av_frame_alloc();
+  AVFrame* output = av_frame_alloc();
+  Check(frame && silence && output, "allocate autonomous surround filter frames");
+
+  AVChannelLayout inputLayout = {};
+  AVChannelLayout outputLayout = {};
+  Check(av_channel_layout_from_mask(&inputLayout, AV_CH_LAYOUT_5POINT1_BACK) == 0,
+    "create autonomous 5.1-back input layout");
+  Check(av_channel_layout_from_mask(&outputLayout, AV_CH_LAYOUT_5POINT1_BACK) == 0,
+    "create autonomous 5.1-back output layout");
+  char layoutName[128] = {};
+  Check(av_channel_layout_describe(&inputLayout, layoutName, sizeof(layoutName)) >= 0,
+    "describe autonomous input layout");
+  char sourceArgs[256] = {};
+  std::snprintf(sourceArgs, sizeof(sourceArgs),
+    "time_base=1/48000:sample_rate=48000:sample_fmt=fltp:channel_layout=%s",
+    layoutName);
+
+  const AVFilter* sourceFilter = avfilter_get_by_name("abuffer");
+  const AVFilter* panFilter = avfilter_get_by_name("pan");
+  const AVFilter* surroundFilter = avfilter_get_by_name("surround");
+  const AVFilter* sinkFilter = avfilter_get_by_name("abuffersink");
+  Check(sourceFilter && panFilter && surroundFilter && sinkFilter,
+    "required FFmpeg audio filters are unavailable");
+  Check(avfilter_graph_create_filter(&source, sourceFilter, "upmix_input",
+    sourceArgs, nullptr, graph) >= 0, "create autonomous abuffer");
+  Check(avfilter_graph_create_filter(&pan, panFilter, "upmix_extract_lr",
+    "stereo|c0=FL|c1=FR", nullptr, graph) >= 0, "create autonomous FL/FR pan");
+
+  surround = avfilter_graph_alloc_filter(graph, surroundFilter, "upmix_surround");
+  Check(surround != nullptr, "allocate autonomous surround filter");
+  AVChannelLayout stereoLayout = {};
+  Check(av_channel_layout_from_mask(&stereoLayout, AV_CH_LAYOUT_STEREO) == 0,
+    "create autonomous stereo layout");
+  Check(av_opt_set_chlayout(surround, "chl_in", &stereoLayout,
+    AV_OPT_SEARCH_CHILDREN) >= 0, "set surround stereo input layout");
+  Check(av_opt_set_chlayout(surround, "chl_out", &outputLayout,
+    AV_OPT_SEARCH_CHILDREN) >= 0, "set surround 5.1 output layout");
+  av_channel_layout_uninit(&stereoLayout);
+  Check(av_opt_set_int(surround, "lfe", 1, AV_OPT_SEARCH_CHILDREN) >= 0,
+    "enable surround LFE synthesis");
+  Check(av_opt_set_int(surround, "win_size", 1024, AV_OPT_SEARCH_CHILDREN) >= 0,
+    "set surround window size");
+  Check(av_opt_set_double(surround, "overlap", 0.5, AV_OPT_SEARCH_CHILDREN) >= 0,
+    "set surround overlap");
+  Check(avfilter_init_str(surround, nullptr) >= 0, "initialize surround filter");
+
+  Check(avfilter_graph_create_filter(&sink, sinkFilter, "upmix_output",
+    nullptr, nullptr, graph) >= 0, "create autonomous abuffersink");
+  const AVSampleFormat format = AV_SAMPLE_FMT_FLTP;
+  Check(av_opt_set_array(sink, "sample_formats", AV_OPT_SEARCH_CHILDREN,
+    0, 1, AV_OPT_TYPE_SAMPLE_FMT, &format) >= 0, "set surround sink sample format");
+  Check(avfilter_init_str(sink, nullptr) >= 0, "initialize autonomous sink");
+  Check(avfilter_link(source, 0, pan, 0) >= 0, "link source to FL/FR pan");
+  Check(avfilter_link(pan, 0, surround, 0) >= 0, "link FL/FR pan to surround");
+  Check(avfilter_link(surround, 0, sink, 0) >= 0, "link surround to sink");
+  Check(avfilter_graph_config(graph, nullptr) >= 0, "configure autonomous surround graph");
+
+  frame->format = AV_SAMPLE_FMT_FLTP;
+  frame->sample_rate = kRate;
+  frame->nb_samples = kOpusFrameSamples;
+  Check(av_channel_layout_copy(&frame->ch_layout, &inputLayout) == 0,
+    "copy autonomous input layout");
+  Check(av_frame_get_buffer(frame, 0) >= 0, "allocate autonomous input frame buffer");
+
+  std::vector<float> result;
+  result.reserve(input.size());
+  int pendingSamples = 0;
+  auto drain = [&](int maxRealSamples) {
+    int realRemaining = maxRealSamples;
+    while (true) {
+      av_frame_unref(output);
+      const int ret = av_buffersink_get_frame(sink, output);
+      if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
+      Check(ret >= 0, "read autonomous surround output frame");
+      Check(output->format == AV_SAMPLE_FMT_FLTP &&
+        output->ch_layout.nb_channels == kChannels,
+        "surround filter output is not FLTP 5.1");
+      const int valid = maxRealSamples > 0
+        ? std::min(output->nb_samples, realRemaining) : output->nb_samples;
+      for (int i = 0; i < valid; ++i) {
+        for (int ch = 0; ch < kChannels; ++ch) {
+          const float* plane = reinterpret_cast<const float*>(output->extended_data[ch]);
+          result.push_back(plane[i]);
+        }
+      }
+      pendingSamples -= output->nb_samples;
+      if (maxRealSamples > 0) realRemaining -= valid;
+      av_frame_unref(output);
+    }
+    return maxRealSamples <= 0 || realRemaining == 0;
+  };
+
+  const size_t totalFrames = input.size() / kChannels;
+  for (size_t offset = 0; offset < totalFrames; offset += kOpusFrameSamples) {
+    const int count = static_cast<int>(std::min(
+      static_cast<size_t>(kOpusFrameSamples), totalFrames - offset));
+    Check(av_frame_make_writable(frame) >= 0, "make autonomous input frame writable");
+    frame->nb_samples = count;
+    for (int ch = 0; ch < kChannels; ++ch) {
+      float* plane = reinterpret_cast<float*>(frame->extended_data[ch]);
+      for (int i = 0; i < count; ++i)
+        plane[i] = input[(offset + static_cast<size_t>(i)) * kChannels + ch];
+    }
+    Check(av_buffersrc_add_frame_flags(source, frame, AV_BUFFERSRC_FLAG_KEEP_REF) >= 0,
+      "submit PCM to autonomous surround graph");
+    pendingSamples += count;
+    Check(drain(0), "drain autonomous surround graph");
+  }
+
+  const int realPending = pendingSamples;
+  const int padding = (512 - (realPending % 512)) % 512;
+  if (padding > 0) {
+    silence->format = AV_SAMPLE_FMT_FLTP;
+    silence->sample_rate = kRate;
+    silence->nb_samples = padding;
+    Check(av_channel_layout_copy(&silence->ch_layout, &inputLayout) == 0,
+      "copy autonomous flush layout");
+    Check(av_frame_get_buffer(silence, 0) >= 0, "allocate autonomous flush silence");
+    Check(av_samples_set_silence(silence->extended_data, 0, padding, kChannels,
+      AV_SAMPLE_FMT_FLTP) >= 0, "initialize autonomous flush silence");
+    Check(av_buffersrc_add_frame_flags(source, silence, AV_BUFFERSRC_FLAG_KEEP_REF) >= 0,
+      "submit autonomous surround flush padding");
+    pendingSamples += padding;
+  }
+  Check(drain(realPending), "drain final autonomous surround samples");
+  Check(pendingSamples == 0, "autonomous surround graph retained pending samples");
+  Check(result.size() == input.size(), "surround filter changed real sample count");
+
+  av_channel_layout_uninit(&inputLayout);
+  av_channel_layout_uninit(&outputLayout);
+  av_frame_free(&frame);
+  av_frame_free(&silence);
+  av_frame_free(&output);
+  avfilter_graph_free(&graph);
+  return result;
+}
+
 std::vector<std::vector<unsigned char>> EncodeEac3(
     const std::vector<float>& pcm) {
   const AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_EAC3);
@@ -386,5 +559,29 @@ int main() {
   }
   std::puts("PASS: all six distinct channel tones retain their original channel identity.");
   std::puts("PASS: autonomous Opus 5.1 -> E-AC-3 5.1 -> decoded PCM round trip.");
+
+  // Phase 2 laboratory: keep the exact same Opus decoder, mapping compensation,
+  // E-AC-3 encoder and decoder, but make only FL/FR active before the filter.
+  const OpusSource stereoSource = MakeAndDecodeOpus(true);
+  const auto upmixedPcm = ApplyAutonomousSurroundFilter(stereoSource.decodedInterleaved);
+  const auto upmixPackets = EncodeEac3(upmixedPcm);
+  const auto upmixOutput = DecodeEac3(upmixPackets);
+  Check(upmixOutput.size() == stereoSource.decodedInterleaved.size(),
+    "filtered E-AC-3 round trip changed the PCM sample count");
+  const std::array<const char*, kChannels> outputNames = {"FL", "FR", "FC", "LFE", "BL", "BR"};
+  const std::array<int, 5> mainChannels = {0, 1, 2, 4, 5};
+  bool fiveChannelsExpanded = true;
+  std::puts("PHASE 2: stereo-only Opus input -> pan FL/FR -> surround -> E-AC-3 round trip");
+  for (int channel : mainChannels) {
+    const double tone = MeasureTone(upmixOutput, channel, 440.0);
+    std::printf("E-AC-3  %-7s 440 Hz amplitude %.8f\n",
+      outputNames[static_cast<size_t>(channel)], tone);
+    if (tone < 0.01) fiveChannelsExpanded = false;
+  }
+  const double lfeTone = MeasureTone(upmixOutput, 3, 440.0);
+  std::printf("E-AC-3  LFE     440 Hz amplitude %.8f (reported, not required)\n", lfeTone);
+  Check(fiveChannelsExpanded,
+    "stereo upmix did not preserve the 440-Hz tone in all five main output channels");
+  std::puts("PASS: stereo-only Opus was expanded to FL, FR, FC, BL and BR through the autonomous filter graph.");
   return 0;
 }
