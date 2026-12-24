@@ -88,7 +88,7 @@ int main(int argc, char** argv) {
     Check(size > 0, "encode deterministic Opus packet");
 
     std::vector<std::vector<uint8_t>> encoded;
-    Check(transcoder.Transcode(opusPacket.data(), size, encoded, false),
+    Check(transcoder.Transcode(opusPacket.data(), size, encoded),
       "transcode with upmix disabled");
     for (const auto& packet : encoded) {
       WriteU32(output, static_cast<uint32_t>(packet.size()));
