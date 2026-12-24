@@ -201,6 +201,19 @@ c++ -std=c++17 -O2 -Wall -Wextra \
 
 "$TEST_BINARY"
 
+# Feed a synthetic 440 Hz tone only to FL/FR of a 5.1 frame through the
+# production WMP filter. Verify that all five main output channels carry it.
+TONE_TEST_BINARY="$WORK_DIR/surround_upmix_tone_test"
+c++ -std=c++17 -O2 -Wall -Wextra \
+    -I"$ROOT/wmp/engine/mlclient" \
+    -I"$PREFIX/include" \
+    "$ROOT/tests/surround_upmix_tone_test.cpp" \
+    -o "$TONE_TEST_BINARY" \
+    $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
+    -lm -pthread
+
+"$TONE_TEST_BINARY"
+
 # Compile the production EMSS Opus decoder and transcoder against the same
 # host FFmpeg build, then exercise both routes with real multistream Opus packets.
 EMSS_TEST_BINARY="$WORK_DIR/emss_opus_upmix_integration_test"
