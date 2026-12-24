@@ -918,7 +918,6 @@ void AudEsplus_SetDolbyPassthroughEnabled(int enabled)
     audio_clear_ffmpeg_conversion();
     s_dolby = 0;
     s_opus_head_size = 0;
-    audio_clear_ffmpeg_conversion();
     __atomic_store_n(&s_pulseaudio_failed, 0, __ATOMIC_RELEASE);
     opus_fallback_decoder_destroy();
     s_dolby_software_active = 0;
@@ -1304,6 +1303,7 @@ static void ar_cleanup(void)
 
     s_dolby = 0;
     s_opus_head_size = 0;
+    audio_clear_ffmpeg_conversion();
     __atomic_store_n(&s_pulseaudio_failed, 0, __ATOMIC_RELEASE);
     opus_fallback_decoder_destroy();
     s_dolby_software_active = 0;
