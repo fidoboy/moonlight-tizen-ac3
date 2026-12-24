@@ -82,6 +82,8 @@ def main() -> int:
             "matrix DSP must not depend on FFmpeg graph, FFT or allocation")
 
     candidate_transcoder_source = (ROOT / "wasm/opus_dolby_transcoder.cpp").read_text()
+    require("m_EncoderContext->bit_rate = 384000;" in candidate_transcoder_source,
+            "WASM Opus-to-Dolby encoder must target 384 kbps")
     candidate_transcoder = function_text(
         candidate_transcoder_source,
         "bool OpusDolbyTranscoder::Transcode(",
