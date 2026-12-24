@@ -179,7 +179,7 @@ bool TryRunDolbyTranscode(
     const auto& packet = fixture.packets[packetIndex];
     std::vector<std::vector<uint8_t>> output;
     if (!transcoder.Transcode(packet.data(), static_cast<int>(packet.size()),
-        output, false)) {
+        output)) {
       if (failedPacketIndex != nullptr) *failedPacketIndex = static_cast<int>(packetIndex);
       transcoder.Cleanup();
       return false;
