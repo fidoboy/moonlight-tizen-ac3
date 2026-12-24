@@ -84,6 +84,16 @@ def main() -> int:
     candidate_transcoder_source = (ROOT / "wasm/opus_dolby_transcoder.cpp").read_text()
     require("m_EncoderContext->bit_rate = 384000;" in candidate_transcoder_source,
             "WASM Opus-to-Dolby encoder must target 384 kbps")
+    require("MoonlightCompensateFfmpegOpusMapping(" in candidate_transcoder_source,
+            "EMSS OpusHead does not compensate FFmpeg's six-channel Vorbis permutation")
+    wasm_filter = (ROOT / "wasm/surround_upmix.hpp").read_text()
+    require('"upmix_extract_lr", "stereo|c0=FL|c1=FR"' in wasm_filter,
+            "EMSS surround graph does not explicitly extract FL/FR")
+    require('"chl_in=stereo:chl_out=%s:lfe=1:win_size=1024:overlap=0.5"' in wasm_filter,
+            "EMSS surround graph options differ from the validated autonomous pipeline")
+    require("avfilter_link(source, 0, pan, 0)" in wasm_filter and
+            "avfilter_link(pan, 0, surround, 0)" in wasm_filter,
+            "EMSS filter graph must route source -> FL/FR pan -> surround")
     candidate_transcoder = function_text(
         candidate_transcoder_source,
         "bool OpusDolbyTranscoder::Transcode(",
@@ -174,6 +184,14 @@ def main() -> int:
         require("m_MatrixResetRequested.exchange(false" in source,
                 f"{path}: AudioRecv must consume the matrix reset request")
 
+    wmp_transcoder = (ROOT / "wmp/engine/mlclient/opus_eac3_transcoder.cpp").read_text()
+    require("MoonlightCompensateFfmpegOpusMapping(" in wmp_transcoder,
+            "WMP OpusHead does not compensate FFmpeg's six-channel Vorbis permutation")
+    wmp_filter = (ROOT / "wmp/engine/mlclient/surround_upmix.hpp").read_text()
+    require('"upmix_extract_lr", "stereo|c0=FL|c1=FR"' in wmp_filter and
+            '"chl_in=stereo:chl_out=%s:lfe=1:win_size=1024:overlap=0.5"' in wmp_filter,
+            "WMP surround graph differs from the validated autonomous pipeline")
+
     adapter = (ROOT / "wasm/surround_upmix_matrix_avframe.hpp").read_text()
     require("AV_SAMPLE_FMT_FLTP" in adapter and
             "AV_CH_LAYOUT_5POINT1_BACK" in adapter and
@@ -181,6 +199,8 @@ def main() -> int:
             "AV_CH_LAYOUT_7POINT1" in adapter,
             "matrix adapter does not validate FLTP and all supported layouts")
 
+    print("PASS: shared six-channel FFmpeg Opus mapping compensation is wired into WMP and EMSS")
+    print("PASS: WMP and EMSS surround graphs extract FL/FR before FFmpeg surround")
     print("PASS: matrix mode is selected at build time and uses allocation-free C DSP")
     print("PASS: Opus decoder sample format is normalized before upmix/bypass")
     print("PASS: EMSS disabled transcoder FIFO/resampler path matches 29e3f23")
