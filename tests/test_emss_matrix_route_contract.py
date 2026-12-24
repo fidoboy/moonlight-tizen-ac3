@@ -177,7 +177,7 @@ def main() -> int:
         source = (ROOT / path).read_text()
         setter = function_text(source, setter_signature, next_signature)
         reset_publish = setter.find("m_MatrixResetRequested.store(true")
-        enable_publish = setter.find("m_UpmixEnabled.store(enabled")
+        enable_publish = setter.find("m_UpmixEnabled.store(")
         require(reset_publish >= 0 and enable_publish > reset_publish,
                 f"{path}: UI must publish matrix reset before enabling upmix")
         require("m_MatrixState" not in setter,
