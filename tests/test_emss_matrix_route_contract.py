@@ -89,6 +89,10 @@ def main() -> int:
     wasm_filter = (ROOT / "wasm/surround_upmix.hpp").read_text()
     require('"upmix_extract_lr", "stereo|c0=FL|c1=FR"' in wasm_filter,
             "EMSS surround graph does not explicitly extract FL/FR")
+    wasm_ffmpeg_build = (ROOT / "scripts/build-ffmpeg.sh").read_text()
+    require("--enable-filter=abuffer,abuffersink,aresample,pan,surround" in
+            wasm_ffmpeg_build,
+            "WASM FFmpeg build must include the pan and aresample filters used by EMSS")
     require('"chl_in=stereo:chl_out=%s:lfe=1:win_size=1024:overlap=0.5"' in wasm_filter,
             "EMSS surround graph options differ from the validated autonomous pipeline")
     require("avfilter_link(source, 0, format, 0)" in wasm_filter and
