@@ -11688,7 +11688,7 @@ function savePerformanceStatsPosition() {
 
 function setPerformanceStatsOverlayOpacity(value, persist) {
   var opacity = Number(value);
-  if (!Number.isFinite(opacity)) opacity = 70;
+  if (!Number.isFinite(opacity)) opacity = 85;
   opacity = Math.max(0, Math.min(100, Math.round(opacity / 5) * 5));
 
   window._performanceStatsOverlayOpacity = opacity;
@@ -11969,7 +11969,7 @@ function restoreDefaultsSettingsValues() {
   storeData('hostUsageStats', defaultHostUsageStats, null);
 
   setPerformanceStatsPosition('top-left', true);
-  setPerformanceStatsOverlayOpacity(70, true);
+  setPerformanceStatsOverlayOpacity(85, true);
 
   const defaultAutomaticUpdateChecks = true;
   document.querySelector('#automaticUpdateChecksBtn').MaterialSwitch.on();
@@ -12767,7 +12767,7 @@ function loadDirectSmartHubStreamSettings() {
         stored.quitAppAfterDisconnect === 'true' || stored.quitAppAfterDisconnect === 1,
       performanceStatsPosition: stored.performanceStatsPosition || 'top-left',
       performanceStatsOverlayOpacity: stored.performanceStatsOverlayOpacity == null
-        ? 70 : stored.performanceStatsOverlayOpacity
+        ? 85 : stored.performanceStatsOverlayOpacity
     });
     setPerformanceStatsOverlayOpacity(
       _directSmartHubStreamSettings.performanceStatsOverlayOpacity, false
@@ -13283,7 +13283,7 @@ function loadUserDataCb() {
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored performance overlay opacity.');
   getData('performanceStatsOverlayOpacity', function(opacityValue) {
     var savedOpacity = opacityValue && opacityValue.performanceStatsOverlayOpacity;
-    setPerformanceStatsOverlayOpacity(savedOpacity == null ? 70 : savedOpacity, false);
+    setPerformanceStatsOverlayOpacity(savedOpacity == null ? 85 : savedOpacity, false);
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored host usage stats preferences.');
