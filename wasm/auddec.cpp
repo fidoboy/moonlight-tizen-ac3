@@ -713,7 +713,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
     }
     if (g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
       SaturatingAtomicAdd(g_Instance->m_AudioBytesOutput,
-        static_cast<uint32_t>(pcmPacket.size));
+        static_cast<uint32_t>(s_DolbyPcm.size() * sizeof(int16_t)));
     }
     AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, true);
     s_DolbyDecodeErrors = 0;
