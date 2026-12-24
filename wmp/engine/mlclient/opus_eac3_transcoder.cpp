@@ -219,11 +219,9 @@ bool OpusDolbyTranscoder::Initialize(
     return false;
   }
   m_EncoderContext->time_base = AVRational{1, 48000};
-  // Use 640 kbps for both AC-3 and E-AC-3, regardless of whether the output
-  // is stereo or 5.1. For E-AC-3 this selects six blocks per frame
-  // (1536 samples / 32 ms at 48 kHz), reducing encoder and packet-delivery
-  // frequency compared with the previous 6144 kbps / one-block configuration.
-  m_EncoderContext->bit_rate = 640000;
+  // Use 384 kbps for the E-AC-3 output, regardless of whether the output
+  // is stereo or 5.1.
+  m_EncoderContext->bit_rate = 384000;
   m_EncoderContext->thread_count = 1;
 #ifdef MOONLIGHT_UPMIX_TESTING
   testInitializeStage = 9;
