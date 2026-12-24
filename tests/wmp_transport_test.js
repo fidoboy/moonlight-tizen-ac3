@@ -734,6 +734,16 @@ assert.ok(hostProtocol.includes('audioDepthMs') &&
   hostProtocol.includes('stats.AudioDepthMs.ToString(CultureInfo.InvariantCulture)'),
   'WMP status must publish ESPlus audio queue depth and represent unavailable samples as null');
 
+const opusToEac3StatsConditions = hostProtocol.match(
+  /bool opusToEac3Transcoding\s*=\s*stream\.AudioInputCodec == 1 && stream\.AudioCodec == 3;/g
+) || [];
+assert.strictEqual(opusToEac3StatsConditions.length, 2,
+  'WMP session information and performance stats must identify OPUS-to-E-AC-3 from the registered output codec and original input codec');
+assert.ok(/uint displayedAudioBitrate = opusToEac3Transcoding\s*\?\s*stream\.AudioOutputBitrateKbps\s*:\s*stream\.AudioBitrateKbps;/.test(hostProtocol),
+  'WMP must display the post-transcode output bitrate for OPUS-to-E-AC-3, not the incoming OPUS bitrate');
+assert.ok(esplusPlayer.includes('case WMP_ESPLUS_AUDIO_MIME_EAC3: registered_codec = 3;'),
+  'ESPlus StreamInfo must identify registered E-AC-3 as codec 3');
+
 assert.ok(engineApiCs.includes('internal delegate int LastErrorFn([Out] byte[] buffer, int capacity);') &&
   /LastError = Bind<LastErrorFn>\(resolve, "ml_engine_last_error"\)/.test(engineApiCs) &&
   engineApiCs.includes('int code = LastError(bytes, bytes.Length);'),
