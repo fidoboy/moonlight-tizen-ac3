@@ -26,7 +26,7 @@ constexpr int kOpusFrameSamples = 960;       // 20 ms, matching the Moonlight st
 constexpr int kOpusPackets = 200;            // 4 seconds; exactly 125 E-AC-3 frames.
 constexpr int kEac3FrameSamples = 1536;      // Six E-AC-3 blocks at 48 kHz.
 constexpr int kBitrate = 384000;
-constexpr double kFrequency = 440.0;
+constexpr std::array<double, kChannels> kFrequencies = {200.0, 300.0, 400.0, 500.0, 600.0, 700.0};
 constexpr double kAmplitude = 0.25;
 constexpr double kPi = 3.14159265358979323846;
 
@@ -62,12 +62,10 @@ std::vector<float> DecodeOpusWithFfmpeg(
   ctx->thread_count = 1;
   ctx->sample_rate = kRate;
 
-  // Match Moonlight's current OpusHead construction exactly: family 255,
-  // Sunshine's identity mapping, 4 streams and 2 coupled streams. FFmpeg
-  // 9.0.2 applies its Vorbis six-channel offset to this custom mapping too;
-  // the resulting plane permutation is intentionally preserved in this
-  // baseline so phase 2 can configure the filter against the real input.
-  const unsigned char decoderMapping[kChannels] = {0, 1, 2, 3, 4, 5};
+  // FFmpeg applies the six-channel Vorbis offset {0,2,1,5,3,4} unconditionally.
+  // Its inverse {0,2,1,4,5,3} compensates it, leaving the effective libopus
+  // mapping as identity and preserving FL,FR,FC,LFE,BL,BR.
+  const unsigned char decoderMapping[kChannels] = {0, 2, 1, 4, 5, 3};
   ctx->extradata_size = 21 + kChannels;
   ctx->extradata = static_cast<uint8_t*>(
     av_mallocz(static_cast<size_t>(ctx->extradata_size) + AV_INPUT_BUFFER_PADDING_SIZE));
@@ -150,13 +148,11 @@ OpusSource MakeAndDecodeOpus() {
   for (int frame = 0; frame < kOpusPackets; ++frame) {
     for (int sample = 0; sample < kOpusFrameSamples; ++sample) {
       const int64_t n = static_cast<int64_t>(frame) * kOpusFrameSamples + sample;
-      const double phase = 2.0 * kPi * kFrequency * n / kRate;
-      source[static_cast<size_t>(sample) * kChannels] =
-        static_cast<float>(kAmplitude * std::sin(phase));
-      source[static_cast<size_t>(sample) * kChannels + 1] =
-        static_cast<float>(kAmplitude * std::sin(phase + kPi / 2.0));
-      // FC, LFE, BL and BR deliberately remain silent. This is the
-      // multichannel-transport/stereo-programme case under investigation.
+      for (int ch = 0; ch < kChannels; ++ch) {
+        const double phase = 2.0 * kPi * kFrequencies[static_cast<size_t>(ch)] * n / kRate;
+        source[static_cast<size_t>(sample) * kChannels + ch] =
+          static_cast<float>(kAmplitude * std::sin(phase));
+      }
     }
     const int bytes = opus_multistream_encode_float(
       encoder, source.data(), kOpusFrameSamples, packet.data(),
@@ -178,33 +174,53 @@ OpusSource MakeAndDecodeOpus() {
 struct ChannelStats {
   double rms = 0.0;
   double peak = 0.0;
-  double tone = 0.0;
+  std::array<double, kChannels> tones{};
   size_t samples = 0;
 };
 
-std::array<ChannelStats, kChannels> MeasureInterleaved(
-    const std::vector<float>& pcm) {
+std::array<ChannelStats, kChannels> MeasureInterleaved(const std::vector<float>& pcm) {
   std::array<ChannelStats, kChannels> stats{};
   const size_t frames = pcm.size() / kChannels;
   for (int ch = 0; ch < kChannels; ++ch) {
-    double sum = 0.0, inPhase = 0.0, quadrature = 0.0;
+    double sum = 0.0;
+    std::array<double, kChannels> inPhase{};
+    std::array<double, kChannels> quadrature{};
     for (size_t i = 0; i < frames; ++i) {
       const double value = pcm[i * kChannels + ch];
-      const double phase = 2.0 * kPi * kFrequency * i / kRate;
       sum += value * value;
-      stats[static_cast<size_t>(ch)].peak =
-        std::max(stats[static_cast<size_t>(ch)].peak, std::abs(value));
-      inPhase += value * std::cos(phase);
-      quadrature += value * std::sin(phase);
+      stats[static_cast<size_t>(ch)].peak = std::max(stats[static_cast<size_t>(ch)].peak, std::abs(value));
+      for (int tone = 0; tone < kChannels; ++tone) {
+        const double phase = 2.0 * kPi * kFrequencies[static_cast<size_t>(tone)] * i / kRate;
+        inPhase[static_cast<size_t>(tone)] += value * std::cos(phase);
+        quadrature[static_cast<size_t>(tone)] += value * std::sin(phase);
+      }
     }
     auto& s = stats[static_cast<size_t>(ch)];
     s.samples = frames;
     s.rms = frames ? std::sqrt(sum / frames) : 0.0;
-    s.tone = frames ? 2.0 * std::hypot(inPhase, quadrature) / frames : 0.0;
+    for (int tone = 0; tone < kChannels; ++tone)
+      s.tones[static_cast<size_t>(tone)] = frames ? 2.0 * std::hypot(inPhase[static_cast<size_t>(tone)], quadrature[static_cast<size_t>(tone)]) / frames : 0.0;
   }
   return stats;
 }
 
+void CheckChannelIdentity(const std::array<ChannelStats, kChannels>& stats, const char* stage, double minTone, double maxCrosstalk) {
+  for (int channel = 0; channel < kChannels; ++channel) {
+    const double wanted = stats[static_cast<size_t>(channel)].tones[static_cast<size_t>(channel)];
+    if (wanted < minTone) {
+      std::fprintf(stderr, "%s: channel %d missing its %.0f-Hz tone (%.8f)\n", stage, channel, kFrequencies[static_cast<size_t>(channel)], wanted);
+      Fail("channel identity validation: expected tone missing from original channel");
+    }
+    for (int tone = 0; tone < kChannels; ++tone) {
+      if (tone == channel) continue;
+      const double unwanted = stats[static_cast<size_t>(channel)].tones[static_cast<size_t>(tone)];
+      if (unwanted > maxCrosstalk) {
+        std::fprintf(stderr, "%s: channel %d contains foreign %.0f-Hz tone (%.8f)\n", stage, channel, kFrequencies[static_cast<size_t>(tone)], unwanted);
+        Fail("channel identity validation: tone leaked or moved to another channel");
+      }
+    }
+  }
+}
 std::vector<std::vector<unsigned char>> EncodeEac3(
     const std::vector<float>& pcm) {
   const AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_EAC3);
@@ -353,41 +369,22 @@ std::vector<float> DecodeEac3(
 int main() {
   const OpusSource source = MakeAndDecodeOpus();
   const auto opusStats = MeasureInterleaved(source.decodedInterleaved);
-  Check(opusStats[0].tone > 0.05 && opusStats[2].tone > 0.05,
-    "FFmpeg Opus decoder did not retain the two encoded front-channel tones");
-  for (int ch : {1, 3, 4, 5})
-    Check(opusStats[static_cast<size_t>(ch)].rms < 0.002,
-      "FFmpeg Opus decoder unexpectedly populated an otherwise silent plane");
-
+  CheckChannelIdentity(opusStats, "Opus decode", 0.05, 0.01);
   const auto eac3Packets = EncodeEac3(source.decodedInterleaved);
   const auto decodedEac3 = DecodeEac3(eac3Packets);
-  Check(decodedEac3.size() == source.decodedInterleaved.size(),
-    "E-AC-3 round trip changed the total PCM sample count");
+  Check(decodedEac3.size() == source.decodedInterleaved.size(), "E-AC-3 round trip changed the total PCM sample count");
   const auto outputStats = MeasureInterleaved(decodedEac3);
-
-  const std::array<const char*, kChannels> names = {
-    "FL", "FR", "FC", "LFE", "BL", "BR"
-  };
-  std::printf("AUTONOMOUS PIPELINE: libopus multistream -> FFmpeg/libopus decode -> "
-    "FFmpeg E-AC-3 encode -> FFmpeg E-AC-3 decode\n");
-  std::printf("Input: %d Opus packets, %d ms each, 48 kHz, 5.1, "
-    "encoder/OpusHead mapping=identity, streams=4, coupled=2\n",
-    kOpusPackets, kOpusFrameSamples * 1000 / kRate);
-  std::printf("Output: %zu E-AC-3 access units, %d kbps, 48 kHz, 5.1-back\n",
-    eac3Packets.size(), kBitrate / 1000);
-  std::printf("stage   channel  RMS         440-Hz amplitude\n");
+  CheckChannelIdentity(outputStats, "E-AC-3 round trip", 0.035, 0.015);
+  const std::array<const char*, kChannels> names = {"FL", "FR", "FC", "LFE", "BL", "BR"};
+  std::printf("AUTONOMOUS PIPELINE: libopus multistream -> FFmpeg/libopus decode -> FFmpeg E-AC-3 encode -> FFmpeg E-AC-3 decode\n");
+  std::printf("Input: %d Opus packets, %d ms each, 48 kHz, 5.1; encoder mapping=identity; decoder OpusHead mapping=inverse-Vorbis; effective mapping=identity\n", kOpusPackets, kOpusFrameSamples * 1000 / kRate);
+  std::printf("Output: %zu E-AC-3 access units, %d kbps, 48 kHz, 5.1-back\n", eac3Packets.size(), kBitrate / 1000);
+  std::printf("stage   channel  tone       RMS         matching amplitude\n");
   for (int ch = 0; ch < kChannels; ++ch) {
-    std::printf("Opus    %-7s %.8f  %.8f\n", names[static_cast<size_t>(ch)],
-      opusStats[static_cast<size_t>(ch)].rms, opusStats[static_cast<size_t>(ch)].tone);
-    std::printf("E-AC-3  %-7s %.8f  %.8f\n", names[static_cast<size_t>(ch)],
-      outputStats[static_cast<size_t>(ch)].rms, outputStats[static_cast<size_t>(ch)].tone);
+    std::printf("Opus    %-7s %6.0f Hz  %.8f  %.8f\n", names[static_cast<size_t>(ch)], kFrequencies[static_cast<size_t>(ch)], opusStats[static_cast<size_t>(ch)].rms, opusStats[static_cast<size_t>(ch)].tones[static_cast<size_t>(ch)]);
+    std::printf("E-AC-3  %-7s %6.0f Hz  %.8f  %.8f\n", names[static_cast<size_t>(ch)], kFrequencies[static_cast<size_t>(ch)], outputStats[static_cast<size_t>(ch)].rms, outputStats[static_cast<size_t>(ch)].tones[static_cast<size_t>(ch)]);
   }
-
-  Check(outputStats[0].tone > 0.04 && outputStats[2].tone > 0.04,
-    "E-AC-3 round trip did not preserve the two decoded Opus signal planes");
-  for (int ch : {1, 3, 4, 5})
-    Check(outputStats[static_cast<size_t>(ch)].rms < 0.003,
-      "bypass E-AC-3 round trip introduced material signal into a silent plane");
+  std::puts("PASS: all six distinct channel tones retain their original channel identity.");
   std::puts("PASS: autonomous Opus 5.1 -> E-AC-3 5.1 -> decoded PCM round trip.");
   return 0;
 }
