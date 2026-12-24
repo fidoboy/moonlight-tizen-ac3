@@ -123,6 +123,14 @@ std::vector<int16_t> RunPcmDecode(const OpusFixture& fixture, bool upmixEnabled)
 
   std::vector<int16_t> captured;
   for (size_t packetIndex = 0; packetIndex < fixture.packets.size(); ++packetIndex) {
+    // Exercise live on -> off -> on -> off transitions. The first packet
+    // after each disable must flush the filter's pending DSP hop before
+    // bypass PCM is appended, without losing or duplicating samples.
+    if (upmixEnabled && packetIndex == 6) decoder.SetUpmixEnabled(false);
+    if (upmixEnabled && packetIndex == 7) decoder.SetUpmixEnabled(true);
+    if (upmixEnabled && packetIndex + 1 == fixture.packets.size())
+      decoder.SetUpmixEnabled(false);
+
     const auto& packet = fixture.packets[packetIndex];
     std::vector<int16_t> pcm;
     int samplesPerChannel = 0;
