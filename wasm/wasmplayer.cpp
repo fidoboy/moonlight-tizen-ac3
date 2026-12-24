@@ -1804,9 +1804,6 @@ void MoonlightInstance::TryPublishPerformanceStatsLayout() {
   layoutRows.push_back("videoFps");
   if (audioEnabled) {
     layoutRows.push_back("audioBitrate");
-    if (opusToDolbyFallback) {
-      layoutRows.push_back("audioTranscode");
-    }
     layoutRows.push_back("audioFec");
   }
   layoutRows.insert(layoutRows.end(), {
