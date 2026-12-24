@@ -747,11 +747,16 @@ assert.ok(audioOpus.includes('if (audio_ffmpeg_conversion_active() &&') &&
   audioOpus.includes('(uint64_t)packet->size, __ATOMIC_RELAXED') &&
   audioOpus.includes('(uint64_t)samples * (uint64_t)s_channel_count * sizeof(*pcm)'),
   'WMP must measure accepted FFmpeg output packets for both encoded and PCM routes');
-assert.ok(auddecSource.includes('SaturatingAtomicAdd(g_Instance->m_AudioBytesOutput,\n        static_cast<uint32_t>(pcmPacket.size));') &&
+const ffmpegPcmAppendIndex = auddecSource.indexOf('if (!AppendAudioPacket(&g_Instance->m_AudioTrack, pcmPacket))');
+const ffmpegPcmOutputCountIndex = auddecSource.indexOf('SaturatingAtomicAdd(g_Instance->m_AudioBytesOutput,', ffmpegPcmAppendIndex);
+assert.ok(ffmpegPcmAppendIndex >= 0 && ffmpegPcmOutputCountIndex > ffmpegPcmAppendIndex &&
+  auddecSource.slice(ffmpegPcmAppendIndex, ffmpegPcmOutputCountIndex).includes('return;') &&
+  auddecSource.slice(ffmpegPcmOutputCountIndex, auddecSource.indexOf(');', ffmpegPcmOutputCountIndex) + 2)
+    .includes('s_DolbyPcm.size() * sizeof(int16_t)') &&
   emssPlayer.includes('const bool audioTranscoding = audioEnabled && audioTrackRegistered &&') &&
   emssPlayer.includes('const float audioBitrate = audioTranscoding\n      ? stats.receivedAudioOutputBitrateKbps : stats.receivedAudioBitrateKbps;') &&
   emssPlayer.includes('append("Audio input: %s (%.0f kbps)\\n"'),
-  'EMSS must report the input codec and incoming bitrate, and measure accepted FFmpeg PCM output for all conversions');
+  'EMSS must report the input codec and incoming bitrate, and count the bytes of successfully appended FFmpeg PCM output for all conversions');
 assert.ok(esplusPlayer.includes('case WMP_ESPLUS_AUDIO_MIME_EAC3: registered_codec = 3;') &&
   esplusPlayer.includes('case WMP_ESPLUS_AUDIO_MIME_PCM_S16LE: registered_codec = 4;'),
   'ESPlus StreamInfo must identify the registered output codec for conversion detection');
