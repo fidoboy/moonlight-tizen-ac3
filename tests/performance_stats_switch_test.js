@@ -7,6 +7,20 @@ const vm = require('vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../wasm/platform/index.js'), 'utf8');
 
+const html = fs.readFileSync(path.join(__dirname, '../wasm/index.html'), 'utf8');
+const messages = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
+assert.match(html, /id="selectPerformanceStatsOpacity"[^>]*>85%<\\/button>/,
+  'the opacity setting button must display the 85% default');
+assert.match(html, /id="performanceStatsOpacitySlider"[^>]*value="85"/,
+  'the opacity slider must start at 85%');
+assert.match(messages, /Use 85% panel opacity when no saved preference is available/);
+assert.match(messages, /window\\._performanceStatsOverlayOpacity = 85;/);
+assert.match(messages, /if \\(!Number\\.isFinite\\(opacity\\)\\) opacity = 85;/);
+assert.match(source, /if \\(!Number\\.isFinite\\(opacity\\)\\) opacity = 85;/);
+assert.match(source, /performanceStatsOverlayOpacity: stored\\.performanceStatsOverlayOpacity == null\\s*\\? 85 : stored\\.performanceStatsOverlayOpacity/);
+assert.match(source, /setPerformanceStatsOverlayOpacity\\(savedOpacity == null \\? 85 : savedOpacity, false\\);/);
+assert.match(source, /setPerformanceStatsOverlayOpacity\\(85, true\\);/);
+
 function extract(startMarker, endMarker) {
   const start = source.indexOf(startMarker);
   const end = source.indexOf(endMarker, start);
