@@ -583,7 +583,6 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   m_DolbyHardwareActive.store(false);
   m_DolbySoftwareDecode.store(false);
   m_OpusToDolbyTranscode.store(false);
-  m_OpusDolbyTranscodeLatencyMs.store(0.0, std::memory_order_relaxed);
 
   PostToJs("Setting the Host address to: " + host + ":" + std::to_string(httpPort));
   PostToJs("Setting the Video resolution to: " + width + "x" + height);
