@@ -88,8 +88,13 @@ int main(int argc, char** argv) {
     Check(size > 0, "encode deterministic Opus packet");
 
     std::vector<std::vector<uint8_t>> encoded;
+#ifdef MOONLIGHT_TEST_PRECOMPENSATED_MAPPING
+    Check(transcoder.Transcode(opusPacket.data(), size, encoded, false),
+      "transcode with upmix disabled");
+#else
     Check(transcoder.Transcode(opusPacket.data(), size, encoded),
       "transcode with upmix disabled");
+#endif
     for (const auto& packet : encoded) {
       WriteU32(output, static_cast<uint32_t>(packet.size()));
       output.write(reinterpret_cast<const char*>(packet.data()),
