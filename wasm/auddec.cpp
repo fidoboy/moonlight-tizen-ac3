@@ -47,9 +47,10 @@ static std::vector<int16_t> s_DolbyPcm;
 static bool s_OpusPcmDecoderInitialized = false;
 static bool s_WebAudioFfmpegDecoderInitialized = false;
 static int s_DolbyDecodeErrors = 0;
-static int s_FfmpegAudioInputChannels = 0;
-static int s_FfmpegAudioOutputChannels = 0;
-static void (*s_FfmpegUpmixSetter)(bool) = nullptr;
+static std::atomic<int> s_FfmpegAudioInputChannels{0};
+static std::atomic<int> s_FfmpegAudioOutputChannels{0};
+using FfmpegUpmixSetter = void (*)(bool);
+static std::atomic<FfmpegUpmixSetter> s_FfmpegUpmixSetter{nullptr};
 
 // Audio backend rendering the stream, latched when the audio stream is initialized so that
 // the decoding callbacks cannot observe a backend change made while a stream is running
@@ -65,28 +66,32 @@ static void SetOpusDolbyTranscoderUpmixEnabled(bool enabled) {
 
 static void PublishFfmpegAudioConversion(
     int inputChannels, int outputChannels, void (*upmixSetter)(bool)) {
-  s_FfmpegAudioInputChannels = inputChannels;
-  s_FfmpegAudioOutputChannels = outputChannels;
-  s_FfmpegUpmixSetter = upmixSetter;
+  s_FfmpegAudioInputChannels.store(inputChannels, std::memory_order_relaxed);
+  s_FfmpegAudioOutputChannels.store(outputChannels, std::memory_order_relaxed);
+  s_FfmpegUpmixSetter.store(upmixSetter, std::memory_order_release);
 }
 
 static void ClearFfmpegAudioConversion() {
-  s_FfmpegUpmixSetter = nullptr;
-  s_FfmpegAudioInputChannels = 0;
-  s_FfmpegAudioOutputChannels = 0;
+  s_FfmpegUpmixSetter.store(nullptr, std::memory_order_release);
+  s_FfmpegAudioInputChannels.store(0, std::memory_order_relaxed);
+  s_FfmpegAudioOutputChannels.store(0, std::memory_order_relaxed);
 }
 
 bool AudDecIsSurroundUpmixAvailable() {
+  const FfmpegUpmixSetter setter =
+    s_FfmpegUpmixSetter.load(std::memory_order_acquire);
   return s_AudioBackend == AudioBackend::Emss &&
     MoonlightIsSurroundUpmixAvailable(
-      s_FfmpegUpmixSetter != nullptr,
-      s_FfmpegAudioInputChannels,
-      s_FfmpegAudioOutputChannels);
+      setter != nullptr,
+      s_FfmpegAudioInputChannels.load(std::memory_order_relaxed),
+      s_FfmpegAudioOutputChannels.load(std::memory_order_relaxed));
 }
 
 void AudDecSetSurroundUpmixEnabled(bool enabled) {
-  if (!AudDecIsSurroundUpmixAvailable() || s_FfmpegUpmixSetter == nullptr) return;
-  s_FfmpegUpmixSetter(enabled);
+  const FfmpegUpmixSetter setter =
+    s_FfmpegUpmixSetter.load(std::memory_order_acquire);
+  if (!AudDecIsSurroundUpmixAvailable() || setter == nullptr) return;
+  setter(enabled);
 }
 
 static TimeStamp s_frameDuration;
