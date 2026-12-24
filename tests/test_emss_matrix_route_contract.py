@@ -91,9 +91,10 @@ def main() -> int:
             "EMSS surround graph does not explicitly extract FL/FR")
     require('"chl_in=stereo:chl_out=%s:lfe=1:win_size=1024:overlap=0.5"' in wasm_filter,
             "EMSS surround graph options differ from the validated autonomous pipeline")
-    require("avfilter_link(source, 0, pan, 0)" in wasm_filter and
+    require("avfilter_link(source, 0, format, 0)" in wasm_filter and
+            "avfilter_link(format, 0, pan, 0)" in wasm_filter and
             "avfilter_link(pan, 0, surround, 0)" in wasm_filter,
-            "EMSS filter graph must route source -> FL/FR pan -> surround")
+            "EMSS filter graph must normalize format, then route source -> FL/FR pan -> surround")
     candidate_transcoder = function_text(
         candidate_transcoder_source,
         "bool OpusDolbyTranscoder::Transcode(",
@@ -115,7 +116,7 @@ def main() -> int:
             "Opus format converter does not use the decoder's actual sample format")
     normalization = candidate_transcoder.find("AVFrame* decodedAudioFrame = m_DecodedFrame;")
     upmix = candidate_transcoder.find(
-        "if (m_UpmixEnabled.load(std::memory_order_acquire) && m_Channels > 2)"
+        "m_InputChannels >= 6 && m_Channels >= 6", normalization
     )
     require(normalization >= 0 and upmix > normalization,
             "decoder sample-format normalization must precede upmix/bypass selection")
