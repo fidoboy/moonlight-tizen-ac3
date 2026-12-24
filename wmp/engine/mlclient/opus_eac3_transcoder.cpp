@@ -32,6 +32,7 @@ extern "C" {
 #include <chrono>
 #include <cstring>
 #include <limits>
+#include "../../../moonlight-common-c/src/FfmpegOpusMapping.h"
 
 // The FIFO is allocated once in Initialize() with room for the largest
 // upmix staging window plus an encoder frame. Never resize it on the audio
@@ -149,10 +150,17 @@ bool OpusDolbyTranscoder::Initialize(
   head[17] = 0;
   head[18] = outputChannels == 2 ? 0 : 255;
   if (outputChannels > 2) {
+    uint8_t compensatedMapping[8] = {};
     head[19] = static_cast<uint8_t>(opusConfig->streams);
     head[20] = static_cast<uint8_t>(opusConfig->coupledStreams);
+    if (!MoonlightCompensateFfmpegOpusMapping(
+          opusConfig->mapping, compensatedMapping, outputChannels,
+          opusConfig->streams + opusConfig->coupledStreams)) {
+      Cleanup();
+      return false;
+    }
     for (int i = 0; i < outputChannels; ++i) {
-      head[21 + i] = opusConfig->mapping[i];
+      head[21 + i] = compensatedMapping[i];
     }
   }
 
