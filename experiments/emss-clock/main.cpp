@@ -735,20 +735,16 @@ public:
             return;
         }
         self->restartInProgress = false;
-        self->emit("scenario_source_attached");
     }
 
     static void* closeSourceForRestart(void* context) {
         auto* self = static_cast<Diagnostic*>(context);
         pthread_detach(pthread_self());
-        self->emit("scenario_source_close_requested");
         self->source->Close([self](OperationResult result) {
             {
                 std::lock_guard<std::mutex> lock(self->stateMutex);
                 self->closeCallbackCompleted = true;
             }
-            self->emit("scenario_source_close_callback," +
-                std::to_string(static_cast<int>(result)));
             self->stateChanged.notify_all();
         });
 
@@ -771,7 +767,6 @@ public:
         self->videoTrack = samsung::wasm::ElementaryMediaTrack();
         self->source.reset();
         self->closingOldSource = false;
-        self->emit("scenario_old_source_destroyed");
         self->restartAttachReady = true;
         return nullptr;
     }
@@ -788,12 +783,10 @@ public:
 
         pendingScenario = id;
         if (!initialized.load() || !sourceOpen.load()) {
-            emit("scenario_waiting_for_initial_pipeline," + std::to_string(id));
             return;
         }
 
         if (restartInProgress.exchange(true)) {
-            emit("scenario_pending_replaced," + std::to_string(id));
             return;
         }
 
