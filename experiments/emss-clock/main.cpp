@@ -19,6 +19,8 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <sstream>
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -87,11 +89,37 @@ const char* mediaReadyStateName(samsung::html::HTMLMediaElement::ReadyState stat
 
 constexpr int kSampleRate = 48000;
 constexpr int kAudioFrames = 960;
-constexpr double kVideoDuration = 1.0 / 30.0;
-constexpr double kAudioDuration = 0.020;
-constexpr double kAppendIntervalMs = 30.0;
+constexpr int64_t kVideoTimeScale = 60000;
+constexpr int64_t kAudioPacketDurationTicks = 1200;
+constexpr int64_t kAudioDurationUs = 20000;
+constexpr int kVideoWidth = 1920;
+constexpr int kVideoHeight = 1080;
+constexpr int kVideoFps = 60;
 
-struct Step { bool video; int64_t ptsUs; };
+struct VideoPacket {
+    uint64_t offset;
+    uint32_t size;
+    int64_t pts;
+    int64_t dts;
+    int64_t duration;
+    bool keyframe;
+};
+
+struct Step {
+    bool video;
+    size_t index;
+    int64_t ptsTicks;
+    int64_t scheduleUs;
+};
+
+int64_t ticksToUs(int64_t ticks) {
+    return static_cast<int64_t>(std::llround(
+        static_cast<double>(ticks) * 1000000.0 / kVideoTimeScale));
+}
+
+int64_t ticksToMsCeil(int64_t microseconds) {
+    return (microseconds + 999) / 1000;
+}
 
 class Diagnostic final : public samsung::wasm::ElementaryMediaStreamSourceListener {
 public:
@@ -100,8 +128,10 @@ public:
     samsung::wasm::ElementaryMediaTrack videoTrack;
     samsung::wasm::ElementaryMediaTrack audioTrack;
     std::vector<uint8_t> videoSample;
+    std::vector<VideoPacket> videoPackets;
     std::vector<int16_t> pcm;
     std::vector<Step> steps;
+    int64_t scenarioStartLocalUs = 0;
     Clock::time_point epoch{};
     std::atomic<bool> initialized{false};
     std::atomic<bool> sourceOpen{false};
@@ -298,8 +328,9 @@ public:
         self->emit("track,audio_added,worker");
 
         const samsung::wasm::ElementaryVideoTrackConfig videoConfig{
-            "video/mp4; codecs=\"avc1.42E01E\"", {},
-            samsung::wasm::DecodingMode::kHardware, 64, 64, 30, 1
+            "video/mp4; codecs=\"avc1.64002a\"", {},
+            samsung::wasm::DecodingMode::kHardware,
+            kVideoWidth, kVideoHeight, kVideoFps, 1
         };
         self->emit("track,video_registration_begin,worker");
         if (self->supportsAsyncAddTrack) {
@@ -409,19 +440,85 @@ public:
             return;
         }
         const Step step = self->steps[self->nextStep++];
-        if (step.video) self->appendVideo(step.ptsUs);
-        else self->appendAudio(step.ptsUs);
-        emscripten_async_call(runNext, self, static_cast<int>(kAppendIntervalMs));
+        if (step.video) self->appendVideo(step.index);
+        else self->appendAudio(step.index, step.ptsTicks);
+
+        if (self->nextStep < self->steps.size()) {
+            const int64_t elapsedUs = self->localUs() - self->scenarioStartLocalUs;
+            const int64_t remainingUs =
+                self->steps[self->nextStep].scheduleUs - elapsedUs;
+            const int delayMs = static_cast<int>(
+                std::max<int64_t>(0, ticksToMsCeil(remainingUs)));
+            emscripten_async_call(runNext, self, delayMs);
+        } else {
+            emscripten_async_call(runNext, self, 0);
+        }
     }
 
     int scenarioId = 0;
 
     bool init() {
         if (initStarted) return true;
-        std::ifstream input("/sample.h264", std::ios::binary);
-        if (!input) { emit("error,missing_sample_h264"); return false; }
+        std::ifstream input("/test-video-1080p-5994.h264", std::ios::binary);
+        if (!input) { emit("error,missing_real_h264_fixture"); return false; }
         videoSample.assign(std::istreambuf_iterator<char>(input), {});
-        if (videoSample.empty()) { emit("error,empty_sample_h264"); return false; }
+        if (videoSample.empty()) { emit("error,empty_real_h264_fixture"); return false; }
+
+        std::ifstream manifest("/video_manifest.csv");
+        if (!manifest) { emit("error,missing_video_manifest"); return false; }
+        std::string line;
+        uint64_t expectedOffset = 0;
+        while (std::getline(manifest, line)) {
+            if (line.empty() || line[0] == '#') continue;
+            if (line.compare(0, 6, "index,") == 0) continue;
+            std::stringstream row(line);
+            std::string field;
+            std::vector<std::string> fields;
+            while (std::getline(row, field, ',')) fields.push_back(field);
+            if (fields.size() != 7) {
+                emit("error,invalid_video_manifest_columns," + std::to_string(videoPackets.size()));
+                return false;
+            }
+            try {
+                const size_t index = static_cast<size_t>(std::stoull(fields[0]));
+                VideoPacket packet{
+                    static_cast<uint64_t>(std::stoull(fields[1])),
+                    static_cast<uint32_t>(std::stoul(fields[2])),
+                    std::stoll(fields[3]),
+                    std::stoll(fields[4]),
+                    std::stoll(fields[5]),
+                    std::stoi(fields[6]) != 0
+                };
+                if (index != videoPackets.size() || packet.offset != expectedOffset ||
+                    packet.size == 0 || packet.duration <= 0 ||
+                    packet.offset + packet.size > videoSample.size() ||
+                    packet.pts < 0 || packet.dts < 0) {
+                    emit("error,invalid_video_manifest_packet," + std::to_string(index));
+                    return false;
+                }
+                expectedOffset += packet.size;
+                videoPackets.push_back(packet);
+            } catch (...) {
+                emit("error,invalid_video_manifest_value," + std::to_string(videoPackets.size()));
+                return false;
+            }
+        }
+        if (videoPackets.size() != 600 || expectedOffset != videoSample.size()) {
+            emit("error,video_manifest_fixture_mismatch,packets=" +
+                 std::to_string(videoPackets.size()) + ",bytes=" +
+                 std::to_string(expectedOffset) + ",fixture_bytes=" +
+                 std::to_string(videoSample.size()));
+            return false;
+        }
+        size_t keyframeCount = 0;
+        for (const auto& packet : videoPackets) if (packet.keyframe) ++keyframeCount;
+        if (keyframeCount != 10) {
+            emit("error,unexpected_video_keyframe_count," + std::to_string(keyframeCount));
+            return false;
+        }
+        emit("video_fixture,packets=600,bytes=" + std::to_string(videoSample.size()) +
+             ",keyframes=" + std::to_string(keyframeCount) +
+             ",resolution=1920x1080,fps=59.94,timebase=1/60000");
 
         pcm.resize(kAudioFrames * 2);
         for (int i = 0; i < kAudioFrames; ++i) {
@@ -505,38 +602,52 @@ public:
         logTrackState("video", videoTrack);
     }
 
-    void appendVideo(int64_t ptsUs) {
+    void appendVideo(size_t packetIndex) {
+        if (packetIndex >= videoPackets.size()) {
+            emit("error,video_packet_index_out_of_range," + std::to_string(packetIndex));
+            return;
+        }
         logTrackStateSnapshotOnce();
+        const VideoPacket& sourcePacket = videoPackets[packetIndex];
+        const int64_t ptsUs = ticksToUs(sourcePacket.pts);
+        const int64_t durationUs = ticksToUs(sourcePacket.duration);
         bool beforeOk = false, afterOk = false;
         const double before = currentTime(beforeOk);
         const int64_t localBefore = localUs();
         samsung::wasm::ElementaryMediaPacket packet{
-            Seconds{static_cast<double>(ptsUs) / 1000000.0},
-            Seconds{static_cast<double>(ptsUs) / 1000000.0},
-            Seconds{kVideoDuration}, true, videoSample.size(), videoSample.data(),
-            64, 64, 30, 1, samsung::wasm::kIgnoreSessionId
+            Seconds{static_cast<double>(sourcePacket.pts) / kVideoTimeScale},
+            Seconds{static_cast<double>(sourcePacket.dts) / kVideoTimeScale},
+            Seconds{static_cast<double>(sourcePacket.duration) / kVideoTimeScale},
+            sourcePacket.keyframe, sourcePacket.size,
+            videoSample.data() + sourcePacket.offset,
+            kVideoWidth, kVideoHeight, kVideoFps, 1,
+            samsung::wasm::kIgnoreSessionId
         };
         auto result = videoTrack.AppendPacketAsync(packet);
         const double after = currentTime(afterOk);
-        logSample("video", ptsUs, 33333, result ? 0 : static_cast<int>(result.operation_result),
+        logSample("video", ptsUs, durationUs,
+                  result ? 0 : static_cast<int>(result.operation_result),
                   before, beforeOk, after, afterOk, localBefore, localUs());
     }
 
-    void appendAudio(int64_t ptsUs) {
+    void appendAudio(size_t packetIndex, int64_t ptsTicks) {
         logTrackStateSnapshotOnce();
+        const int64_t ptsUs = ticksToUs(ptsTicks);
         bool beforeOk = false, afterOk = false;
         const double before = currentTime(beforeOk);
         const int64_t localBefore = localUs();
         samsung::wasm::ElementaryMediaPacket packet{
-            Seconds{static_cast<double>(ptsUs) / 1000000.0},
-            Seconds{static_cast<double>(ptsUs) / 1000000.0},
-            Seconds{kAudioDuration}, true, pcm.size() * sizeof(int16_t),
+            Seconds{static_cast<double>(ptsTicks) / kVideoTimeScale},
+            Seconds{static_cast<double>(ptsTicks) / kVideoTimeScale},
+            Seconds{static_cast<double>(kAudioPacketDurationTicks) / kVideoTimeScale},
+            true, pcm.size() * sizeof(int16_t),
             reinterpret_cast<unsigned char*>(pcm.data()),
             0, 0, 0, 1, samsung::wasm::kIgnoreSessionId
         };
         auto result = audioTrack.AppendPacketAsync(packet);
         const double after = currentTime(afterOk);
-        logSample("audio", ptsUs, 20000, result ? 0 : static_cast<int>(result.operation_result),
+        logSample("audio", ptsUs, kAudioDurationUs,
+                  result ? 0 : static_cast<int>(result.operation_result),
                   before, beforeOk, after, afterOk, localBefore, localUs());
     }
 
@@ -559,19 +670,59 @@ public:
         scenarioId = id;
         sequence = 0;
         steps.clear();
+
         if (id == 1) {
-            steps = {{true,0},{false,0},{false,20000},{true,33333},{false,40000},{true,66666}};
+            size_t videoIndex = 0;
+            size_t audioIndex = 0;
+            while (videoIndex < videoPackets.size() || audioIndex < 500) {
+                const int64_t videoPts = videoIndex < videoPackets.size()
+                    ? videoPackets[videoIndex].pts : INT64_MAX;
+                const int64_t audioPts = audioIndex < 500
+                    ? static_cast<int64_t>(audioIndex) * kAudioPacketDurationTicks
+                    : INT64_MAX;
+                if (videoPts <= audioPts) {
+                    steps.push_back({true, videoIndex, videoPts, ticksToUs(videoPts)});
+                    ++videoIndex;
+                } else {
+                    steps.push_back({false, audioIndex, audioPts, ticksToUs(audioPts)});
+                    ++audioIndex;
+                }
+            }
         } else if (id == 2) {
-            steps = {{true,100000},{true,116000},{false,80000},{true,133000},{false,100000},{false,120000}};
+            int64_t scheduleUs = 0;
+            for (size_t i = 0; i < 6; ++i) {
+                const auto& packet = videoPackets[i];
+                steps.push_back({true, i, packet.pts, scheduleUs});
+                scheduleUs += ticksToUs(packet.duration);
+            }
+            for (size_t i = 0; i < 3; ++i) {
+                const int64_t pts = static_cast<int64_t>(i) * kAudioPacketDurationTicks;
+                steps.push_back({false, i, pts, scheduleUs});
+                scheduleUs += kAudioDurationUs;
+            }
         } else if (id == 3) {
-            steps = {{false,0},{true,0},{true,33333},{false,20000},{false,40000},{true,66666}};
+            int64_t scheduleUs = 0;
+            for (size_t i = 0; i < 3; ++i) {
+                const int64_t pts = static_cast<int64_t>(i) * kAudioPacketDurationTicks;
+                steps.push_back({false, i, pts, scheduleUs});
+                scheduleUs += kAudioDurationUs;
+            }
+            for (size_t i = 0; i < 6; ++i) {
+                const auto& packet = videoPackets[i];
+                steps.push_back({true, i, packet.pts, scheduleUs});
+                scheduleUs += ticksToUs(packet.duration);
+            }
         } else {
             running = false;
             emit("error,unknown_scenario");
             return;
         }
         nextStep = 0;
-        emit("scenario_start," + std::to_string(id) + ",steps=" + std::to_string(steps.size()));
+        scenarioStartLocalUs = localUs();
+        emit("scenario_start," + std::to_string(id) + ",steps=" +
+             std::to_string(steps.size()) +
+             (id == 1 ? ",mode=full_real_time_interleave" :
+              (id == 2 ? ",mode=video_then_audio" : ",mode=audio_then_video")));
         emscripten_async_call(runNext, this, 0);
     }
 };
