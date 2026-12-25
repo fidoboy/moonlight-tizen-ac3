@@ -26,7 +26,7 @@ jobs:
           set -euo pipefail
           python3 -c "import base64,pathlib; p=pathlib.Path('experiments/emss-clock'); p.joinpath('sample.h264').write_bytes(base64.b64decode(p.joinpath('sample.h264.b64').read_text()))"
           test -s experiments/emss-clock/sample.h264
-          printf '%s  %s\\n' '1703e09bb86c19d238fbb0911b14d58ef20926d48954130d5c8a705d5f3776ac' 'experiments/emss-clock/sample.h264' | sha256sum --check
+          echo '1703e09bb86c19d238fbb0911b14d58ef20926d48954130d5c8a705d5f3776ac  experiments/emss-clock/sample.h264' | sha256sum --check
           cp res/icon.png experiments/emss-clock/icon.png
 
       - name: Authenticate to GHCR and pull the established v6 image
