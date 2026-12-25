@@ -101,7 +101,7 @@ function diagLog(line) {
   if (text.indexOf("event,source_open") === 0)
     setStatus("EMSS source open. Log: " + diagnosticFilePath);
 }
-function run(id) {
+function runScenarioButton(id) {
   var label = id === 1 ? "A" : (id === 2 ? "B" : "C");
   buttonPressCounts[id]++;
   var countText = "Button presses: A=" + buttonPressCounts[1] +
@@ -153,7 +153,7 @@ for (var buttonIndex = 0; buttonIndex < diagnosticButtons.length; buttonIndex++)
       if (index === 3)
         exitApp();
       else
-        run(index + 1);
+        runScenarioButton(index + 1);
     }, false);
   })(buttonIndex);
 }
@@ -170,7 +170,7 @@ function handleRemoteKey(event) {
     if (activeButtonIndex === 3)
       exitApp();
     else
-      run(activeButtonIndex + 1);
+      runScenarioButton(activeButtonIndex + 1);
   } else if (key === 10009) {
     event.preventDefault();
     exitApp();
