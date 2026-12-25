@@ -96,11 +96,31 @@ public:
     int sequence = 0;
     bool polling = false;
 
-    void OnSourceDetached() override { sourceOpen = false; emit("event,source_detached"); }
-    void OnSourceOpen() override { sourceOpen = true; emit("event,source_open"); }
-    void OnSourceOpenPending() override { emit("event,source_open_pending"); }
-    void OnSourceClosed() override { sourceOpen = false; emit("event,source_closed"); }
-    void OnSourceEnded() override { sourceOpen = false; emit("event,source_ended"); }
+    void logCallbackState(const char* eventName) {
+        emit(std::string("event,") + eventName);
+        if (source) logSourceState((std::string("callback_") + eventName).c_str());
+        logMediaState((std::string("callback_") + eventName).c_str());
+    }
+
+    void OnSourceDetached() override {
+        sourceOpen = false;
+        logCallbackState("source_detached");
+    }
+    void OnSourceOpen() override {
+        sourceOpen = true;
+        logCallbackState("source_open");
+    }
+    void OnSourceOpenPending() override {
+        logCallbackState("source_open_pending");
+    }
+    void OnSourceClosed() override {
+        sourceOpen = false;
+        logCallbackState("source_closed");
+    }
+    void OnSourceEnded() override {
+        sourceOpen = false;
+        logCallbackState("source_ended");
+    }
 
     void emit(const std::string& line) {
         EM_ASM({ if (window.diagLog) window.diagLog(UTF8ToString($0)); }, line.c_str());
@@ -234,6 +254,7 @@ public:
             "video/mp4; codecs=\"avc1.42E01E\"", {},
             samsung::wasm::DecodingMode::kHardware, 64, 64, 30, 1
         };
+        logMediaState("before_video_add_track");
         logSourceState("before_video_add_track");
         auto videoResult = source->AddTrack(videoConfig);
         if (!videoResult) {
@@ -250,6 +271,7 @@ public:
             samsung::wasm::SampleFormat::kS16,
             samsung::wasm::ChannelLayout::kStereo, kSampleRate
         };
+        logMediaState("before_audio_add_track");
         logSourceState("before_audio_add_track");
         auto audioResult = source->AddTrack(audioConfig);
         if (!audioResult) {
