@@ -12316,6 +12316,19 @@ function loadSystemInfo() {
   const buildVer = getBuildVersion(appInfo && appInfo.version ? appInfo.version : '0');
   var firmwareVersion = t('Unknown');
   var tvIpAddress = t('Unknown');
+  var tvAudioOutputMode = t('Unknown');
+  try {
+    var tvAudioControl = typeof tizen !== 'undefined' ? tizen.tvaudiocontrol : null;
+    if (tvAudioControl && typeof tvAudioControl.getOutputMode === 'function') {
+      var outputMode = tvAudioControl.getOutputMode();
+      if (typeof outputMode === 'string' && outputMode.trim()) {
+        tvAudioOutputMode = outputMode.trim();
+      }
+    }
+  } catch (error) {
+    console.warn('%c[index.js, loadSystemInfo]', 'color: gray;',
+      'Could not read TV audio output mode:', error);
+  }
   try {
     if (typeof webapis !== 'undefined' && webapis.network &&
         typeof webapis.network.getIp === 'function') {
@@ -12384,6 +12397,7 @@ function loadSystemInfo() {
       t('TV Model Group: %1$s', modelGroup ? modelGroup : t('Unknown')),
       t('Developer mode: %1$s', developerDetails.developerInfo),
       t('TV IP address: %1$s', tvIpAddress),
+      t('TV Audio output mode: %1$s', tvAudioOutputMode),
       t('Network connection: %1$s', networkDetails.connection),
       t('Internet access: %1$s', networkDetails.internet)
     ];
