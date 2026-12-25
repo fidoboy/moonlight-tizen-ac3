@@ -12,8 +12,10 @@ button:focus,button.active{outline:4px solid #fff;outline-offset:3px;background:
 #status{margin:14px 0;color:#9bd2f2}#log{height:48vh;overflow:auto;background:#05090d;border:1px solid #53616c;padding:12px;white-space:pre;font:13px monospace}
 video{position:absolute;width:2px;height:2px;left:-10px;top:-10px}
 </style>
+<script src="platform.js"></script>
 </head>
-<body>
+<body onload="platformOnLoad(diagnosticPlatformHandler)">
+<div id="eventAnchor" tabindex="0" style="position:absolute;left:-10000px;top:-10000px"></div>
 <h1>EMSS Low-Latency Clock Diagnostics</h1>
 <p>Independent test application. No Moonlight pacing or A/V synchronization logic is used.</p>
 <div id="status">Preparing local diagnostic storage…</div>
@@ -146,24 +148,36 @@ function setActiveButton(index) {
 }
 function handleRemoteKey(event) {
   var key = event.keyCode || event.which;
-  if (key === 38 || key === 40) {
-    event.preventDefault();
-    setActiveButton(activeButtonIndex + (key === 40 ? 1 : -1));
-    return;
-  }
-  if (key === 13) {
-    event.preventDefault();
-    if (activeButtonIndex === 3)
+  switch (key) {
+    case tvKey.KEY_UP:
+      event.preventDefault();
+      setActiveButton(activeButtonIndex - 1);
+      break;
+    case tvKey.KEY_DOWN:
+      event.preventDefault();
+      setActiveButton(activeButtonIndex + 1);
+      break;
+    case tvKey.KEY_ENTER:
+    case tvKey.KEY_REMOTE_ENTER:
+      event.preventDefault();
+      if (activeButtonIndex === 3)
+        exitApp();
+      else
+        run(activeButtonIndex + 1);
+      break;
+    case tvKey.KEY_RETURN:
+      event.preventDefault();
       exitApp();
-    else
-      run(activeButtonIndex + 1);
-    return;
-  }
-  if (key === 10009) {
-    event.preventDefault();
-    exitApp();
+      break;
+    default:
+      break;
   }
 }
+var diagnosticPlatformHandler = {
+  initRemoteController: true,
+  focusId: "eventAnchor",
+  onKeydownListener: handleRemoteKey
+};
 function describeElement(element) {
   if (!element) return "none";
   return element.id || element.tagName || "unknown";
@@ -194,7 +208,7 @@ document.addEventListener("click", function(event) {
   recordInputEvent("click_capture", event);
 }, true);
 setActiveButton(0);
-window.addEventListener("keydown", handleRemoteKey, false);
+
 window.addEventListener("beforeunload", function() {
   flushPendingLogLines();
   try { if (diagnosticStream) diagnosticStream.close(); } catch (error) {}
