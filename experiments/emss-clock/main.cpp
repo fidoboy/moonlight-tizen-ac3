@@ -152,7 +152,7 @@ public:
     }
 
     void emit(const std::string& line) {
-        std::printf("%s\\n", line.c_str());
+        std::printf("%s\n", line.c_str());
         std::fflush(stdout);
     }
 
@@ -235,7 +235,7 @@ public:
             "video/mp4; codecs=\\"avc1.42E01E\\"", {},
             samsung::wasm::DecodingMode::kHardware, 64, 64, 30, 1
         };
-        self->logSourceState("worker_before_video_add_track");
+        self->emit("thread,video_worker_entered");
 
         if (self->supportsAsyncAddTrack) {
             {
@@ -289,7 +289,7 @@ public:
 
         self->emit("source_open,request");
         self->source->Open([](OperationResult result) {
-            std::printf("source_open_callback,%d\\n", static_cast<int>(result));
+            std::printf("source_open_callback,%d\n", static_cast<int>(result));
             std::fflush(stdout);
         });
         {
@@ -303,7 +303,7 @@ public:
         }
         self->emit("media_play,request");
         self->media.Play([](OperationResult result) {
-            std::printf("play_callback,%d\\n", static_cast<int>(result));
+            std::printf("play_callback,%d\n", static_cast<int>(result));
             std::fflush(stdout);
         });
         self->initialized = true;
