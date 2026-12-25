@@ -36,10 +36,9 @@ function setStatus(message) {
 function flushPendingLogLines() {
   if (!diagnosticStream) return;
   try {
-    while (pendingLogLines.length) {
-      diagnosticStream.write(pendingLogLines[0] + "\n");
-      pendingLogLines.shift();
-    }
+    if (!pendingLogLines.length) return;
+    diagnosticStream.write(pendingLogLines.join("\n") + "\n");
+    pendingLogLines = [];
   } catch (error) {
     setStatus("ERROR writing diagnostics: " + error.message);
   }
@@ -83,7 +82,6 @@ function diagLog(line) {
   var text = String(line);
   rows.push(text);
   pendingLogLines.push(text);
-  flushPendingLogLines();
   if (text.indexOf("sample,") === 0) {
     var match = /^sample,(\d+),/.exec(text);
     if (match) {
@@ -103,6 +101,7 @@ function run(id) {
   if (Module && Module.ccall) Module.ccall("diagRunScenario", null, ["number"], [id]);
 }
 function exitApp() {
+  flushPendingLogLines();
   try {
     if (diagnosticStream) {
       diagnosticStream.close();
@@ -137,8 +136,10 @@ document.addEventListener("tizenhwkey", function(event) {
   }
 });
 window.addEventListener("beforeunload", function() {
+  flushPendingLogLines();
   try { if (diagnosticStream) diagnosticStream.close(); } catch (error) {}
 });
+window.setInterval(flushPendingLogLines, 1000);
 initializeDiagnosticStorage();
 var Module = {
   onRuntimeInitialized: function() {
