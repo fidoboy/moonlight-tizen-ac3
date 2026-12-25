@@ -20,18 +20,69 @@ video{position:absolute;width:2px;height:2px;left:-10px;top:-10px}
 <button type="button" onclick="run(1)">A — ordered PTS</button>
 <button type="button" onclick="run(2)">B — cross-track older PTS</button>
 <button type="button" onclick="run(3)">C — reverse append order</button>
-<button type="button" onclick="downloadCsv()">Export CSV</button>
+<button type="button" onclick="exitApp()">Exit</button>
 <video id="wasm_module" playsinline></video>
 <pre id="log"></pre>
 <script>
 var rows = ["type,sequence,track,local_time_us,pts_us,duration_us,append_result,media_before_s,before_ok,media_after_s,after_ok,local_after_us"];
 var lastDisplayedSampleUs = null;
+var diagnosticStream = null;
+var pendingLogLines = [];
+var diagnosticFilePath = "";
+function setStatus(message) {
+  document.getElementById("status").textContent = message;
+}
+function flushPendingLogLines() {
+  if (!diagnosticStream) return;
+  while (pendingLogLines.length) {
+    diagnosticStream.write(pendingLogLines.shift() + "\\n");
+  }
+}
+function initializeDiagnosticStorage() {
+  if (!window.tizen || !tizen.filesystem) {
+    setStatus("ERROR: Tizen filesystem API unavailable; diagnostics are not being saved.");
+    return;
+  }
+  tizen.filesystem.resolve("wgt-private", function(root) {
+    var directory;
+    try {
+      directory = root.resolve("diagnostics");
+    } catch (missingDirectory) {
+      try { directory = root.createDirectory("diagnostics"); }
+      catch (createError) {
+        setStatus("ERROR: cannot create diagnostics directory: " + createError.message);
+        return;
+      }
+    }
+    var filename = "emss-clock-" + new Date().getTime() + ".csv";
+    try {
+      var file;
+      try { file = directory.resolve(filename); }
+      catch (missingFile) { file = directory.createFile(filename); }
+      diagnosticFilePath = file.fullPath || (directory.path + "/" + filename);
+      file.openStream("w", function(stream) {
+        diagnosticStream = stream;
+        pendingLogLines.unshift(rows[0]);
+        flushPendingLogLines();
+        setStatus("Saving diagnostics: " + diagnosticFilePath);
+      }, function(error) {
+        setStatus("ERROR opening diagnostics file: " + error.message);
+      });
+    } catch (error) {
+      setStatus("ERROR preparing diagnostics file: " + error.message);
+    }
+  }, function(error) {
+    setStatus("ERROR resolving private app storage: " + error.message);
+  }, "rw");
+}
 function diagLog(line) {
   var text = String(line);
   rows.push(text);
+  pendingLogLines.push(text);
+  flushPendingLogLines();
   var isSample = text.indexOf("sample,") === 0;
   if (isSample) {
-    var match = /^sample,(\d+),/.exec(text);
+    var match = /^sample,(\\d+),/.exec(text);
     if (match) {
       var sampleUs = Number(match[1]);
       if (lastDisplayedSampleUs !== null && sampleUs - lastDisplayedSampleUs < 1000000)
@@ -40,11 +91,49 @@ function diagLog(line) {
     }
   }
   var log = document.getElementById("log");
-  log.textContent += text + "\n";
+  log.textContent += text + "\\n";
   log.scrollTop = log.scrollHeight;
   if (text.indexOf("event,source_open") === 0)
-    document.getElementById("status").textContent = "EMSS source open. Select a test.";
+    setStatus("EMSS source open. Select a test.");
 }
+function exitApp() {
+  try {
+    if (diagnosticStream) {
+      diagnosticStream.close();
+      diagnosticStream = null;
+    }
+  } catch (error) {}
+  try {
+    if (window.tizen && tizen.application) {
+      tizen.application.getCurrentApplication().exit();
+      return;
+    }
+  } catch (error) {}
+  window.close();
+}
+var diagnosticButtons = document.querySelectorAll("button");
+if (diagnosticButtons.length) diagnosticButtons[0].focus();
+document.addEventListener("keydown", function(event) {
+  var key = event.keyCode || event.which;
+  if (key !== 38 && key !== 40) return;
+  var current = -1;
+  for (var i = 0; i < diagnosticButtons.length; i++) {
+    if (diagnosticButtons[i] === document.activeElement) { current = i; break; }
+  }
+  var next = current < 0 ? 0 : (current + (key === 40 ? 1 : diagnosticButtons.length - 1)) % diagnosticButtons.length;
+  event.preventDefault();
+  diagnosticButtons[next].focus();
+});
+document.addEventListener("tizenhwkey", function(event) {
+  if (event.keyName === "back") {
+    event.preventDefault();
+    exitApp();
+  }
+});
+window.addEventListener("beforeunload", function() {
+  try { if (diagnosticStream) diagnosticStream.close(); } catch (error) {}
+});
+initializeDiagnosticStorage();
 function run(id) { if (Module && Module.ccall) Module.ccall("diagRunScenario", null, ["number"], [id]); }
 var diagnosticButtons = document.querySelectorAll("button");
 if (diagnosticButtons.length) diagnosticButtons[0].focus();
