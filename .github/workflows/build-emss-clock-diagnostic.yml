@@ -54,8 +54,11 @@ jobs:
               set -euo pipefail
               EMSDK=/opt/emscripten-release-bundle/emsdk
               source "$EMSDK/emsdk_env.sh"
+              emxx="$EMSDK/fastcomp/emscripten/em++"
+              test -x "$emxx"
+              "$emxx" --version
               test -s sample.h264 && test -s icon.png
-              em++ -std=c++17 -O2 -s WASM=1 -s ENVIRONMENT_MAY_BE_TIZEN \
+              "$emxx" -std=c++17 -O2 -s WASM=1 -s ENVIRONMENT_MAY_BE_TIZEN \
                 -s NO_EXIT_RUNTIME=1 -s ALLOW_MEMORY_GROWTH=1 \
                 -s EXTRA_EXPORTED_RUNTIME_METHODS=ccall \
                 --preload-file sample.h264@/sample.h264 \
