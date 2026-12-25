@@ -28,6 +28,7 @@ jobs:
           test -s experiments/emss-clock/sample.h264
           echo '1703e09bb86c19d238fbb0911b14d58ef20926d48954130d5c8a705d5f3776ac  experiments/emss-clock/sample.h264' | sha256sum --check
           cp res/icon.png experiments/emss-clock/icon.png
+          python3 experiments/emss-clock/validate-config.py experiments/emss-clock/config.xml
 
       - name: Authenticate to GHCR and pull the established v6 image
         env:
@@ -57,6 +58,7 @@ jobs:
               test -x "$emxx"
               "$emxx" --version
               test -s sample.h264 && test -s icon.png
+              python3 validate-config.py config.xml
               "$emxx" -std=c++17 -O2 -s WASM=1 -s ENVIRONMENT_MAY_BE_TIZEN \
                 -s NO_EXIT_RUNTIME=1 -s ALLOW_MEMORY_GROWTH=1 \
                 -s EXTRA_EXPORTED_RUNTIME_METHODS=ccall \
@@ -112,6 +114,8 @@ jobs:
               test "${#packages[@]}" -eq 1
               test -s "${packages[0]}"
               unzip -tq "${packages[0]}"
+              unzip -p "${packages[0]}" config.xml > /tmp/emss-clock-packaged-config.xml
+              python3 validate-config.py /tmp/emss-clock-packaged-config.xml
               mkdir -p /workspace/dist
               cp "${packages[0]}" /workspace/dist/EMSS-Clock-Diagnostic.wgt
               sha256sum /workspace/dist/EMSS-Clock-Diagnostic.wgt > /workspace/dist/SHA256SUMS
