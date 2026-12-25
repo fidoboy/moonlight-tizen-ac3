@@ -8,6 +8,7 @@
 html,body{margin:0;padding:0;background:#101820;color:#f2f5f7;font-family:Arial,sans-serif}
 body{padding:28px;font-size:20px}h1{font-size:30px;margin:0 0 12px}p{line-height:1.4}
 button{font-size:20px;padding:14px 20px;margin:8px 8px 8px 0;background:#2878a8;color:#fff;border:0;border-radius:4px}
+button:focus{outline:4px solid #fff;outline-offset:3px;background:#d18b00;color:#101820}
 #status{margin:14px 0;color:#9bd2f2}#log{height:48vh;overflow:auto;background:#05090d;border:1px solid #53616c;padding:12px;white-space:pre;font:13px monospace}
 video{position:absolute;width:2px;height:2px;left:-10px;top:-10px}
 </style>
@@ -16,10 +17,10 @@ video{position:absolute;width:2px;height:2px;left:-10px;top:-10px}
 <h1>EMSS Low-Latency Clock Diagnostics</h1>
 <p>Independent test application. No Moonlight pacing or A/V synchronization logic is used.</p>
 <div id="status">Initializing WebAssembly module…</div>
-<button onclick="run(1)">A — ordered PTS</button>
-<button onclick="run(2)">B — cross-track older PTS</button>
-<button onclick="run(3)">C — reverse append order</button>
-<button onclick="downloadCsv()">Export CSV</button>
+<button type="button" onclick="run(1)">A — ordered PTS</button>
+<button type="button" onclick="run(2)">B — cross-track older PTS</button>
+<button type="button" onclick="run(3)">C — reverse append order</button>
+<button type="button" onclick="downloadCsv()">Export CSV</button>
 <video id="wasm_module" playsinline></video>
 <pre id="log"></pre>
 <script>
@@ -32,6 +33,19 @@ function diagLog(line) {
     document.getElementById("status").textContent = "EMSS source open. Select a test.";
 }
 function run(id) { if (Module && Module.ccall) Module.ccall("diagRunScenario", null, ["number"], [id]); }
+var diagnosticButtons = document.querySelectorAll("button");
+if (diagnosticButtons.length) diagnosticButtons[0].focus();
+document.addEventListener("keydown", function(event) {
+  var key = event.keyCode || event.which;
+  if (key !== 38 && key !== 40) return;
+  var current = -1;
+  for (var i = 0; i < diagnosticButtons.length; i++) {
+    if (diagnosticButtons[i] === document.activeElement) { current = i; break; }
+  }
+  var next = current < 0 ? 0 : (current + (key === 40 ? 1 : diagnosticButtons.length - 1)) % diagnosticButtons.length;
+  event.preventDefault();
+  diagnosticButtons[next].focus();
+});
 function downloadCsv() {
   var blob = new Blob([rows.join("\n") + "\n"], {type:"text/csv"});
   var url = URL.createObjectURL(blob), a = document.createElement("a");
