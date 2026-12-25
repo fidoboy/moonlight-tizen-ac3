@@ -34,6 +34,7 @@ jobs:
             -x264-params keyint=1:repeat-headers=1 \
             -f h264 experiments/emss-clock/sample.h264
           test -s experiments/emss-clock/sample.h264
+          cp res/icon.png experiments/emss-clock/icon.png
 
       - name: Authenticate to GHCR and pull the established v6 image
         env:
@@ -53,7 +54,7 @@ jobs:
               set -euo pipefail
               EMSDK=/opt/emscripten-release-bundle/emsdk
               source "$EMSDK/emsdk_env.sh"
-              test -s sample.h264
+              test -s sample.h264 && test -s icon.png
               em++ -std=c++17 -O2 -s WASM=1 -s ENVIRONMENT_MAY_BE_TIZEN \
                 -s NO_EXIT_RUNTIME=1 -s ALLOW_MEMORY_GROWTH=1 \
                 -s EXPORTED_RUNTIME_METHODS=ccall \

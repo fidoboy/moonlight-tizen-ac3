@@ -1,12 +1,12 @@
 #include <emscripten.h>
 #include <samsung/html/html_media_element.h>
-#include <samsung/html/html_media_element_listener.h>
 #include <samsung/wasm/elementary_media_stream_source.h>
 #include <samsung/wasm/elementary_media_stream_source_listener.h>
 #include <samsung/wasm/elementary_media_packet.h>
 #include <samsung/wasm/elementary_video_track_config.h>
 #include <samsung/wasm/elementary_audio_track_config.h>
 #include <samsung/wasm/elementary_media_track.h>
+#include <samsung/wasm/emss_version_info.h>
 #include <samsung/wasm/operation_result.h>
 #include <chrono>
 #include <cmath>
@@ -28,6 +28,9 @@ constexpr int kSampleRate = 48000;
 constexpr int kAudioFrames = 960;
 constexpr double kVideoDuration = 1.0 / 30.0;
 constexpr double kAudioDuration = 0.020;
+constexpr double kAppendIntervalMs = 30.0;
+
+struct Step { bool video; int64_t ptsUs; };
 
 class Diagnostic final : public samsung::wasm::ElementaryMediaStreamSourceListener {
 public:
@@ -37,11 +40,14 @@ public:
     samsung::wasm::ElementaryMediaTrack audioTrack;
     std::vector<uint8_t> videoSample;
     std::vector<int16_t> pcm;
+    std::vector<Step> steps;
     Clock::time_point epoch{};
     bool initialized = false;
     bool sourceOpen = false;
     bool running = false;
+    size_t nextStep = 0;
     int sequence = 0;
+    long pollId = 0;
 
     void OnSourceOpen() override { sourceOpen = true; emit("event,source_open"); }
     void OnSourceOpenPending() override { emit("event,source_open_pending"); }
@@ -54,6 +60,41 @@ public:
     int64_t localUs() const {
         return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - epoch).count();
     }
+
+    double currentTime(bool& ok) {
+        auto result = media.GetCurrentTime();
+        ok = static_cast<bool>(result);
+        return ok ? (*result).count() : -1.0;
+    }
+
+    static void poll(void* context) {
+        auto* self = static_cast<Diagnostic*>(context);
+        bool ok = false;
+        const double value = self->currentTime(ok);
+        char line[160];
+        std::snprintf(line, sizeof(line), "sample,%lld,%.6f,%d",
+            static_cast<long long>(self->localUs()), value, ok ? 1 : 0);
+        self->emit(line);
+    }
+
+    static void runNext(void* context) {
+        auto* self = static_cast<Diagnostic*>(context);
+        if (!self->running) return;
+        if (self->nextStep >= self->steps.size()) {
+            bool ok = false;
+            const double finalTime = self->currentTime(ok);
+            self->emit("scenario_end," + std::to_string(self->scenarioId) + "," +
+                       (ok ? std::to_string(finalTime) : "error"));
+            self->running = false;
+            return;
+        }
+        const Step step = self->steps[self->nextStep++];
+        if (step.video) self->appendVideo(step.ptsUs);
+        else self->appendAudio(step.ptsUs);
+        emscripten_set_timeout(runNext, kAppendIntervalMs, self);
+    }
+
+    int scenarioId = 0;
 
     bool init() {
         if (initialized) return true;
@@ -68,6 +109,16 @@ public:
             const int16_t sample = static_cast<int16_t>(std::sin(phase) * 5000.0);
             pcm[i * 2] = sample;
             pcm[i * 2 + 1] = sample;
+        }
+
+        const auto version = samsung::wasm::EmssVersionInfo::Create();
+        emit(std::string("capabilities,emss=") + (version.has_emss ? "1" : "0") +
+             ",legacy_emss=" + (version.has_legacy_emss ? "1" : "0") +
+             ",decoding_mode=" + (version.has_decoding_mode ? "1" : "0") +
+             ",ultra_low=" + (version.has_ultra_low_latency ? "1" : "0"));
+        if (!version.has_emss && !version.has_legacy_emss) {
+            emit("error,emss_not_supported");
+            return false;
         }
 
         source = std::make_unique<Source>(Source::LatencyMode::kLow, Source::RenderingMode::kMediaElement);
@@ -99,21 +150,16 @@ public:
         audioTrack = std::move(*audioResult);
 
         epoch = Clock::now();
-        source->Open([](OperationResult result) {
+        source->Open([](OperationResult) {
             EM_ASM({ if (window.diagLog) window.diagLog("event,source_open_callback"); });
         });
-        media.Play([](OperationResult result) {
+        media.Play([](OperationResult) {
             EM_ASM({ if (window.diagLog) window.diagLog("event,play_callback"); });
         });
+        pollId = emscripten_set_interval(poll, 20.0, this);
         initialized = true;
         emit("event,pipeline_initializing");
         return true;
-    }
-
-    double currentTime(bool& ok) {
-        auto result = media.GetCurrentTime();
-        ok = static_cast<bool>(result);
-        return ok ? (*result).count() : -1.0;
     }
 
     void logSample(const char* track, int64_t ptsUs, int64_t durationUs,
@@ -167,27 +213,23 @@ public:
         if (!sourceOpen) { emit("error,source_not_open_yet"); return; }
         if (running) { emit("error,scenario_already_running"); return; }
         running = true;
+        scenarioId = id;
         sequence = 0;
-        emit("scenario," + std::to_string(id));
+        steps.clear();
         if (id == 1) {
-            appendVideo(0); appendAudio(0);
-            appendAudio(20000); appendVideo(33333);
-            appendAudio(40000); appendVideo(66666);
+            steps = {{true,0},{false,0},{false,20000},{true,33333},{false,40000},{true,66666}};
         } else if (id == 2) {
-            appendVideo(100000); appendVideo(116000);
-            appendAudio(80000); appendVideo(133000);
-            appendAudio(90000); appendAudio(110000);
+            steps = {{true,100000},{true,116000},{false,80000},{true,133000},{false,90000},{false,110000}};
         } else if (id == 3) {
-            appendAudio(0); appendVideo(0);
-            appendVideo(33333); appendAudio(20000);
-            appendAudio(40000); appendVideo(66666);
+            steps = {{false,0},{true,0},{true,33333},{false,20000},{false,40000},{true,66666}};
         } else {
+            running = false;
             emit("error,unknown_scenario");
+            return;
         }
-        bool ok = false;
-        const double finalTime = currentTime(ok);
-        emit("scenario_end," + std::to_string(id) + "," + (ok ? std::to_string(finalTime) : "error"));
-        running = false;
+        nextStep = 0;
+        emit("scenario," + std::to_string(id));
+        emscripten_set_timeout(runNext, 0, this);
     }
 };
 
@@ -197,11 +239,6 @@ Diagnostic g_diag;
 extern "C" {
 EMSCRIPTEN_KEEPALIVE int diagInit() { return g_diag.init() ? 0 : -1; }
 EMSCRIPTEN_KEEPALIVE void diagRunScenario(int scenario) { g_diag.runScenario(scenario); }
-EMSCRIPTEN_KEEPALIVE double diagGetCurrentTime() {
-    bool ok = false;
-    const double value = g_diag.currentTime(ok);
-    return ok ? value : -1.0;
-}
 }
 
 int main() {
