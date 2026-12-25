@@ -53,6 +53,11 @@ jobs:
             "$image" bash -lc '
               set -euo pipefail
               EMSDK=/opt/emscripten-release-bundle/emsdk
+              export EMSDK
+              export EM_CONFIG="${EM_CONFIG:-$HOME/.emscripten}"
+              if [[ ! -s "$EM_CONFIG" ]]; then
+                EMSDK_BASH=1 "$EMSDK/emsdk" activate latest-fastcomp
+              fi
               source "$EMSDK/emsdk_env.sh"
               emxx="$EMSDK/fastcomp/emscripten/em++"
               test -x "$emxx"
