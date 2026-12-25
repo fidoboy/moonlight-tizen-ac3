@@ -90,9 +90,29 @@ jobs:
               echo "EMSS_DIAG_STAGE=tizen_project_configure"
               "$TIZEN_CORE_CLI" set -b Release -w "$project"
               echo "EMSS_DIAG_STAGE=tizen_project_configured"
-              profiles=/home/tizen/tizen-studio-data/profile/profiles.xml
+              export TIZEN_STUDIO_DATA_PATH=/home/tizen/tizen-studio-data
+              mkdir -p "$TIZEN_STUDIO_DATA_PATH"
+              echo "EMSS_DIAG_STAGE=signing_certificate_create"
+              tizen certificate -a Moonlight -f Moonlight -p 123456
+              author_key="$TIZEN_STUDIO_DATA_PATH/keystore/author/Moonlight.p12"
+              test -s "$author_key"
+              openssl pkcs12 -legacy -in "$author_key" -passin pass:123456 -noout
+              echo "EMSS_DIAG_STAGE=signing_profile_register"
+              tizen security-profiles add -n Moonlight -a "$author_key" -p 123456 -- "$TIZEN_STUDIO_DATA_PATH/profile"
+              profiles="$TIZEN_STUDIO_DATA_PATH/profile/profiles.xml"
               test -s "$profiles"
+              author_encrypted='HeifNwdU+kk='
+              distributor_encrypted='Vy63flx5JBMc5GA4iEf8oFy+8aKE7FX/+arrDcO4I5k='
+              sed -i -E '/distributor="0"/ s|password="[^"]*"|password="'$author_encrypted'"|' "$profiles"
+              sed -i -E '/distributor="1"/ s|password="[^"]*"|password="'$distributor_encrypted'"|' "$profiles"
+              grep -Fq 'name="Moonlight"' "$profiles"
+              grep -Fq "$author_key" "$profiles"
+              awk -v expected="$author_encrypted" '/distributor="0"/ && index($0, "password=\\"" expected "\\"") { found=1 } END { exit !found }' "$profiles"
+              awk -v expected="$distributor_encrypted" '/distributor="1"/ && index($0, "password=\\"" expected "\\"") { found=1 } END { exit !found }' "$profiles"
+              ! grep -Fq '.pwd' "$profiles"
               tizen cli-config profiles.path="$profiles"
+              tizen security-profiles list -n Moonlight
+              echo "EMSS_DIAG_STAGE=tizen_signing_profile_ready"
               echo "EMSS_DIAG_STAGE=tizen_package"
               tizen package -t wgt -s Moonlight -- "$project"
               echo "EMSS_DIAG_STAGE=tizen_package_created"
