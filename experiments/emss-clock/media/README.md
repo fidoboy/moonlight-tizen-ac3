@@ -10,6 +10,8 @@ before these assets can be used as an MP4-derived EMSS stream.
 
 ## Files
 
+- `video_manifest.csv` — packet index, byte offset/size, original MP4 PTS/DTS/duration (time base 1/60000), and keyframe flag for each of the 600 Annex B access units. The diagnostic uses this manifest to submit each access unit separately to EMSS.
+
 | File | Size | Contents |
 |---|---:|---|
 | `test-video-1080p-5994-ac3-51.mp4` | 9,174,978 bytes | MP4 container with H.264 video and AC-3 audio |
