@@ -740,7 +740,7 @@ public:
     static void* closeSourceForRestart(void* context) {
         auto* self = static_cast<Diagnostic*>(context);
         pthread_detach(pthread_self());
-        self->source->Close([self](OperationResult result) {
+        self->source->Close([self](OperationResult) {
             {
                 std::lock_guard<std::mutex> lock(self->stateMutex);
                 self->closeCallbackCompleted = true;
