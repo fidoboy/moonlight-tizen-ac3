@@ -10,6 +10,10 @@
 #include <samsung/wasm/operation_result.h>
 #include <chrono>
 #include <cmath>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <pthread.h>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
@@ -89,9 +93,20 @@ public:
     std::vector<int16_t> pcm;
     std::vector<Step> steps;
     Clock::time_point epoch{};
-    bool initialized = false;
-    bool sourceOpen = false;
-    bool running = false;
+    std::atomic<bool> initialized{false};
+    std::atomic<bool> sourceOpen{false};
+    std::atomic<bool> sourceClosed{false};
+    std::atomic<bool> sourceOpenPending{false};
+    std::atomic<bool> setupStarted{false};
+    std::atomic<bool> running{false};
+    bool supportsAsyncAddTrack = false;
+    pthread_t videoThread{};
+    std::mutex stateMutex;
+    std::condition_variable stateChanged;
+    std::mutex trackMutex;
+    std::condition_variable trackAdded;
+    bool videoAddCompleted = false;
+    int videoAddResult = static_cast<int>(OperationResult::kInvalidState);
     size_t nextStep = 0;
     int sequence = 0;
     bool polling = false;
@@ -104,26 +119,41 @@ public:
 
     void OnSourceDetached() override {
         sourceOpen = false;
+        sourceClosed = false;
         logCallbackState("source_detached");
+        stateChanged.notify_all();
     }
     void OnSourceOpen() override {
         sourceOpen = true;
+        sourceOpenPending = false;
         logCallbackState("source_open");
+        stateChanged.notify_all();
+        if (!polling) {
+            polling = true;
+            emscripten_async_call(poll, this, 20);
+        }
     }
     void OnSourceOpenPending() override {
+        sourceOpenPending = true;
         logCallbackState("source_open_pending");
+        stateChanged.notify_all();
     }
     void OnSourceClosed() override {
         sourceOpen = false;
+        sourceClosed = true;
         logCallbackState("source_closed");
+        stateChanged.notify_all();
+        emscripten_async_call(beginTrackSetup, this, 0);
     }
     void OnSourceEnded() override {
         sourceOpen = false;
         logCallbackState("source_ended");
+        stateChanged.notify_all();
     }
 
     void emit(const std::string& line) {
-        EM_ASM({ if (window.diagLog) window.diagLog(UTF8ToString($0)); }, line.c_str());
+        std::printf("%s\\n", line.c_str());
+        std::fflush(stdout);
     }
 
     void logSourceState(const char* stage) {
@@ -166,6 +196,119 @@ public:
         auto* self = static_cast<Diagnostic*>(context);
         self->logMediaState("after_event_loop_tick");
         self->logSourceState("after_event_loop_tick");
+    }
+
+    static void beginTrackSetup(void* context) {
+        auto* self = static_cast<Diagnostic*>(context);
+        if (!self->sourceClosed.load() || self->setupStarted.exchange(true)) return;
+        self->emit("setup,source_closed_confirmed");
+
+        const samsung::wasm::ElementaryAudioTrackConfig audioConfig{
+            "audio/webm; codecs=\\"pcm\\"", {},
+            samsung::wasm::DecodingMode::kHardware,
+            samsung::wasm::SampleFormat::kS16,
+            samsung::wasm::ChannelLayout::kStereo, kSampleRate
+        };
+        self->logSourceState("before_audio_add_track");
+        auto audioResult = self->source->AddTrack(audioConfig);
+        if (!audioResult) {
+            self->emit(std::string("error,audio_add_track,") +
+                operationResultName(audioResult.operation_result) + "," +
+                std::to_string(static_cast<int>(audioResult.operation_result)));
+            return;
+        }
+        self->audioTrack = std::move(*audioResult);
+        self->emit("track,audio_added,synchronous_main_thread");
+
+        const int threadResult = pthread_create(&self->videoThread, nullptr, registerVideoTrack, self);
+        if (threadResult != 0) {
+            self->emit("error,pthread_create," + std::to_string(threadResult));
+            return;
+        }
+        self->emit("thread,video_registration_started");
+    }
+
+    static void* registerVideoTrack(void* context) {
+        auto* self = static_cast<Diagnostic*>(context);
+        pthread_detach(pthread_self());
+        const samsung::wasm::ElementaryVideoTrackConfig videoConfig{
+            "video/mp4; codecs=\\"avc1.42E01E\\"", {},
+            samsung::wasm::DecodingMode::kHardware, 64, 64, 30, 1
+        };
+        self->logSourceState("worker_before_video_add_track");
+
+        if (self->supportsAsyncAddTrack) {
+            {
+                std::lock_guard<std::mutex> lock(self->trackMutex);
+                self->videoAddCompleted = false;
+                self->videoAddResult = static_cast<int>(OperationResult::kInvalidState);
+            }
+            auto request = self->source->AddTrack(
+                videoConfig,
+                [self](OperationResult result, samsung::wasm::ElementaryMediaTrack track) {
+                    {
+                        std::lock_guard<std::mutex> lock(self->trackMutex);
+                        self->videoAddResult = static_cast<int>(result);
+                        if (result == OperationResult::kSuccess)
+                            self->videoTrack = std::move(track);
+                        self->videoAddCompleted = true;
+                    }
+                    self->trackAdded.notify_all();
+                    self->emit(std::string("video_add_callback,") +
+                        operationResultName(result) + "," +
+                        std::to_string(static_cast<int>(result)));
+                }
+            );
+            if (!request) {
+                self->emit(std::string("error,video_add_track_request,") +
+                    operationResultName(request.operation_result) + "," +
+                    std::to_string(static_cast<int>(request.operation_result)));
+                return nullptr;
+            }
+            std::unique_lock<std::mutex> lock(self->trackMutex);
+            if (!self->trackAdded.wait_for(lock, std::chrono::seconds(5),
+                    [self] { return self->videoAddCompleted; })) {
+                self->emit("error,video_add_track_timeout");
+                return nullptr;
+            }
+            if (self->videoAddResult != static_cast<int>(OperationResult::kSuccess)) {
+                self->emit("error,video_add_track," + std::to_string(self->videoAddResult));
+                return nullptr;
+            }
+        } else {
+            auto result = self->source->AddTrack(videoConfig);
+            if (!result) {
+                self->emit(std::string("error,video_add_track,") +
+                    operationResultName(result.operation_result) + "," +
+                    std::to_string(static_cast<int>(result.operation_result)));
+                return nullptr;
+            }
+            self->videoTrack = std::move(*result);
+            self->emit("track,video_added,synchronous_worker_thread");
+        }
+
+        self->emit("source_open,request");
+        self->source->Open([](OperationResult result) {
+            std::printf("source_open_callback,%d\\n", static_cast<int>(result));
+            std::fflush(stdout);
+        });
+        {
+            std::unique_lock<std::mutex> lock(self->stateMutex);
+            if (!self->stateChanged.wait_for(lock, std::chrono::seconds(5), [self] {
+                    return self->sourceOpenPending.load() || self->sourceOpen.load();
+                })) {
+                self->emit("error,source_open_timeout");
+                return nullptr;
+            }
+        }
+        self->emit("media_play,request");
+        self->media.Play([](OperationResult result) {
+            std::printf("play_callback,%d\\n", static_cast<int>(result));
+            std::fflush(stdout);
+        });
+        self->initialized = true;
+        self->emit("pipeline,tracks_registered_open_requested_play_requested");
+        return nullptr;
     }
 
     int64_t localUs() const {
@@ -224,6 +367,7 @@ public:
         }
 
         const auto version = samsung::wasm::EmssVersionInfo::Create();
+        supportsAsyncAddTrack = version.has_decoding_mode;
         emit(std::string("capabilities,emss=") + (version.has_emss ? "1" : "0") +
              ",legacy_emss=" + (version.has_legacy_emss ? "1" : "0") +
              ",decoding_mode=" + (version.has_decoding_mode ? "1" : "0") +
@@ -250,49 +394,10 @@ public:
         logSourceState("immediately_after_set_src");
         emscripten_async_call(logAssociationAfterTick, this, 0);
 
-        const samsung::wasm::ElementaryVideoTrackConfig videoConfig{
-            "video/mp4; codecs=\"avc1.42E01E\"", {},
-            samsung::wasm::DecodingMode::kHardware, 64, 64, 30, 1
-        };
-        logMediaState("before_video_add_track");
-        logSourceState("before_video_add_track");
-        auto videoResult = source->AddTrack(videoConfig);
-        if (!videoResult) {
-            emit(std::string("error,video_add_track,") +
-                 operationResultName(videoResult.operation_result) + "," +
-                 std::to_string(static_cast<int>(videoResult.operation_result)));
-            return false;
-        }
-        videoTrack = std::move(*videoResult);
-
-        const samsung::wasm::ElementaryAudioTrackConfig audioConfig{
-            "audio/webm; codecs=\"pcm\"", {},
-            samsung::wasm::DecodingMode::kHardware,
-            samsung::wasm::SampleFormat::kS16,
-            samsung::wasm::ChannelLayout::kStereo, kSampleRate
-        };
-        logMediaState("before_audio_add_track");
-        logSourceState("before_audio_add_track");
-        auto audioResult = source->AddTrack(audioConfig);
-        if (!audioResult) {
-            emit(std::string("error,audio_add_track,") +
-                 operationResultName(audioResult.operation_result) + "," +
-                 std::to_string(static_cast<int>(audioResult.operation_result)));
-            return false;
-        }
-        audioTrack = std::move(*audioResult);
-
         epoch = Clock::now();
-        source->Open([](OperationResult) {
-            EM_ASM({ if (window.diagLog) window.diagLog("event,source_open_callback"); });
-        });
-        media.Play([](OperationResult) {
-            EM_ASM({ if (window.diagLog) window.diagLog("event,play_callback"); });
-        });
-        polling = true;
-        emscripten_async_call(poll, this, 20);
-        initialized = true;
-        emit("event,pipeline_initializing");
+        emit(std::string("track_registration_mode,") +
+            (supportsAsyncAddTrack ? "asynchronous_api_level_3" : "synchronous_fallback"));
+        emit("setup,waiting_for_source_closed");
         return true;
     }
 
@@ -343,8 +448,8 @@ public:
     }
 
     void runScenario(int id) {
-        if (!initialized && !init()) return;
-        if (!sourceOpen) { emit("error,source_not_open_yet"); return; }
+        if (!initialized.load() && !init()) return;
+        if (!sourceOpen.load()) { emit("error,source_not_open_yet"); return; }
         if (running) { emit("error,scenario_already_running"); return; }
         running = true;
         scenarioId = id;
