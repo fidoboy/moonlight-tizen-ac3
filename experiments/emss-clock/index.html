@@ -172,12 +172,10 @@ function handleRemoteKey(event) {
       break;
   }
 }
-var diagnosticPlatformHandler = {
-  initRemoteController: true,
-  onKeydownListener: handleRemoteKey
-};
+var diagnosticPlatformHandler = {};
 window.addEventListener("load", function() {
   platformOnLoad(diagnosticPlatformHandler);
+  document.addEventListener("keydown", handleRemoteKey, true);
 }, false);
 function describeElement(element) {
   if (!element) return "none";
