@@ -45,6 +45,7 @@ jobs:
             -v "$GITHUB_WORKSPACE:/workspace" -w /workspace/experiments/emss-clock \
             "$image" bash -lc '
               set -euo pipefail
+              set -x
               EMSDK=/opt/emscripten-release-bundle/emsdk
               export EMSDK
               export EM_CONFIG="${EM_CONFIG:-$HOME/.emscripten}"
@@ -74,18 +75,27 @@ jobs:
                 fi
               done
 
+              echo "EMSS_DIAG_STAGE=wasm_outputs_verified"
+              find . -maxdepth 1 -type f -printf "%f %s bytes\\n" | sort
+
               TIZEN_CORE_CLI=/home/tizen/tizen-studio/tools/tizen-core/tz
               workspace=/workspace/emss-clock-package
               mkdir -p "$workspace"
+              echo "EMSS_DIAG_STAGE=tizen_project_create"
               "$TIZEN_CORE_CLI" new -t Basic_Empty -n EmssClock -T web -p tv-samsung-10.0 -w "$workspace"
+              echo "EMSS_DIAG_STAGE=tizen_project_created"
               project="$workspace/EmssClock"
               test -d "$project"
               cp config.xml index.html icon.png emss-clock.js emss-clock.wasm emss-clock.data "$project/"
+              echo "EMSS_DIAG_STAGE=tizen_project_configure"
               "$TIZEN_CORE_CLI" set -b Release -w "$project"
+              echo "EMSS_DIAG_STAGE=tizen_project_configured"
               profiles=/home/tizen/tizen-studio-data/profile/profiles.xml
               test -s "$profiles"
               tizen cli-config profiles.path="$profiles"
+              echo "EMSS_DIAG_STAGE=tizen_package"
               tizen package -t wgt -s Moonlight -- "$project"
+              echo "EMSS_DIAG_STAGE=tizen_package_created"
               mapfile -t packages < <(find "$project" -maxdepth 1 -type f -name "*.wgt" -print)
               test "${#packages[@]}" -eq 1
               mkdir -p /workspace/dist
