@@ -61,7 +61,7 @@ jobs:
               "$emxx" -std=c++17 -O2 -pthread -s WASM=1 -s ENVIRONMENT_MAY_BE_TIZEN \
                 -s USE_PTHREADS=1 -s PTHREAD_POOL_SIZE=1 \
                 -s NO_EXIT_RUNTIME=1 -s ALLOW_MEMORY_GROWTH=1 \
-                -s WASM_MEM_MAX=134217728 \
+                -s INITIAL_MEMORY=50331648 -s WASM_MEM_MAX=134217728 \
                 -s EXTRA_EXPORTED_RUNTIME_METHODS=ccall \
                 --preload-file media/test-video-1080p-5994.h264@/test-video-1080p-5994.h264 \
                 --preload-file media/video_manifest.csv@/video_manifest.csv \
