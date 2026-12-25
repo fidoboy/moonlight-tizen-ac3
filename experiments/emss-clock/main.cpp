@@ -219,7 +219,7 @@ public:
         if (id == 1) {
             steps = {{true,0},{false,0},{false,20000},{true,33333},{false,40000},{true,66666}};
         } else if (id == 2) {
-            steps = {{true,100000},{true,116000},{false,80000},{true,133000},{false,90000},{false,110000}};
+            steps = {{true,100000},{true,116000},{false,80000},{true,133000},{false,100000},{false,120000}};
         } else if (id == 3) {
             steps = {{false,0},{true,0},{true,33333},{false,20000},{false,40000},{true,66666}};
         } else {
