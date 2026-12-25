@@ -118,14 +118,20 @@ public:
     }
 
     void OnSourceDetached() override {
-        sourceOpen = false;
-        sourceClosed = false;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            sourceOpen = false;
+            sourceClosed = false;
+        }
         logCallbackState("source_detached");
         stateChanged.notify_all();
     }
     void OnSourceOpen() override {
-        sourceOpen = true;
-        sourceOpenPending = false;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            sourceOpen = true;
+            sourceOpenPending = false;
+        }
         logCallbackState("source_open");
         stateChanged.notify_all();
         if (!polling) {
@@ -134,19 +140,28 @@ public:
         }
     }
     void OnSourceOpenPending() override {
-        sourceOpenPending = true;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            sourceOpenPending = true;
+        }
         logCallbackState("source_open_pending");
         stateChanged.notify_all();
     }
     void OnSourceClosed() override {
-        sourceOpen = false;
-        sourceClosed = true;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            sourceOpen = false;
+            sourceClosed = true;
+        }
         logCallbackState("source_closed");
         stateChanged.notify_all();
         emscripten_async_call(beginTrackSetup, this, 0);
     }
     void OnSourceEnded() override {
-        sourceOpen = false;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            sourceOpen = false;
+        }
         logCallbackState("source_ended");
         stateChanged.notify_all();
     }
