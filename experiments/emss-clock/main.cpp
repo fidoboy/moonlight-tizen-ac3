@@ -754,14 +754,10 @@ public:
 
         {
             std::unique_lock<std::mutex> lock(self->stateMutex);
-            if (!self->stateChanged.wait_for(lock, std::chrono::seconds(5), [self] {
-                    return self->sourceClosed.load() &&
-                        self->closeCallbackCompleted.load();
-                })) {
-                self->emit("error,scenario_source_close_timeout");
-                self->pendingScenario = 0;
-                return nullptr;
-            }
+            self->stateChanged.wait(lock, [self] {
+                return self->sourceClosed.load() &&
+                    self->closeCallbackCompleted.load();
+            });
         }
 
         auto detachResult = self->media.SetSrc(nullptr);
