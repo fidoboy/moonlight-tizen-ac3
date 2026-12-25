@@ -14,8 +14,7 @@ video{position:absolute;width:2px;height:2px;left:-10px;top:-10px}
 </style>
 <script src="platform.js"></script>
 </head>
-<body onload="platformOnLoad(diagnosticPlatformHandler)">
-<div id="eventAnchor" tabindex="0" style="position:absolute;left:-10000px;top:-10000px"></div>
+<body>
 <h1>EMSS Low-Latency Clock Diagnostics</h1>
 <p>Independent test application. No Moonlight pacing or A/V synchronization logic is used.</p>
 <div id="status">Preparing local diagnostic storage…</div>
@@ -175,9 +174,11 @@ function handleRemoteKey(event) {
 }
 var diagnosticPlatformHandler = {
   initRemoteController: true,
-  focusId: "eventAnchor",
   onKeydownListener: handleRemoteKey
 };
+window.addEventListener("load", function() {
+  platformOnLoad(diagnosticPlatformHandler);
+}, false);
 function describeElement(element) {
   if (!element) return "none";
   return element.id || element.tagName || "unknown";
