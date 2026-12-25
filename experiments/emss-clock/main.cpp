@@ -21,6 +21,7 @@
 #include <memory>
 #include <sstream>
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -679,7 +680,7 @@ public:
             size_t audioIndex = 0;
             while (videoIndex < videoPackets.size() || audioIndex < kAudioPacketCount) {
                 const int64_t videoPts = videoIndex < videoPackets.size()
-                    ? videoPackets[videoIndex].pts : INT64_MAX;
+                    ? videoPackets[videoIndex].pts : std::numeric_limits<int64_t>::max();
                 const int64_t audioPts = audioIndex < kAudioPacketCount
                     ? static_cast<int64_t>(audioIndex) * kAudioPacketDurationTicks
                     : INT64_MAX;
