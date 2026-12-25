@@ -33,7 +33,7 @@ after SetSrc(), the test waits for OnSourceClosed(); it starts a pthread that re
 When API-level-3 capability (has_decoding_mode) is present, each track uses
 AddTrack(config, callback), and the worker waits for each completion callback; otherwise
 it uses the synchronous overload for each track. The worker then requests source Open(),
-waits for the open-pending/open event, and requests HTMLMediaElement Play().
+waits for the source-open event, and requests HTMLMediaElement Play().
 
 The build enables Emscripten pthreads and packages the generated emss-clock.worker.js.
 This is intentional: a WGT without the worker artifact would not reproduce Moonlight's
