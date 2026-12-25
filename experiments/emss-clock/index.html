@@ -142,8 +142,10 @@ function setActiveButton(index) {
   if (activeButtonIndex >= 0 && diagnosticButtons[activeButtonIndex])
     diagnosticButtons[activeButtonIndex].classList.remove("active");
   activeButtonIndex = Math.max(0, Math.min(diagnosticButtons.length - 1, index));
-  if (diagnosticButtons[activeButtonIndex])
+  if (diagnosticButtons[activeButtonIndex]) {
     diagnosticButtons[activeButtonIndex].classList.add("active");
+    diagnosticButtons[activeButtonIndex].focus();
+  }
 }
 function handleRemoteKey(event) {
   var key = event.keyCode || event.which;
