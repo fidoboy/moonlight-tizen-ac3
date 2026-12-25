@@ -15,6 +15,18 @@ It is intentionally repeated as keyframes so no inter-frame reference or B-frame
 reordering affects the timing experiment. Audio is stereo S16 PCM generated in memory
 at 48 kHz.
 
+Initialization deliberately follows the current Moonlight canary threading model:
+after SetSrc(), the test waits for OnSourceClosed(); it registers the PCM audio track
+synchronously on the main runtime thread, then creates a pthread for video registration.
+When API-level-3 capability (has_decoding_mode) is present, video uses AddTrack(config,
+callback) and the worker waits for the completion callback; otherwise it uses the
+synchronous overload on that worker. The worker then requests source Open(), waits for
+the open-pending/open event, and requests HTMLMediaElement Play().
+
+The build enables Emscripten pthreads and packages the generated emss-clock.worker.js.
+This is intentional: a WGT without the worker artifact would not reproduce Moonlight's
+threaded runtime.
+
 The CSV records local monotonic time, packet PTS/DTS/duration, immediate append result,
 and HTMLMediaElement GetCurrentTime before and after each append. These readings are
 pipeline-clock observations, not measurements of physical display or speaker output.
