@@ -158,7 +158,7 @@ public:
     std::atomic<bool> closingOldSource{false};
     std::atomic<bool> restartAttachReady{false};
     std::atomic<bool> closeCallbackCompleted{false};
-    int pendingScenario = 0;
+    std::atomic<int> pendingScenario{0};
     uint64_t scenarioGeneration = 0;
     pthread_t restartThread{};
 
@@ -806,6 +806,7 @@ public:
         steps.clear();
         sourceClosed = false;
         closeCallbackCompleted = false;
+        restartAttachReady = false;
         closingOldSource = true;
 
         const int threadResult = pthread_create(
