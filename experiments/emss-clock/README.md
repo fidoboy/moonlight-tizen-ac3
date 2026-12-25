@@ -10,7 +10,7 @@ ESPlus Player, WMP, network streaming, or Moonlight's pacing/synchronization cod
   appended after video packets with lower PTS values.
 - C — reverse append order: same timestamps as A, with audio/video call order inverted.
 
-The video fixture is a valid H.264 Baseline IDR access unit generated during the build.
+The video fixture is a valid H.264 Baseline IDR access unit stored as base64 in `sample.h264.b64`; the workflow restores it and verifies its SHA-256. It is generated once, so subsequent builds do not install or invoke FFmpeg.
 It is intentionally repeated as keyframes so no inter-frame reference or B-frame
 reordering affects the timing experiment. Audio is stereo S16 PCM generated in memory
 at 48 kHz.
