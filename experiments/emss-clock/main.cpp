@@ -59,6 +59,17 @@ const char* readyStateName(Source::ReadyState state) {
     }
 }
 
+const char* mediaReadyStateName(samsung::html::HTMLMediaElement::ReadyState state) {
+    switch (state) {
+        case samsung::html::HTMLMediaElement::ReadyState::kHaveNothing: return "kHaveNothing";
+        case samsung::html::HTMLMediaElement::ReadyState::kHaveMetadata: return "kHaveMetadata";
+        case samsung::html::HTMLMediaElement::ReadyState::kHaveCurrentData: return "kHaveCurrentData";
+        case samsung::html::HTMLMediaElement::ReadyState::kHaveFutureData: return "kHaveFutureData";
+        case samsung::html::HTMLMediaElement::ReadyState::kHaveEnoughData: return "kHaveEnoughData";
+        default: return "kUnknownMediaReadyState";
+    }
+}
+
 
 constexpr int kSampleRate = 48000;
 constexpr int kAudioFrames = 960;
@@ -85,9 +96,11 @@ public:
     int sequence = 0;
     bool polling = false;
 
+    void OnSourceDetached() override { sourceOpen = false; emit("event,source_detached"); }
     void OnSourceOpen() override { sourceOpen = true; emit("event,source_open"); }
     void OnSourceOpenPending() override { emit("event,source_open_pending"); }
     void OnSourceClosed() override { sourceOpen = false; emit("event,source_closed"); }
+    void OnSourceEnded() override { sourceOpen = false; emit("event,source_ended"); }
 
     void emit(const std::string& line) {
         EM_ASM({ if (window.diagLog) window.diagLog(UTF8ToString($0)); }, line.c_str());
@@ -107,6 +120,32 @@ public:
                 static_cast<int>(result.operation_result));
             emit(line);
         }
+    }
+
+    void logMediaState(const char* stage) {
+        char line[256];
+        const bool valid = media.IsValid();
+        const bool hasSrc = media.HasSrc();
+        auto ready = media.GetReadyState();
+        std::snprintf(line, sizeof(line), "media_state,%s,valid=%d,has_src=%d,ready=%s,ready_value=%d",
+            stage, valid ? 1 : 0, hasSrc ? 1 : 0,
+            ready ? mediaReadyStateName(*ready) : "error",
+            ready ? static_cast<int>(*ready) : static_cast<int>(ready.operation_result));
+        emit(line);
+
+        auto srcResult = media.GetSrc();
+        if (srcResult) {
+            emit(std::string("media_src,") + stage + ",success," + *srcResult);
+        } else {
+            emit(std::string("media_src,") + stage + ",error," +
+                 std::to_string(static_cast<int>(srcResult.operation_result)));
+        }
+    }
+
+    static void logAssociationAfterTick(void* context) {
+        auto* self = static_cast<Diagnostic*>(context);
+        self->logMediaState("after_event_loop_tick");
+        self->logSourceState("after_event_loop_tick");
     }
 
     int64_t localUs() const {
@@ -180,13 +219,16 @@ public:
         emit(std::string("set_listener,") +
              operationResultName(listenerResult.operation_result) + "," +
              std::to_string(static_cast<int>(listenerResult.operation_result)));
+        logMediaState("before_set_src");
         logSourceState("before_set_src");
 
         auto setSrcResult = media.SetSrc(source.get());
         emit(std::string("set_src,") +
              operationResultName(setSrcResult.operation_result) + "," +
              std::to_string(static_cast<int>(setSrcResult.operation_result)));
-        logSourceState("after_set_src");
+        logMediaState("immediately_after_set_src");
+        logSourceState("immediately_after_set_src");
+        emscripten_async_call(logAssociationAfterTick, this, 0);
 
         const samsung::wasm::ElementaryVideoTrackConfig videoConfig{
             "video/mp4; codecs=\"avc1.42E01E\"", {},
