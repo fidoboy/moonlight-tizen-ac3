@@ -59,7 +59,8 @@ jobs:
               "$emxx" --version
               test -s sample.h264 && test -s icon.png
               python3 validate-config.py config.xml
-              "$emxx" -std=c++17 -O2 -s WASM=1 -s ENVIRONMENT_MAY_BE_TIZEN \
+              "$emxx" -std=c++17 -O2 -pthread -s WASM=1 -s ENVIRONMENT_MAY_BE_TIZEN \
+                -s USE_PTHREADS=1 -s PTHREAD_POOL_SIZE=1 \
                 -s NO_EXIT_RUNTIME=1 -s ALLOW_MEMORY_GROWTH=1 \
                 -s EXTRA_EXPORTED_RUNTIME_METHODS=ccall \
                 --preload-file sample.h264@/sample.h264 \
@@ -69,7 +70,7 @@ jobs:
                   find . -maxdepth 1 -type f -printf "%f %s bytes\\n" | sort
                   exit "$rc"
                 }
-              for output in emss-clock.js emss-clock.wasm emss-clock.data; do
+              for output in emss-clock.js emss-clock.wasm emss-clock.data emss-clock.worker.js; do
                 if [[ ! -s "$output" ]]; then
                   echo "::error::Expected Emscripten output missing or empty: $output"
                   find . -maxdepth 1 -type f -printf "%f %s bytes\\n" | sort
@@ -88,7 +89,7 @@ jobs:
               echo "EMSS_DIAG_STAGE=tizen_project_created"
               project="$workspace/EmssClock"
               test -d "$project"
-              cp config.xml index.html icon.png emss-clock.js emss-clock.wasm emss-clock.data "$project/"
+              cp config.xml index.html icon.png emss-clock.js emss-clock.wasm emss-clock.data emss-clock.worker.js "$project/"
               echo "EMSS_DIAG_STAGE=tizen_project_configure"
               "$TIZEN_CORE_CLI" set -b Release -w "$project"
               echo "EMSS_DIAG_STAGE=tizen_project_configured"
