@@ -25,10 +25,23 @@ video{position:absolute;width:2px;height:2px;left:-10px;top:-10px}
 <pre id="log"></pre>
 <script>
 var rows = ["type,sequence,track,local_time_us,pts_us,duration_us,append_result,media_before_s,before_ok,media_after_s,after_ok,local_after_us"];
+var lastDisplayedSampleUs = null;
 function diagLog(line) {
-  var text = String(line); rows.push(text);
+  var text = String(line);
+  rows.push(text);
+  var isSample = text.indexOf("sample,") === 0;
+  if (isSample) {
+    var match = /^sample,(\d+),/.exec(text);
+    if (match) {
+      var sampleUs = Number(match[1]);
+      if (lastDisplayedSampleUs !== null && sampleUs - lastDisplayedSampleUs < 1000000)
+        return;
+      lastDisplayedSampleUs = sampleUs;
+    }
+  }
   var log = document.getElementById("log");
-  log.textContent += text + "\n"; log.scrollTop = log.scrollHeight;
+  log.textContent += text + "\n";
+  log.scrollTop = log.scrollHeight;
   if (text.indexOf("event,source_open") === 0)
     document.getElementById("status").textContent = "EMSS source open. Select a test.";
 }
