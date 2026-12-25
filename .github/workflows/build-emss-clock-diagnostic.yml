@@ -21,19 +21,12 @@ jobs:
           ref: experiment/emss-clock-diagnostics
           persist-credentials: false
 
-      - name: Generate a valid H.264 IDR fixture
+      - name: Restore the pre-generated H.264 IDR fixture
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y ffmpeg
-          mkdir -p experiments/emss-clock
-          ffmpeg -hide_banner -loglevel error -f lavfi \
-            -i color=c=0x336699:s=64x64:r=1 -frames:v 1 \
-            -c:v libx264 -profile:v baseline -level:v 3.0 \
-            -preset ultrafast -tune zerolatency \
-            -x264-params keyint=1:repeat-headers=1 \
-            -f h264 experiments/emss-clock/sample.h264
+          python3 -c "import base64,pathlib; p=pathlib.Path('experiments/emss-clock'); p.joinpath('sample.h264').write_bytes(base64.b64decode(p.joinpath('sample.h264.b64').read_text()))"
           test -s experiments/emss-clock/sample.h264
+          printf '%s  %s\\n' '1703e09bb86c19d238fbb0911b14d58ef20926d48954130d5c8a705d5f3776ac' 'experiments/emss-clock/sample.h264' | sha256sum --check
           cp res/icon.png experiments/emss-clock/icon.png
 
       - name: Authenticate to GHCR and pull the established v6 image
@@ -70,13 +63,13 @@ jobs:
                 main.cpp -o emss-clock.js || {
                   rc=$?
                   echo "::error::Emscripten compilation/link failed with exit code $rc"
-                  find . -maxdepth 1 -type f -printf '%f %s bytes\\n' | sort
+                  find . -maxdepth 1 -type f -printf "%f %s bytes\\n" | sort
                   exit "$rc"
                 }
               for output in emss-clock.js emss-clock.wasm emss-clock.data; do
                 if [[ ! -s "$output" ]]; then
                   echo "::error::Expected Emscripten output missing or empty: $output"
-                  find . -maxdepth 1 -type f -printf '%f %s bytes\\n' | sort
+                  find . -maxdepth 1 -type f -printf "%f %s bytes\\n" | sort
                   exit 1
                 fi
               done
