@@ -37,7 +37,7 @@ ghcr.io/fidoboy/moonlight-tizen-build-env:6.1-v6 image to compile and sign a dev
 WGT. It does not invoke or modify the Moonlight build/release workflows.
 
 Install the WGT on a Samsung TV with WASM Player support. Launch the app, wait for
-"EMSS source open", run A, B and C separately, and export the CSV after each run.
+"EMSS source open", run A, B and C separately, then exit with the Exit button or remote Back key. The complete log is written automatically to private app storage.
 Record the TV model, Tizen version and WASM Player API version alongside the CSV.
 
 
