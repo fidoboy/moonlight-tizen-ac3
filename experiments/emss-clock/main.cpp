@@ -99,6 +99,7 @@ public:
     std::atomic<bool> sourceOpenPending{false};
     std::atomic<bool> setupStarted{false};
     std::atomic<bool> running{false};
+    bool initStarted = false;
     bool supportsAsyncAddTrack = false;
     pthread_t videoThread{};
     std::mutex stateMutex;
@@ -405,7 +406,7 @@ public:
     int scenarioId = 0;
 
     bool init() {
-        if (initialized) return true;
+        if (initStarted) return true;
         std::ifstream input("/sample.h264", std::ios::binary);
         if (!input) { emit("error,missing_sample_h264"); return false; }
         videoSample.assign(std::istreambuf_iterator<char>(input), {});
@@ -443,6 +444,8 @@ public:
         emit(std::string("set_src,") +
              operationResultName(setSrcResult.operation_result) + "," +
              std::to_string(static_cast<int>(setSrcResult.operation_result)));
+        if (!setSrcResult) return false;
+        initStarted = true;
         logMediaState("immediately_after_set_src");
         logSourceState("immediately_after_set_src");
         emscripten_async_call(logAssociationAfterTick, this, 0);
