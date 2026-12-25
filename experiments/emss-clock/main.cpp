@@ -24,6 +24,42 @@ using Source = samsung::wasm::ElementaryMediaStreamSource;
 using OperationResult = samsung::wasm::OperationResult;
 
 namespace {
+const char* operationResultName(OperationResult result) {
+    switch (result) {
+        case OperationResult::kSuccess: return "kSuccess";
+        case OperationResult::kInvalidObject: return "kInvalidObject";
+        case OperationResult::kInvalidArgument: return "kInvalidArgument";
+        case OperationResult::kInvalidState: return "kInvalidState";
+        case OperationResult::kListenerAlreadySet: return "kListenerAlreadySet";
+        case OperationResult::kNoSuchListener: return "kNoSuchListener";
+        case OperationResult::kNotAllowedOnCurrentThread: return "kNotAllowedOnCurrentThread";
+        case OperationResult::kNotSupported: return "kNotSupported";
+        case OperationResult::kAlreadyDestroyed: return "kAlreadyDestroyed";
+        case OperationResult::kAlreadyInProgress: return "kAlreadyInProgress";
+        case OperationResult::kCloseInProgress: return "kCloseInProgress";
+        case OperationResult::kNotAllowedInCurrentMode: return "kNotAllowedInCurrentMode";
+        case OperationResult::kNoTracksAttached: return "kNoTracksAttached";
+        case OperationResult::kOpenInProgress: return "kOpenInProgress";
+        case OperationResult::kPlaybackStateChangeInProgress: return "kPlaybackStateChangeInProgress";
+        case OperationResult::kSourceMustBeClosed: return "kSourceMustBeClosed";
+        case OperationResult::kSourceNotAttached: return "kSourceNotAttached";
+        case OperationResult::kTimestampsExceedDuration: return "kTimestampsExceedDuration";
+        default: return "kUnknownOperationResult";
+    }
+}
+
+const char* readyStateName(Source::ReadyState state) {
+    switch (state) {
+        case Source::ReadyState::kDetached: return "kDetached";
+        case Source::ReadyState::kClosed: return "kClosed";
+        case Source::ReadyState::kOpenPending: return "kOpenPending";
+        case Source::ReadyState::kOpen: return "kOpen";
+        case Source::ReadyState::kEnded: return "kEnded";
+        default: return "kUnknownReadyState";
+    }
+}
+
+
 constexpr int kSampleRate = 48000;
 constexpr int kAudioFrames = 960;
 constexpr double kVideoDuration = 1.0 / 30.0;
@@ -55,6 +91,22 @@ public:
 
     void emit(const std::string& line) {
         EM_ASM({ if (window.diagLog) window.diagLog(UTF8ToString($0)); }, line.c_str());
+    }
+
+    void logSourceState(const char* stage) {
+        auto result = source->GetReadyState();
+        if (result) {
+            char line[192];
+            std::snprintf(line, sizeof(line), "source_state,%s,%s,%d,0",
+                stage, readyStateName(*result), static_cast<int>(*result));
+            emit(line);
+        } else {
+            char line[192];
+            std::snprintf(line, sizeof(line), "source_state,%s,error,%d,%d",
+                stage, static_cast<int>(result.operation_result),
+                static_cast<int>(result.operation_result));
+            emit(line);
+        }
     }
 
     int64_t localUs() const {
@@ -123,16 +175,29 @@ public:
         }
 
         source = std::make_unique<Source>(Source::LatencyMode::kLow, Source::RenderingMode::kMediaElement);
-        source->SetListener(this);
-        media.SetSrc(source.get());
+        emit(std::string("source_valid,") + (source->IsValid() ? "1" : "0"));
+        auto listenerResult = source->SetListener(this);
+        emit(std::string("set_listener,") +
+             operationResultName(listenerResult.operation_result) + "," +
+             std::to_string(static_cast<int>(listenerResult.operation_result)));
+        logSourceState("before_set_src");
+
+        auto setSrcResult = media.SetSrc(source.get());
+        emit(std::string("set_src,") +
+             operationResultName(setSrcResult.operation_result) + "," +
+             std::to_string(static_cast<int>(setSrcResult.operation_result)));
+        logSourceState("after_set_src");
 
         const samsung::wasm::ElementaryVideoTrackConfig videoConfig{
             "video/mp4; codecs=\"avc1.42E01E\"", {},
             samsung::wasm::DecodingMode::kHardware, 64, 64, 30, 1
         };
+        logSourceState("before_video_add_track");
         auto videoResult = source->AddTrack(videoConfig);
         if (!videoResult) {
-            emit("error,video_add_track," + std::to_string(static_cast<int>(videoResult.operation_result)));
+            emit(std::string("error,video_add_track,") +
+                 operationResultName(videoResult.operation_result) + "," +
+                 std::to_string(static_cast<int>(videoResult.operation_result)));
             return false;
         }
         videoTrack = std::move(*videoResult);
@@ -143,9 +208,12 @@ public:
             samsung::wasm::SampleFormat::kS16,
             samsung::wasm::ChannelLayout::kStereo, kSampleRate
         };
+        logSourceState("before_audio_add_track");
         auto audioResult = source->AddTrack(audioConfig);
         if (!audioResult) {
-            emit("error,audio_add_track," + std::to_string(static_cast<int>(audioResult.operation_result)));
+            emit(std::string("error,audio_add_track,") +
+                 operationResultName(audioResult.operation_result) + "," +
+                 std::to_string(static_cast<int>(audioResult.operation_result)));
             return false;
         }
         audioTrack = std::move(*audioResult);
