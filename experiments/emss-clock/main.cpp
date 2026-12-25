@@ -451,7 +451,8 @@ public:
         self->emit(line);
         if (self->restartAttachReady.exchange(false))
             attachRestartedSource(self);
-        if (self->initialized.load() && self->sourceOpen.load() &&
+        if (!self->restartInProgress.load() &&
+            self->initialized.load() && self->sourceOpen.load() &&
             self->pendingScenario > 0)
             startPendingScenario(self);
         if (self->polling) emscripten_async_call(poll, self, 20);
@@ -733,6 +734,7 @@ public:
             self->pendingScenario = 0;
             return;
         }
+        self->restartInProgress = false;
         self->emit("scenario_source_attached");
     }
 
@@ -757,7 +759,6 @@ public:
                         self->closeCallbackCompleted.load();
                 })) {
                 self->emit("error,scenario_source_close_timeout");
-                self->restartInProgress = false;
                 self->pendingScenario = 0;
                 return nullptr;
             }
@@ -767,7 +768,6 @@ public:
         if (!detachResult) {
             self->emit("error,scenario_media_detach," +
                 std::to_string(static_cast<int>(detachResult.operation_result)));
-            self->restartInProgress = false;
             self->pendingScenario = 0;
             return nullptr;
         }
