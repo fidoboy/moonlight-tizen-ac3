@@ -5,15 +5,28 @@ ESPlus Player, WMP, network streaming, or Moonlight's pacing/synchronization cod
 
 ## Test matrix
 
-- A — ordered PTS: audio and video packets use a common increasing timeline.
-- B — cross-track older PTS: each track remains monotonic, but audio packets are
-  appended after video packets with lower PTS values.
-- C — reverse append order: same timestamps as A, with audio/video call order inverted.
+- A — full real-time fixture: all 600 real H.264 access units and 500 synthetic PCM
+  packets are interleaved by PTS and scheduled against a monotonic wall-clock timeline.
+- B — video before audio: the first six real video packets are appended before the
+  first three audio packets; each individual track remains monotonic, but the audio
+  PTS values are older than the video timeline at the point they are appended.
+- C — audio before video: the first three audio packets precede the first six real
+  video packets, reversing the initial track-registration append order.
 
-The video fixture is a valid H.264 Baseline IDR access unit stored as base64 in `sample.h264.b64`; the workflow restores it and verifies its SHA-256. It is generated once, so subsequent builds do not install or invoke FFmpeg.
-It is intentionally repeated as keyframes so no inter-frame reference or B-frame
-reordering affects the timing experiment. Audio is stereo S16 PCM generated in memory
-at 48 kHz.
+The primary video fixture is the 600-access-unit H.264 Annex B stream in
+`media/test-video-1080p-5994.h264`. The accompanying
+`media/video_manifest.csv` maps each access unit to its byte offset and size and
+preserves the MP4 packet PTS, DTS, duration and keyframe flag in a 1/60000 time base.
+The WGT preloads both files into its virtual filesystem. At startup the application
+validates packet count, contiguous byte ranges, file size and the ten keyframe flags.
+The video track is configured as `avc1.64002a`, 1920×1080, 60 fps (the source cadence
+is 60000/1001, approximately 59.94 fps), hardware decoding, layer 1. Packet PTS,
+DTS and duration are passed to EMSS as exact rational-timebase conversions; each
+packet points to its own Annex B access-unit byte range. No MP4 demuxing occurs on
+the TV.
+
+Audio remains synthetic stereo S16 PCM generated in memory at 48 kHz, in 20 ms
+packets. AC3 is intentionally not used in this first video-focused phase.
 
 Initialization deliberately follows the current Moonlight canary threading model:
 after SetSrc(), the test waits for OnSourceClosed(); it starts a pthread that registers the PCM audio track and then the video track.
@@ -27,7 +40,9 @@ This is intentional: a WGT without the worker artifact would not reproduce Moonl
 threaded runtime.
 
 The CSV records local monotonic time, packet PTS/DTS/duration, immediate append result,
-and HTMLMediaElement GetCurrentTime before and after each append. These readings are
+and HTMLMediaElement GetCurrentTime before and after each append. For video, CSV times
+are converted to microseconds for readability; the actual EMSS packet receives the
+manifest timestamps in their original 1/60000 time base. These readings are
 pipeline-clock observations, not measurements of physical display or speaker output.
 
 ## Build and TV procedure
