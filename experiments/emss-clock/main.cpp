@@ -156,6 +156,7 @@ public:
     bool polling = false;
     std::atomic<bool> restartInProgress{false};
     std::atomic<bool> closingOldSource{false};
+    std::atomic<bool> restartAttachReady{false};
     std::atomic<bool> closeCallbackCompleted{false};
     int pendingScenario = 0;
     uint64_t scenarioGeneration = 0;
@@ -427,8 +428,6 @@ public:
         });
         self->initialized = true;
         self->emit("pipeline,tracks_registered_source_open_play_requested");
-        if (self->pendingScenario > 0)
-            emscripten_async_call(startPendingScenario, self, 0);
         return nullptr;
     }
 
@@ -450,6 +449,11 @@ public:
         std::snprintf(line, sizeof(line), "sample,%lld,%.6f,%d",
             static_cast<long long>(self->localUs()), value, ok ? 1 : 0);
         self->emit(line);
+        if (self->restartAttachReady.exchange(false))
+            attachRestartedSource(self);
+        if (self->initialized.load() && self->sourceOpen.load() &&
+            self->pendingScenario > 0)
+            startPendingScenario(self);
         if (self->polling) emscripten_async_call(poll, self, 20);
     }
 
@@ -772,7 +776,7 @@ public:
         self->source.reset();
         self->closingOldSource = false;
         self->emit("scenario_old_source_destroyed");
-        emscripten_async_call(attachRestartedSource, self, 0);
+        self->restartAttachReady = true;
         return nullptr;
     }
 
