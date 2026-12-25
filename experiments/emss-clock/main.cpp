@@ -99,6 +99,7 @@ public:
     std::atomic<bool> sourceOpenPending{false};
     std::atomic<bool> setupStarted{false};
     std::atomic<bool> running{false};
+    std::atomic<bool> trackStateSnapshotLogged{false};
     bool initStarted = false;
     bool supportsAsyncAddTrack = false;
     pthread_t videoThread{};
@@ -470,7 +471,32 @@ public:
         emit(line);
     }
 
+    void logTrackState(const char* name, const samsung::wasm::ElementaryMediaTrack& track) {
+        const bool valid = track.IsValid();
+        const auto type = track.GetType();
+        const auto open = track.IsOpen();
+        const bool openQuerySucceeded = open.operation_result == OperationResult::kSuccess;
+
+        std::string line = std::string("track_state,") + name +
+            ",valid=" + (valid ? "1" : "0") +
+            ",type=" + trackTypeName(type) +
+            ",is_open_result=" + operationResultName(open.operation_result) +
+            "(" + std::to_string(static_cast<int>(open.operation_result)) + ")" +
+            ",is_open=" + (openQuerySucceeded ? (open.value ? "1" : "0") : "unavailable");
+        emit(line);
+    }
+
+    void logTrackStateSnapshotOnce() {
+        bool expected = false;
+        if (!trackStateSnapshotLogged.compare_exchange_strong(expected, true))
+            return;
+
+        logTrackState("audio", audioTrack);
+        logTrackState("video", videoTrack);
+    }
+
     void appendVideo(int64_t ptsUs) {
+        logTrackStateSnapshotOnce();
         bool beforeOk = false, afterOk = false;
         const double before = currentTime(beforeOk);
         const int64_t localBefore = localUs();
@@ -487,6 +513,7 @@ public:
     }
 
     void appendAudio(int64_t ptsUs) {
+        logTrackStateSnapshotOnce();
         bool beforeOk = false, afterOk = false;
         const double before = currentTime(beforeOk);
         const int64_t localBefore = localUs();
