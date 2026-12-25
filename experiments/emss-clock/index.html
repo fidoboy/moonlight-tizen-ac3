@@ -194,7 +194,7 @@ document.addEventListener("click", function(event) {
   recordInputEvent("click_capture", event);
 }, true);
 setActiveButton(0);
-document.addEventListener("keydown", handleRemoteKey, false);
+window.addEventListener("keydown", handleRemoteKey, false);
 window.addEventListener("beforeunload", function() {
   flushPendingLogLines();
   try { if (diagnosticStream) diagnosticStream.close(); } catch (error) {}
