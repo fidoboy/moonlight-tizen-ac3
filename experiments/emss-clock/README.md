@@ -39,6 +39,17 @@ The build enables Emscripten pthreads and packages the generated emss-clock.work
 This is intentional: a WGT without the worker artifact would not reproduce Moonlight's
 threaded runtime.
 
+Every scenario selection starts with a fresh EMSS source and fresh audio/video tracks.
+If a scenario is still running, its scheduled append callbacks are invalidated, the
+current source is closed, the media element is detached, and the old tracks/source are
+destroyed before the replacement source is attached and opened. A later selection
+during teardown replaces the pending scenario, so the most recent selection runs next.
+This prevents a stalled or long-running scenario from blocking subsequent tests and
+prevents timestamp resets from being appended to an already-advanced media timeline.
+
+B and C are deliberately short ordering probes (six video packets and three audio
+packets), not sustained-playback tests. A is the sustained ten-second interleaved test.
+
 The CSV records local monotonic time, packet PTS/DTS/duration, immediate append result,
 and HTMLMediaElement GetCurrentTime before and after each append. For video, CSV times
 are converted to microseconds for readability; the actual EMSS packet receives the
