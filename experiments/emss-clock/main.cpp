@@ -47,7 +47,7 @@ public:
     bool running = false;
     size_t nextStep = 0;
     int sequence = 0;
-    long pollId = 0;
+    bool polling = false;
 
     void OnSourceOpen() override { sourceOpen = true; emit("event,source_open"); }
     void OnSourceOpenPending() override { emit("event,source_open_pending"); }
@@ -75,6 +75,7 @@ public:
         std::snprintf(line, sizeof(line), "sample,%lld,%.6f,%d",
             static_cast<long long>(self->localUs()), value, ok ? 1 : 0);
         self->emit(line);
+        if (self->polling) emscripten_async_call(poll, self, 20);
     }
 
     static void runNext(void* context) {
@@ -91,7 +92,7 @@ public:
         const Step step = self->steps[self->nextStep++];
         if (step.video) self->appendVideo(step.ptsUs);
         else self->appendAudio(step.ptsUs);
-        emscripten_set_timeout(runNext, kAppendIntervalMs, self);
+        emscripten_async_call(runNext, self, static_cast<int>(kAppendIntervalMs));
     }
 
     int scenarioId = 0;
@@ -156,7 +157,8 @@ public:
         media.Play([](OperationResult) {
             EM_ASM({ if (window.diagLog) window.diagLog("event,play_callback"); });
         });
-        pollId = emscripten_set_interval(poll, 20.0, this);
+        polling = true;
+        emscripten_async_call(poll, this, 20);
         initialized = true;
         emit("event,pipeline_initializing");
         return true;
@@ -229,7 +231,7 @@ public:
         }
         nextStep = 0;
         emit("scenario," + std::to_string(id));
-        emscripten_set_timeout(runNext, 0, this);
+        emscripten_async_call(runNext, this, 0);
     }
 };
 
