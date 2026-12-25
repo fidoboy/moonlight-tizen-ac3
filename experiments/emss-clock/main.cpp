@@ -155,6 +155,7 @@ public:
     int sequence = 0;
     bool polling = false;
     std::atomic<bool> restartInProgress{false};
+    std::atomic<bool> closingOldSource{false};
     std::atomic<bool> closeCallbackCompleted{false};
     int pendingScenario = 0;
     uint64_t scenarioGeneration = 0;
@@ -209,7 +210,7 @@ public:
         }
         logCallbackState("source_closed");
         stateChanged.notify_all();
-        if (!restartInProgress.load())
+        if (!closingOldSource.load())
             emscripten_async_call(beginTrackSetup, this, 0);
     }
     void OnSourceEnded() override {
@@ -769,6 +770,7 @@ public:
         self->audioTrack = samsung::wasm::ElementaryMediaTrack();
         self->videoTrack = samsung::wasm::ElementaryMediaTrack();
         self->source.reset();
+        self->closingOldSource = false;
         self->emit("scenario_old_source_destroyed");
         emscripten_async_call(attachRestartedSource, self, 0);
         return nullptr;
@@ -800,12 +802,14 @@ public:
         steps.clear();
         sourceClosed = false;
         closeCallbackCompleted = false;
+        closingOldSource = true;
 
         const int threadResult = pthread_create(
             &restartThread, nullptr, closeSourceForRestart, this);
         if (threadResult != 0) {
             emit("error,scenario_restart_thread," + std::to_string(threadResult));
             restartInProgress = false;
+            closingOldSource = false;
             pendingScenario = 0;
         }
     }
