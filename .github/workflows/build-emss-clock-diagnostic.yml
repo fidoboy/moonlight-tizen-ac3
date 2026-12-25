@@ -101,26 +101,21 @@ jobs:
               tizen security-profiles add -n Moonlight -a "$author_key" -p 123456 -- "$TIZEN_STUDIO_DATA_PATH/profile"
               profiles="$TIZEN_STUDIO_DATA_PATH/profile/profiles.xml"
               test -s "$profiles"
-              author_encrypted='HeifNwdU+kk='
-              distributor_encrypted='Vy63flx5JBMc5GA4iEf8oFy+8aKE7FX/+arrDcO4I5k='
-              sed -i -E "/distributor=\\"0\\"/ s|password=\\"[^\\"]*\\"|password=\\"$author_encrypted\\"|" "$profiles"
-              sed -i -E "/distributor=\\"1\\"/ s|password=\\"[^\\"]*\\"|password=\\"$distributor_encrypted\\"|" "$profiles"
-              grep -Fq "name=\\"Moonlight\\"" "$profiles"
-              grep -Fq "$author_key" "$profiles"
-              grep -Fq "password=\\"$author_encrypted\\"" "$profiles"
-              grep -Fq "password=\\"$distributor_encrypted\\"" "$profiles"
-              ! grep -Fq ".pwd" "$profiles"
+              python3 configure-signing-profile.py "$profiles" "$author_key"
               tizen cli-config profiles.path="$profiles"
               tizen security-profiles list -n Moonlight
               echo "EMSS_DIAG_STAGE=tizen_signing_profile_ready"
               echo "EMSS_DIAG_STAGE=tizen_package"
-              tizen package -t wgt -s Moonlight -- "$project"
+              expect ./package-wgt.expect tizen package -t wgt -s Moonlight -- "$project"
               echo "EMSS_DIAG_STAGE=tizen_package_created"
               mapfile -t packages < <(find "$project" -maxdepth 1 -type f -name "*.wgt" -print)
               test "${#packages[@]}" -eq 1
+              test -s "${packages[0]}"
+              unzip -tq "${packages[0]}"
               mkdir -p /workspace/dist
               cp "${packages[0]}" /workspace/dist/EMSS-Clock-Diagnostic.wgt
               sha256sum /workspace/dist/EMSS-Clock-Diagnostic.wgt > /workspace/dist/SHA256SUMS
+              sha256sum --check /workspace/dist/SHA256SUMS
             '
 
       - name: Upload diagnostic WGT
