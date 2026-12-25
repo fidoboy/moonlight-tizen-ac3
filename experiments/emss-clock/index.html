@@ -176,11 +176,7 @@ function handleRemoteKey(event) {
     exitApp();
   }
 }
-var diagnosticPlatformHandler = {};
-window.addEventListener("load", function() {
-  platformOnLoad(diagnosticPlatformHandler);
-  document.addEventListener("keydown", handleRemoteKey, true);
-}, false);
+document.addEventListener("keydown", handleRemoteKey, true);
 function describeElement(element) {
   if (!element) return "none";
   return element.id || element.tagName || "unknown";
