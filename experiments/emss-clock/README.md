@@ -39,3 +39,14 @@ WGT. It does not invoke or modify the Moonlight build/release workflows.
 Install the WGT on a Samsung TV with WASM Player support. Launch the app, wait for
 "EMSS source open", run A, B and C separately, and export the CSV after each run.
 Record the TV model, Tizen version and WASM Player API version alongside the CSV.
+
+
+## Retrieving diagnostics from the TV
+
+The app creates a uniquely named CSV file in the Tizen private application data directory. With the app closed, retrieve the directory using SDB (replace the package ID if it differs on the installed build):
+
+```powershell
+.\\sdb.exe pull /home/owner/apps_rw/EmssDiag01/data/diagnostics/ .\\diagnostics\\
+```
+
+The app ID is `EmssDiag01.EmssClock`; the package ID used for the SDB directory is `EmssDiag01`. The exact resolved path is also displayed in the app status line. The filesystem API's `wgt-private` root maps to the app's private data area; the path should be confirmed on the TV before relying on the example SDB path.
