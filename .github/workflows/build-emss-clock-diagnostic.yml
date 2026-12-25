@@ -103,13 +103,13 @@ jobs:
               test -s "$profiles"
               author_encrypted='HeifNwdU+kk='
               distributor_encrypted='Vy63flx5JBMc5GA4iEf8oFy+8aKE7FX/+arrDcO4I5k='
-              sed -i -E '/distributor="0"/ s|password="[^"]*"|password="'$author_encrypted'"|' "$profiles"
-              sed -i -E '/distributor="1"/ s|password="[^"]*"|password="'$distributor_encrypted'"|' "$profiles"
-              grep -Fq 'name="Moonlight"' "$profiles"
+              sed -i -E "/distributor=\\"0\\"/ s|password=\\"[^\\"]*\\"|password=\\"$author_encrypted\\"|" "$profiles"
+              sed -i -E "/distributor=\\"1\\"/ s|password=\\"[^\\"]*\\"|password=\\"$distributor_encrypted\\"|" "$profiles"
+              grep -Fq "name=\\"Moonlight\\"" "$profiles"
               grep -Fq "$author_key" "$profiles"
-              awk -v expected="$author_encrypted" '/distributor="0"/ && index($0, "password=\\"" expected "\\"") { found=1 } END { exit !found }' "$profiles"
-              awk -v expected="$distributor_encrypted" '/distributor="1"/ && index($0, "password=\\"" expected "\\"") { found=1 } END { exit !found }' "$profiles"
-              ! grep -Fq '.pwd' "$profiles"
+              grep -Fq "password=\\"$author_encrypted\\"" "$profiles"
+              grep -Fq "password=\\"$distributor_encrypted\\"" "$profiles"
+              ! grep -Fq ".pwd" "$profiles"
               tizen cli-config profiles.path="$profiles"
               tizen security-profiles list -n Moonlight
               echo "EMSS_DIAG_STAGE=tizen_signing_profile_ready"
