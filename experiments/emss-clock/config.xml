@@ -3,7 +3,7 @@
         id="https://github.com/fidoboy/moonlight-tizen-ac3.emssclock"
         version="1.0.0" viewmodes="fullscreen">
   <access origin="*" subdomains="true"/>
-  <tizen:application id="EmssDiag.EmssClock" package="EmssDiag" required_version="5.5"/>
+  <tizen:application id="EmssDiag01.EmssClock" package="EmssDiag01" required_version="5.5"/>
   <content src="index.html"/>
   <description>Samsung WASM Player Low-Latency Clock Diagnostic</description>
   <name>EMSS Clock Diagnostic</name>
