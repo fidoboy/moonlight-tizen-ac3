@@ -154,6 +154,16 @@ public:
     size_t nextStep = 0;
     int sequence = 0;
     bool polling = false;
+    std::atomic<bool> restartInProgress{false};
+    std::atomic<bool> closeCallbackCompleted{false};
+    int pendingScenario = 0;
+    uint64_t scenarioGeneration = 0;
+    pthread_t restartThread{};
+
+    struct ScenarioCallback {
+        Diagnostic* self;
+        uint64_t generation;
+    };
 
     void logCallbackState(const char* eventName) {
         emit(std::string("event,") + eventName);
@@ -199,7 +209,8 @@ public:
         }
         logCallbackState("source_closed");
         stateChanged.notify_all();
-        emscripten_async_call(beginTrackSetup, this, 0);
+        if (!restartInProgress.load())
+            emscripten_async_call(beginTrackSetup, this, 0);
     }
     void OnSourceEnded() override {
         {
@@ -399,13 +410,24 @@ public:
                 return nullptr;
             }
         }
+        {
+            std::unique_lock<std::mutex> lock(self->stateMutex);
+            if (!self->stateChanged.wait_for(lock, std::chrono::seconds(5), [self] {
+                    return self->sourceOpen.load();
+                })) {
+                self->emit("error,source_open_timeout");
+                return nullptr;
+            }
+        }
         self->emit("media_play,request");
         self->media.Play([](OperationResult result) {
             std::printf("play_callback,%d\n", static_cast<int>(result));
             std::fflush(stdout);
         });
         self->initialized = true;
-        self->emit("pipeline,tracks_registered_open_requested_play_requested");
+        self->emit("pipeline,tracks_registered_source_open_play_requested");
+        if (self->pendingScenario > 0)
+            emscripten_async_call(startPendingScenario, self, 0);
         return nullptr;
     }
 
@@ -430,9 +452,17 @@ public:
         if (self->polling) emscripten_async_call(poll, self, 20);
     }
 
+    static void scheduleRunNext(Diagnostic* self, int delayMs) {
+        auto* callback = new ScenarioCallback{self, self->scenarioGeneration};
+        emscripten_async_call(runNext, callback, delayMs);
+    }
+
     static void runNext(void* context) {
-        auto* self = static_cast<Diagnostic*>(context);
-        if (!self->running) return;
+        std::unique_ptr<ScenarioCallback> callback(
+            static_cast<ScenarioCallback*>(context));
+        auto* self = callback->self;
+        if (callback->generation != self->scenarioGeneration || !self->running)
+            return;
         if (self->nextStep >= self->steps.size()) {
             bool ok = false;
             const double finalTime = self->currentTime(ok);
@@ -451,9 +481,9 @@ public:
                 self->steps[self->nextStep].scheduleUs - elapsedUs;
             const int delayMs = static_cast<int>(
                 std::max<int64_t>(0, ticksToMsCeil(remainingUs)));
-            emscripten_async_call(runNext, self, delayMs);
+            scheduleRunNext(self, delayMs);
         } else {
-            emscripten_async_call(runNext, self, 0);
+            scheduleRunNext(self, 0);
         }
     }
 
@@ -655,19 +685,134 @@ public:
                   before, beforeOk, after, afterOk, localBefore, localUs());
     }
 
+    static void startPendingScenario(void* context) {
+        auto* self = static_cast<Diagnostic*>(context);
+        if (self->pendingScenario <= 0) return;
+        const int id = self->pendingScenario;
+        self->pendingScenario = 0;
+        self->restartInProgress = false;
+        self->startScenario(id);
+    }
+
+    static void attachRestartedSource(void* context) {
+        auto* self = static_cast<Diagnostic*>(context);
+        self->sourceOpen = false;
+        self->sourceClosed = false;
+        self->sourceOpenPending = false;
+        self->setupStarted = false;
+        self->initialized = false;
+        self->trackStateSnapshotLogged = false;
+        self->closeCallbackCompleted = false;
+
+        self->source = std::make_unique<Source>(
+            Source::LatencyMode::kLow, Source::RenderingMode::kMediaElement);
+        if (!self->source->IsValid()) {
+            self->emit("error,restart_source_invalid");
+            self->restartInProgress = false;
+            self->pendingScenario = 0;
+            return;
+        }
+        auto listenerResult = self->source->SetListener(self);
+        if (!listenerResult) {
+            self->emit("error,restart_set_listener," +
+                std::to_string(static_cast<int>(listenerResult.operation_result)));
+            self->restartInProgress = false;
+            self->pendingScenario = 0;
+            return;
+        }
+        auto setSrcResult = self->media.SetSrc(self->source.get());
+        if (!setSrcResult) {
+            self->emit("error,restart_set_src," +
+                std::to_string(static_cast<int>(setSrcResult.operation_result)));
+            self->restartInProgress = false;
+            self->pendingScenario = 0;
+            return;
+        }
+        self->emit("scenario_source_attached");
+    }
+
+    static void* closeSourceForRestart(void* context) {
+        auto* self = static_cast<Diagnostic*>(context);
+        pthread_detach(pthread_self());
+        self->emit("scenario_source_close_requested");
+        self->source->Close([self](OperationResult result) {
+            {
+                std::lock_guard<std::mutex> lock(self->stateMutex);
+                self->closeCallbackCompleted = true;
+            }
+            self->emit("scenario_source_close_callback," +
+                std::to_string(static_cast<int>(result)));
+            self->stateChanged.notify_all();
+        });
+
+        {
+            std::unique_lock<std::mutex> lock(self->stateMutex);
+            if (!self->stateChanged.wait_for(lock, std::chrono::seconds(5), [self] {
+                    return self->sourceClosed.load() &&
+                        self->closeCallbackCompleted.load();
+                })) {
+                self->emit("error,scenario_source_close_timeout");
+                self->restartInProgress = false;
+                self->pendingScenario = 0;
+                return nullptr;
+            }
+        }
+
+        auto detachResult = self->media.SetSrc(nullptr);
+        if (!detachResult) {
+            self->emit("error,scenario_media_detach," +
+                std::to_string(static_cast<int>(detachResult.operation_result)));
+            self->restartInProgress = false;
+            self->pendingScenario = 0;
+            return nullptr;
+        }
+        self->audioTrack = samsung::wasm::ElementaryMediaTrack();
+        self->videoTrack = samsung::wasm::ElementaryMediaTrack();
+        self->source.reset();
+        self->emit("scenario_old_source_destroyed");
+        emscripten_async_call(attachRestartedSource, self, 0);
+        return nullptr;
+    }
+
     void runScenario(int id) {
-        if (!initialized.load() && !init()) {
+        if (id < 1 || id > 3) {
+            emit("error,unknown_scenario");
+            return;
+        }
+        if (!initStarted && !init()) {
             emit("scenario_rejected," + std::to_string(id) + ",initialization_failed");
             return;
         }
-        if (!sourceOpen.load()) {
-            emit("scenario_rejected," + std::to_string(id) + ",source_not_open");
-            emit("error,source_not_open_yet");
+
+        pendingScenario = id;
+        if (!initialized.load() || !sourceOpen.load()) {
+            emit("scenario_waiting_for_initial_pipeline," + std::to_string(id));
             return;
         }
-        if (running) {
-            emit("scenario_rejected," + std::to_string(id) + ",another_scenario_running");
-            emit("error,scenario_already_running");
+
+        if (restartInProgress.exchange(true)) {
+            emit("scenario_pending_replaced," + std::to_string(id));
+            return;
+        }
+
+        running = false;
+        ++scenarioGeneration;
+        steps.clear();
+        sourceClosed = false;
+        closeCallbackCompleted = false;
+
+        const int threadResult = pthread_create(
+            &restartThread, nullptr, closeSourceForRestart, this);
+        if (threadResult != 0) {
+            emit("error,scenario_restart_thread," + std::to_string(threadResult));
+            restartInProgress = false;
+            pendingScenario = 0;
+        }
+    }
+
+    void startScenario(int id) {
+        if (!initialized.load() || !sourceOpen.load()) {
+            emit("scenario_rejected," + std::to_string(id) + ",fresh_source_not_open");
             return;
         }
         running = true;
@@ -727,7 +872,7 @@ public:
              std::to_string(steps.size()) +
              (id == 1 ? ",mode=full_real_time_interleave" :
               (id == 2 ? ",mode=video_then_audio" : ",mode=audio_then_video")));
-        emscripten_async_call(runNext, this, 0);
+        scheduleRunNext(this, 0);
     }
 };
 
