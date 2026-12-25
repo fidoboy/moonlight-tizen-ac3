@@ -16,7 +16,7 @@ video{position:absolute;width:2px;height:2px;left:-10px;top:-10px}
 <body>
 <h1>EMSS Low-Latency Clock Diagnostics</h1>
 <p>Independent test application. No Moonlight pacing or A/V synchronization logic is used.</p>
-<div id="status">Initializing WebAssembly module…</div>
+<div id="status">Preparing local diagnostic storage…</div>
 <button type="button" onclick="run(1)">A — ordered PTS</button>
 <button type="button" onclick="run(2)">B — cross-track older PTS</button>
 <button type="button" onclick="run(3)">C — reverse append order</button>
@@ -29,13 +29,19 @@ var lastDisplayedSampleUs = null;
 var diagnosticStream = null;
 var pendingLogLines = [];
 var diagnosticFilePath = "";
+
 function setStatus(message) {
   document.getElementById("status").textContent = message;
 }
 function flushPendingLogLines() {
   if (!diagnosticStream) return;
-  while (pendingLogLines.length) {
-    diagnosticStream.write(pendingLogLines.shift() + "\\n");
+  try {
+    while (pendingLogLines.length) {
+      diagnosticStream.write(pendingLogLines[0] + "\n");
+      pendingLogLines.shift();
+    }
+  } catch (error) {
+    setStatus("ERROR writing diagnostics: " + error.message);
   }
 }
 function initializeDiagnosticStorage() {
@@ -50,16 +56,14 @@ function initializeDiagnosticStorage() {
     } catch (missingDirectory) {
       try { directory = root.createDirectory("diagnostics"); }
       catch (createError) {
-        setStatus("ERROR: cannot create diagnostics directory: " + createError.message);
+        setStatus("ERROR creating diagnostics directory: " + createError.message);
         return;
       }
     }
     var filename = "emss-clock-" + new Date().getTime() + ".csv";
     try {
-      var file;
-      try { file = directory.resolve(filename); }
-      catch (missingFile) { file = directory.createFile(filename); }
-      diagnosticFilePath = file.fullPath || (directory.path + "/" + filename);
+      var file = directory.createFile(filename);
+      diagnosticFilePath = file.path || (directory.path + "/" + filename);
       file.openStream("w", function(stream) {
         diagnosticStream = stream;
         pendingLogLines.unshift(rows[0]);
@@ -80,9 +84,8 @@ function diagLog(line) {
   rows.push(text);
   pendingLogLines.push(text);
   flushPendingLogLines();
-  var isSample = text.indexOf("sample,") === 0;
-  if (isSample) {
-    var match = /^sample,(\\d+),/.exec(text);
+  if (text.indexOf("sample,") === 0) {
+    var match = /^sample,(\d+),/.exec(text);
     if (match) {
       var sampleUs = Number(match[1]);
       if (lastDisplayedSampleUs !== null && sampleUs - lastDisplayedSampleUs < 1000000)
@@ -91,10 +94,13 @@ function diagLog(line) {
     }
   }
   var log = document.getElementById("log");
-  log.textContent += text + "\\n";
+  log.textContent += text + "\n";
   log.scrollTop = log.scrollHeight;
   if (text.indexOf("event,source_open") === 0)
-    setStatus("EMSS source open. Select a test.");
+    setStatus("EMSS source open. Log: " + diagnosticFilePath);
+}
+function run(id) {
+  if (Module && Module.ccall) Module.ccall("diagRunScenario", null, ["number"], [id]);
 }
 function exitApp() {
   try {
@@ -134,29 +140,9 @@ window.addEventListener("beforeunload", function() {
   try { if (diagnosticStream) diagnosticStream.close(); } catch (error) {}
 });
 initializeDiagnosticStorage();
-function run(id) { if (Module && Module.ccall) Module.ccall("diagRunScenario", null, ["number"], [id]); }
-var diagnosticButtons = document.querySelectorAll("button");
-if (diagnosticButtons.length) diagnosticButtons[0].focus();
-document.addEventListener("keydown", function(event) {
-  var key = event.keyCode || event.which;
-  if (key !== 38 && key !== 40) return;
-  var current = -1;
-  for (var i = 0; i < diagnosticButtons.length; i++) {
-    if (diagnosticButtons[i] === document.activeElement) { current = i; break; }
-  }
-  var next = current < 0 ? 0 : (current + (key === 40 ? 1 : diagnosticButtons.length - 1)) % diagnosticButtons.length;
-  event.preventDefault();
-  diagnosticButtons[next].focus();
-});
-function downloadCsv() {
-  var blob = new Blob([rows.join("\n") + "\n"], {type:"text/csv"});
-  var url = URL.createObjectURL(blob), a = document.createElement("a");
-  a.href = url; a.download = "emss-clock-diagnostic.csv"; a.click();
-  setTimeout(function(){URL.revokeObjectURL(url);},1000);
-}
 var Module = {
   onRuntimeInitialized: function() {
-    document.getElementById("status").textContent = "WASM ready; initializing EMSS…";
+    setStatus("WASM ready; initializing EMSS…");
     Module.ccall("diagInit", "number", [], []);
   },
   print: diagLog, printErr: diagLog
