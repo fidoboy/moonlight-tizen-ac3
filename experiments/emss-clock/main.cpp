@@ -230,7 +230,7 @@ public:
         auto* self = static_cast<Diagnostic*>(context);
         pthread_detach(pthread_self());
         const samsung::wasm::ElementaryAudioTrackConfig audioConfig{
-            "audio/webm; codecs=\\"pcm\\"", {},
+            "audio/webm; codecs=\"pcm\"", {},
             samsung::wasm::DecodingMode::kHardware,
             samsung::wasm::SampleFormat::kS16,
             samsung::wasm::ChannelLayout::kStereo, kSampleRate
@@ -287,7 +287,7 @@ public:
         self->emit("track,audio_added,worker");
 
         const samsung::wasm::ElementaryVideoTrackConfig videoConfig{
-            "video/mp4; codecs=\\"avc1.42E01E\\"", {},
+            "video/mp4; codecs=\"avc1.42E01E\"", {},
             samsung::wasm::DecodingMode::kHardware, 64, 64, 30, 1
         };
         self->emit("track,video_registration_begin,worker");
