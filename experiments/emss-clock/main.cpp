@@ -105,8 +105,8 @@ public:
     std::condition_variable stateChanged;
     std::mutex trackMutex;
     std::condition_variable trackAdded;
-    bool videoAddCompleted = false;
-    int videoAddResult = static_cast<int>(OperationResult::kInvalidState);
+    bool trackAddCompleted = false;
+    int trackAddResult = static_cast<int>(OperationResult::kInvalidState);
     size_t nextStep = 0;
     int sequence = 0;
     bool polling = false;
@@ -202,56 +202,94 @@ public:
         auto* self = static_cast<Diagnostic*>(context);
         if (!self->sourceClosed.load() || self->setupStarted.exchange(true)) return;
         self->emit("setup,source_closed_confirmed");
+        const int threadResult = pthread_create(&self->videoThread, nullptr, registerVideoTrack, self);
+        if (threadResult != 0) {
+            self->emit("error,pthread_create," + std::to_string(threadResult));
+            return;
+        }
+        self->emit("thread,track_registration_worker_started");
+    }
 
+    static void* registerVideoTrack(void* context) {
+        auto* self = static_cast<Diagnostic*>(context);
+        pthread_detach(pthread_self());
         const samsung::wasm::ElementaryAudioTrackConfig audioConfig{
             "audio/webm; codecs=\\"pcm\\"", {},
             samsung::wasm::DecodingMode::kHardware,
             samsung::wasm::SampleFormat::kS16,
             samsung::wasm::ChannelLayout::kStereo, kSampleRate
         };
-        self->logSourceState("before_audio_add_track");
-        auto audioResult = self->source->AddTrack(audioConfig);
-        if (!audioResult) {
-            self->emit(std::string("error,audio_add_track,") +
-                operationResultName(audioResult.operation_result) + "," +
-                std::to_string(static_cast<int>(audioResult.operation_result)));
-            return;
+        self->emit("track,audio_registration_begin,worker");
+        if (self->supportsAsyncAddTrack) {
+            {
+                std::lock_guard<std::mutex> lock(self->trackMutex);
+                self->trackAddCompleted = false;
+                self->trackAddResult = static_cast<int>(OperationResult::kInvalidState);
+            }
+            auto request = self->source->AddTrack(
+                audioConfig,
+                [self](OperationResult result, samsung::wasm::ElementaryMediaTrack track) {
+                    {
+                        std::lock_guard<std::mutex> lock(self->trackMutex);
+                        self->trackAddResult = static_cast<int>(result);
+                        if (result == OperationResult::kSuccess)
+                            self->audioTrack = std::move(track);
+                        self->trackAddCompleted = true;
+                    }
+                    self->trackAdded.notify_all();
+                    self->emit(std::string("audio_add_callback,") +
+                        operationResultName(result) + "," +
+                        std::to_string(static_cast<int>(result)));
+                }
+            );
+            if (!request) {
+                self->emit(std::string("error,audio_add_track_request,") +
+                    operationResultName(request.operation_result) + "," +
+                    std::to_string(static_cast<int>(request.operation_result)));
+                return nullptr;
+            }
+            std::unique_lock<std::mutex> lock(self->trackMutex);
+            if (!self->trackAdded.wait_for(lock, std::chrono::seconds(5),
+                    [self] { return self->trackAddCompleted; })) {
+                self->emit("error,audio_add_track_timeout");
+                return nullptr;
+            }
+            if (self->trackAddResult != static_cast<int>(OperationResult::kSuccess)) {
+                self->emit("error,audio_add_track," + std::to_string(self->trackAddResult));
+                return nullptr;
+            }
+        } else {
+            auto result = self->source->AddTrack(audioConfig);
+            if (!result) {
+                self->emit(std::string("error,audio_add_track,") +
+                    operationResultName(result.operation_result) + "," +
+                    std::to_string(static_cast<int>(result.operation_result)));
+                return nullptr;
+            }
+            self->audioTrack = std::move(*result);
         }
-        self->audioTrack = std::move(*audioResult);
-        self->emit("track,audio_added,synchronous_main_thread");
+        self->emit("track,audio_added,worker");
 
-        const int threadResult = pthread_create(&self->videoThread, nullptr, registerVideoTrack, self);
-        if (threadResult != 0) {
-            self->emit("error,pthread_create," + std::to_string(threadResult));
-            return;
-        }
-        self->emit("thread,video_registration_started");
-    }
-
-    static void* registerVideoTrack(void* context) {
-        auto* self = static_cast<Diagnostic*>(context);
-        pthread_detach(pthread_self());
         const samsung::wasm::ElementaryVideoTrackConfig videoConfig{
             "video/mp4; codecs=\\"avc1.42E01E\\"", {},
             samsung::wasm::DecodingMode::kHardware, 64, 64, 30, 1
         };
-        self->emit("thread,video_worker_entered");
-
+        self->emit("track,video_registration_begin,worker");
         if (self->supportsAsyncAddTrack) {
             {
                 std::lock_guard<std::mutex> lock(self->trackMutex);
-                self->videoAddCompleted = false;
-                self->videoAddResult = static_cast<int>(OperationResult::kInvalidState);
+                self->trackAddCompleted = false;
+                self->trackAddResult = static_cast<int>(OperationResult::kInvalidState);
             }
             auto request = self->source->AddTrack(
                 videoConfig,
                 [self](OperationResult result, samsung::wasm::ElementaryMediaTrack track) {
                     {
                         std::lock_guard<std::mutex> lock(self->trackMutex);
-                        self->videoAddResult = static_cast<int>(result);
+                        self->trackAddResult = static_cast<int>(result);
                         if (result == OperationResult::kSuccess)
                             self->videoTrack = std::move(track);
-                        self->videoAddCompleted = true;
+                        self->trackAddCompleted = true;
                     }
                     self->trackAdded.notify_all();
                     self->emit(std::string("video_add_callback,") +
@@ -267,12 +305,12 @@ public:
             }
             std::unique_lock<std::mutex> lock(self->trackMutex);
             if (!self->trackAdded.wait_for(lock, std::chrono::seconds(5),
-                    [self] { return self->videoAddCompleted; })) {
+                    [self] { return self->trackAddCompleted; })) {
                 self->emit("error,video_add_track_timeout");
                 return nullptr;
             }
-            if (self->videoAddResult != static_cast<int>(OperationResult::kSuccess)) {
-                self->emit("error,video_add_track," + std::to_string(self->videoAddResult));
+            if (self->trackAddResult != static_cast<int>(OperationResult::kSuccess)) {
+                self->emit("error,video_add_track," + std::to_string(self->trackAddResult));
                 return nullptr;
             }
         } else {
@@ -284,8 +322,8 @@ public:
                 return nullptr;
             }
             self->videoTrack = std::move(*result);
-            self->emit("track,video_added,synchronous_worker_thread");
         }
+        self->emit("track,video_added,worker");
 
         self->emit("source_open,request");
         self->source->Open([](OperationResult result) {
