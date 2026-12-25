@@ -17,10 +17,11 @@ video{position:absolute;width:2px;height:2px;left:-10px;top:-10px}
 <h1>EMSS Low-Latency Clock Diagnostics</h1>
 <p>Independent test application. No Moonlight pacing or A/V synchronization logic is used.</p>
 <div id="status">Preparing local diagnostic storage…</div>
-<button type="button" onclick="run(1)">A — ordered PTS</button>
-<button type="button" onclick="run(2)">B — cross-track older PTS</button>
-<button type="button" onclick="run(3)">C — reverse append order</button>
-<button type="button" onclick="exitApp()">Exit</button>
+<div id="input-status">Button presses: A=0 B=0 C=0</div>
+<button id="buttonA" type="button">A — ordered PTS</button>
+<button id="buttonB" type="button">B — cross-track older PTS</button>
+<button id="buttonC" type="button">C — reverse append order</button>
+<button id="buttonExit" type="button">Exit</button>
 <video id="wasm_module" playsinline></video>
 <pre id="log"></pre>
 <script>
@@ -29,6 +30,7 @@ var lastDisplayedSampleUs = null;
 var diagnosticStream = null;
 var pendingLogLines = [];
 var diagnosticFilePath = "";
+var buttonPressCounts = {1:0, 2:0, 3:0};
 
 function setStatus(message) {
   document.getElementById("status").textContent = message;
@@ -98,7 +100,23 @@ function diagLog(line) {
     setStatus("EMSS source open. Log: " + diagnosticFilePath);
 }
 function run(id) {
-  if (Module && Module.ccall) Module.ccall("diagRunScenario", null, ["number"], [id]);
+  var label = id === 1 ? "A" : (id === 2 ? "B" : "C");
+  buttonPressCounts[id]++;
+  var countText = "Button presses: A=" + buttonPressCounts[1] +
+    " B=" + buttonPressCounts[2] + " C=" + buttonPressCounts[3];
+  document.getElementById("input-status").textContent = countText + " | last: " + label;
+  diagLog("ui_button_press," + id + "," + label + "," + buttonPressCounts[id]);
+  try {
+    if (!Module || !Module.ccall) {
+      diagLog("ui_dispatch_error," + id + ",wasm_module_unavailable");
+      return;
+    }
+    diagLog("ui_dispatch_begin," + id);
+    Module.ccall("diagRunScenario", null, ["number"], [id]);
+    diagLog("ui_dispatch_returned," + id);
+  } catch (error) {
+    diagLog("ui_dispatch_exception," + id + "," + String(error));
+  }
 }
 function exitApp() {
   flushPendingLogLines();
@@ -117,6 +135,10 @@ function exitApp() {
   window.close();
 }
 var diagnosticButtons = document.querySelectorAll("button");
+document.getElementById("buttonA").addEventListener("click", function() { run(1); });
+document.getElementById("buttonB").addEventListener("click", function() { run(2); });
+document.getElementById("buttonC").addEventListener("click", function() { run(3); });
+document.getElementById("buttonExit").addEventListener("click", exitApp);
 if (diagnosticButtons.length) diagnosticButtons[0].focus();
 document.addEventListener("keydown", function(event) {
   var key = event.keyCode || event.which;
