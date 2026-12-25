@@ -504,9 +504,20 @@ public:
     }
 
     void runScenario(int id) {
-        if (!initialized.load() && !init()) return;
-        if (!sourceOpen.load()) { emit("error,source_not_open_yet"); return; }
-        if (running) { emit("error,scenario_already_running"); return; }
+        if (!initialized.load() && !init()) {
+            emit("scenario_rejected," + std::to_string(id) + ",initialization_failed");
+            return;
+        }
+        if (!sourceOpen.load()) {
+            emit("scenario_rejected," + std::to_string(id) + ",source_not_open");
+            emit("error,source_not_open_yet");
+            return;
+        }
+        if (running) {
+            emit("scenario_rejected," + std::to_string(id) + ",another_scenario_running");
+            emit("error,scenario_already_running");
+            return;
+        }
         running = true;
         scenarioId = id;
         sequence = 0;
@@ -523,7 +534,7 @@ public:
             return;
         }
         nextStep = 0;
-        emit("scenario," + std::to_string(id));
+        emit("scenario_start," + std::to_string(id) + ",steps=" + std::to_string(steps.size()));
         emscripten_async_call(runNext, this, 0);
     }
 };
@@ -533,7 +544,10 @@ Diagnostic g_diag;
 
 extern "C" {
 EMSCRIPTEN_KEEPALIVE int diagInit() { return g_diag.init() ? 0 : -1; }
-EMSCRIPTEN_KEEPALIVE void diagRunScenario(int scenario) { g_diag.runScenario(scenario); }
+EMSCRIPTEN_KEEPALIVE void diagRunScenario(int scenario) {
+    g_diag.emit("scenario_request," + std::to_string(scenario));
+    g_diag.runScenario(scenario);
+}
 }
 
 int main() {
