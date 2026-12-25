@@ -24,7 +24,7 @@ video{position:absolute;width:2px;height:2px;left:-10px;top:-10px}
 <button id="buttonB" type="button">B — cross-track older PTS</button>
 <button id="buttonC" type="button">C — reverse append order</button>
 <button id="buttonExit" type="button">Exit</button>
-<video id="wasm_module" playsinline></video>
+<video id="wasm_module" autoplay tabindex="-1"></video>
 <pre id="log"></pre>
 <script>
 var rows = ["type,sequence,track,local_time_us,pts_us,duration_us,append_result,media_before_s,before_ok,media_after_s,after_ok,local_after_us"];
