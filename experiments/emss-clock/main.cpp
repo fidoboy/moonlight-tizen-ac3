@@ -28,6 +28,16 @@ using Source = samsung::wasm::ElementaryMediaStreamSource;
 using OperationResult = samsung::wasm::OperationResult;
 
 namespace {
+const char* trackTypeName(samsung::wasm::ElementaryMediaTrack::TrackType type) {
+    using TrackType = samsung::wasm::ElementaryMediaTrack::TrackType;
+    switch (type) {
+        case TrackType::kAudio: return "kAudio";
+        case TrackType::kVideo: return "kVideo";
+        case TrackType::kUnknown: return "kUnknown";
+        default: return "kUnknownValue";
+    }
+}
+
 const char* operationResultName(OperationResult result) {
     switch (result) {
         case OperationResult::kSuccess: return "kSuccess";
