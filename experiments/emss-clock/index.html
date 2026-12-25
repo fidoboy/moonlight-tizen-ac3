@@ -18,6 +18,7 @@ video{position:absolute;width:2px;height:2px;left:-10px;top:-10px}
 <p>Independent test application. No Moonlight pacing or A/V synchronization logic is used.</p>
 <div id="status">Preparing local diagnostic storage…</div>
 <div id="input-status">Button presses: A=0 B=0 C=0</div>
+<div id="event-status">Last input: none</div>
 <button id="buttonA" type="button">A — ordered PTS</button>
 <button id="buttonB" type="button">B — cross-track older PTS</button>
 <button id="buttonC" type="button">C — reverse append order</button>
@@ -134,6 +135,35 @@ function exitApp() {
   } catch (error) {}
   window.close();
 }
+function describeElement(element) {
+  if (!element) return "none";
+  return element.id || element.tagName || "unknown";
+}
+function recordInputEvent(type, event) {
+  var target = describeElement(event.target);
+  var active = describeElement(document.activeElement);
+  var key = event.keyCode || event.which || 0;
+  var detail = type + " target=" + target + " active=" + active +
+    (key ? " key=" + key : "");
+  document.getElementById("event-status").textContent = "Last input: " + detail;
+  diagLog("ui_event," + type + ",target=" + target + ",active=" + active +
+    (key ? ",key=" + key : ""));
+}
+document.addEventListener("focusin", function(event) {
+  recordInputEvent("focusin", event);
+}, true);
+document.addEventListener("focusout", function(event) {
+  recordInputEvent("focusout", event);
+}, true);
+document.addEventListener("keydown", function(event) {
+  recordInputEvent("keydown", event);
+}, true);
+document.addEventListener("keyup", function(event) {
+  recordInputEvent("keyup", event);
+}, true);
+document.addEventListener("click", function(event) {
+  recordInputEvent("click_capture", event);
+}, true);
 var diagnosticButtons = document.querySelectorAll("button");
 document.getElementById("buttonA").addEventListener("click", function() { run(1); });
 document.getElementById("buttonB").addEventListener("click", function() { run(2); });
