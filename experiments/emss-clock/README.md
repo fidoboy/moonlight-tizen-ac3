@@ -16,12 +16,11 @@ reordering affects the timing experiment. Audio is stereo S16 PCM generated in m
 at 48 kHz.
 
 Initialization deliberately follows the current Moonlight canary threading model:
-after SetSrc(), the test waits for OnSourceClosed(); it registers the PCM audio track
-synchronously on the main runtime thread, then creates a pthread for video registration.
-When API-level-3 capability (has_decoding_mode) is present, video uses AddTrack(config,
-callback) and the worker waits for the completion callback; otherwise it uses the
-synchronous overload on that worker. The worker then requests source Open(), waits for
-the open-pending/open event, and requests HTMLMediaElement Play().
+after SetSrc(), the test waits for OnSourceClosed(); it starts a pthread that registers the PCM audio track and then the video track.
+When API-level-3 capability (has_decoding_mode) is present, each track uses
+AddTrack(config, callback), and the worker waits for each completion callback; otherwise
+it uses the synchronous overload for each track. The worker then requests source Open(),
+waits for the open-pending/open event, and requests HTMLMediaElement Play().
 
 The build enables Emscripten pthreads and packages the generated emss-clock.worker.js.
 This is intentional: a WGT without the worker artifact would not reproduce Moonlight's
