@@ -67,8 +67,19 @@ jobs:
                 -s NO_EXIT_RUNTIME=1 -s ALLOW_MEMORY_GROWTH=1 \
                 -s EXTRA_EXPORTED_RUNTIME_METHODS=ccall \
                 --preload-file sample.h264@/sample.h264 \
-                main.cpp -o emss-clock.js
-              test -s emss-clock.js && test -s emss-clock.wasm && test -s emss-clock.data
+                main.cpp -o emss-clock.js || {
+                  rc=$?
+                  echo "::error::Emscripten compilation/link failed with exit code $rc"
+                  find . -maxdepth 1 -type f -printf '%f %s bytes\\n' | sort
+                  exit "$rc"
+                }
+              for output in emss-clock.js emss-clock.wasm emss-clock.data; do
+                if [[ ! -s "$output" ]]; then
+                  echo "::error::Expected Emscripten output missing or empty: $output"
+                  find . -maxdepth 1 -type f -printf '%f %s bytes\\n' | sort
+                  exit 1
+                fi
+              done
 
               TIZEN_CORE_CLI=/home/tizen/tizen-studio/tools/tizen-core/tz
               workspace=/workspace/emss-clock-package
