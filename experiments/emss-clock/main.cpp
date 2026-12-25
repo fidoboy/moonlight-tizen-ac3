@@ -89,6 +89,7 @@ const char* mediaReadyStateName(samsung::html::HTMLMediaElement::ReadyState stat
 
 constexpr int kSampleRate = 48000;
 constexpr int kAudioFrames = 960;
+constexpr size_t kAudioPacketCount = 500;
 constexpr int64_t kVideoTimeScale = 60000;
 constexpr int64_t kAudioPacketDurationTicks = 1200;
 constexpr int64_t kAudioDurationUs = 20000;
@@ -520,12 +521,13 @@ public:
              ",keyframes=" + std::to_string(keyframeCount) +
              ",resolution=1920x1080,fps=59.94,timebase=1/60000");
 
-        pcm.resize(kAudioFrames * 2);
-        for (int i = 0; i < kAudioFrames; ++i) {
-            const double phase = 2.0 * 3.141592653589793 * 440.0 * i / kSampleRate;
+        pcm.resize(kAudioFrames * kAudioPacketCount * 2);
+        for (size_t frame = 0; frame < kAudioFrames * kAudioPacketCount; ++frame) {
+            const double phase = 2.0 * 3.141592653589793 * 440.0 *
+                static_cast<double>(frame) / kSampleRate;
             const int16_t sample = static_cast<int16_t>(std::sin(phase) * 5000.0);
-            pcm[i * 2] = sample;
-            pcm[i * 2 + 1] = sample;
+            pcm[frame * 2] = sample;
+            pcm[frame * 2 + 1] = sample;
         }
 
         const auto version = samsung::wasm::EmssVersionInfo::Create();
@@ -640,8 +642,9 @@ public:
             Seconds{static_cast<double>(ptsTicks) / kVideoTimeScale},
             Seconds{static_cast<double>(ptsTicks) / kVideoTimeScale},
             Seconds{static_cast<double>(kAudioPacketDurationTicks) / kVideoTimeScale},
-            true, pcm.size() * sizeof(int16_t),
-            reinterpret_cast<unsigned char*>(pcm.data()),
+            true, kAudioFrames * 2 * sizeof(int16_t),
+            reinterpret_cast<unsigned char*>(pcm.data() +
+                packetIndex * kAudioFrames * 2),
             0, 0, 0, 1, samsung::wasm::kIgnoreSessionId
         };
         auto result = audioTrack.AppendPacketAsync(packet);
@@ -674,10 +677,10 @@ public:
         if (id == 1) {
             size_t videoIndex = 0;
             size_t audioIndex = 0;
-            while (videoIndex < videoPackets.size() || audioIndex < 500) {
+            while (videoIndex < videoPackets.size() || audioIndex < kAudioPacketCount) {
                 const int64_t videoPts = videoIndex < videoPackets.size()
                     ? videoPackets[videoIndex].pts : INT64_MAX;
-                const int64_t audioPts = audioIndex < 500
+                const int64_t audioPts = audioIndex < kAudioPacketCount
                     ? static_cast<int64_t>(audioIndex) * kAudioPacketDurationTicks
                     : INT64_MAX;
                 if (videoPts <= audioPts) {
