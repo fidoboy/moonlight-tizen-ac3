@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns:tizen="http://tizen.org/ns/widgets" xmlns="http://www.w3.org/ns/widgets"
+        id="https://github.com/fidoboy/moonlight-tizen-ac3.emssclock"
+        version="1.0.0" viewmodes="fullscreen">
+  <access origin="*" subdomains="true"/>
+  <tizen:application id="EmssDiag.EmssClock" package="EmssDiag" required_version="5.5"/>
+  <content src="index.html"/>
+  <description>Samsung WASM Player Low-Latency Clock Diagnostic</description>
+  <name>EMSS Clock Diagnostic</name>
+  <icon src="icon.png"/>
+  <tizen:profile name="tv-samsung"/>
+  <tizen:privilege name="http://tizen.org/privilege/internet"/>
+  <tizen:setting screen-orientation="landscape" context-menu="disable"
+                 background-support="disable" encryption="disable"
+                 install-location="auto" hwkey-event="enable"
+                 pointing-device-support="disable"/>
+</widget>

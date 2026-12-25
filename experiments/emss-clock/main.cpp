@@ -1,0 +1,210 @@
+#include <emscripten.h>
+#include <samsung/html/html_media_element.h>
+#include <samsung/html/html_media_element_listener.h>
+#include <samsung/wasm/elementary_media_stream_source.h>
+#include <samsung/wasm/elementary_media_stream_source_listener.h>
+#include <samsung/wasm/elementary_media_packet.h>
+#include <samsung/wasm/elementary_video_track_config.h>
+#include <samsung/wasm/elementary_audio_track_config.h>
+#include <samsung/wasm/elementary_media_track.h>
+#include <samsung/wasm/operation_result.h>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <vector>
+
+using Clock = std::chrono::steady_clock;
+using Seconds = samsung::wasm::Seconds;
+using Source = samsung::wasm::ElementaryMediaStreamSource;
+using OperationResult = samsung::wasm::OperationResult;
+
+namespace {
+constexpr int kSampleRate = 48000;
+constexpr int kAudioFrames = 960;
+constexpr double kVideoDuration = 1.0 / 30.0;
+constexpr double kAudioDuration = 0.020;
+
+class Diagnostic final : public samsung::wasm::ElementaryMediaStreamSourceListener {
+public:
+    samsung::html::HTMLMediaElement media{"wasm_module"};
+    std::unique_ptr<Source> source;
+    samsung::wasm::ElementaryMediaTrack videoTrack;
+    samsung::wasm::ElementaryMediaTrack audioTrack;
+    std::vector<uint8_t> videoSample;
+    std::vector<int16_t> pcm;
+    Clock::time_point epoch{};
+    bool initialized = false;
+    bool sourceOpen = false;
+    bool running = false;
+    int sequence = 0;
+
+    void OnSourceOpen() override { sourceOpen = true; emit("event,source_open"); }
+    void OnSourceOpenPending() override { emit("event,source_open_pending"); }
+    void OnSourceClosed() override { sourceOpen = false; emit("event,source_closed"); }
+
+    void emit(const std::string& line) {
+        EM_ASM({ if (window.diagLog) window.diagLog(UTF8ToString($0)); }, line.c_str());
+    }
+
+    int64_t localUs() const {
+        return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - epoch).count();
+    }
+
+    bool init() {
+        if (initialized) return true;
+        std::ifstream input("/sample.h264", std::ios::binary);
+        if (!input) { emit("error,missing_sample_h264"); return false; }
+        videoSample.assign(std::istreambuf_iterator<char>(input), {});
+        if (videoSample.empty()) { emit("error,empty_sample_h264"); return false; }
+
+        pcm.resize(kAudioFrames * 2);
+        for (int i = 0; i < kAudioFrames; ++i) {
+            const double phase = 2.0 * 3.141592653589793 * 440.0 * i / kSampleRate;
+            const int16_t sample = static_cast<int16_t>(std::sin(phase) * 5000.0);
+            pcm[i * 2] = sample;
+            pcm[i * 2 + 1] = sample;
+        }
+
+        source = std::make_unique<Source>(Source::LatencyMode::kLow, Source::RenderingMode::kMediaElement);
+        source->SetListener(this);
+        media.SetSrc(source.get());
+
+        const samsung::wasm::ElementaryVideoTrackConfig videoConfig{
+            "video/mp4; codecs=\"avc1.42E01E\"", {},
+            samsung::wasm::DecodingMode::kHardware, 64, 64, 30, 1
+        };
+        auto videoResult = source->AddTrack(videoConfig);
+        if (!videoResult) {
+            emit("error,video_add_track," + std::to_string(static_cast<int>(videoResult.operation_result)));
+            return false;
+        }
+        videoTrack = std::move(*videoResult);
+
+        const samsung::wasm::ElementaryAudioTrackConfig audioConfig{
+            "audio/webm; codecs=\"pcm\"", {},
+            samsung::wasm::DecodingMode::kHardware,
+            samsung::wasm::SampleFormat::kS16,
+            samsung::wasm::ChannelLayout::kStereo, kSampleRate
+        };
+        auto audioResult = source->AddTrack(audioConfig);
+        if (!audioResult) {
+            emit("error,audio_add_track," + std::to_string(static_cast<int>(audioResult.operation_result)));
+            return false;
+        }
+        audioTrack = std::move(*audioResult);
+
+        epoch = Clock::now();
+        source->Open([](OperationResult result) {
+            EM_ASM({ if (window.diagLog) window.diagLog("event,source_open_callback"); });
+        });
+        media.Play([](OperationResult result) {
+            EM_ASM({ if (window.diagLog) window.diagLog("event,play_callback"); });
+        });
+        initialized = true;
+        emit("event,pipeline_initializing");
+        return true;
+    }
+
+    double currentTime(bool& ok) {
+        auto result = media.GetCurrentTime();
+        ok = static_cast<bool>(result);
+        return ok ? (*result).count() : -1.0;
+    }
+
+    void logSample(const char* track, int64_t ptsUs, int64_t durationUs,
+                   int appendResult, double before, bool beforeOk,
+                   double after, bool afterOk, int64_t localBefore, int64_t localAfter) {
+        char line[512];
+        std::snprintf(line, sizeof(line),
+            "append,%d,%s,%lld,%lld,%lld,%d,%.6f,%d,%.6f,%d,%lld",
+            sequence++, track, static_cast<long long>(localBefore),
+            static_cast<long long>(ptsUs), static_cast<long long>(durationUs),
+            appendResult, before, beforeOk ? 1 : 0, after, afterOk ? 1 : 0,
+            static_cast<long long>(localAfter));
+        emit(line);
+    }
+
+    void appendVideo(int64_t ptsUs) {
+        bool beforeOk = false, afterOk = false;
+        const double before = currentTime(beforeOk);
+        const int64_t localBefore = localUs();
+        samsung::wasm::ElementaryMediaPacket packet{
+            Seconds{static_cast<double>(ptsUs) / 1000000.0},
+            Seconds{static_cast<double>(ptsUs) / 1000000.0},
+            Seconds{kVideoDuration}, true, videoSample.size(), videoSample.data(),
+            64, 64, 30, 1, samsung::wasm::kIgnoreSessionId
+        };
+        auto result = videoTrack.AppendPacketAsync(packet);
+        const double after = currentTime(afterOk);
+        logSample("video", ptsUs, 33333, result ? 0 : static_cast<int>(result.operation_result),
+                  before, beforeOk, after, afterOk, localBefore, localUs());
+    }
+
+    void appendAudio(int64_t ptsUs) {
+        bool beforeOk = false, afterOk = false;
+        const double before = currentTime(beforeOk);
+        const int64_t localBefore = localUs();
+        samsung::wasm::ElementaryMediaPacket packet{
+            Seconds{static_cast<double>(ptsUs) / 1000000.0},
+            Seconds{static_cast<double>(ptsUs) / 1000000.0},
+            Seconds{kAudioDuration}, true, pcm.size() * sizeof(int16_t),
+            reinterpret_cast<unsigned char*>(pcm.data()),
+            0, 0, 0, 1, samsung::wasm::kIgnoreSessionId
+        };
+        auto result = audioTrack.AppendPacketAsync(packet);
+        const double after = currentTime(afterOk);
+        logSample("audio", ptsUs, 20000, result ? 0 : static_cast<int>(result.operation_result),
+                  before, beforeOk, after, afterOk, localBefore, localUs());
+    }
+
+    void runScenario(int id) {
+        if (!initialized && !init()) return;
+        if (!sourceOpen) { emit("error,source_not_open_yet"); return; }
+        if (running) { emit("error,scenario_already_running"); return; }
+        running = true;
+        sequence = 0;
+        emit("scenario," + std::to_string(id));
+        if (id == 1) {
+            appendVideo(0); appendAudio(0);
+            appendAudio(20000); appendVideo(33333);
+            appendAudio(40000); appendVideo(66666);
+        } else if (id == 2) {
+            appendVideo(100000); appendVideo(116000);
+            appendAudio(80000); appendVideo(133000);
+            appendAudio(90000); appendAudio(110000);
+        } else if (id == 3) {
+            appendAudio(0); appendVideo(0);
+            appendVideo(33333); appendAudio(20000);
+            appendAudio(40000); appendVideo(66666);
+        } else {
+            emit("error,unknown_scenario");
+        }
+        bool ok = false;
+        const double finalTime = currentTime(ok);
+        emit("scenario_end," + std::to_string(id) + "," + (ok ? std::to_string(finalTime) : "error"));
+        running = false;
+    }
+};
+
+Diagnostic g_diag;
+}
+
+extern "C" {
+EMSCRIPTEN_KEEPALIVE int diagInit() { return g_diag.init() ? 0 : -1; }
+EMSCRIPTEN_KEEPALIVE void diagRunScenario(int scenario) { g_diag.runScenario(scenario); }
+EMSCRIPTEN_KEEPALIVE double diagGetCurrentTime() {
+    bool ok = false;
+    const double value = g_diag.currentTime(ok);
+    return ok ? value : -1.0;
+}
+}
+
+int main() {
+    g_diag.epoch = Clock::now();
+    return 0;
+}

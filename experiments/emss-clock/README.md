@@ -1,0 +1,30 @@
+# EMSS Low-Latency Clock Diagnostic
+
+This is an isolated Samsung Tizen WASM Player experiment. It does not link Moonlight,
+ESPlus Player, WMP, network streaming, or Moonlight's pacing/synchronization code.
+
+## Test matrix
+
+- A — ordered PTS: audio and video packets use a common increasing timeline.
+- B — cross-track older PTS: each track remains monotonic, but audio packets are
+  appended after video packets with lower PTS values.
+- C — reverse append order: same timestamps as A, with audio/video call order inverted.
+
+The video fixture is a valid H.264 Baseline IDR access unit generated during the build.
+It is intentionally repeated as keyframes so no inter-frame reference or B-frame
+reordering affects the timing experiment. Audio is stereo S16 PCM generated in memory
+at 48 kHz.
+
+The CSV records local monotonic time, packet PTS/DTS/duration, immediate append result,
+and HTMLMediaElement GetCurrentTime before and after each append. These readings are
+pipeline-clock observations, not measurements of physical display or speaker output.
+
+## Build and TV procedure
+
+The dedicated GitHub Actions workflow uses the existing
+ghcr.io/fidoboy/moonlight-tizen-build-env:6.1-v6 image to compile and sign a development
+WGT. It does not invoke or modify the Moonlight build/release workflows.
+
+Install the WGT on a Samsung TV with WASM Player support. Launch the app, wait for
+"EMSS source open", run A, B and C separately, and export the CSV after each run.
+Record the TV model, Tizen version and WASM Player API version alongside the CSV.

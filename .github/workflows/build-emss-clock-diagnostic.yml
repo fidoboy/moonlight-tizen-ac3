@@ -1,0 +1,80 @@
+name: Build EMSS Clock Diagnostic WGT
+
+on:
+  push:
+    branches:
+      - experiment/emss-clock-diagnostics
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out diagnostic branch
+        uses: actions/checkout@v7
+        with:
+          ref: experiment/emss-clock-diagnostics
+          persist-credentials: false
+
+      - name: Generate a valid H.264 IDR fixture
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y ffmpeg
+          mkdir -p experiments/emss-clock
+          ffmpeg -hide_banner -loglevel error -f lavfi \
+            -i color=c=0x336699:s=64x64:r=1 -frames:v 1 \
+            -c:v libx264 -profile:v baseline -level:v 3.0 \
+            -preset ultrafast -tune zerolatency \
+            -x264-params keyint=1:repeat-headers=1 \
+            -f h264 experiments/emss-clock/sample.h264
+          test -s experiments/emss-clock/sample.h264
+
+      - name: Authenticate to GHCR and pull the established v6 image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker pull ghcr.io/fidoboy/moonlight-tizen-build-env:6.1-v6
+
+      - name: Compile WASM and package a development-signed WGT
+        run: |
+          set -euo pipefail
+          image=ghcr.io/fidoboy/moonlight-tizen-build-env:6.1-v6
+          docker run --rm --user root \
+            -v "$GITHUB_WORKSPACE:/workspace" -w /workspace/experiments/emss-clock \
+            "$image" bash -lc '
+              set -euo pipefail
+              EMSDK=/opt/emscripten-release-bundle/emsdk
+              source "$EMSDK/emsdk_env.sh"
+              test -s sample.h264
+              em++ -std=c++17 -O2 -s WASM=1 -s ENVIRONMENT_MAY_BE_TIZEN \
+                -s NO_EXIT_RUNTIME=1 -s ALLOW_MEMORY_GROWTH=1 \
+                -s EXPORTED_RUNTIME_METHODS=ccall \
+                --preload-file sample.h264@/sample.h264 \
+                main.cpp -o emss-clock.js
+              test -s emss-clock.js && test -s emss-clock.wasm && test -s emss-clock.data
+              tizen cli-config profiles.path=/home/moonlight/tizen-studio-data/profile/profiles.xml
+              tizen package -t wgt -s Moonlight -- .
+              mapfile -t packages < <(find . -maxdepth 1 -type f -name "*.wgt" -print)
+              test "${#packages[@]}" -eq 1
+              mkdir -p /workspace/dist
+              cp "${packages[0]}" /workspace/dist/EMSS-Clock-Diagnostic.wgt
+              sha256sum /workspace/dist/EMSS-Clock-Diagnostic.wgt > /workspace/dist/SHA256SUMS
+            '
+
+      - name: Upload diagnostic WGT
+        uses: actions/upload-artifact@v7
+        with:
+          name: EMSS-Clock-Diagnostic-WGT
+          path: |
+            dist/EMSS-Clock-Diagnostic.wgt
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
