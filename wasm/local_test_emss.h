@@ -18,6 +18,16 @@ extern "C" {
  * audio_codec: 1 = AC-3, 2 = Opus.
  * audio_backend: 0 = EMSS, 1 = WebAudio, 2 = disabled.
  */
+/* Negative start results:
+ * -1 busy; -2 selected audio backend is not EMSS; -3 unsupported codec;
+ * -4 unsupported channel count; -5 missing audio settings; -6 invalid packet
+ * index or fixture size; -7 invalid H.264 SPS; -8 Opus with optical output
+ * (the selected route requires E-AC-3); -9 Opus software/PCM route cannot
+ * accept compressed packets directly; -10 EMSS unavailable; -11 invalid
+ * channel layout; -12 selected decoding mode unavailable on this API level;
+ * -13 source creation; -14 source listener; -15 media attachment;
+ * -16 feeder initialization; -17 worker creation.
+ */
 int ml_local_emss_test_start(
     const uint8_t *video_data, size_t video_size, const char *video_index_json,
     const uint8_t *audio_data, size_t audio_size, const char *audio_index_json,
