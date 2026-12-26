@@ -5,19 +5,21 @@ ESPlus Player, WMP, network streaming, or Moonlight's pacing/synchronization cod
 
 ## Test matrix
 
-- A — full real-time fixture: all 600 real H.264 access units and 500 synthetic PCM
+- A — normal delivery (1×): all 600 real H.264 access units and 500 synthetic PCM
   packets are interleaved by PTS and scheduled against a monotonic wall-clock timeline.
-- B — video-first startup burst: the first six real video packets are appended
-  consecutively, followed immediately by the first three audio packets. The remaining
-  packets are then sent for the full fixture duration using a shared PTS-ordered schedule.
-- C — audio-first startup burst: the same three audio and six video packets are
-  appended consecutively in the reverse track order. The remaining packets use exactly
-  the same PTS order and pacing as B. Both scenarios send all 600 video access units
-  and all 500 audio packets (1,100 appends total), preserving every packet's original
-  PTS, DTS, duration and payload. Only the order of the first nine API calls differs.
-  The paced tail is rebased to the instant the initial burst finishes, with relative
-  deadlines derived from the first tail packet's PTS; this avoids a catch-up burst
-  after the initial calls.
+- B — fast delivery (2×): the same 1,100 packets are delivered in PTS order, with
+  wall-clock deadlines compressed to half the normal intervals. The complete media
+  timeline and all packet timestamps remain unchanged.
+- C — slow delivery (0.5×): the same 1,100 packets are delivered in PTS order, with
+  wall-clock deadlines expanded to twice the normal intervals. The complete media
+  timeline and all packet timestamps remain unchanged.
+
+Each scenario uses a fresh EMSS source and submits the same 600 video and 500 audio
+packets in the same interleaved PTS order. Only the wall-clock delivery cadence changes.
+The first packet is submitted immediately; subsequent deadlines are derived from the
+original packet PTS relative to the scenario start, multiplied by the scenario's
+delivery-time scale (1×, 0.5× or 2×). PTS, DTS, duration, keyframe flags and payloads
+are never scaled or rewritten.
 
 The primary video fixture is the 600-access-unit H.264 Annex B stream in
 `media/test-video-1080p-5994.h264`. The accompanying
@@ -79,13 +81,21 @@ the source. The worker resumes track registration only after the replacement sou
 has been attached and has reached the closed state. Further button presses during
 replacement overwrite the pending scenario; the most recent request runs next.
 
-A is the ten-second interleaved reference. B and C are also full-duration
-playback tests: each begins with the same nine-packet burst, differing only in whether
-video or audio calls come first, and then continues with the identical PTS-ordered,
-paced remainder. This makes the initial call order the only designed difference
-between B and C. The CSV records scenario lifecycle, once-per-second pipeline-clock
-samples, and aggregate packet-append results. It deliberately does not emit one log
-line per packet, so logging and DOM updates are removed from the packet-delivery path.
+A is the ten-second reference. B submits the same media timeline in approximately
+five seconds; C submits it in approximately twenty seconds. After the final packet
+submission, every scenario waits a further five seconds without appending packets.
+During this post-submission interval, the main thread continues sampling
+GetCurrentTime() once per second. The CSV marks scenario start (including delivery
+rate and local monotonic start time), the end of packet submission, the five-second
+observation completion, and aggregate append results. This allows clock samples to
+be aligned both to scenario start and to the final packet submission. Do not start
+another scenario until the current scenario reports scenario_end; doing so cancels
+the current run and its observation interval.
+
+The experiment deliberately does not emit one log line per packet, so logging and
+DOM updates are removed from the packet-delivery path. The delivery-rate variants
+change only worker wall-clock deadlines; all packet timestamps and media data remain
+identical.
 
 ## Build and TV procedure
 
