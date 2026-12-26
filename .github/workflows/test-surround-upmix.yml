@@ -77,6 +77,20 @@ jobs:
           cc -std=c99 -Wall -Wextra -Werror -pthread -Imoonlight-common-c/src -Iwmp/engine/mlclient -Iwmp/service/src -Iopus/include wmp/tests/wmp_audio_passthrough_test.c -o /tmp/wmp-audio-passthrough-test
           /tmp/wmp-audio-passthrough-test
 
+
+  test-local-media-engines:
+    name: Test local EMSS and ESPlus engines
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run local media engine lifecycle and integration harnesses
+        run: bash tests/test-local-media-engines.sh
+
   characterize-surround-upmix:
     name: Build FFmpeg and run surround upmix characterization
     runs-on: ubuntu-24.04
