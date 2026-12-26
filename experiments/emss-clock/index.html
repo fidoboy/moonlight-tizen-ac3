@@ -20,11 +20,12 @@ button:focus,button.active{outline:4px solid #fff;outline-offset:3px;background:
 <h1>EMSS Low-Latency Clock Diagnostics</h1>
 <p>Independent test application. No Moonlight pacing or A/V synchronization logic is used.</p>
 <div id="status">Preparing local diagnostic storage…</div>
-<div id="input-status">Button presses: A=0 B=0 C=0</div>
+<div id="input-status">Button presses: A=0 B=0 C=0 D=0</div>
 <div id="event-status">Last input: none</div>
 <button id="buttonA" type="button">A — uniform delivery (1×)</button>
-<button id="buttonB" type="button">B — sinusoidal timing variation (±2 ms)</button>
-<button id="buttonC" type="button">C — sinusoidal timing variation (±4 ms)</button>
+<button id="buttonB" type="button">B — sinusoidal timing variation (±8 ms)</button>
+<button id="buttonC" type="button">C — sinusoidal timing variation (±16 ms)</button>
+<button id="buttonD" type="button">D — sinusoidal timing variation (±24 ms)</button>
 <button id="buttonExit" type="button">Exit</button>
 <pre id="log"></pre>
 </div>
@@ -34,7 +35,7 @@ var lastDisplayedSampleUs = null;
 var diagnosticStream = null;
 var pendingLogLines = [];
 var diagnosticFilePath = "";
-var buttonPressCounts = {1:0, 2:0, 3:0};
+var buttonPressCounts = {1:0, 2:0, 3:0, 4:0};
 
 function setStatus(message) {
   document.getElementById("status").textContent = message;
@@ -110,10 +111,11 @@ function diagLog(line) {
     setStatus("Worker error: " + text.substring("worker_error,".length));
 }
 function runScenarioButton(id) {
-  var label = id === 1 ? "A" : (id === 2 ? "B" : "C");
+  var label = id === 1 ? "A" : (id === 2 ? "B" : (id === 3 ? "C" : "D"));
   buttonPressCounts[id]++;
   var countText = "Button presses: A=" + buttonPressCounts[1] +
-    " B=" + buttonPressCounts[2] + " C=" + buttonPressCounts[3];
+    " B=" + buttonPressCounts[2] + " C=" + buttonPressCounts[3] +
+    " D=" + buttonPressCounts[4];
   document.getElementById("input-status").textContent = countText + " | last: " + label;
   diagLog("ui_button_press," + id + "," + label + "," + buttonPressCounts[id]);
   try {
@@ -158,7 +160,7 @@ function setActiveButton(index) {
 for (var buttonIndex = 0; buttonIndex < diagnosticButtons.length; buttonIndex++) {
   (function(index) {
     diagnosticButtons[index].addEventListener("click", function() {
-      if (index === 3)
+      if (index === 4)
         exitApp();
       else
         runScenarioButton(index + 1);
@@ -175,7 +177,7 @@ function handleRemoteKey(event) {
     setActiveButton(activeButtonIndex + 1);
   } else if (key === 13 || key === 32) {
     event.preventDefault();
-    if (activeButtonIndex === 3)
+    if (activeButtonIndex === 4)
       exitApp();
     else
       runScenarioButton(activeButtonIndex + 1);
