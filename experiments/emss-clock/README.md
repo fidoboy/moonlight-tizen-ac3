@@ -62,14 +62,21 @@ worker, so there is no cross-worker synchronization or timer chain. Packet deliv
 uses `AppendPacketAsync()` from the worker. The worker does not call JavaScript,
 write stdout, update the DOM, or query `GetCurrentTime()` per packet.
 
-The main thread performs lightweight lifecycle polling and samples
-`GetCurrentTime()` every 50 ms while playback is initialized. The CSV stores every
-sample, while the on-screen log throttles sample display to avoid excessive DOM
-updates. This clock is a pipeline-clock observation, not a measurement of physical
+The main thread performs lightweight lifecycle polling every 5 ms and samples
+`GetCurrentTime()` at a 10 ms target interval while playback is initialized. Both
+are timer-driven and therefore best-effort; the CSV timestamps each sample so the
+actual interval can be verified rather than assumed. The faster sampling is intended
+to test whether the media clock exposes timing variation at the 4 Hz modulation
+frequency; it does not presume that the API's returned clock has millisecond
+resolution. The CSV stores every sample. This clock is a pipeline-clock observation, not a measurement of physical
 display or speaker output. Synchronous append acceptance/errors are scenario-specific.
-The worker also reports mean and maximum delivery-deadline lateness, aggregated over
-all packet submissions; these metrics indicate scheduler execution error relative to
-the requested deadlines, not decoder or presentation latency. Track
+The worker reports mean and maximum delivery-deadline lateness, plus aggregate
+absolute interval error between actual consecutive packet-submission instants and
+the corresponding consecutive scheduled deadlines. Interval-error mean, RMS,
+maximum, p95 and p99 are reported. These metrics quantify how faithfully the worker
+realized the requested schedule; they do not measure decoder or presentation
+latency. They also let the results distinguish intentional sinusoidal modulation
+from additional scheduler error. No per-packet log entries are emitted. Track
 `OnAppendError()` callbacks are asynchronous, so the CSV reports their cumulative
 observed count and last observed error at summary time; that snapshot is not a
 guaranteed final count for the scenario and must not be attributed to an individual
