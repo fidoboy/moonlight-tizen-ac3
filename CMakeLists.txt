@@ -357,6 +357,7 @@ set(EMSCRIPTEN_OUTPUT_FILES
 install(TARGETS moonlight-wasm RUNTIME DESTINATION widget)
 install(FILES ${EMSCRIPTEN_OUTPUT_FILES} DESTINATION widget OPTIONAL)
 install(DIRECTORY wasm/static DESTINATION widget)
+install(FILES res/LFE-SBR-5.1.mp4 DESTINATION widget/static/res)
 install(DIRECTORY wasm/platform DESTINATION widget)
 install(DIRECTORY res/service DESTINATION widget)
 install(FILES wasm/index.html DESTINATION widget)
