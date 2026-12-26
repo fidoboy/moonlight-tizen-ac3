@@ -295,6 +295,26 @@ public:
         if (!parseVideoDescription(m_videoData, m_videoPackets, m_videoDescription))
             return -7;
 
+        // EMSS timestamps must share one non-negative timeline. Keep the
+        // original A/V offset by subtracting the earliest decode/presentation
+        // timestamp across both streams, as the ESPlus path does.
+        if (m_videoPackets.empty() || m_audioPackets.empty()) return -20;
+        int64_t timestampOriginUs = std::min(
+            m_videoPackets.front().dts_us, m_audioPackets.front().pts_us);
+        for (auto& packet : m_videoPackets) {
+            if ((timestampOriginUs < 0 && packet.pts_us > INT64_MAX + timestampOriginUs) ||
+                (timestampOriginUs < 0 && packet.dts_us > INT64_MAX + timestampOriginUs))
+                return -21;
+            packet.pts_us -= timestampOriginUs;
+            packet.dts_us -= timestampOriginUs;
+        }
+        for (auto& packet : m_audioPackets) {
+            if (timestampOriginUs < 0 && packet.pts_us > INT64_MAX + timestampOriginUs)
+                return -21;
+            packet.pts_us -= timestampOriginUs;
+            packet.dts_us -= timestampOriginUs;
+        }
+
         if (audioCodec == 2 && opticalOutputEnabled) return -8;
         std::string mode(playbackMode);
         // Resolve legacy preferences exactly as the regular EMSS setup does,
