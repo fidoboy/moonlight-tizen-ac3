@@ -1124,7 +1124,8 @@ public:
         {
             std::lock_guard<std::mutex> lock(stateMutex);
             pendingScenario = id;
-            if (scenarioHasRun.load() && initialized.load() &&
+            const bool sourceModeChange = activeSourceMode.load() != mode;
+            if ((scenarioHasRun.load() || sourceModeChange) &&
                 !restartInProgress.exchange(true)) {
                 initialized.store(false);
                 restartRequested = true;
