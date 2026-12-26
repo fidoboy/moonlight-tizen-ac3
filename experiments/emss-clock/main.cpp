@@ -84,23 +84,11 @@ class Diagnostic final : public samsung::wasm::ElementaryMediaStreamSourceListen
 public:
     class TrackEvents final : public samsung::wasm::ElementaryMediaTrackListener {
     public:
-        TrackEvents(Diagnostic* owner, bool isVideo, uint64_t generation)
-            : owner_(owner), isVideo_(isVideo), generation_(generation) {}
-
-        void OnTrackOpen() override {
-            owner_->setTrackOpen(isVideo_, true, generation_);
-        }
-        void OnTrackClosed(samsung::wasm::ElementaryMediaTrack::CloseReason) override {
-            owner_->setTrackOpen(isVideo_, false, generation_);
-        }
-        void OnSessionIdChanged(SessionId sessionId) override {
-            owner_->setTrackSession(isVideo_, sessionId, generation_);
-        }
-        void OnAppendError(OperationResult result) override {
-            if (generation_ != owner_->trackGeneration.load()) return;
-            owner_->appendCallbackErrors.fetch_add(1);
-            owner_->lastAppendCallbackError.store(static_cast<int>(result));
-        }
+        TrackEvents(Diagnostic* owner, bool isVideo, uint64_t generation);
+        void OnTrackOpen() override;
+        void OnTrackClosed(samsung::wasm::ElementaryMediaTrack::CloseReason) override;
+        void OnSessionIdChanged(SessionId sessionId) override;
+        void OnAppendError(OperationResult result) override;
     private:
         Diagnostic* owner_;
         bool isVideo_;
@@ -1005,6 +993,29 @@ public:
         emit("scenario_request," + std::to_string(id));
     }
 };
+
+Diagnostic::TrackEvents::TrackEvents(
+    Diagnostic* owner, bool isVideo, uint64_t generation)
+    : owner_(owner), isVideo_(isVideo), generation_(generation) {}
+
+void Diagnostic::TrackEvents::OnTrackOpen() {
+    owner_->setTrackOpen(isVideo_, true, generation_);
+}
+
+void Diagnostic::TrackEvents::OnTrackClosed(
+    samsung::wasm::ElementaryMediaTrack::CloseReason) {
+    owner_->setTrackOpen(isVideo_, false, generation_);
+}
+
+void Diagnostic::TrackEvents::OnSessionIdChanged(SessionId sessionId) {
+    owner_->setTrackSession(isVideo_, sessionId, generation_);
+}
+
+void Diagnostic::TrackEvents::OnAppendError(OperationResult result) {
+    if (generation_ != owner_->trackGeneration.load()) return;
+    owner_->appendCallbackErrors.fetch_add(1);
+    owner_->lastAppendCallbackError.store(static_cast<int>(result));
+}
 
 Diagnostic g_diag;
 }
