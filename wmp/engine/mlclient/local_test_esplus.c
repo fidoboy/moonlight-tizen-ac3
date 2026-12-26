@@ -962,7 +962,8 @@ static int validate_input(local_esplus_test *test,
                           size_t audio_count, int audio_codec,
                           int audio_channels, int audio_sample_rate,
                           const uint8_t *audio_codec_data,
-                          size_t audio_codec_data_size, int audio_direct)
+                          size_t audio_codec_data_size, int audio_direct,
+                          int optical_output_enabled)
 {
     size_t i;
     int64_t origin, maximum_pts;
