@@ -443,6 +443,10 @@ private:
             ml_local_test_feeder_destroy(&self->m_feeder);
             self->m_feederInitialized = false;
         }
+        std::vector<uint8_t>().swap(self->m_videoData);
+        std::vector<uint8_t>().swap(self->m_audioData);
+        std::vector<ml_local_test_packet>().swap(self->m_videoPackets);
+        std::vector<ml_local_test_packet>().swap(self->m_audioPackets);
         self->m_state.store(self->m_workerResult == 0 ? kFinished : kFailed);
         self->m_polling = false;
     }
