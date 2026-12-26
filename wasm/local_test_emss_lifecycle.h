@@ -12,6 +12,17 @@
 template <typename SessionId>
 class EmssLifecycleEvents {
 public:
+    void reset() {
+        source_open_.store(false, std::memory_order_release);
+        source_closed_.store(false, std::memory_order_release);
+        audio_open_.store(false, std::memory_order_release);
+        video_open_.store(false, std::memory_order_release);
+        audio_session_ready_.store(false, std::memory_order_release);
+        video_session_ready_.store(false, std::memory_order_release);
+        audio_session_.store(0, std::memory_order_release);
+        video_session_.store(0, std::memory_order_release);
+        append_error_.store(0, std::memory_order_release);
+    }
     void source_opened() {
         source_closed_.store(false, std::memory_order_release);
         source_open_.store(true, std::memory_order_release);
