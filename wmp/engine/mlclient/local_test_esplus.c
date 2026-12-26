@@ -108,6 +108,11 @@ typedef struct {
     int audio_codec;
     int audio_channels;
     int audio_sample_rate;
+    int legacy_mode_enabled;
+    int game_mode_enabled;
+    int audio_sync_enabled;
+    int video_sync_enabled;
+    int disable_preroll;
     uint8_t *audio_codec_data;
     size_t audio_codec_data_size;
     local_video_description video;
@@ -624,6 +629,47 @@ static int submit_packet(void *opaque, const ml_local_test_packet *packet)
     return -1;
 }
 
+enum {
+    LOCAL_ESPLUS_LOW_LATENCY_AUDIO = 0x0001,
+    LOCAL_ESPLUS_LOW_LATENCY_VIDEO = 0x0010,
+    LOCAL_ESPLUS_LOW_LATENCY_DISABLE_SYNC = 0x0100,
+    LOCAL_ESPLUS_LOW_LATENCY_DISABLE_PREROLL = 0x0200,
+    LOCAL_ESPLUS_LOW_LATENCY_GAME_MODE = 0x2000
+};
+
+static void configure_player_options(local_esplus_test *test,
+                                     int legacy_mode, int game_mode,
+                                     int audio_sync, int video_sync)
+{
+    int modern_mode;
+    int selected_mode = 0;
+    int raw_status = INT_MIN;
+    wmp_esplus_call_result_t result;
+
+    test->disable_preroll = 0;
+    if (test->api.selected_family != WMP_ESPLUS_FAMILY_SET)
+        return;
+
+    modern_mode = LOCAL_ESPLUS_LOW_LATENCY_VIDEO |
+        LOCAL_ESPLUS_LOW_LATENCY_DISABLE_PREROLL |
+        (game_mode ? LOCAL_ESPLUS_LOW_LATENCY_GAME_MODE : 0) |
+        (audio_sync ? LOCAL_ESPLUS_LOW_LATENCY_AUDIO : 0) |
+        (video_sync ? 0 : LOCAL_ESPLUS_LOW_LATENCY_DISABLE_SYNC);
+
+    selected_mode = legacy_mode ? 0 : modern_mode;
+    result = wmp_esplus_adapter_set_low_latency_mode(
+        &test->adapter, selected_mode, &raw_status);
+    if (result.status != WMP_ESPLUS_CALL_SUCCESS &&
+        !legacy_mode && game_mode) {
+        selected_mode = modern_mode & ~LOCAL_ESPLUS_LOW_LATENCY_GAME_MODE;
+        result = wmp_esplus_adapter_set_low_latency_mode(
+            &test->adapter, selected_mode, &raw_status);
+    }
+    if (result.status == WMP_ESPLUS_CALL_SUCCESS &&
+        (selected_mode & LOCAL_ESPLUS_LOW_LATENCY_DISABLE_PREROLL))
+        test->disable_preroll = 1;
+}
+
 static int register_streams(local_esplus_test *test)
 {
     wmp_esplus_video_info_t video_info;
@@ -739,6 +785,10 @@ static void *worker_main(void *opaque)
         goto done;
     }
     test->opened = 1;
+    configure_player_options(test, test->legacy_mode_enabled,
+                             test->game_mode_enabled,
+                             test->audio_sync_enabled,
+                             test->video_sync_enabled);
 
     if (create_video_window(test) != 0) {
         set_error(test, "esplus_video_window_failed", -1);
@@ -746,7 +796,8 @@ static void *worker_main(void *opaque)
     }
     if (register_streams(test) != 0) goto done;
 
-    if (!wait_for(test, ready_predicate, LOCAL_ESPLUS_SETUP_TIMEOUT_MS)) {
+    if (!test->disable_preroll &&
+        !wait_for(test, ready_predicate, LOCAL_ESPLUS_SETUP_TIMEOUT_MS)) {
         if (!atomic_load_explicit(&test->stop_requested, memory_order_acquire) &&
             atomic_load_explicit(&test->error_code, memory_order_acquire) == 0)
             set_error(test, "esplus_ready_to_prepare_timeout", -1);
@@ -839,6 +890,7 @@ static int validate_input(local_esplus_test *test,
     if (audio_codec != 1 && audio_codec != 2) return -3;
     if (audio_channels != 2 && audio_channels != 6 && audio_channels != 8)
         return -4;
+    if (audio_codec == 1 && audio_channels == 8) return -12;
     if (audio_sample_rate != 48000) return -5;
     if (audio_codec == 2 &&
         (audio_codec_data_size > UINT32_MAX ||
@@ -891,7 +943,8 @@ int ml_local_esplus_test_start(
     const ml_local_esplus_packet_index *audio_index, size_t audio_count,
     int audio_codec, int audio_channels, int audio_sample_rate,
     const uint8_t *audio_codec_data, size_t audio_codec_data_size,
-    int audio_direct)
+    int audio_direct, int legacy_mode_enabled, int game_mode_enabled,
+    int audio_sync_enabled, int video_sync_enabled)
 {
     int rc;
     pthread_mutex_lock(&g_test.control_mutex);
@@ -916,6 +969,10 @@ int ml_local_esplus_test_start(
     g_test.bound = 0;
     g_test.player = NULL;
     g_test.video_submitted = 0;
+    g_test.legacy_mode_enabled = legacy_mode_enabled != 0;
+    g_test.game_mode_enabled = game_mode_enabled != 0;
+    g_test.audio_sync_enabled = audio_sync_enabled != 0;
+    g_test.video_sync_enabled = video_sync_enabled != 0;
     pthread_mutex_unlock(&g_test.state_mutex);
     atomic_store_explicit(&g_test.error_code, 0, memory_order_release);
     atomic_store_explicit(&g_test.stop_requested, 0, memory_order_release);
@@ -927,6 +984,7 @@ int ml_local_esplus_test_start(
                         audio_codec, audio_channels, audio_sample_rate,
                         audio_codec_data, audio_codec_data_size, audio_direct);
     if (rc != 0) {
+        set_error(&g_test, "invalid_local_test_input", rc);
         cleanup_payloads(&g_test);
         atomic_store_explicit(&g_test.state, LOCAL_ESPLUS_FAILED, memory_order_release);
         atomic_store_explicit(&g_test.worker_finished, 1, memory_order_release);
