@@ -62,20 +62,40 @@ def ticks_to_us(value: Any, time_base: Fraction, label: str) -> int:
     return int(rounded)
 
 
+def parse_ffprobe_hex_dump(text: str) -> bytes:
+    """Parse FFprobe's offset-prefixed hex dump, including a partial final byte."""
+    chunks: list[str] = []
+    for line in text.splitlines():
+        match = re.match(r"^\s*[0-9a-fA-F]+:\s*(.*)$", line)
+        if not match:
+            continue
+        # FFprobe separates the optional ASCII column with two spaces.
+        hex_column = match.group(1).split("  ", 1)[0]
+        compact = re.sub(r"\s+", "", hex_column)
+        if not compact:
+            continue
+        if len(compact) % 2 or not re.fullmatch(r"[0-9a-fA-F]+", compact):
+            raise RuntimeError("Volcado hexadecimal de FFprobe no válido")
+        chunks.append(compact)
+    if not chunks:
+        raise RuntimeError("No se pudo interpretar la extradata hexadecimal de Opus")
+    return bytes.fromhex("".join(chunks))
+
+
 def ffprobe_extradata_hex(stream: dict[str, Any]) -> bytes:
     text = stream.get("extradata")
     if not text:
         raise RuntimeError("FFprobe no ha proporcionado extradata para la pista Opus")
-    chunks: list[str] = []
-    for line in text.splitlines():
-        match = re.match(r"^\s*[0-9a-fA-F]+:\s*((?:[0-9a-fA-F]{4}\s*)+)", line)
-        if match:
-            chunks.append(re.sub(r"\s+", "", match.group(1)))
-    if not chunks:
-        raise RuntimeError("No se pudo interpretar la extradata hexadecimal de Opus")
-    data = bytes.fromhex("".join(chunks))
-    if not data.startswith(b"OpusHead"):
-        raise RuntimeError("La extradata de Opus no comienza por OpusHead")
+    data = parse_ffprobe_hex_dump(text)
+    if not data.startswith(b"OpusHead") or len(data) < 19:
+        raise RuntimeError("La extradata de Opus no contiene un OpusHead válido")
+    channels, mapping_family = data[9], data[18]
+    expected_size = 19 if mapping_family == 0 else (
+        21 + channels if mapping_family == 1 else -1)
+    if expected_size < 0 or len(data) != expected_size:
+        raise RuntimeError(
+            f"OpusHead truncado o no compatible: {len(data)} bytes; "
+            f"se esperaban {expected_size}")
     return data
 
 
