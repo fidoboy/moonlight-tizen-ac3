@@ -105,6 +105,7 @@ public:
     std::vector<VideoPacket> videoPackets;
     std::vector<int16_t> pcm;
     std::vector<Step> steps;
+    size_t pacedTailStartIndex = 0;
 
     std::atomic<bool> sourceOpen{false};
     std::atomic<bool> sourceClosed{false};
@@ -333,8 +334,8 @@ public:
                 ",accepted=" + std::to_string(self->completedAppendCount.load()) +
                 ",errors=" + std::to_string(self->completedAppendErrors.load()) +
                 ",first_error=" + std::to_string(self->completedFirstAppendError.load()) +
-                ",callback_errors=" + std::to_string(self->appendCallbackErrors.exchange(0)) +
-                ",last_callback_error=" + std::to_string(self->lastAppendCallbackError.exchange(0)));
+                ",callback_errors_observed_total=" + std::to_string(self->appendCallbackErrors.load()) +
+                ",last_callback_error_observed=" + std::to_string(self->lastAppendCallbackError.load()));
         }
 
         if (self->initialized.load()) {
@@ -649,6 +650,7 @@ public:
 
     bool buildScenario(int id) {
         steps.clear();
+        pacedTailStartIndex = 0;
         if (id == 1) {
             size_t videoIndex = 0;
             size_t audioIndex = 0;
@@ -666,26 +668,55 @@ public:
                     ++audioIndex;
                 }
             }
-        } else if (id == 2) {
-            // Burst probe: preserve each track's original timestamps, but do not
-            // pace calls between tracks. Only call order differs from scenario C.
-            for (size_t i = 0; i < 6; ++i) {
-                const auto& packet = videoPackets[i];
-                steps.push_back({true, i, packet.pts, 0});
+        } else if (id == 2 || id == 3) {
+            // The first nine calls form the only ordering difference between B and C.
+            if (id == 2) {
+                for (size_t i = 0; i < 6; ++i) {
+                    const auto& packet = videoPackets[i];
+                    steps.push_back({true, i, packet.pts, 0});
+                }
+                for (size_t i = 0; i < 3; ++i) {
+                    const int64_t pts = static_cast<int64_t>(i) * kAudioPacketDurationTicks;
+                    steps.push_back({false, i, pts, 0});
+                }
+            } else {
+                for (size_t i = 0; i < 3; ++i) {
+                    const int64_t pts = static_cast<int64_t>(i) * kAudioPacketDurationTicks;
+                    steps.push_back({false, i, pts, 0});
+                }
+                for (size_t i = 0; i < 6; ++i) {
+                    const auto& packet = videoPackets[i];
+                    steps.push_back({true, i, packet.pts, 0});
+                }
             }
-            for (size_t i = 0; i < 3; ++i) {
-                const int64_t pts = static_cast<int64_t>(i) * kAudioPacketDurationTicks;
-                steps.push_back({false, i, pts, 0});
-            }
-        } else if (id == 3) {
-            // Same nine packets as B, with audio/video call order reversed.
-            for (size_t i = 0; i < 3; ++i) {
-                const int64_t pts = static_cast<int64_t>(i) * kAudioPacketDurationTicks;
-                steps.push_back({false, i, pts, 0});
-            }
-            for (size_t i = 0; i < 6; ++i) {
-                const auto& packet = videoPackets[i];
-                steps.push_back({true, i, packet.pts, 0});
+
+            // After the burst, B and C share the exact same PTS-ordered tail.
+            // Rebase its wall-clock schedule at the end of the burst so that
+            // the tail is paced rather than sent as a catch-up burst.
+            pacedTailStartIndex = steps.size();
+            const size_t firstVideoTail = 6;
+            const size_t firstAudioTail = 3;
+            const int64_t firstVideoPts = videoPackets[firstVideoTail].pts;
+            const int64_t firstAudioPts =
+                static_cast<int64_t>(firstAudioTail) * kAudioPacketDurationTicks;
+            const int64_t firstTailPts = std::min(firstVideoPts, firstAudioPts);
+            size_t videoIndex = firstVideoTail;
+            size_t audioIndex = firstAudioTail;
+            while (videoIndex < videoPackets.size() || audioIndex < kAudioPacketCount) {
+                const int64_t videoPts = videoIndex < videoPackets.size()
+                    ? videoPackets[videoIndex].pts : std::numeric_limits<int64_t>::max();
+                const int64_t audioPts = audioIndex < kAudioPacketCount
+                    ? static_cast<int64_t>(audioIndex) * kAudioPacketDurationTicks
+                    : INT64_MAX;
+                if (videoPts <= audioPts) {
+                    steps.push_back({true, videoIndex, videoPts,
+                        ticksToUs(videoPts - firstTailPts)});
+                    ++videoIndex;
+                } else {
+                    steps.push_back({false, audioIndex, audioPts,
+                        ticksToUs(audioPts - firstTailPts)});
+                    ++audioIndex;
+                }
             }
         } else {
             return false;
@@ -757,9 +788,13 @@ public:
         scenarioHasRun.store(true);
 
         const Clock::time_point start = Clock::now();
+        Clock::time_point scheduleBase = start;
         bool cancelled = false;
-        for (const Step& step : steps) {
-            const Clock::time_point deadline = start +
+        for (size_t stepIndex = 0; stepIndex < steps.size(); ++stepIndex) {
+            if (pacedTailStartIndex > 0 && stepIndex == pacedTailStartIndex)
+                scheduleBase = Clock::now();
+            const Step& step = steps[stepIndex];
+            const Clock::time_point deadline = scheduleBase +
                 std::chrono::microseconds(step.scheduleUs);
             {
                 std::unique_lock<std::mutex> lock(stateMutex);
