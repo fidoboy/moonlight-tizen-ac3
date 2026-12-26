@@ -22,10 +22,16 @@ button:focus,button.active{outline:4px solid #fff;outline-offset:3px;background:
 <div id="status">Preparing local diagnostic storage…</div>
 <div id="input-status">Button presses: A=0 B=0 C=0 D=0</div>
 <div id="event-status">Last input: none</div>
-<button id="buttonA" type="button">A — uniform delivery (1×)</button>
-<button id="buttonB" type="button">B — sinusoidal timing variation (±8 ms)</button>
-<button id="buttonC" type="button">C — sinusoidal timing variation (±16 ms)</button>
-<button id="buttonD" type="button">D — sinusoidal timing variation (±24 ms)</button>
+<h2>kLow</h2>
+<button id="buttonLowA" type="button">A — uniform delivery (1×)</button>
+<button id="buttonLowB" type="button">B — sinusoidal timing variation (±8 ms)</button>
+<button id="buttonLowC" type="button">C — sinusoidal timing variation (±16 ms)</button>
+<button id="buttonLowD" type="button">D — sinusoidal timing variation (±24 ms)</button>
+<h2>kUltraLow</h2>
+<button id="buttonUltraA" type="button">A — uniform delivery (1×)</button>
+<button id="buttonUltraB" type="button">B — sinusoidal timing variation (±8 ms)</button>
+<button id="buttonUltraC" type="button">C — sinusoidal timing variation (±16 ms)</button>
+<button id="buttonUltraD" type="button">D — sinusoidal timing variation (±24 ms)</button>
 <button id="buttonExit" type="button">Exit</button>
 <pre id="log"></pre>
 </div>
@@ -35,7 +41,7 @@ var lastDisplayedSampleUs = null;
 var diagnosticStream = null;
 var pendingLogLines = [];
 var diagnosticFilePath = "";
-var buttonPressCounts = {1:0, 2:0, 3:0, 4:0};
+var buttonPressCounts = {1:0, 2:0, 3:0, 4:0, 5:0, 6:0, 7:0, 8:0};
 
 function setStatus(message) {
   document.getElementById("status").textContent = message;
@@ -110,24 +116,26 @@ function diagLog(line) {
   else if (text.indexOf("worker_error,") === 0)
     setStatus("Worker error: " + text.substring("worker_error,".length));
 }
-function runScenarioButton(id) {
-  var label = id === 1 ? "A" : (id === 2 ? "B" : (id === 3 ? "C" : "D"));
-  buttonPressCounts[id]++;
-  var countText = "Button presses: A=" + buttonPressCounts[1] +
-    " B=" + buttonPressCounts[2] + " C=" + buttonPressCounts[3] +
-    " D=" + buttonPressCounts[4];
+function runScenarioButton(buttonIndex) {
+  var mode = buttonIndex > 4 ? 1 : 0;
+  var id = ((buttonIndex - 1) % 4) + 1;
+  var label = ["A", "B", "C", "D"][id - 1];
+  var modeName = mode ? "kUltraLow" : "kLow";
+  buttonPressCounts[buttonIndex]++;
+  var countText = "Button presses kLow: " + buttonPressCounts[1] + "/" + buttonPressCounts[2] + "/" + buttonPressCounts[3] + "/" + buttonPressCounts[4] +
+    " | kUltraLow: " + buttonPressCounts[5] + "/" + buttonPressCounts[6] + "/" + buttonPressCounts[7] + "/" + buttonPressCounts[8];
   document.getElementById("input-status").textContent = countText + " | last: " + label;
-  diagLog("ui_button_press," + id + "," + label + "," + buttonPressCounts[id]);
+  diagLog("ui_button_press," + modeName + "," + id + "," + label + "," + buttonPressCounts[buttonIndex]);
   try {
     if (!Module || !Module.ccall) {
-      diagLog("ui_dispatch_error," + id + ",wasm_module_unavailable");
+      diagLog("ui_dispatch_error," + modeName + "," + id + ",wasm_module_unavailable");
       return;
     }
-    diagLog("ui_dispatch_begin," + id);
-    Module.ccall("diagRunScenario", null, ["number"], [id]);
-    diagLog("ui_dispatch_returned," + id);
+    diagLog("ui_dispatch_begin," + modeName + "," + id);
+    Module.ccall("diagRunScenario", null, ["number", "number"], [mode, id]);
+    diagLog("ui_dispatch_returned," + modeName + "," + id);
   } catch (error) {
-    diagLog("ui_dispatch_exception," + id + "," + String(error));
+    diagLog("ui_dispatch_exception," + modeName + "," + id + "," + String(error));
   }
 }
 function exitApp() {
@@ -160,7 +168,7 @@ function setActiveButton(index) {
 for (var buttonIndex = 0; buttonIndex < diagnosticButtons.length; buttonIndex++) {
   (function(index) {
     diagnosticButtons[index].addEventListener("click", function() {
-      if (index === 4)
+      if (index === 8)
         exitApp();
       else
         runScenarioButton(index + 1);
@@ -177,7 +185,7 @@ function handleRemoteKey(event) {
     setActiveButton(activeButtonIndex + 1);
   } else if (key === 13 || key === 32) {
     event.preventDefault();
-    if (activeButtonIndex === 4)
+    if (activeButtonIndex === 8)
       exitApp();
     else
       runScenarioButton(activeButtonIndex + 1);
