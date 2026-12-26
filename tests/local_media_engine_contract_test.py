@@ -98,7 +98,6 @@ require("pthread_cond_timedwait(" in feeder and
 require("pthread_equal(pthread_self(), thread)" in feeder,
         "feeder must reject self-join")
 
-print("Local EMSS/ESPlus source-contract checks passed.")
 
 
 # Callback-driven lifecycle and failure-path coverage. These are deliberately
@@ -179,3 +178,5 @@ for token in ("submit_packet(&g_test, &audio)", "callback_ready(",
               "teardown_player(&g_test)", "ml_local_esplus_test_stop()"):
     require(token in esplus_harness,
             f"ESPlus production-core lifecycle path is not exercised: {token}")
+
+print("Local EMSS/ESPlus source-contract checks passed.")
