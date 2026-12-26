@@ -1055,7 +1055,8 @@ static int validate_input(local_esplus_test *test,
                           const uint8_t *audio_data, size_t audio_size,
                           const ml_local_esplus_packet_index *audio_index,
                           size_t audio_count, int audio_codec,
-                          int audio_channels, int audio_sample_rate,
+                          int audio_channels, int requested_output_channels,
+                          int audio_sample_rate,
                           const uint8_t *audio_codec_data,
                           size_t audio_codec_data_size,
                           ml_audio_playback_mode audio_playback_mode,
@@ -1068,6 +1069,8 @@ static int validate_input(local_esplus_test *test,
     ml_audio_route_status routeStatus;
     if (audio_codec != 1 && audio_codec != 2) return -3;
     if (audio_channels != 6) return -4;
+    if (requested_output_channels != 2 && requested_output_channels != 6 &&
+        requested_output_channels != 8) return -4;
     if (audio_sample_rate != 48000) return -5;
 
     memset(&routeRequest, 0, sizeof(routeRequest));
@@ -1079,6 +1082,8 @@ static int validate_input(local_esplus_test *test,
     routeRequest.dolby_passthrough_enabled = optical_output_enabled != 0;
     routeRequest.channels = audio_channels;
     routeRequest.sample_rate = audio_sample_rate;
+    routeRequest.requested_output_channels = requested_output_channels;
+    routeRequest.channel_layout = ML_AUDIO_LAYOUT_DEFAULT;
     routeCapabilities.opus_decoder = ML_AUDIO_CAP_AVAILABLE;
     routeCapabilities.ac3_decoder = ML_AUDIO_CAP_AVAILABLE;
     routeCapabilities.eac3_encoder = ML_AUDIO_CAP_AVAILABLE;
@@ -1153,8 +1158,8 @@ int ml_local_esplus_test_start(
     const ml_local_esplus_packet_index *video_index, size_t video_count,
     const uint8_t *audio_data, size_t audio_size,
     const ml_local_esplus_packet_index *audio_index, size_t audio_count,
-    int audio_codec, int audio_channels, int audio_sample_rate,
-    const uint8_t *audio_codec_data, size_t audio_codec_data_size,
+    int audio_codec, int audio_channels, int requested_output_channels,
+    int audio_sample_rate, const uint8_t *audio_codec_data, size_t audio_codec_data_size,
     ml_audio_playback_mode audio_playback_mode, int optical_output_enabled,
     int legacy_mode_enabled, int game_mode_enabled,
     int audio_sync_enabled, int video_sync_enabled)
@@ -1200,8 +1205,9 @@ int ml_local_esplus_test_start(
 
     rc = validate_input(&g_test, video_data, video_size, video_index, video_count,
                         audio_data, audio_size, audio_index, audio_count,
-                        audio_codec, audio_channels, audio_sample_rate,
-                        audio_codec_data, audio_codec_data_size, audio_playback_mode,
+                        audio_codec, audio_channels, requested_output_channels,
+                        audio_sample_rate, audio_codec_data, audio_codec_data_size,
+                        audio_playback_mode,
                         optical_output_enabled);
     if (rc != 0) {
         set_error(&g_test, "invalid_local_test_input", rc);
