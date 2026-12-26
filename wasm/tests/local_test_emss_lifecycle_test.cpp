@@ -125,6 +125,6 @@ int main()
     test_track_close_and_reopen();
     test_async_append_error_is_first_error_and_sticky();
     test_callbacks_racing_close();
-    std::cout << "EMSS callback lifecycle mock tests passed.\\n";
+    std::cout << "EMSS callback lifecycle mock tests passed.\n";
     return 0;
 }
