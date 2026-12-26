@@ -111,6 +111,13 @@ spec = importlib.util.spec_from_file_location(
     "generate_local_test_media", ROOT / "scripts/generate-local-test-media.py")
 generator_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(generator_module)
+opus_head_dump = (
+    "00000000: 4f70 7573 4865 6164 0106 7800 80bb 0000\n"
+    "00000010: 0000 0104 0200 0401 0203 05"
+)
+parsed_opus_head = generator_module.parse_ffprobe_hex_dump(opus_head_dump)
+require(len(parsed_opus_head) == 27 and parsed_opus_head[-1] == 5,
+        "FFprobe OpusHead parser must retain a final one-byte mapping entry")
 valid_duration, discarded = generator_module.packet_valid_duration_us(
     5000, [{"side_data_type": "Skip Samples", "discard_padding": 100}], 48000, "opus-last")
 require((valid_duration, discarded) == (2917, 100),
