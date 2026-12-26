@@ -125,7 +125,7 @@ static void test_submit_failure_propagates(void)
 {
     static const uint8_t v[] = {1};
     ml_local_test_packet video[] = {
-        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 0, 0, 40000 },
+        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 0, 0, 40000, 1 },
         { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 40000, 40000, 40000, 0 }
     };
     ml_local_test_feeder feeder;
@@ -154,7 +154,7 @@ static void test_callback_cannot_self_join(void)
 {
     static const uint8_t v[] = {1};
     ml_local_test_packet video[] = {
-        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 0, 0, 40000 }
+        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 0, 0, 40000, 1 }
     };
     ml_local_test_feeder feeder;
     test_state state;
