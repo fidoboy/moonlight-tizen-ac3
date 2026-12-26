@@ -178,25 +178,31 @@ public:
     }
 
     void setTrackOpen(bool isVideo, bool open, uint64_t generation) {
-        if (generation != trackGeneration.load()) return;
-        if (isVideo) {
-            videoOpen.store(open);
-            if (!open) videoSessionReady.store(false);
-        } else {
-            audioOpen.store(open);
-            if (!open) audioSessionReady.store(false);
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            if (generation != trackGeneration.load()) return;
+            if (isVideo) {
+                videoOpen.store(open);
+                if (!open) videoSessionReady.store(false);
+            } else {
+                audioOpen.store(open);
+                if (!open) audioSessionReady.store(false);
+            }
         }
         stateChanged.notify_all();
     }
 
     void setTrackSession(bool isVideo, SessionId sessionId, uint64_t generation) {
-        if (generation != trackGeneration.load()) return;
-        if (isVideo) {
-            videoSession.store(sessionId);
-            videoSessionReady.store(true);
-        } else {
-            audioSession.store(sessionId);
-            audioSessionReady.store(true);
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            if (generation != trackGeneration.load()) return;
+            if (isVideo) {
+                videoSession.store(sessionId);
+                videoSessionReady.store(true);
+            } else {
+                audioSession.store(sessionId);
+                audioSessionReady.store(true);
+            }
         }
         stateChanged.notify_all();
     }
@@ -483,13 +489,13 @@ public:
     }
 
     bool registerTracksAndOpen() {
-        trackGeneration.fetch_add(1);
-        audioOpen.store(false);
-        videoOpen.store(false);
-        audioSessionReady.store(false);
-        videoSessionReady.store(false);
         {
             std::lock_guard<std::mutex> lock(stateMutex);
+            trackGeneration.fetch_add(1);
+            audioOpen.store(false);
+            videoOpen.store(false);
+            audioSessionReady.store(false);
+            videoSessionReady.store(false);
             sourceOpenCallbackDone = false;
         }
 
