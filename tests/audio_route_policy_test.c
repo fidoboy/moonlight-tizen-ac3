@@ -81,6 +81,17 @@ static void test_emss_dolby_and_ac3_input(void)
     assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
     assert(result.output_format == ML_AUDIO_OUTPUT_AC3);
     assert(result.decoding_mode == ML_AUDIO_DECODING_HARDWARE);
+
+    request = request_for(ML_AUDIO_ENGINE_EMSS, ML_AUDIO_SOURCE_OPUS_51,
+        ML_AUDIO_MODE_EMSS_DOLBY_SOFTWARE, 0);
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_format == ML_AUDIO_OUTPUT_PCM_S16);
+    assert(result.processing == ML_AUDIO_PROCESS_OPUS_TO_PCM);
+
+    request.dolby_passthrough_enabled = 1;
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_format == ML_AUDIO_OUTPUT_EAC3);
+    assert(result.processing == ML_AUDIO_PROCESS_OPUS_TO_EAC3);
 }
 
 static void test_esplus_routes_and_real_fallback_gate(void)
