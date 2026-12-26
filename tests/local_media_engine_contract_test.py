@@ -111,6 +111,14 @@ spec = importlib.util.spec_from_file_location(
     "generate_local_test_media", ROOT / "scripts/generate-local-test-media.py")
 generator_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(generator_module)
+generator_source = (ROOT / "scripts/generate-local-test-media.py").read_text()
+require('"fps=30,negate"' in generator_source and
+        '"frame_rate": "30"' in generator_source and
+        '"frame_rate_conversion": "duplicate"' in generator_source,
+        "local video fixture must duplicate source frames to a fixed 30 fps")
+cfr_timestamps = generator_module.cfr_packet_timestamps(3, generator_module.Fraction(30, 1))
+require(cfr_timestamps == [(0, 33333), (33333, 33334), (66667, 33333)],
+        "30 fps video packet timestamps must use exact rounded microsecond cadence")
 opus_head_dump = (
     "00000000: 4f70 7573 4865 6164 0106 7800 80bb 0000  OpusHead..x.....\n"
     "00000010: 0000 0104 0200 0401 0203 05              ..........."
