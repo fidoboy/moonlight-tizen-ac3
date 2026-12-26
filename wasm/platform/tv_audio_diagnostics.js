@@ -7,6 +7,7 @@
   var finalized = true;
   var nativeQueryPromise = null;
   var nativeDiagnostics = null;
+  var sessionToken = 0;
 
   function refreshPresentation() {
     try {
@@ -32,8 +33,8 @@
     compatibilityState = 'WRONG';
     publishState();
   }
-  function applyNativeDiagnostics(payload) {
-    if (finalized || compatibilityState === 'WRONG' ||
+  function applyNativeDiagnostics(payload, token) {
+    if (token !== sessionToken || finalized || compatibilityState === 'WRONG' ||
         compatibilityChannelCount < 6 || !payload || typeof payload !== 'object') return;
     nativeDiagnostics = payload;
     var avocAudioFormat = Number(payload.avocAudioFormat);
@@ -57,6 +58,7 @@
       return Promise.resolve(null);
     }
     if (nativeQueryPromise) return nativeQueryPromise;
+    var token = sessionToken;
     var transport = global.ESPlusPlayerTransport;
     if (!transport || typeof transport.getTvAudioDiagnostics !== 'function') {
       return Promise.resolve(null);
@@ -65,20 +67,21 @@
     try { request = transport.getTvAudioDiagnostics(); }
     catch (error) { return Promise.resolve(null); }
     nativeQueryPromise = Promise.resolve(request).then(function(response) {
-      if (finalized || !response || response.status !== 'ok') return null;
+      if (token !== sessionToken || finalized || !response || response.status !== 'ok') return null;
       var payload = response.payload && typeof response.payload === 'object'
         ? response.payload : {};
-      applyNativeDiagnostics(payload);
+      applyNativeDiagnostics(payload, token);
       return payload;
     }).catch(function() {
       return null;
     }).then(function(result) {
-      nativeQueryPromise = null;
+      if (token === sessionToken) nativeQueryPromise = null;
       return result;
     });
     return nativeQueryPromise;
   }
   function beginSession(audioBackend, audioConfig) {
+    sessionToken++;
     compatibilityState = 'OK';
     compatibilityChannelCount = getExpectedChannelCount(audioConfig);
     outputMode = null;

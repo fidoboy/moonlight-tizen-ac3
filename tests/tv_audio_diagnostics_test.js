@@ -110,8 +110,14 @@ function create(audioBackend, audioConfig, outputMode, options) {
   await Promise.resolve();
   assert.strictEqual(result.api.getState(), 'OK', 'late native result cannot alter finalized state');
 
-  result = create('EMSS', 'Stereo', 'PCM');
+  result = create('EMSS', 'Stereo', 'PCM', {nativePending:true});
   result.api.beginSession('EMSS', '51Surround');
+  result.api.finalize();
+  result.api.beginSession('EMSS', '51Surround');
+  result.resolveNative({status:'ok',payload:{avocAudioFormat:3}});
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.strictEqual(result.api.getState(), 'OK', 'result from a previous session is ignored');
   assert.strictEqual(result.api.getState(), 'OK', 'new session resets state to OK');
   console.log('PASS: TV audio diagnostics, native fallbacks and finalization');
 })().catch(function(error) {
