@@ -65,19 +65,20 @@ synchronous. The source PTS/DTS/duration remain packet metadata in the current
 WGT, so they must not be silently conflated with Moonlight's generated video
 PTS.
 
-### Audio reference policy (EMSS path)
+### Audio reference policy (fixture-compatible PCM path)
 
 Moonlight audio has a separate `s_pktPts`, `s_firstAppend`,
 `s_hasFirstFrame`, and `s_estimatedAudioEnd`; its timeline starts at zero
-independently of video. For native AC-3/E-AC-3, packet duration is 32 ms and
-the packet PTS is advanced by 32 ms before the overflow decision. With audio
-sync enabled, a packet is dropped when
-`(now - audioFirstAppend) + 100 ms < estimatedAudioEnd`. Accepted packets
-are submitted with synchronous `AppendPacket()`, after which the estimated
-end becomes `max(estimatedAudioEnd, now - audioFirstAppend) + 32 ms`.
-Thus a dropped native Dolby packet consumes its PTS interval. The Opus paths
-have duration-specific differences; they must not be represented as native
-Dolby behavior without qualification.
+independently of video. This WGT's audio fixture is synthetic stereo PCM in
+20 ms packets, not native AC-3/E-AC-3. The reference arm therefore models the
+Moonlight EMSS PCM submission branch: with audio sync enabled, a packet is
+dropped when `(now - audioFirstAppend) + 100 ms < estimatedAudioEnd`.
+Dropped PCM packets do not consume PTS. After a successful synchronous
+`AppendPacket()`, PTS advances by the fixture's 20 ms duration and the
+estimated end becomes `max(estimatedAudioEnd, now - audioFirstAppend) + 20 ms`.
+This is intentionally not the native Dolby path, where the duration is 32 ms
+and PTS advances before the overflow decision. The test output identifies the
+fixture and audio policy so results cannot be mistaken for an AC-3 comparison.
 
 ### What the comparison can and cannot establish
 
@@ -98,13 +99,22 @@ that a difference was caused only by the scheduler, nor that physical display
 or speaker output is better. The EMSS media clock and submission statistics
 are pipeline observations, not measurements of photons or acoustic output.
 
-The reference arm must not be implemented by simply running the existing
-merged `steps` loop with different deadlines: that would serialize audio
-behind video pacing and would not reproduce Moonlight's independent callback
-paths. It requires independently paced audio and video producers sharing the
-same source, with cancellation and completion coordinated before the next
-scenario. The comparison UI must select the algorithm separately from
-`kLow`/`kUltraLow` and scenario A–D.
+The WGT now exposes two selectable arms. The shared-scheduler arm is the
+original merged `steps` loop and uses `AppendPacketAsync()`. The Moonlight
+reference arm runs independent audio and video producer threads over the same
+fixtures and source. Video reproduces the audited 0.5 ms margin, 1 ms final
+spin window and one-second offset recalibration, with nominal 60 fps PTS.
+Audio reproduces the PCM-path 100 ms overflow guard, independent PTS origin
+and 20 ms packet duration. Both tracks use synchronous `AppendPacket()` in
+that arm. Cancellation joins both producers before source teardown. The UI
+selects algorithm independently from `kLow`/`kUltraLow` and scenario A–D.
+
+The controlled input arrival deadlines are the fixture timeline plus the
+scenario's existing sinusoidal modulation. This is a deterministic callback-
+availability model, not a capture of actual network/decode callback arrival
+times. Audio sync is forced on in the reference arm to exercise Moonlight's
+overflow policy; the result therefore represents that setting, not a claim
+about every user configuration.
 
 ## Video and audio fixtures
 
