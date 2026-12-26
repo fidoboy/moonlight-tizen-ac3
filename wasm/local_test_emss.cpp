@@ -340,17 +340,32 @@ static bool parseAudioPlaybackMode(const char* value,
 }
 
 static bool parseChannelLayout(const char* value,
-                               samsung::wasm::ChannelLayout& layout) {
+                               samsung::wasm::ChannelLayout& layout,
+                               ml_audio_channel_layout& routeLayout) {
     if (!value) return false;
     const std::string name(value);
-    if (name == "Stereo") layout = samsung::wasm::ChannelLayout::kStereo;
-    else if (name == "Surround") layout = samsung::wasm::ChannelLayout::kSurround;
-    else if (name == "3_1") layout = samsung::wasm::ChannelLayout::k3_1;
-    else if (name == "Normal") layout = samsung::wasm::ChannelLayout::k5_1;
-    else if (name == "Back") layout = samsung::wasm::ChannelLayout::k5_1Back;
-    else if (name == "7_1") layout = samsung::wasm::ChannelLayout::k7_1;
-    else if (name == "Discrete") layout = samsung::wasm::ChannelLayout::kDiscrete;
-    else return false;
+    if (name == "Stereo") {
+        layout = samsung::wasm::ChannelLayout::kStereo;
+        routeLayout = ML_AUDIO_LAYOUT_STEREO;
+    } else if (name == "Surround") {
+        layout = samsung::wasm::ChannelLayout::kSurround;
+        routeLayout = ML_AUDIO_LAYOUT_SURROUND;
+    } else if (name == "3_1") {
+        layout = samsung::wasm::ChannelLayout::k3_1;
+        routeLayout = ML_AUDIO_LAYOUT_3_1;
+    } else if (name == "Normal") {
+        layout = samsung::wasm::ChannelLayout::k5_1;
+        routeLayout = ML_AUDIO_LAYOUT_NORMAL;
+    } else if (name == "Back") {
+        layout = samsung::wasm::ChannelLayout::k5_1Back;
+        routeLayout = ML_AUDIO_LAYOUT_BACK;
+    } else if (name == "7_1") {
+        layout = samsung::wasm::ChannelLayout::k7_1;
+        routeLayout = ML_AUDIO_LAYOUT_7_1;
+    } else if (name == "Discrete") {
+        layout = samsung::wasm::ChannelLayout::kDiscrete;
+        routeLayout = ML_AUDIO_LAYOUT_DISCRETE;
+    } else return false;
     return true;
 }
 
@@ -373,13 +388,15 @@ public:
     int start(const uint8_t* videoData, size_t videoSize, const char* videoIndex,
               const uint8_t* audioData, size_t audioSize, const char* audioIndex,
               int audioCodec, int audioBackend, int audioChannels,
-              const char* channelLayoutName, const char* playbackMode,
+              int requestedOutputChannels, const char* channelLayoutName, const char* playbackMode,
               int opticalOutputEnabled) {
         if (m_state.load() == kStarting || m_state.load() == kRunning ||
             m_state.load() == kStopping) return -1;
         if (audioBackend != 0) return -2;
         if (audioCodec != 1 && audioCodec != 2) return -3;
         if (audioChannels != 6) return -4;
+        if (requestedOutputChannels != 2 && requestedOutputChannels != 6 &&
+            requestedOutputChannels != 8) return -4;
         if (!playbackMode || !channelLayoutName) return -5;
 
         ml_audio_playback_mode requestedMode;
@@ -458,6 +475,11 @@ public:
         routeRequest.dolby_passthrough_enabled = opticalOutputEnabled != 0;
         routeRequest.channels = audioChannels;
         routeRequest.sample_rate = kSampleRate;
+        routeRequest.requested_output_channels = requestedOutputChannels;
+        ml_audio_channel_layout routeChannelLayout = ML_AUDIO_LAYOUT_DEFAULT;
+        if (!parseChannelLayout(channelLayoutName, m_channelLayout,
+                                routeChannelLayout)) return -11;
+        routeRequest.channel_layout = routeChannelLayout;
         routeCapabilities.emss_decoding_mode = version.has_decoding_mode
             ? ML_AUDIO_CAP_AVAILABLE : ML_AUDIO_CAP_UNAVAILABLE;
         routeCapabilities.opus_decoder = ML_AUDIO_CAP_AVAILABLE;
@@ -477,8 +499,7 @@ public:
 
         m_supportsAsyncAddTrack = version.has_decoding_mode;
         m_audioCodec = audioCodec;
-        m_audioChannels = audioChannels;
-        if (!parseChannelLayout(channelLayoutName, m_channelLayout)) return -11;
+        m_audioChannels = m_audioRoute.output_channels;
 
         m_audioDecodingMode = m_audioRoute.decoding_mode ==
             ML_AUDIO_DECODING_HARDWARE_FALLBACK

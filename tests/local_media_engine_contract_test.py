@@ -40,6 +40,7 @@ require("packet.skip_samples = skipSamples" in emss and
         "EMSS packet parsing must preserve per-packet skip and discard metadata")
 require('#include "audio_route_policy.h"' in emss and
         "ml_audio_resolve_route(&routeRequest, &routeCapabilities, &m_audioRoute)" in emss and
+        "routeRequest.requested_output_channels = requestedOutputChannels" in emss and
         "m_audioRoute.decoding_mode" in emss and
         "m_audioRoute.output_format" in emss,
         "EMSS local test must execute the shared route resolver and use its selected output/decoder mode")
