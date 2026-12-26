@@ -971,6 +971,7 @@ static int validate_input(local_esplus_test *test,
     if (audio_channels != 2 && audio_channels != 6 && audio_channels != 8)
         return -4;
     if (audio_codec == 1 && audio_channels == 8) return -12;
+    if (audio_codec == 2 && optical_output_enabled) return -14;
     if (audio_sample_rate != 48000) return -5;
     if (audio_codec == 2 &&
         (audio_codec_data_size > UINT32_MAX ||
@@ -1031,7 +1032,8 @@ int ml_local_esplus_test_start(
     const ml_local_esplus_packet_index *audio_index, size_t audio_count,
     int audio_codec, int audio_channels, int audio_sample_rate,
     const uint8_t *audio_codec_data, size_t audio_codec_data_size,
-    int audio_direct, int legacy_mode_enabled, int game_mode_enabled,
+    int audio_direct, int optical_output_enabled,
+    int legacy_mode_enabled, int game_mode_enabled,
     int audio_sync_enabled, int video_sync_enabled)
 {
     int rc;
@@ -1077,7 +1079,8 @@ int ml_local_esplus_test_start(
     rc = validate_input(&g_test, video_data, video_size, video_index, video_count,
                         audio_data, audio_size, audio_index, audio_count,
                         audio_codec, audio_channels, audio_sample_rate,
-                        audio_codec_data, audio_codec_data_size, audio_direct);
+                        audio_codec_data, audio_codec_data_size, audio_direct,
+                        optical_output_enabled);
     if (rc != 0) {
         set_error(&g_test, "invalid_local_test_input", rc);
         cleanup_payloads(&g_test);
