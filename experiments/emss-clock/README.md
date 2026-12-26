@@ -1,5 +1,7 @@
 # EMSS Low-Latency Clock Diagnostic
 
+The diagnostic exposes eight independent test buttons: A–D under `kLow` and A–D under `kUltraLow`. Each button runs one scenario using a single EMSS source. The source is closed, detached and recreated between scenario runs; the diagnostic application and its CSV stream remain alive, so all eight result sets (and any repeats) accumulate in one CSV. Every `scenario_start` row records the selected mode, and every `sample` row records both mode and scenario ID. `kUltraLow` is rejected when the device reports `has_ultra_low_latency=false`.
+
 This is an isolated Samsung Tizen WASM Player experiment. It does not link Moonlight,
 ESPlus Player, WMP, network streaming, or Moonlight's pacing/synchronization code.
 
@@ -147,8 +149,11 @@ The dedicated GitHub Actions workflow uses the existing
 WGT. It does not invoke or modify the Moonlight build/release workflows.
 
 Install the WGT on a Samsung TV with WASM Player support. Launch the app, wait for
-the worker-based setup to complete, run A, B, C and D separately, then exit with
-the Exit button or remote Back key. The complete log is written automatically to
+the worker-based setup to complete, then run A, B, C and D under `kLow` and under
+`kUltraLow` in any order. Wait for `scenario_end` before starting another test;
+starting a new test cancels the current scenario. All results and repeats are
+appended to the same CSV. On devices without `kUltraLow` support, those four
+buttons are rejected and the capability is recorded in the log. The complete log is written automatically to
 private app storage. Record the TV model, Tizen version and WASM Player API version
 alongside the CSV.
 
