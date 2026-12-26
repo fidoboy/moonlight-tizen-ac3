@@ -1,0 +1,48 @@
+#ifndef MOONLIGHT_LOCAL_TEST_ESPLUS_H
+#define MOONLIGHT_LOCAL_TEST_ESPLUS_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    uint32_t offset;
+    uint32_t size;
+    int64_t pts_us;
+    int64_t dts_us;
+    int64_t duration_us;
+    int keyframe;
+} ml_local_esplus_packet_index;
+
+/*
+ * Start an isolated ESPlus local A/V test. Packet indexes describe contiguous
+ * elementary-stream payloads in decode order (video) and presentation order
+ * (audio). The implementation copies all supplied data before returning.
+ *
+ * audio_codec: 1 = AC-3, 2 = Opus.
+ * audio_direct: must be nonzero; software/transcode routes are not simulated.
+ * For Opus, codec_data must contain the OpusHead configuration for this track.
+ */
+int ml_local_esplus_test_start(
+    const uint8_t *video_data, size_t video_size,
+    const ml_local_esplus_packet_index *video_index, size_t video_count,
+    const uint8_t *audio_data, size_t audio_size,
+    const ml_local_esplus_packet_index *audio_index, size_t audio_count,
+    int audio_codec, int audio_channels, int audio_sample_rate,
+    const uint8_t *audio_codec_data, size_t audio_codec_data_size,
+    int audio_direct);
+
+void ml_local_esplus_test_stop(void);
+
+/* 0=idle, 1=starting, 2=running, 3=stopping, 4=finished, 5=failed. */
+int ml_local_esplus_test_state(void);
+size_t ml_local_esplus_test_get_error(char *buffer, size_t capacity);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
