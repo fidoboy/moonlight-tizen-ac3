@@ -688,20 +688,23 @@ public:
         }
 
         // Keep the average delivery rate at 1x while applying a smooth,
-        // zero-mean sinusoidal phase offset to wall-clock deadlines.
-        // The 250 ms period divides the 10 s media timeline exactly, so the
-        // offset is zero at both ends. Media PTS/DTS/duration remain untouched.
+        // zero-mean sinusoidal phase offset to wall-clock deadlines. Use 40
+        // complete cycles across the exact first-to-last packet PTS span, so
+        // the offset is zero at both endpoints. Media timestamps are untouched.
         const int64_t amplitudeUs = id == 1 ? 0 : (id == 2 ? 2000 : 4000);
         constexpr double kPi = 3.14159265358979323846;
-        constexpr int64_t kJitterPeriodUs = 250000;
+        constexpr int kJitterCycles = 40;
+        const int64_t timelineDurationUs = steps.back().scheduleUs;
         int64_t previousDeadlineUs = -1;
         for (auto& step : steps) {
+            const int64_t nominalScheduleUs = step.scheduleUs;
             const double phase = 2.0 * kPi *
-                static_cast<double>(step.scheduleUs % kJitterPeriodUs) /
-                static_cast<double>(kJitterPeriodUs);
+                static_cast<double>(kJitterCycles) *
+                static_cast<double>(nominalScheduleUs) /
+                static_cast<double>(timelineDurationUs);
             const int64_t offsetUs = static_cast<int64_t>(std::llround(
                 static_cast<double>(amplitudeUs) * std::sin(phase)));
-            step.scheduleUs += offsetUs;
+            step.scheduleUs = nominalScheduleUs + offsetUs;
             if (step.scheduleUs < previousDeadlineUs) return false;
             previousDeadlineUs = step.scheduleUs;
         }
