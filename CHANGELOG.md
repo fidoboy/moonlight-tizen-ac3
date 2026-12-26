@@ -2,6 +2,11 @@
 
 All notable changes to the independently maintained fidoboy Moonlight Tizen fork are recorded here.
 
+## v2.1.1
+
+### Changed
+- **Diagnosis:** Moonlight now checks the audio output mode currently configured on the TV and warns of potential incompatibilities if surround sound output is selected, as the current settings could cause it to fail. The active settings can also be viewed in the System Information panel under the “About” section in Moonlight's settings.
+
 ## v2.1.0
 
 ### Changed
