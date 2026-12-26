@@ -107,6 +107,7 @@ typedef struct {
     int64_t timestamp_origin_us;
     int audio_codec;
     int audio_channels;
+    ml_audio_route_result audio_route;
     int audio_sample_rate;
     int legacy_mode_enabled;
     int game_mode_enabled;
@@ -790,13 +791,16 @@ static int register_streams(local_esplus_test *test)
     }
 
     memset(&audio_info, 0, sizeof(audio_info));
-    audio_info.mime_type = test->audio_codec == 1
+    audio_info.mime_type = test->audio_route.output_format == ML_AUDIO_OUTPUT_AC3
         ? WMP_ESPLUS_AUDIO_MIME_AC3 : WMP_ESPLUS_AUDIO_MIME_OPUS;
-    audio_info.bitrate = test->audio_codec == 1 ? 384000u : 0u;
-    audio_info.channels = (uint32_t)test->audio_channels;
-    audio_info.sample_rate = (uint32_t)test->audio_sample_rate;
-    audio_info.codec_data = test->audio_codec_data;
-    audio_info.codec_data_size = (uint32_t)test->audio_codec_data_size;
+    audio_info.bitrate = test->audio_route.output_format == ML_AUDIO_OUTPUT_AC3
+        ? 384000u : 0u;
+    audio_info.channels = (uint32_t)test->audio_route.output_channels;
+    audio_info.sample_rate = (uint32_t)test->audio_route.output_sample_rate;
+    audio_info.codec_data = test->audio_route.output_format == ML_AUDIO_OUTPUT_OPUS
+        ? test->audio_codec_data : NULL;
+    audio_info.codec_data_size = test->audio_route.output_format == ML_AUDIO_OUTPUT_OPUS
+        ? (uint32_t)test->audio_codec_data_size : 0u;
     result = wmp_esplus_adapter_set_audio_info(&test->adapter, &audio_info);
     if (result.status != WMP_ESPLUS_CALL_SUCCESS) {
         set_error(test, "esplus_audio_registration_failed", result.raw_status);
@@ -1050,18 +1054,41 @@ static int validate_input(local_esplus_test *test,
                           size_t audio_count, int audio_codec,
                           int audio_channels, int audio_sample_rate,
                           const uint8_t *audio_codec_data,
-                          size_t audio_codec_data_size, int audio_direct,
+                          size_t audio_codec_data_size,
+                          ml_audio_playback_mode audio_playback_mode,
                           int optical_output_enabled)
 {
     size_t i;
     int64_t origin, maximum_pts;
-    if (!audio_direct) return -2;
+    ml_audio_route_request routeRequest;
+    ml_audio_route_capabilities routeCapabilities;
+    ml_audio_route_status routeStatus;
     if (audio_codec != 1 && audio_codec != 2) return -3;
-    if (audio_channels != 2 && audio_channels != 6 && audio_channels != 8)
-        return -4;
-    if (audio_codec == 1 && audio_channels == 8) return -12;
-    if (audio_codec == 2 && optical_output_enabled) return -14;
+    if (audio_channels != 6) return -4;
     if (audio_sample_rate != 48000) return -5;
+
+    memset(&routeRequest, 0, sizeof(routeRequest));
+    memset(&routeCapabilities, 0, sizeof(routeCapabilities));
+    routeRequest.engine = ML_AUDIO_ENGINE_ESPLUS;
+    routeRequest.source = audio_codec == 1
+        ? ML_AUDIO_SOURCE_AC3_51 : ML_AUDIO_SOURCE_OPUS_51;
+    routeRequest.playback_mode = audio_playback_mode;
+    routeRequest.dolby_passthrough_enabled = optical_output_enabled != 0;
+    routeRequest.channels = audio_channels;
+    routeRequest.sample_rate = audio_sample_rate;
+    routeCapabilities.opus_decoder = ML_AUDIO_CAP_AVAILABLE;
+    routeCapabilities.ac3_decoder = ML_AUDIO_CAP_AVAILABLE;
+    routeCapabilities.eac3_encoder = ML_AUDIO_CAP_AVAILABLE;
+    routeStatus = ml_audio_resolve_route(&routeRequest, &routeCapabilities,
+                                         &test->audio_route);
+    if (routeStatus != ML_AUDIO_ROUTE_OK) return -15;
+    if (test->audio_route.output_format == ML_AUDIO_OUTPUT_NONE) return -16;
+    if (test->audio_route.processing != ML_AUDIO_PROCESS_NONE ||
+        (test->audio_route.output_format != ML_AUDIO_OUTPUT_OPUS &&
+         test->audio_route.output_format != ML_AUDIO_OUTPUT_AC3)) {
+        /* Do not silently substitute compressed DIRECT for the saved route. */
+        return -17;
+    }
     if (audio_codec == 2 &&
         (audio_codec_data_size > UINT32_MAX ||
          !validate_opus_head(audio_codec_data, audio_codec_data_size,
@@ -1121,7 +1148,7 @@ int ml_local_esplus_test_start(
     const ml_local_esplus_packet_index *audio_index, size_t audio_count,
     int audio_codec, int audio_channels, int audio_sample_rate,
     const uint8_t *audio_codec_data, size_t audio_codec_data_size,
-    int audio_direct, int optical_output_enabled,
+    int audio_playback_mode, int optical_output_enabled,
     int legacy_mode_enabled, int game_mode_enabled,
     int audio_sync_enabled, int video_sync_enabled)
 {
@@ -1167,7 +1194,7 @@ int ml_local_esplus_test_start(
     rc = validate_input(&g_test, video_data, video_size, video_index, video_count,
                         audio_data, audio_size, audio_index, audio_count,
                         audio_codec, audio_channels, audio_sample_rate,
-                        audio_codec_data, audio_codec_data_size, audio_direct,
+                        audio_codec_data, audio_codec_data_size, audio_playback_mode,
                         optical_output_enabled);
     if (rc != 0) {
         set_error(&g_test, "invalid_local_test_input", rc);

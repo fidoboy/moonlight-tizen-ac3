@@ -78,6 +78,13 @@ require("AudioPacketDuration = 5;" in sdp_generator and
 generator_source = (ROOT / "scripts/generate-local-test-media.py").read_text()
 require('"-frame_duration", "5"' in generator_source,
         "Opus fixture must use 5 ms packets like the ESPlus negotiation")
+require('#include "../../../common/audio_route_policy.h"' in (ROOT / "wmp/engine/mlclient/local_test_esplus.h").read_text() and
+        "ml_audio_resolve_route(&routeRequest, &routeCapabilities" in esplus and
+        "test->audio_route.output_format" in esplus,
+        "ESPlus local test must execute the shared route resolver and register its selected output format")
+require("test->audio_route.processing != ML_AUDIO_PROCESS_NONE" in esplus and
+        "return -17;" in esplus and "audio_direct" not in esplus,
+        "ESPlus local test must fail closed instead of silently degrading a non-DIRECT route")
 require("pthread_create(&g_test.worker, NULL, worker_main, &g_test)" in esplus,
         "ESPlus local test must create its own worker")
 require("feeder_config.video = test->video_packets + feeder_video_start" in esplus and

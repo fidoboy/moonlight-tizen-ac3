@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "../../../common/audio_route_policy.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -42,7 +43,7 @@ int ml_local_esplus_test_start(
     const ml_local_esplus_packet_index *audio_index, size_t audio_count,
     int audio_codec, int audio_channels, int audio_sample_rate,
     const uint8_t *audio_codec_data, size_t audio_codec_data_size,
-    int audio_direct, int optical_output_enabled,
+    ml_audio_playback_mode audio_playback_mode, int optical_output_enabled,
     int legacy_mode_enabled, int game_mode_enabled,
     int audio_sync_enabled, int video_sync_enabled);
 

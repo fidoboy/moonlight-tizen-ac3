@@ -268,7 +268,7 @@ int main(int argc, char **argv)
         audio_codec == 2 ? fixture_opus_index : fixture_audio_index,
         audio_codec == 2 ? fixture_opus_count : fixture_audio_count,
         audio_codec, 6, 48000, codec_data, codec_data_size,
-        1, 0, 0, 0, 1, 1) == 0);
+        ML_AUDIO_MODE_WMP_DIRECT, 0, 0, 0, 1, 1) == 0);
 
     while ((state = ml_local_esplus_test_state()) == LOCAL_ESPLUS_STARTING &&
            waited < 10000) {
