@@ -512,7 +512,9 @@ public:
                 return shutdown ||
                     (sourceOpenCallbackDone &&
                         sourceOpenCallbackResult != static_cast<int>(OperationResult::kSuccess)) ||
-                    (sourceOpen.load() && audioOpen.load() &&
+                    (sourceOpenCallbackDone &&
+                        sourceOpenCallbackResult == static_cast<int>(OperationResult::kSuccess) &&
+                        sourceOpen.load() && audioOpen.load() &&
                         videoOpen.load() && audioSessionReady.load() &&
                         videoSessionReady.load());
             });
