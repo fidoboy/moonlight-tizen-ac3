@@ -35,6 +35,20 @@ static int is_emss_mode(ml_audio_playback_mode mode)
            mode <= ML_AUDIO_MODE_EMSS_DOLBY_TV;
 }
 
+static int emss_layout_channels(ml_audio_channel_layout layout,
+                                  int input_channels) {
+    switch (layout) {
+    case ML_AUDIO_LAYOUT_STEREO: return 2;
+    case ML_AUDIO_LAYOUT_SURROUND: return 3;
+    case ML_AUDIO_LAYOUT_3_1: return 4;
+    case ML_AUDIO_LAYOUT_NORMAL:
+    case ML_AUDIO_LAYOUT_BACK: return 6;
+    case ML_AUDIO_LAYOUT_7_1: return 8;
+    case ML_AUDIO_LAYOUT_DISCRETE: return input_channels;
+    default: return 0;
+    }
+}
+
 static ml_audio_route_status resolve_emss(
     const ml_audio_route_request *request,
     const ml_audio_route_capabilities *caps,
@@ -90,6 +104,7 @@ static ml_audio_route_status resolve_emss(
                                     &result->runtime_requirements);
         if (status != ML_AUDIO_ROUTE_OK) return status;
         result->output_format = ML_AUDIO_OUTPUT_AC3;
+        result->output_channels = request->channels;
         return ML_AUDIO_ROUTE_OK;
     }
 
@@ -102,6 +117,9 @@ static ml_audio_route_status resolve_emss(
         if (status != ML_AUDIO_ROUTE_OK) return status;
         result->processing = ML_AUDIO_PROCESS_OPUS_TO_EAC3;
         result->output_format = ML_AUDIO_OUTPUT_EAC3;
+        result->output_channels = request->requested_output_channels == 8
+            ? 6 : request->requested_output_channels;
+        result->channel_layout = request->channel_layout;
         return ML_AUDIO_ROUTE_OK;
     }
 
@@ -114,6 +132,10 @@ static ml_audio_route_status resolve_emss(
         if (status != ML_AUDIO_ROUTE_OK) return status;
         result->processing = ML_AUDIO_PROCESS_OPUS_TO_PCM;
         result->output_format = ML_AUDIO_OUTPUT_PCM_S16;
+        result->output_channels = emss_layout_channels(request->channel_layout,
+                                                       request->channels);
+        if (result->output_channels == 0) return ML_AUDIO_ROUTE_INVALID_ARGUMENT;
+        result->channel_layout = request->channel_layout;
         return ML_AUDIO_ROUTE_OK;
     }
 
@@ -121,6 +143,7 @@ static ml_audio_route_status resolve_emss(
                                 &result->runtime_requirements);
     if (status != ML_AUDIO_ROUTE_OK) return status;
     result->output_format = ML_AUDIO_OUTPUT_OPUS;
+    result->output_channels = request->channels;
     return ML_AUDIO_ROUTE_OK;
 }
 
@@ -153,7 +176,10 @@ static ml_audio_route_status resolve_esplus(
             result->processing = ML_AUDIO_PROCESS_OPUS_TO_PULSEAUDIO;
         }
         if (status != ML_AUDIO_ROUTE_OK) return status;
+        if (request->requested_output_channels != 2)
+            return ML_AUDIO_ROUTE_INCOMPATIBLE_MODE;
         result->output_format = ML_AUDIO_OUTPUT_PULSEAUDIO;
+        result->output_channels = 2;
         return ML_AUDIO_ROUTE_OK;
     }
 
@@ -168,6 +194,7 @@ static ml_audio_route_status resolve_esplus(
                 ML_AUDIO_REQUIRE_ESPLUS_AC3, &result->runtime_requirements);
             if (status != ML_AUDIO_ROUTE_OK) return status;
             result->output_format = ML_AUDIO_OUTPUT_AC3;
+            result->output_channels = request->channels;
         } else {
             status = require_capability(caps->ac3_decoder,
                 ML_AUDIO_REQUIRE_AC3_DECODER, &result->runtime_requirements);
@@ -177,6 +204,7 @@ static ml_audio_route_status resolve_esplus(
             if (status != ML_AUDIO_ROUTE_OK) return status;
             result->processing = ML_AUDIO_PROCESS_AC3_TO_PCM;
             result->output_format = ML_AUDIO_OUTPUT_PCM_S16;
+            result->output_channels = request->requested_output_channels;
         }
         return ML_AUDIO_ROUTE_OK;
     }
@@ -190,8 +218,11 @@ static ml_audio_route_status resolve_esplus(
         status = require_capability(caps->esplus_eac3,
             ML_AUDIO_REQUIRE_ESPLUS_EAC3, &result->runtime_requirements);
         if (status != ML_AUDIO_ROUTE_OK) return status;
+        if (request->requested_output_channels == 8)
+            return ML_AUDIO_ROUTE_INCOMPATIBLE_MODE;
         result->processing = ML_AUDIO_PROCESS_OPUS_TO_EAC3;
         result->output_format = ML_AUDIO_OUTPUT_EAC3;
+        result->output_channels = request->requested_output_channels;
         return ML_AUDIO_ROUTE_OK;
     }
 
@@ -204,6 +235,7 @@ static ml_audio_route_status resolve_esplus(
         if (status != ML_AUDIO_ROUTE_OK) return status;
         result->processing = ML_AUDIO_PROCESS_OPUS_TO_PCM;
         result->output_format = ML_AUDIO_OUTPUT_PCM_S16;
+        result->output_channels = request->requested_output_channels;
         return ML_AUDIO_ROUTE_OK;
     }
 
@@ -211,6 +243,7 @@ static ml_audio_route_status resolve_esplus(
         ML_AUDIO_REQUIRE_ESPLUS_OPUS, &result->runtime_requirements);
     if (status != ML_AUDIO_ROUTE_OK) return status;
     result->output_format = ML_AUDIO_OUTPUT_OPUS;
+    result->output_channels = request->channels;
 
     /* This is an eligibility declaration only. The ESPlus worker must wait
      * for the real NOT_SUPPORTED_FORMAT callback during preroll before using it. */
@@ -238,6 +271,11 @@ ml_audio_route_status ml_audio_resolve_route(
         (request->source != ML_AUDIO_SOURCE_OPUS_51 &&
          request->source != ML_AUDIO_SOURCE_AC3_51) ||
         request->channels != 6 || request->sample_rate != 48000 ||
+        (request->requested_output_channels != 2 &&
+         request->requested_output_channels != 6 &&
+         request->requested_output_channels != 8) ||
+        request->channel_layout < ML_AUDIO_LAYOUT_DEFAULT ||
+        request->channel_layout > ML_AUDIO_LAYOUT_DISCRETE ||
         (request->dolby_passthrough_enabled != 0 &&
          request->dolby_passthrough_enabled != 1))
         return ML_AUDIO_ROUTE_INVALID_ARGUMENT;
@@ -245,6 +283,7 @@ ml_audio_route_status ml_audio_resolve_route(
     memset(result, 0, sizeof(*result));
     result->output_channels = 6;
     result->output_sample_rate = 48000;
+    result->channel_layout = request->channel_layout;
     result->decoding_mode = ML_AUDIO_DECODING_HARDWARE;
 
     status = request->engine == ML_AUDIO_ENGINE_EMSS

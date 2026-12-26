@@ -34,6 +34,17 @@ typedef enum {
 } ml_audio_playback_mode;
 
 typedef enum {
+    ML_AUDIO_LAYOUT_DEFAULT = 0,
+    ML_AUDIO_LAYOUT_STEREO,
+    ML_AUDIO_LAYOUT_SURROUND,
+    ML_AUDIO_LAYOUT_3_1,
+    ML_AUDIO_LAYOUT_NORMAL,
+    ML_AUDIO_LAYOUT_BACK,
+    ML_AUDIO_LAYOUT_7_1,
+    ML_AUDIO_LAYOUT_DISCRETE
+} ml_audio_channel_layout;
+
+typedef enum {
     ML_AUDIO_CAP_UNKNOWN = 0,
     ML_AUDIO_CAP_AVAILABLE = 1,
     ML_AUDIO_CAP_UNAVAILABLE = 2
@@ -91,8 +102,10 @@ typedef struct {
     ml_audio_source source;
     ml_audio_playback_mode playback_mode;
     int dolby_passthrough_enabled;
-    int channels;       /* The local fixture is fixed at six channels. */
-    int sample_rate;    /* The local fixture is fixed at 48000 Hz. */
+    int channels;       /* Input fixture channels: fixed at six. */
+    int sample_rate;    /* Input fixture sample rate: fixed at 48000 Hz. */
+    int requested_output_channels; /* Persisted audioConfig: 2, 6 or 8. */
+    ml_audio_channel_layout channel_layout; /* Active persisted Dolby layout. */
 } ml_audio_route_request;
 
 typedef struct {
@@ -117,6 +130,7 @@ typedef struct {
     ml_audio_decoding_mode decoding_mode;
     int output_channels;
     int output_sample_rate;
+    ml_audio_channel_layout channel_layout;
     int opus_esplus_preroll_fallback_eligible;
     uint32_t runtime_requirements;
 } ml_audio_route_result;

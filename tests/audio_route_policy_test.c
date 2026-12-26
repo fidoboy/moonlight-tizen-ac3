@@ -21,6 +21,8 @@ static ml_audio_route_request request_for(ml_audio_engine engine,
     request.dolby_passthrough_enabled = dolby;
     request.channels = 6;
     request.sample_rate = 48000;
+    request.requested_output_channels = 6;
+    request.channel_layout = ML_AUDIO_LAYOUT_NORMAL;
     return request;
 }
 
@@ -166,12 +168,66 @@ static void test_capabilities_fail_closed_and_disabled(void)
         ML_AUDIO_ROUTE_INVALID_ARGUMENT);
 }
 
+static void test_output_channel_resolution(void)
+{
+    ml_audio_route_capabilities caps = unknown_caps();
+    ml_audio_route_result result;
+    ml_audio_route_request request = request_for(ML_AUDIO_ENGINE_EMSS,
+        ML_AUDIO_SOURCE_OPUS_51, ML_AUDIO_MODE_EMSS_OPUS_SOFTWARE, 0);
+
+    request.channel_layout = ML_AUDIO_LAYOUT_STEREO;
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_channels == 2);
+    request.channel_layout = ML_AUDIO_LAYOUT_SURROUND;
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_channels == 3);
+    request.channel_layout = ML_AUDIO_LAYOUT_3_1;
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_channels == 4);
+    request.channel_layout = ML_AUDIO_LAYOUT_NORMAL;
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_channels == 6);
+    request.channel_layout = ML_AUDIO_LAYOUT_BACK;
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_channels == 6);
+    request.channel_layout = ML_AUDIO_LAYOUT_7_1;
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_channels == 8);
+    request.channel_layout = ML_AUDIO_LAYOUT_DISCRETE;
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_channels == 6);
+
+    request = request_for(ML_AUDIO_ENGINE_ESPLUS, ML_AUDIO_SOURCE_OPUS_51,
+        ML_AUDIO_MODE_WMP_MOONLIGHT_PCM, 0);
+    request.requested_output_channels = 2;
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_channels == 2);
+    request.requested_output_channels = 8;
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_channels == 8);
+
+    request.playback_mode = ML_AUDIO_MODE_WMP_PULSEAUDIO;
+    request.requested_output_channels = 2;
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_channels == 2);
+    request.requested_output_channels = 6;
+    assert(ml_audio_resolve_route(&request, &caps, &result) ==
+        ML_AUDIO_ROUTE_INCOMPATIBLE_MODE);
+
+    request = request_for(ML_AUDIO_ENGINE_ESPLUS, ML_AUDIO_SOURCE_OPUS_51,
+        ML_AUDIO_MODE_WMP_DIRECT, 1);
+    request.requested_output_channels = 8;
+    assert(ml_audio_resolve_route(&request, &caps, &result) ==
+        ML_AUDIO_ROUTE_INCOMPATIBLE_MODE);
+}
+
 int main(void)
 {
     test_emss_opus_routes();
     test_emss_dolby_and_ac3_input();
     test_esplus_routes_and_real_fallback_gate();
     test_capabilities_fail_closed_and_disabled();
+    test_output_channel_resolution();
     puts("Shared audio route policy harness passed.");
     return 0;
 }
