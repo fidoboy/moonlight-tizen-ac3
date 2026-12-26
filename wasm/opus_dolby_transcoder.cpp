@@ -84,7 +84,8 @@ bool OpusDolbyTranscoder::Initialize(
   const void* opusConfiguration,
   int outputChannels,
   bool useBackSurround,
-  bool eac3
+  bool eac3,
+  uint16_t preSkipSamples
 ) {
   Cleanup();
 
@@ -142,8 +143,8 @@ bool OpusDolbyTranscoder::Initialize(
   std::memcpy(head, "OpusHead", 8);
   head[8] = 1;
   head[9] = static_cast<uint8_t>(m_InputChannels);
-  head[10] = 0; // Pre-skip: RTP packets begin at the decoded stream start.
-  head[11] = 0;
+  head[10] = static_cast<uint8_t>(preSkipSamples & 0xff);
+  head[11] = static_cast<uint8_t>((preSkipSamples >> 8) & 0xff);
   head[12] = 0x80; // 48000 Hz, little-endian input sample rate.
   head[13] = 0xBB;
   head[14] = 0;
@@ -319,7 +320,9 @@ bool OpusDolbyTranscoder::EnsureMatrixFrame() {
 bool OpusDolbyTranscoder::Transcode(
   const uint8_t* data,
   int size,
-  std::vector<std::vector<uint8_t>>& encodedPackets
+  std::vector<std::vector<uint8_t>>& encodedPackets,
+  uint32_t skipSamples,
+  uint32_t discardPaddingSamples
 ) {
   encodedPackets.clear();
   if (m_DecoderContext == nullptr || m_EncoderContext == nullptr ||
@@ -335,6 +338,19 @@ bool OpusDolbyTranscoder::Transcode(
     return false;
   }
   std::memcpy(inputPacket->data, data, static_cast<size_t>(size));
+  if (skipSamples != 0 || discardPaddingSamples != 0) {
+    uint8_t* trim = av_packet_new_side_data(inputPacket, AV_PKT_DATA_SKIP_SAMPLES, 10);
+    if (trim == nullptr) {
+      av_packet_free(&inputPacket);
+      return false;
+    }
+    for (int i = 0; i < 4; ++i) {
+      trim[i] = static_cast<uint8_t>((skipSamples >> (i * 8)) & 0xff);
+      trim[4 + i] = static_cast<uint8_t>((discardPaddingSamples >> (i * 8)) & 0xff);
+    }
+    trim[8] = 0;
+    trim[9] = 0;
+  }
   const int sendResult = avcodec_send_packet(m_DecoderContext, inputPacket);
   av_packet_free(&inputPacket);
   if (sendResult < 0) return false;

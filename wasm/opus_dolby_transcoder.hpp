@@ -21,10 +21,11 @@ public:
   OpusDolbyTranscoder& operator=(const OpusDolbyTranscoder&) = delete;
 
   bool Initialize(const void* opusConfiguration, int outputChannels,
-    bool useBackSurround, bool eac3);
+    bool useBackSurround, bool eac3, uint16_t preSkipSamples = 0);
   void SetUpmixEnabled(bool enabled);
   bool Transcode(const uint8_t* data, int size,
-    std::vector<std::vector<uint8_t>>& encodedPackets);
+    std::vector<std::vector<uint8_t>>& encodedPackets,
+    uint32_t skipSamples = 0, uint32_t discardPaddingSamples = 0);
   void Cleanup();
   int GetOutputFrameSamples() const;
 
