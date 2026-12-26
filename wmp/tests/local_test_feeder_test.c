@@ -15,6 +15,7 @@ typedef struct {
     int wrong_thread;
     int finished;
     int finish_result;
+    int order[8];
 } test_state;
 
 static int submit_packet(void *opaque, const ml_local_test_packet *packet)
@@ -24,6 +25,7 @@ static int submit_packet(void *opaque, const ml_local_test_packet *packet)
     if (pthread_equal(pthread_self(), state->caller)) state->wrong_thread = 1;
     if (packet->stream == ML_LOCAL_TEST_VIDEO) state->video++;
     if (packet->stream == ML_LOCAL_TEST_AUDIO) state->audio++;
+    state->order[state->submitted - 1] = (int)packet->stream;
     return 0;
 }
 
@@ -72,6 +74,10 @@ static void test_start_feed_join_and_thread_isolation(void)
     assert(ml_local_test_feeder_get_state(&feeder) == ML_LOCAL_TEST_FEEDER_FINISHED);
     assert(state.submitted == 4 && state.video == 2 && state.audio == 2);
     assert(!state.wrong_thread);
+    assert(state.order[0] == ML_LOCAL_TEST_VIDEO);
+    assert(state.order[1] == ML_LOCAL_TEST_AUDIO);
+    assert(state.order[2] == ML_LOCAL_TEST_AUDIO);
+    assert(state.order[3] == ML_LOCAL_TEST_VIDEO);
     assert(state.finished == 1 && state.finish_result == 0);
     ml_local_test_feeder_destroy(&feeder);
 }
