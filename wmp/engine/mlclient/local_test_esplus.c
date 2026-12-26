@@ -710,6 +710,54 @@ static int register_streams(local_esplus_test *test)
     return 0;
 }
 
+static int64_t feeder_clock_us(const ml_local_test_packet *packet)
+{
+    return packet->stream == ML_LOCAL_TEST_VIDEO ? packet->dts_us : packet->pts_us;
+}
+
+/*
+ * Match the normal ESPlus startup contract when DisablePreroll is not active:
+ * queue an IDR plus two following video access units and the audio packets
+ * whose presentation times fall within that video preroll before prepare_async.
+ * All submissions still happen on this dedicated worker, never the main thread.
+ */
+static int prime_preroll(local_esplus_test *test,
+                         size_t *video_start, size_t *audio_start)
+{
+    const size_t video_prime_count = test->video_count < 3
+        ? test->video_count : 3;
+    size_t audio_prime_count = 0;
+    size_t vi = 0, ai = 0;
+    int64_t video_preroll_end;
+
+    if (video_prime_count < 3 || !test->video_packets[0].keyframe)
+        return -1;
+    video_preroll_end = test->video_packets[video_prime_count - 1].dts_us;
+    while (audio_prime_count < test->audio_count &&
+           test->audio_packets[audio_prime_count].pts_us <= video_preroll_end)
+        ++audio_prime_count;
+    if (audio_prime_count == 0) return -1;
+
+    while (vi < video_prime_count || ai < audio_prime_count) {
+        const ml_local_test_packet *packet;
+        if (vi >= video_prime_count) {
+            packet = &test->audio_packets[ai++];
+        } else if (ai >= audio_prime_count) {
+            packet = &test->video_packets[vi++];
+        } else if (feeder_clock_us(&test->video_packets[vi]) <=
+                   feeder_clock_us(&test->audio_packets[ai])) {
+            packet = &test->video_packets[vi++];
+        } else {
+            packet = &test->audio_packets[ai++];
+        }
+        if (submit_packet(test, packet) != 0) return -1;
+    }
+
+    *video_start = video_prime_count;
+    *audio_start = audio_prime_count;
+    return 0;
+}
+
 static void teardown_player(local_esplus_test *test)
 {
     if (__atomic_load_n(&test->feeder_initialized, __ATOMIC_ACQUIRE)) {
@@ -798,12 +846,24 @@ static void *worker_main(void *opaque)
     }
     if (register_streams(test) != 0) goto done;
 
-    if (!test->disable_preroll &&
-        !wait_for(test, ready_predicate, LOCAL_ESPLUS_SETUP_TIMEOUT_MS)) {
-        if (!atomic_load_explicit(&test->stop_requested, memory_order_acquire) &&
-            atomic_load_explicit(&test->error_code, memory_order_acquire) == 0)
-            set_error(test, "esplus_ready_to_prepare_timeout", -1);
-        goto done;
+    if (!test->disable_preroll) {
+        size_t video_start = 0, audio_start = 0;
+        if (!wait_for(test, ready_predicate, LOCAL_ESPLUS_SETUP_TIMEOUT_MS)) {
+            if (!atomic_load_explicit(&test->stop_requested, memory_order_acquire) &&
+                atomic_load_explicit(&test->error_code, memory_order_acquire) == 0)
+                set_error(test, "esplus_ready_to_prepare_timeout", -1);
+            goto done;
+        }
+        if (prime_preroll(test, &video_start, &audio_start) != 0) {
+            if (atomic_load_explicit(&test->error_code, memory_order_acquire) == 0 &&
+                !atomic_load_explicit(&test->stop_requested, memory_order_acquire))
+                set_error(test, "esplus_preroll_submit_failed", -1);
+            goto done;
+        }
+        test->video_packets += video_start;
+        test->video_count -= video_start;
+        test->audio_packets += audio_start;
+        test->audio_count -= audio_start;
     }
 
     result = wmp_esplus_adapter_prepare_async(&test->adapter);
