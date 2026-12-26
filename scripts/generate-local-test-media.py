@@ -236,65 +236,66 @@ def build_audio_asset(ffmpeg: str, ffprobe: str, source: Path, stream: dict[str,
     return payload, index
 
 
+def cfr_packet_timestamps(frame_count: int, frame_rate: Fraction) -> list[tuple[int, int]]:
+    """Return rounded microsecond PTS/durations for a constant-frame-rate stream."""
+    if frame_count <= 0 or frame_rate <= 0:
+        raise ValueError("frame_count and frame_rate must be positive")
+    def timestamp(frame_number: int) -> int:
+        return int((Decimal(frame_number * 1_000_000 * frame_rate.denominator) /
+                    Decimal(frame_rate.numerator)).to_integral_value(
+                        rounding=ROUND_HALF_UP))
+    values = [timestamp(i) for i in range(frame_count)]
+    default_duration = timestamp(1)
+    return [(pts, values[i + 1] - pts if i + 1 < frame_count else default_duration)
+            for i, pts in enumerate(values)]
+
+
 def build_video_asset(ffmpeg: str, ffprobe: str, source: Path, stream: dict[str, Any],
                       temp_dir: Path) -> tuple[Path, dict[str, Any]]:
     stream_index = int(stream["index"])
     source_frames = probe_json(
         ffprobe, "-select_streams", str(stream_index), "-show_frames", "-show_entries",
-        "frame=best_effort_timestamp,pkt_duration,key_frame", str(source)).get("frames", [])
+        "frame=best_effort_timestamp", str(source)).get("frames", [])
     if not source_frames:
         raise RuntimeError("FFprobe no ha encontrado frames de vídeo")
 
     time_base = parse_fraction(stream.get("time_base"), "time_base del vídeo")
-    frame_rate = parse_fraction(stream.get("avg_frame_rate") or stream.get("r_frame_rate"),
-                                "cadencia media del vídeo")
-    frame_rate_int = max(1, int((Decimal(frame_rate.numerator) /
-                                Decimal(frame_rate.denominator)).to_integral_value(
-                                    rounding=ROUND_HALF_UP)))
-    raw_video = temp_dir / "LFE-SBR-video.h264"
-
-    # No B-frames: output access-unit order is also DTS order. passthrough
-    # preserves the source cadence; negate makes the test pattern black/white inverted.
-    run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
-         "-map", f"0:{stream_index}", "-an", "-vf", "negate", "-fps_mode", "passthrough",
-         "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
-         "-bf", "0", "-g", str(frame_rate_int), "-keyint_min", str(frame_rate_int),
-         "-sc_threshold", "0", "-x264-params", "repeat-headers=1:annexb=1",
-         "-f", "h264", str(raw_video)])
-
-    output_packets = probe_json(ffprobe, "-f", "h264", "-framerate", str(frame_rate),
-                                "-show_packets", "-show_entries", "packet=size,flags",
-                                str(raw_video)).get("packets", [])
-    if len(output_packets) != len(source_frames):
-        raise RuntimeError(
-            f"El vídeo transformado contiene {len(output_packets)} paquetes, pero el original "
-            f"tiene {len(source_frames)} frames; no se puede establecer una correspondencia 1:1")
-
-    pts_values = [ticks_to_us(frame.get("best_effort_timestamp"), time_base,
+    source_pts = [ticks_to_us(frame.get("best_effort_timestamp"), time_base,
                               f"timestamp del frame {i}")
                   for i, frame in enumerate(source_frames)]
-    if any(pts_values[i] > pts_values[i + 1] for i in range(len(pts_values) - 1)):
+    if any(source_pts[i] > source_pts[i + 1] for i in range(len(source_pts) - 1)):
         raise RuntimeError("La secuencia de frames decodificados no tiene PTS monótonos")
 
-    default_duration = int((Decimal(1_000_000 * frame_rate.denominator) /
-                            Decimal(frame_rate.numerator)).to_integral_value(
-                                rounding=ROUND_HALF_UP))
+    # This fixture has a fixed 30 fps contract. The fps filter duplicates source
+    # frames as needed; it does not interpolate or change the 800x600 geometry.
+    frame_rate = Fraction(30, 1)
+    frame_rate_int = 30
+    raw_video = temp_dir / "LFE-SBR-video.h264"
+
+    # No B-frames: output access-unit order is also DTS order. The fps filter
+    # converts the source cadence to 30 CFR; negate inverts the test pattern.
+    run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
+         "-map", f"0:{stream_index}", "-an", "-vf", "fps=30,negate",
+         "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "medium",
+         "-crf", "18", "-pix_fmt", "yuv420p", "-bf", "0", "-g", str(frame_rate_int),
+         "-keyint_min", str(frame_rate_int), "-sc_threshold", "0",
+         "-x264-params", "repeat-headers=1:annexb=1", "-f", "h264", str(raw_video)])
+
+    output_packets = probe_json(ffprobe, "-f", "h264", "-framerate", "30",
+                                "-show_packets", "-show_entries", "packet=size,flags",
+                                str(raw_video)).get("packets", [])
+    if not output_packets:
+        raise RuntimeError("El vídeo transformado no contiene paquetes H.264")
+
+    timestamps = cfr_packet_timestamps(len(output_packets), frame_rate)
     entries = []
     offset = 0
-    for i, packet in enumerate(output_packets):
+    for i, (packet, (pts_us, duration_us)) in enumerate(zip(output_packets, timestamps)):
         size = int(packet["size"])
         if size <= 0:
             raise RuntimeError(f"Paquete H.264 {i} con tamaño no válido")
-        if i + 1 < len(pts_values):
-            duration = pts_values[i + 1] - pts_values[i]
-        else:
-            raw_duration = source_frames[i].get("pkt_duration")
-            duration = (ticks_to_us(raw_duration, time_base, f"duración del frame {i}")
-                        if raw_duration not in (None, "N/A", 0, "0") else default_duration)
-        if duration <= 0:
-            raise RuntimeError(f"Duración no válida en el frame de vídeo {i}")
-        entries.append({"pos": offset, "size": size, "pts_us": pts_values[i],
-                        "dts_us": pts_values[i], "duration_us": duration,
+        entries.append({"pos": offset, "size": size, "pts_us": pts_us,
+                        "dts_us": pts_us, "duration_us": duration_us,
                         "flags": packet.get("flags", "")})
         offset += size
 
@@ -305,11 +306,10 @@ def build_video_asset(ffmpeg: str, ffprobe: str, source: Path, stream: dict[str,
         "codec": "h264", "time_unit": "microseconds", "media_size": media_size,
         "packet_count": len(entries), "source_stream_index": stream_index,
         "source_time_base": str(time_base), "width": int(stream["width"]),
-        "height": int(stream["height"]), "frame_rate": str(frame_rate),
-        "packets": entries,
+        "height": int(stream["height"]), "frame_rate": "30",
+        "frame_rate_conversion": "duplicate", "packets": entries,
     }
     return raw_video, index
-
 
 def write_json(path: Path, value: dict[str, Any]) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
