@@ -190,6 +190,9 @@ namespace MoonlightWmpHost
                 + "\"tvSidAudioOutOptical\":" + BoolOrNull(hasSidAudioOutOptical, sidAudioOutOptical) + ","
                 + "\"tvSidOptical\":" + BoolOrNull(hasSidOptical, sidOptical) + ","
                 + "\"tvSidAudioOut\":" + BoolOrNull(hasSidAudioOut, sidAudioOut) + ","
+                // The firmware exposes the route enum and FMS keys, but this
+                // build's static evidence does not prove which enum means optical.
+                // Keep the derived flag unknown until that mapping is validated.
                 + "\"opticalOutputSelected\":null"
                 + "}";
         }
