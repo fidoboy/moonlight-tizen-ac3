@@ -246,7 +246,7 @@ int main(int argc, char **argv)
     size_t codec_data_size = 0;
     assert(argc == 3);
     audio_codec = strcmp(argv[2], "opus") == 0 ? 2 : 1;
-    assert(audio_codec == 1 || strcmp(argv[2], "opus") == 0);
+    assert(strcmp(argv[2], "ac3") == 0 || strcmp(argv[2], "opus") == 0);
     mock_expected_audio_codec = audio_codec;
     if (audio_codec == 2) {
         codec_data = fixture_opus_head;
@@ -282,11 +282,13 @@ int main(int argc, char **argv)
     assert(atomic_load(&mock_open_count) == 1);
     assert(atomic_load(&mock_video_info_count) == 1);
     assert(atomic_load(&mock_audio_info_count) == 1);
+    assert(mock_first_audio_pts_ns == 0);
+    assert(mock_first_audio_duration_ns == 20000000ull);
     if (audio_codec == 2) {
         assert(mock_audio_codec_data_size == codec_data_size);
         assert(memcmp(mock_audio_codec_data, codec_data, codec_data_size) == 0);
-        assert((unsigned)mock_audio_codec_data[10] |
-               ((unsigned)mock_audio_codec_data[11] << 8) == 312u);
+        assert(((unsigned)mock_audio_codec_data[10] |
+                ((unsigned)mock_audio_codec_data[11] << 8)) == 312u);
     }
     assert(mock_first_audio_duration_ns > 0);
     assert(atomic_load(&mock_prepare_count) == 1);
