@@ -163,11 +163,12 @@ wmp_esplus_call_result_t wmp_esplus_adapter_set_audio_info(
     (void)a;
     assert(info && info->channels == 6 && info->sample_rate == 48000);
     if (mock_expected_audio_codec == 2) {
+        const uint8_t *opus_head = (const uint8_t *)info->codec_data;
         assert(info->mime_type == WMP_ESPLUS_AUDIO_MIME_OPUS);
-        assert(info->codec_data && info->codec_data_size >= 19);
-        assert(memcmp(info->codec_data, "OpusHead", 8) == 0);
-        assert(info->codec_data[9] == 6);
-        assert(info->codec_data[18] == 1);
+        assert(opus_head && info->codec_data_size >= 19);
+        assert(memcmp(opus_head, "OpusHead", 8) == 0);
+        assert(opus_head[9] == 6);
+        assert(opus_head[18] == 1);
         assert(info->codec_data_size <= sizeof(mock_audio_codec_data));
         memcpy(mock_audio_codec_data, info->codec_data, info->codec_data_size);
         mock_audio_codec_data_size = info->codec_data_size;
