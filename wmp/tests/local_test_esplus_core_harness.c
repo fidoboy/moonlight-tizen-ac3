@@ -16,6 +16,7 @@ static int mock_start_calls;
 static int mock_submit_calls;
 static int mock_submit_sequence[8];
 static uint64_t mock_pts[8];
+static uint64_t mock_duration[8];
 static wmp_esplus_submit_status_e mock_submit_status = WMP_ESPLUS_SUBMIT_SUCCESS;
 static atomic_int mock_teardown_done = ATOMIC_VAR_INIT(0);
 
@@ -37,6 +38,7 @@ wmp_esplus_submit_result_t wmp_esplus_adapter_submit(
         assert(mock_submit_calls < 8);
         mock_submit_sequence[mock_submit_calls] = packet->type;
         mock_pts[mock_submit_calls] = packet->pts_ns;
+        mock_duration[mock_submit_calls] = packet->duration_ns;
         ++mock_submit_calls;
     }
     r.status = mock_submit_status;
@@ -82,6 +84,7 @@ static void reset_test_state(void)
     mock_submit_calls = 0;
     memset(mock_submit_sequence, 0, sizeof(mock_submit_sequence));
     memset(mock_pts, 0, sizeof(mock_pts));
+    memset(mock_duration, 0, sizeof(mock_duration));
     mock_submit_status = WMP_ESPLUS_SUBMIT_SUCCESS;
 }
 
@@ -110,8 +113,26 @@ static void test_audio_preroll_waits_for_video_start(void)
     assert(mock_submit_sequence[1] == WMP_ESPLUS_STREAM_VIDEO);
     assert(mock_pts[0] == 100000);
     assert(mock_pts[1] == 50000);
+    assert(mock_duration[0] == 20000000);
+    assert(mock_duration[1] == 20000000);
     assert(g_test.started == 1 && g_test.pending_audio_count == 0);
     assert(g_test.video_submitted == 1);
+}
+
+static void test_opus_end_trim_duration_reaches_native_packet(void)
+{
+    static const uint8_t audio_bytes[] = { 0x7f, 0xe0 };
+    ml_local_test_packet audio = {
+        ML_LOCAL_TEST_AUDIO, audio_bytes, sizeof(audio_bytes),
+        200, 200, 5417, 0
+    };
+
+    reset_test_state();
+    g_test.prepared = 0;
+    assert(submit_packet(&g_test, &audio) == 0);
+    assert(mock_submit_calls == 1);
+    assert(mock_pts[0] == 100000);
+    assert(mock_duration[0] == 5417000);
 }
 
 static void test_prepare_and_error_callbacks_are_generation_scoped(void)
@@ -200,6 +221,7 @@ static void test_stop_during_startup_wakes_waiters(void)
 int main(void)
 {
     test_audio_preroll_waits_for_video_start();
+    test_opus_end_trim_duration_reaches_native_packet();
     test_prepare_and_error_callbacks_are_generation_scoped();
     test_late_prepare_callback_after_stop_is_ignored();
     test_conflict_callback_stops_local_test();
