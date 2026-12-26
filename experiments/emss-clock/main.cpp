@@ -84,33 +84,35 @@ class Diagnostic final : public samsung::wasm::ElementaryMediaStreamSourceListen
 public:
     class TrackEvents final : public samsung::wasm::ElementaryMediaTrackListener {
     public:
-        TrackEvents(Diagnostic* owner, bool isVideo)
-            : owner_(owner), isVideo_(isVideo) {}
+        TrackEvents(Diagnostic* owner, bool isVideo, uint64_t generation)
+            : owner_(owner), isVideo_(isVideo), generation_(generation) {}
 
         void OnTrackOpen() override {
-            owner_->setTrackOpen(isVideo_, true);
+            owner_->setTrackOpen(isVideo_, true, generation_);
         }
         void OnTrackClosed(samsung::wasm::ElementaryMediaTrack::CloseReason) override {
-            owner_->setTrackOpen(isVideo_, false);
+            owner_->setTrackOpen(isVideo_, false, generation_);
         }
         void OnSessionIdChanged(SessionId sessionId) override {
-            owner_->setTrackSession(isVideo_, sessionId);
+            owner_->setTrackSession(isVideo_, sessionId, generation_);
         }
         void OnAppendError(OperationResult result) override {
+            if (generation_ != owner_->trackGeneration.load()) return;
             owner_->appendCallbackErrors.fetch_add(1);
             owner_->lastAppendCallbackError.store(static_cast<int>(result));
         }
     private:
         Diagnostic* owner_;
         bool isVideo_;
+        uint64_t generation_;
     };
 
     samsung::html::HTMLMediaElement media{"wasm_module"};
     std::unique_ptr<Source> source;
     samsung::wasm::ElementaryMediaTrack videoTrack;
     samsung::wasm::ElementaryMediaTrack audioTrack;
-    TrackEvents audioEvents{this, false};
-    TrackEvents videoEvents{this, true};
+    std::vector<std::unique_ptr<TrackEvents>> trackListeners;
+    std::atomic<uint64_t> trackGeneration{0};
 
     std::vector<uint8_t> videoSample;
     std::vector<VideoPacket> videoPackets;
@@ -185,7 +187,8 @@ public:
         stateChanged.notify_all();
     }
 
-    void setTrackOpen(bool isVideo, bool open) {
+    void setTrackOpen(bool isVideo, bool open, uint64_t generation) {
+        if (generation != trackGeneration.load()) return;
         if (isVideo) {
             videoOpen.store(open);
             if (!open) videoSessionReady.store(false);
@@ -196,7 +199,8 @@ public:
         stateChanged.notify_all();
     }
 
-    void setTrackSession(bool isVideo, SessionId sessionId) {
+    void setTrackSession(bool isVideo, SessionId sessionId, uint64_t generation) {
+        if (generation != trackGeneration.load()) return;
         if (isVideo) {
             videoSession.store(sessionId);
             videoSessionReady.store(true);
@@ -397,7 +401,9 @@ public:
             audioTrack = std::move(*result);
         }
 
-        auto listenerResult = audioTrack.SetListener(&audioEvents);
+        trackListeners.emplace_back(new TrackEvents(
+            this, false, trackGeneration.load()));
+        auto listenerResult = audioTrack.SetListener(trackListeners.back().get());
         if (!listenerResult) {
             setWorkerError("audio_track_listener_" +
                 std::to_string(static_cast<int>(listenerResult.operation_result)));
@@ -462,7 +468,9 @@ public:
             videoTrack = std::move(*result);
         }
 
-        auto listenerResult = videoTrack.SetListener(&videoEvents);
+        trackListeners.emplace_back(new TrackEvents(
+            this, true, trackGeneration.load()));
+        auto listenerResult = videoTrack.SetListener(trackListeners.back().get());
         if (!listenerResult) {
             setWorkerError("video_track_listener_" +
                 std::to_string(static_cast<int>(listenerResult.operation_result)));
@@ -479,6 +487,7 @@ public:
     }
 
     bool registerTracksAndOpen() {
+        trackGeneration.fetch_add(1);
         audioOpen.store(false);
         videoOpen.store(false);
         audioSessionReady.store(false);
@@ -590,6 +599,8 @@ public:
         if (!closeRequest) {
             setWorkerError(std::string("source_close_request_") +
                 operationResultName(closeRequest.operation_result));
+            std::lock_guard<std::mutex> lock(stateMutex);
+            pendingScenario = 0;
             return false;
         }
 
@@ -982,6 +993,7 @@ public:
             pendingScenario = id;
             if (scenarioHasRun.load() && initialized.load() &&
                 !restartInProgress.exchange(true)) {
+                initialized.store(false);
                 restartRequested = true;
             }
         }
