@@ -37,7 +37,7 @@ require("m_audioRoute.processing != ML_AUDIO_PROCESS_NONE" in emss and
         "return -24;" in emss,
         "EMSS local test must fail closed when the resolved processing route has no matching packet converter")
 require("ml_audio_resolve_route(" in route_policy_impl and
-        "ML_AUDIO_ENGINE_EMSS" in route_policy.read_text(),
+        "ML_AUDIO_ENGINE_EMSS" in route_policy,
         "the shared deterministic route policy must remain the production resolver contract")
 
 require("pthread_create(&m_worker, nullptr, workerEntry, this)" in emss,
