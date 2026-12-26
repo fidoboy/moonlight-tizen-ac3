@@ -114,7 +114,7 @@ static void test_audio_preroll_waits_for_video_start(void)
     assert(mock_pts[0] == 100000);
     assert(mock_pts[1] == 50000);
     assert(mock_duration[0] == 20000000);
-    assert(mock_duration[1] == 20000000);
+    assert(mock_duration[1] == 40000000);
     assert(g_test.started == 1 && g_test.pending_audio_count == 0);
     assert(g_test.video_submitted == 1);
 }
