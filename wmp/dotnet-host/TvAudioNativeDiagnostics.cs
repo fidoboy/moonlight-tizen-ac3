@@ -107,16 +107,18 @@ namespace MoonlightWmpHost
         private static bool TryGetEarcLinkState(out int active)
         {
             active = -1;
-            // Loading libhdmi-control invokes its constructor, which loads the
-            // secure implementation and creates the IHdmiControl instance.
+            // The secure wrapper issues the HDMI-switch driver's eARC-state
+            // query. Firmware analysis maps its returned byte to a boolean
+            // operability predicate (not the raw 0-7 NDP extra-info enum).
             IntPtr handle = OpenLibrary(ref _hdmiControlHandle, "/usr/lib/libhdmi-control.so.0.1");
             GetEarcDriverStateDelegate getter =
                 Resolve<GetEarcDriverStateDelegate>(handle, "secvideo_hdmisw_getEARCDriverState");
             if (getter == null) return false;
             try
             {
-                // The public wrapper uses a one-based HDMI port. This firmware's
-                // kernel handler resolves the eARC state globally to internal port 0.
+                // The public wrapper accepts a one-based HDMI port. In the
+                // audited firmware the kernel handler resolves this to its fixed
+                // internal port 0, so this is a global driver-state observation.
                 int status = getter(1, out active);
                 return status == 0 && (active == 0 || active == 1);
             }
