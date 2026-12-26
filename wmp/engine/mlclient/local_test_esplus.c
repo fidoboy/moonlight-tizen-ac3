@@ -113,6 +113,9 @@ typedef struct {
     int audio_sync_enabled;
     int video_sync_enabled;
     int disable_preroll;
+    int prepared;
+    const ml_local_test_packet *pending_audio[32];
+    size_t pending_audio_count;
     uint8_t *audio_codec_data;
     size_t audio_codec_data_size;
     local_video_description video;
@@ -577,17 +580,14 @@ static void destroy_video_window(local_esplus_test *test)
     memset(&test->ecore, 0, sizeof(test->ecore));
 }
 
-static int submit_packet(void *opaque, const ml_local_test_packet *packet)
+static int submit_native_packet(local_esplus_test *test,
+                                const ml_local_test_packet *packet)
 {
-    local_esplus_test *test = (local_esplus_test *)opaque;
     wmp_esplus_packet_t native_packet;
     wmp_esplus_submit_result_t result;
     uint64_t deadline;
     int64_t relative_pts;
 
-    if (!test || !packet ||
-        atomic_load_explicit(&test->stop_requested, memory_order_acquire))
-        return -1;
     relative_pts = packet->pts_us - test->timestamp_origin_us;
     if (relative_pts < 0 || (uint64_t)relative_pts > UINT64_MAX / 1000ull ||
         packet->duration_us <= 0 ||
@@ -629,45 +629,48 @@ static int submit_packet(void *opaque, const ml_local_test_packet *packet)
     return -1;
 }
 
-enum {
-    LOCAL_ESPLUS_LOW_LATENCY_AUDIO = 0x0001,
-    LOCAL_ESPLUS_LOW_LATENCY_VIDEO = 0x0010,
-    LOCAL_ESPLUS_LOW_LATENCY_DISABLE_SYNC = 0x0100,
-    LOCAL_ESPLUS_LOW_LATENCY_DISABLE_PREROLL = 0x0200,
-    LOCAL_ESPLUS_LOW_LATENCY_GAME_MODE = 0x2000
-};
-
-static void configure_player_options(local_esplus_test *test,
-                                     int legacy_mode, int game_mode,
-                                     int audio_sync, int video_sync)
+static int submit_packet(void *opaque, const ml_local_test_packet *packet)
 {
-    int modern_mode;
-    int selected_mode = 0;
-    int raw_status = INT_MIN;
-    wmp_esplus_call_result_t result;
+    local_esplus_test *test = (local_esplus_test *)opaque;
+    size_t i;
+    wmp_esplus_call_result_t start_result;
 
-    test->disable_preroll = 0;
-    if (test->api.selected_family != WMP_ESPLUS_FAMILY_SET)
-        return;
+    if (!test || !packet ||
+        atomic_load_explicit(&test->stop_requested, memory_order_acquire))
+        return -1;
 
-    modern_mode = LOCAL_ESPLUS_LOW_LATENCY_VIDEO |
-        LOCAL_ESPLUS_LOW_LATENCY_DISABLE_PREROLL |
-        (game_mode ? LOCAL_ESPLUS_LOW_LATENCY_GAME_MODE : 0) |
-        (audio_sync ? LOCAL_ESPLUS_LOW_LATENCY_AUDIO : 0) |
-        (video_sync ? 0 : LOCAL_ESPLUS_LOW_LATENCY_DISABLE_SYNC);
-
-    selected_mode = legacy_mode ? 0 : modern_mode;
-    result = wmp_esplus_adapter_set_low_latency_mode(
-        &test->adapter, selected_mode, &raw_status);
-    if (result.status != WMP_ESPLUS_CALL_SUCCESS &&
-        !legacy_mode && game_mode) {
-        selected_mode = modern_mode & ~LOCAL_ESPLUS_LOW_LATENCY_GAME_MODE;
-        result = wmp_esplus_adapter_set_low_latency_mode(
-            &test->adapter, selected_mode, &raw_status);
+    /*
+     * Keep audio behind the first post-prepare video packet, matching the
+     * streaming player's start hand-off. Preserve early audio packets and
+     * submit them with their original PTS immediately after start succeeds.
+     */
+    if (test->prepared && !test->started &&
+        packet->stream == ML_LOCAL_TEST_AUDIO) {
+        if (test->pending_audio_count >=
+            sizeof(test->pending_audio) / sizeof(test->pending_audio[0])) {
+            set_error(test, "esplus_audio_preroll_queue_full", -1);
+            return -1;
+        }
+        test->pending_audio[test->pending_audio_count++] = packet;
+        return 0;
     }
-    if (result.status == WMP_ESPLUS_CALL_SUCCESS &&
-        (selected_mode & LOCAL_ESPLUS_LOW_LATENCY_DISABLE_PREROLL))
-        test->disable_preroll = 1;
+
+    if (test->prepared && !test->started &&
+        packet->stream == ML_LOCAL_TEST_VIDEO) {
+        start_result = wmp_esplus_adapter_start(&test->adapter);
+        if (start_result.status != WMP_ESPLUS_CALL_SUCCESS) {
+            set_error(test, "esplus_start_failed", start_result.raw_status);
+            return -1;
+        }
+        test->started = 1;
+        for (i = 0; i < test->pending_audio_count; ++i) {
+            if (submit_native_packet(test, test->pending_audio[i]) != 0)
+                return -1;
+        }
+        test->pending_audio_count = 0;
+    }
+
+    return submit_native_packet(test, packet);
 }
 
 static int register_streams(local_esplus_test *test)
@@ -782,6 +785,8 @@ static void teardown_player(local_esplus_test *test)
     test->opened = 0;
     test->open_attempted = 0;
     test->started = 0;
+    test->prepared = 0;
+    test->pending_audio_count = 0;
     destroy_video_window(test);
     cleanup_payloads(test);
 }
@@ -877,13 +882,8 @@ static void *worker_main(void *opaque)
         set_error(test, "esplus_prepare_rejected", -1);
         goto done;
     }
-
-    result = wmp_esplus_adapter_start(&test->adapter);
-    if (result.status != WMP_ESPLUS_CALL_SUCCESS) {
-        set_error(test, "esplus_start_failed", result.raw_status);
-        goto done;
-    }
-    test->started = 1;
+    test->prepared = 1;
+    test->pending_audio_count = 0;
 
     if (atomic_load_explicit(&test->stop_requested, memory_order_acquire))
         goto done;
@@ -1032,6 +1032,8 @@ int ml_local_esplus_test_start(
     g_test.opened = 0;
     g_test.open_attempted = 0;
     g_test.started = 0;
+    g_test.prepared = 0;
+    g_test.pending_audio_count = 0;
     g_test.bound = 0;
     g_test.player = NULL;
     g_test.video_submitted = 0;
