@@ -134,6 +134,7 @@ static void test_esplus_routes_and_real_fallback_gate(void)
     assert(result.processing == ML_AUDIO_PROCESS_AC3_TO_PCM);
 
     request.playback_mode = ML_AUDIO_MODE_WMP_PULSEAUDIO;
+    request.requested_output_channels = 2; /* PulseAudio's effective config is Stereo. */
     assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
     assert(result.output_format == ML_AUDIO_OUTPUT_PULSEAUDIO);
     assert(result.processing == ML_AUDIO_PROCESS_AC3_TO_PULSEAUDIO);
