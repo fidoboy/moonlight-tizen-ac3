@@ -504,26 +504,29 @@ public:
             return false;
         }
 
+        bool openTimedOut = false;
+        int openCallbackResult = static_cast<int>(OperationResult::kInvalidState);
         {
             std::unique_lock<std::mutex> lock(stateMutex);
-            if (!stateChanged.wait_for(lock, std::chrono::seconds(10), [this] {
-                    return shutdown ||
-                        (sourceOpenCallbackDone &&
-                            sourceOpenCallbackResult != static_cast<int>(OperationResult::kSuccess)) ||
-                        (sourceOpen.load() && audioOpen.load() &&
-                            videoOpen.load() && audioSessionReady.load() &&
-                            videoSessionReady.load());
-                })) {
-                setWorkerError("source_or_track_open_timeout");
-                return false;
-            }
+            const bool signaled = stateChanged.wait_for(lock, std::chrono::seconds(10), [this] {
+                return shutdown ||
+                    (sourceOpenCallbackDone &&
+                        sourceOpenCallbackResult != static_cast<int>(OperationResult::kSuccess)) ||
+                    (sourceOpen.load() && audioOpen.load() &&
+                        videoOpen.load() && audioSessionReady.load() &&
+                        videoSessionReady.load());
+            });
+            openTimedOut = !signaled;
             if (shutdown) return false;
-            if (sourceOpenCallbackDone &&
-                sourceOpenCallbackResult != static_cast<int>(OperationResult::kSuccess)) {
-                setWorkerError("source_open_callback_" +
-                    std::to_string(sourceOpenCallbackResult));
-                return false;
-            }
+            openCallbackResult = sourceOpenCallbackResult;
+        }
+        if (openTimedOut) {
+            setWorkerError("source_or_track_open_timeout");
+            return false;
+        }
+        if (openCallbackResult != static_cast<int>(OperationResult::kSuccess)) {
+            setWorkerError("source_open_callback_" + std::to_string(openCallbackResult));
+            return false;
         }
 
         {
@@ -544,19 +547,23 @@ public:
             return false;
         }
 
+        bool playTimedOut = false;
+        int completedPlayResult = static_cast<int>(OperationResult::kInvalidState);
         {
             std::unique_lock<std::mutex> lock(stateMutex);
-            if (!stateChanged.wait_for(lock, std::chrono::seconds(5), [this] {
-                    return shutdown || playCallbackDone;
-                })) {
-                setWorkerError("media_play_callback_timeout");
-                return false;
-            }
+            playTimedOut = !stateChanged.wait_for(lock, std::chrono::seconds(5), [this] {
+                return shutdown || playCallbackDone;
+            });
             if (shutdown) return false;
-            if (playCallbackResult != static_cast<int>(OperationResult::kSuccess)) {
-                setWorkerError("media_play_callback_" + std::to_string(playCallbackResult));
-                return false;
-            }
+            completedPlayResult = playCallbackResult;
+        }
+        if (playTimedOut) {
+            setWorkerError("media_play_callback_timeout");
+            return false;
+        }
+        if (completedPlayResult != static_cast<int>(OperationResult::kSuccess)) {
+            setWorkerError("media_play_callback_" + std::to_string(completedPlayResult));
+            return false;
         }
 
         initialized.store(true);
@@ -584,19 +591,27 @@ public:
             return false;
         }
 
+        bool closeTimedOut = false;
+        int completedCloseResult = static_cast<int>(OperationResult::kInvalidState);
         {
             std::unique_lock<std::mutex> lock(stateMutex);
-            if (!stateChanged.wait_for(lock, std::chrono::seconds(10), [this] {
-                    return shutdown || (sourceClosed.load() && closeCallbackDone);
-                })) {
-                setWorkerError("source_close_timeout");
-                return false;
-            }
+            closeTimedOut = !stateChanged.wait_for(lock, std::chrono::seconds(10), [this] {
+                return shutdown || (sourceClosed.load() && closeCallbackDone);
+            });
             if (shutdown) return false;
-            if (closeCallbackResult != static_cast<int>(OperationResult::kSuccess)) {
-                setWorkerError("source_close_callback_" + std::to_string(closeCallbackResult));
-                return false;
-            }
+            completedCloseResult = closeCallbackResult;
+        }
+        if (closeTimedOut) {
+            setWorkerError("source_close_timeout");
+            std::lock_guard<std::mutex> lock(stateMutex);
+            pendingScenario = 0;
+            return false;
+        }
+        if (completedCloseResult != static_cast<int>(OperationResult::kSuccess)) {
+            setWorkerError("source_close_callback_" + std::to_string(completedCloseResult));
+            std::lock_guard<std::mutex> lock(stateMutex);
+            pendingScenario = 0;
+            return false;
         }
 
         audioTrack = samsung::wasm::ElementaryMediaTrack();
