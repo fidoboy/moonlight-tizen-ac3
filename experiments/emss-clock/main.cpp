@@ -583,25 +583,29 @@ public:
     }
 
     bool closeForRestart() {
+        const bool sourceAlreadyClosed = sourceClosed.load();
         {
             std::lock_guard<std::mutex> lock(stateMutex);
-            closeCallbackDone = false;
+            closeCallbackDone = sourceAlreadyClosed;
+            closeCallbackResult = static_cast<int>(OperationResult::kSuccess);
         }
-        sourceClosed.store(false);
-        auto closeRequest = source->Close([this](OperationResult result) {
-            {
+        if (!sourceAlreadyClosed) {
+            sourceClosed.store(false);
+            auto closeRequest = source->Close([this](OperationResult result) {
+                {
+                    std::lock_guard<std::mutex> lock(stateMutex);
+                    closeCallbackResult = static_cast<int>(result);
+                    closeCallbackDone = true;
+                }
+                stateChanged.notify_all();
+            });
+            if (!closeRequest) {
+                setWorkerError(std::string("source_close_request_") +
+                    operationResultName(closeRequest.operation_result));
                 std::lock_guard<std::mutex> lock(stateMutex);
-                closeCallbackResult = static_cast<int>(result);
-                closeCallbackDone = true;
+                pendingScenario = 0;
+                return false;
             }
-            stateChanged.notify_all();
-        });
-        if (!closeRequest) {
-            setWorkerError(std::string("source_close_request_") +
-                operationResultName(closeRequest.operation_result));
-            std::lock_guard<std::mutex> lock(stateMutex);
-            pendingScenario = 0;
-            return false;
         }
 
         bool closeTimedOut = false;
