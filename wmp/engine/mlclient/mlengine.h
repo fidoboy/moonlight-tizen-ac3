@@ -7,6 +7,7 @@
 #define MLENGINE_H
 
 #include <stdint.h>
+#include <stddef.h>
 #include "../../../common/network_test.h"
 #include "local_test_esplus.h"
 #ifdef __cplusplus
