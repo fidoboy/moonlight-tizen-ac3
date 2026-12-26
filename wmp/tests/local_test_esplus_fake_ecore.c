@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <stddef.h>
 #ifdef FAKE_ECORE_CORE
 int ecore_init(void) { return 1; }
 int ecore_shutdown(void) { return 0; }
