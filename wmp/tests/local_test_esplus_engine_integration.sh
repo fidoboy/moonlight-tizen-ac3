@@ -15,7 +15,7 @@ output = pathlib.Path(sys.argv[2])
 streams = [
     ("video", "LFE-SBR-video-index.json", "h264", "LFE-SBR-video.h264"),
     ("audio_ac3", "LFE-SBR-ac3-index.json", "ac3", "LFE-SBR-audio.ac3"),
-    ("audio_opus", "LFE-SBR-opus-index.json", "opus", "LFE-SBR-audio.opus"),
+    ("opus", "LFE-SBR-opus-index.json", "opus", "LFE-SBR-audio.opus"),
 ]
 lines = ['#include "local_test_esplus.h"', '#include <stddef.h>']
 for name, index_name, codec, media_name in streams:
@@ -52,8 +52,9 @@ if opus_index["opus_head"]["pre_skip"] != int.from_bytes(opus_head[10:12], "litt
     raise SystemExit("OpusHead pre-skip metadata mismatch")
 last = opus_index["packets"][-1]
 discard = int(last.get("discard_padding_samples", 0))
-expected_duration = last["coded_duration_us"] - round(
-    discard * 1_000_000 / opus_index["sample_rate"])
+expected_duration = last["coded_duration_us"] - (
+    discard * 1_000_000 + opus_index["sample_rate"] // 2
+) // opus_index["sample_rate"]
 if discard <= 0 or last["duration_us"] != expected_duration:
     raise SystemExit("Opus final packet duration does not apply discard padding")
 lines.append("static const unsigned char fixture_opus_head[] = {")
