@@ -17,8 +17,10 @@ The primary video fixture is the 600-access-unit H.264 Annex B stream in
 `media/test-video-1080p-5994.h264`. The accompanying
 `media/video_manifest.csv` maps each access unit to its byte offset and size and
 preserves the MP4 packet PTS, DTS, duration and keyframe flag in a 1/60000 time base.
-The WGT preloads both files into its virtual filesystem. At startup the application
-validates packet count, contiguous byte ranges, file size and the ten keyframe flags.
+The WGT preloads both files into its virtual filesystem. The worker validates packet
+count, contiguous byte ranges, file size and the ten keyframe flags, then generates
+the synthetic PCM fixture. Fixture loading, manifest parsing and PCM generation are
+kept off the main thread.
 The video track is configured as `avc1.64002a`, 1920×1080, 60 fps (the source cadence
 is 60000/1001, approximately 59.94 fps), hardware decoding, layer 1. Packet PTS,
 DTS and duration are passed to EMSS as exact rational-timebase conversions; each
