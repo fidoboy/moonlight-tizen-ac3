@@ -34,7 +34,7 @@ int ml_local_emss_test_start(
     const uint8_t *video_data, size_t video_size, const char *video_index_json,
     const uint8_t *audio_data, size_t audio_size, const char *audio_index_json,
     int audio_codec, int audio_backend, int audio_channels,
-    const char *dolby_channel_layout, const char *audio_playback_mode,
+    int requested_output_channels, const char *dolby_channel_layout, const char *audio_playback_mode,
     int optical_output_enabled);
 
 void ml_local_emss_test_stop(void);
