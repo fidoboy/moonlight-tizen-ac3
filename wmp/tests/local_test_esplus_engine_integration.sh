@@ -45,11 +45,20 @@ for name, index_name, codec, media_name in streams:
     lines.append("};")
     lines.append(f"static const size_t fixture_{name}_count = sizeof(fixture_{name}_index) / sizeof(fixture_{name}_index[0]);")
 opus_index = json.loads((root / "res" / "LFE-SBR-opus-index.json").read_text())
+if opus_index.get("sample_rate") != 48000 or opus_index.get("channels") != 6:
+    raise SystemExit("Opus fixture must be 48 kHz 5.1")
+if opus_index["packets"][0]["pts_us"] != -7000:
+    raise SystemExit("unexpected Opus initial packet timestamp")
 opus_head = bytes.fromhex(opus_index["codec_data_hex"])
 if not opus_head.startswith(b"OpusHead") or len(opus_head) != opus_index["codec_data_size"]:
     raise SystemExit("invalid OpusHead fixture")
 if opus_index["opus_head"]["pre_skip"] != int.from_bytes(opus_head[10:12], "little"):
     raise SystemExit("OpusHead pre-skip metadata mismatch")
+if opus_head[9] != 6 or opus_head[18] != 1 or len(opus_head) != 27:
+    raise SystemExit("OpusHead must describe 5.1 mapping family 1")
+if (opus_head[19], opus_head[20], list(opus_head[21:27])) != (
+        4, 2, [0, 4, 1, 2, 3, 5]):
+    raise SystemExit("unexpected Opus multistream mapping")
 last = opus_index["packets"][-1]
 discard = int(last.get("discard_padding_samples", 0))
 expected_duration = last["coded_duration_us"] - (
