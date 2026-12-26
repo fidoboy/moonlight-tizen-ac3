@@ -115,9 +115,11 @@ algorithm independently from `kLow`/`kUltraLow` and scenario A–D.
 The controlled input arrival deadlines are the fixture timeline plus the
 scenario's existing sinusoidal modulation. This is a deterministic callback-
 availability model, not a capture of actual network/decode callback arrival
-times. Audio sync is forced on in the reference arm to exercise Moonlight's
-overflow policy; the result therefore represents that setting, not a claim
-about every user configuration.
+times. Audio sync and video frame pacing are forced on in the reference arm;
+the result therefore represents those settings, not every user configuration.
+The reference arm computes interval-error distributions independently within
+each track and combines those per-track errors only for aggregate percentiles;
+it never measures an artificial cross-track interval.
 
 ## Video and audio fixtures
 
