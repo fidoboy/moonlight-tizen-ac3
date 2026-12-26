@@ -99,9 +99,12 @@ def transcode_audio_asset(ffmpeg: str, source: Path, stream: dict[str, Any],
                "-map", f"0:{stream_index}", "-vn", "-sn", "-dn", "-ar", "48000",
                "-ac", "6", "-c:a", encoder]
     if codec == "ac3":
-        command += ["-b:a", "640k"]
+        # Vibeshine's default (high_quality_audio disabled) for AC-3 5.1.
+        command += ["-b:a", "384k"]
     else:
-        command += ["-b:a", "384k", "-mapping_family", "1", "-frame_duration", "20"]
+        # Vibeshine does not apply the Dolby high-quality bitrate setting to Opus.
+        # Leave bitrate unset so libopus uses its native multistream default.
+        command += ["-mapping_family", "1", "-frame_duration", "20"]
     command += ["-f", "matroska", str(destination)]
     run(command)
 
@@ -153,6 +156,7 @@ def build_audio_asset(ffmpeg: str, ffprobe: str, source: Path, stream: dict[str,
         "source_time_base": str(time_base),
         "sample_rate": int(stream.get("sample_rate", 0)),
         "channels": int(stream.get("channels", 0)),
+        "bit_rate": int(stream.get("bit_rate", 0) or 0),
         "channel_layout": stream.get("channel_layout"),
         "initial_padding": int(stream.get("initial_padding", 0) or 0),
         "start_pts": stream.get("start_pts"),
