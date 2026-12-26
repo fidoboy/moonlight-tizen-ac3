@@ -57,8 +57,16 @@ require("ml_local_test_feeder_start(&m_feeder, &config)" in emss and
         "ml_local_test_feeder_join(&m_feeder)" in emss,
         "EMSS worker must own feeder start/join")
 require("config.video = m_videoPackets.data()" in emss and
-        "config.audio = m_audioPackets.data()" in emss,
-        "EMSS feeder must receive both elementary streams")
+        "const auto& audioPackets = m_convertedAudioPackets.empty()" in emss and
+        "config.audio = audioPackets.data()" in emss and
+        "config.audio_count = audioPackets.size()" in emss and
+        "prepareAudioRoute() && addAudioTrack()" in emss,
+        "EMSS feeder must receive the resolved audio route after any required conversion")
+require("m_opusPcmDecoder.Decode(" in emss and
+        "m_opusDolbyTranscoder.Transcode(" in emss and
+        "input.skip_samples, input.discard_padding_samples" in emss and
+        "m_opusPreSkipSamples" in emss,
+        "EMSS local conversion must preserve Opus pre-skip and packet trim metadata")
 require(emss.count("AppendPacketAsync(emssPacket)") == 2,
         "EMSS audio and video must both use AppendPacketAsync")
 require("OnSessionIdChanged(SessionId id)" in emss and
