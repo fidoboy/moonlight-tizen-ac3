@@ -102,6 +102,7 @@ test -s "$widget/config.xml"
 test -s "$widget/index.html"
 test -s "$widget/moonlight-wasm.js"
 test -s "$widget/moonlight-wasm.wasm"
+test -s "$widget/static/res/LFE-SBR-5.1.mp4"
 test -s "$widget/service/service.js"
 cp "$ROOT/res/icon.png" "$widget/"
 if [[ "$FORCE_GAME_MODE" == "true" ]]; then
