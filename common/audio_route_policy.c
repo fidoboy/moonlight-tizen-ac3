@@ -52,6 +52,10 @@ static ml_audio_route_status resolve_emss(
         mode = request->dolby_passthrough_enabled
             ? ML_AUDIO_MODE_EMSS_DOLBY_HARDWARE
             : ML_AUDIO_MODE_EMSS_OPUS_SOFTWARE;
+    } else if (mode == ML_AUDIO_MODE_EMSS_DOLBY_SOFTWARE) {
+        mode = request->dolby_passthrough_enabled
+            ? ML_AUDIO_MODE_EMSS_DOLBY_HARDWARE
+            : ML_AUDIO_MODE_EMSS_OPUS_SOFTWARE;
     } else if (mode == ML_AUDIO_MODE_EMSS_DOLBY_HARDWARE ||
                mode == ML_AUDIO_MODE_EMSS_DOLBY_HARDWARE_FALLBACK ||
                mode == ML_AUDIO_MODE_EMSS_DOLBY_TV) {
