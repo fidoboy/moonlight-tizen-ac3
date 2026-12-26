@@ -406,6 +406,14 @@ private:
             if (self->m_polling) emscripten_async_call(poll, self, 20);
             return;
         }
+        // Never detach or destroy an EMSS source while Close is still pending.
+        // A timeout leaves the object alive until OnSourceClosed is observed.
+        if (self->m_source && self->m_openRequested &&
+            !self->m_sourceClosed.load()) {
+            self->m_state.store(kStopping);
+            if (self->m_polling) emscripten_async_call(poll, self, 20);
+            return;
+        }
 
         if (self->m_workerStarted) {
             pthread_join(self->m_worker, nullptr);
