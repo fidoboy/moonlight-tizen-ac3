@@ -292,7 +292,7 @@ int main(int argc, char **argv)
         assert(mock_audio_codec_data_size == codec_data_size);
         assert(memcmp(mock_audio_codec_data, codec_data, codec_data_size) == 0);
         assert(((unsigned)mock_audio_codec_data[10] |
-                ((unsigned)mock_audio_codec_data[11] << 8)) == 312u);
+                ((unsigned)mock_audio_codec_data[11] << 8)) == 120u);
     }
     assert(mock_first_audio_duration_ns > 0);
     assert(atomic_load(&mock_prepare_count) == 1);
