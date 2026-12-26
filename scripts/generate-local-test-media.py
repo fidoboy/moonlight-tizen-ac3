@@ -127,7 +127,8 @@ def transcode_audio_asset(ffmpeg: str, source: Path, stream: dict[str, Any],
         # Vibeshine's default (high_quality_audio disabled) for AC-3 5.1.
         command += ["-b:a", "384k"]
     else:
-        # Vibeshine does not apply the Dolby high-quality bitrate setting to Opus.
+        # ESPlus advertises direct submit without arbitrary-duration support;
+        # Moonlight therefore negotiates 5 ms Opus packets on this route.
         # Leave bitrate unset so libopus uses its native multistream default.
         command += ["-mapping_family", "1", "-frame_duration", "5"]
     command += ["-f", "matroska", str(destination)]
