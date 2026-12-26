@@ -6,11 +6,12 @@
 <title>EMSS Clock Diagnostics</title>
 <style>
 html,body{margin:0;padding:0;background:#101820;color:#f2f5f7;font-family:Arial,sans-serif}
-body{font-size:20px}#diagnostic-ui{position:fixed;top:0;right:0;bottom:0;left:0;z-index:10;box-sizing:border-box;padding:28px;overflow:hidden}h1{font-size:30px;margin:0 0 12px}p{line-height:1.4}
-button{font-size:20px;padding:14px 20px;margin:8px 8px 8px 0;background:#2878a8;color:#fff;border:0;border-radius:4px}
-button:focus,button.active{outline:4px solid #fff;outline-offset:3px;background:#d18b00;color:#101820}
-#status{margin:14px 0;color:#9bd2f2}#log{height:48vh;overflow:auto;background:#05090d;border:1px solid #53616c;padding:12px;white-space:pre;font:13px monospace}
-#wasm_module{position:fixed;top:8px;right:8px;left:auto;width:320px;height:180px;transform:none;z-index:0;background:#000;object-fit:contain}
+body{font-size:16px}#diagnostic-ui{position:fixed;top:0;right:0;bottom:0;left:0;z-index:10;box-sizing:border-box;padding:20px;overflow:auto}h1{font-size:26px;margin:0 0 8px}h2{font-size:19px;margin:4px 0 8px}p{line-height:1.25;margin:6px 0}
+.mode-group{display:inline-block;vertical-align:top;width:48%;box-sizing:border-box;padding-right:10px}
+button{display:block;width:100%;min-height:42px;font-size:16px;padding:7px 10px;margin:5px 0;background:#2878a8;color:#fff;border:0;border-radius:4px;text-align:left}
+button:focus,button.active{outline:3px solid #fff;outline-offset:1px;background:#d18b00;color:#101820}
+#status{margin:8px 0;color:#9bd2f2}#input-status,#event-status{font-size:14px;margin:4px 0}#log{height:23vh;overflow:auto;background:#05090d;border:1px solid #53616c;padding:8px;white-space:pre;font:12px monospace}
+#wasm_module{position:fixed;top:8px;right:8px;left:auto;width:240px;height:135px;transform:none;z-index:0;background:#000;object-fit:contain}
 </style>
 <script src="platform.js"></script>
 </head>
@@ -20,18 +21,22 @@ button:focus,button.active{outline:4px solid #fff;outline-offset:3px;background:
 <h1>EMSS Low-Latency Clock Diagnostics</h1>
 <p>Independent test application. No Moonlight pacing or A/V synchronization logic is used.</p>
 <div id="status">Preparing local diagnostic storage…</div>
-<div id="input-status">Button presses: A=0 B=0 C=0 D=0</div>
+<div id="input-status">Button presses — kLow: 0/0/0/0 | kUltraLow: 0/0/0/0</div>
 <div id="event-status">Last input: none</div>
+<div class="mode-group">
 <h2>kLow</h2>
 <button id="buttonLowA" type="button">A — uniform delivery (1×)</button>
 <button id="buttonLowB" type="button">B — sinusoidal timing variation (±8 ms)</button>
 <button id="buttonLowC" type="button">C — sinusoidal timing variation (±16 ms)</button>
 <button id="buttonLowD" type="button">D — sinusoidal timing variation (±24 ms)</button>
+</div>
+<div class="mode-group">
 <h2>kUltraLow</h2>
 <button id="buttonUltraA" type="button">A — uniform delivery (1×)</button>
 <button id="buttonUltraB" type="button">B — sinusoidal timing variation (±8 ms)</button>
 <button id="buttonUltraC" type="button">C — sinusoidal timing variation (±16 ms)</button>
 <button id="buttonUltraD" type="button">D — sinusoidal timing variation (±24 ms)</button>
+</div>
 <button id="buttonExit" type="button">Exit</button>
 <pre id="log"></pre>
 </div>
@@ -96,7 +101,7 @@ function diagLog(line) {
   rows.push(text);
   pendingLogLines.push(text);
   if (text.indexOf("sample,") === 0) {
-    var match = /^sample,(\d+),/.exec(text);
+    var match = /^sample,[^,]+,\d+,(\d+),/.exec(text);
     if (match) {
       var sampleUs = Number(match[1]);
       if (lastDisplayedSampleUs !== null && sampleUs - lastDisplayedSampleUs < 1000000)
