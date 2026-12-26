@@ -876,7 +876,7 @@ public:
                 recordDelivery(lateness);
 
                 const VideoPacket& sourcePacket = videoPackets[step.index];
-                const double generatedPts = static_cast<double>(step.index) / kVideoFps;
+                const double generatedPts = std::chrono::duration<double>(packetPts).count();
                 samsung::wasm::ElementaryMediaPacket packet{
                     Seconds{generatedPts}, Seconds{generatedPts}, Seconds{1.0 / kVideoFps},
                     sourcePacket.keyframe, sourcePacket.size,
