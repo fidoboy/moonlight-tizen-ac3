@@ -300,16 +300,30 @@ public:
         // timestamp across both streams, as the ESPlus path does.
         if (m_videoPackets.empty() || m_audioPackets.empty()) return -20;
         int64_t timestampOriginUs = std::min(
-            m_videoPackets.front().dts_us, m_audioPackets.front().pts_us);
+            std::min(m_videoPackets.front().pts_us, m_videoPackets.front().dts_us),
+            std::min(m_audioPackets.front().pts_us, m_audioPackets.front().dts_us));
+        // Do not assume the first packet carries the minimum PTS: reordered
+        // video and container edit lists can place a later packet earlier.
+        for (const auto& packet : m_videoPackets) {
+            timestampOriginUs = std::min(timestampOriginUs,
+                std::min(packet.pts_us, packet.dts_us));
+        }
+        for (const auto& packet : m_audioPackets) {
+            timestampOriginUs = std::min(timestampOriginUs,
+                std::min(packet.pts_us, packet.dts_us));
+        }
         for (auto& packet : m_videoPackets) {
-            if ((timestampOriginUs < 0 && packet.pts_us > INT64_MAX + timestampOriginUs) ||
-                (timestampOriginUs < 0 && packet.dts_us > INT64_MAX + timestampOriginUs))
+            if (timestampOriginUs < 0 &&
+                (packet.pts_us > INT64_MAX + timestampOriginUs ||
+                 packet.dts_us > INT64_MAX + timestampOriginUs))
                 return -21;
             packet.pts_us -= timestampOriginUs;
             packet.dts_us -= timestampOriginUs;
         }
         for (auto& packet : m_audioPackets) {
-            if (timestampOriginUs < 0 && packet.pts_us > INT64_MAX + timestampOriginUs)
+            if (timestampOriginUs < 0 &&
+                (packet.pts_us > INT64_MAX + timestampOriginUs ||
+                 packet.dts_us > INT64_MAX + timestampOriginUs))
                 return -21;
             packet.pts_us -= timestampOriginUs;
             packet.dts_us -= timestampOriginUs;
