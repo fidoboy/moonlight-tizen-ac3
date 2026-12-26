@@ -32,7 +32,8 @@ typedef struct {
  * OpusHead; -7 invalid video packet index; -8 invalid audio packet index;
  * -9 H.264 SPS could not provide dimensions; -10 allocation failure;
  * -11 worker creation failure; -12 AC-3 does not support 8 channels;
- * -13 PTS range cannot be represented by the ESPlus timestamp API.
+ * -13 PTS range cannot be represented by the ESPlus timestamp API;
+ * -14 Opus cannot use the optical-output route without E-AC-3 transcoding.
  */
 int ml_local_esplus_test_start(
     const uint8_t *video_data, size_t video_size,
@@ -41,7 +42,8 @@ int ml_local_esplus_test_start(
     const ml_local_esplus_packet_index *audio_index, size_t audio_count,
     int audio_codec, int audio_channels, int audio_sample_rate,
     const uint8_t *audio_codec_data, size_t audio_codec_data_size,
-    int audio_direct, int legacy_mode_enabled, int game_mode_enabled,
+    int audio_direct, int optical_output_enabled,
+    int legacy_mode_enabled, int game_mode_enabled,
     int audio_sync_enabled, int video_sync_enabled);
 
 void ml_local_esplus_test_stop(void);
