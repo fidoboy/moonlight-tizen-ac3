@@ -296,7 +296,14 @@ public:
             return -7;
 
         if (audioCodec == 2 && opticalOutputEnabled) return -8;
-        const std::string mode(playbackMode);
+        std::string mode(playbackMode);
+        // Resolve legacy preferences exactly as the regular EMSS setup does,
+        // without mutating Moonlight's saved settings.
+        if (mode == "WMP_DIRECT") {
+            mode = opticalOutputEnabled ? "EMSS_DOLBY_HARDWARE" : "EMSS_OPUS_HARDWARE";
+        } else if (mode == "WMP_MOONLIGHT_PCM" || mode == "EMSS_DOLBY_SOFTWARE") {
+            mode = opticalOutputEnabled ? "EMSS_DOLBY_HARDWARE" : "EMSS_OPUS_SOFTWARE";
+        }
         if (audioCodec == 2 && mode == "EMSS_OPUS_SOFTWARE") return -9;
 
         const auto version = samsung::wasm::EmssVersionInfo::Create();
