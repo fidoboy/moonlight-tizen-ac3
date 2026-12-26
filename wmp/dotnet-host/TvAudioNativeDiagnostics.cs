@@ -20,7 +20,7 @@ namespace MoonlightWmpHost
         private delegate int GetIntDelegate(out int value);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int CheckAudioFormatDelegate(int format, out int supported);
+        private delegate int CheckAudioFormatDelegate(int format);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int GetEarcDriverStateDelegate(int port, out int state);
@@ -80,8 +80,8 @@ namespace MoonlightWmpHost
             if (check == null) return false;
             try
             {
-                int status = check(7, out supported);
-                return status == 0 && (supported == 0 || supported == 1);
+                supported = check(7);
+                return supported == 0 || supported == 1;
             }
             catch { supported = -1; return false; }
         }
