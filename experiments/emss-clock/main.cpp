@@ -136,6 +136,11 @@ public:
     std::atomic<int> completedFirstAppendError{0};
     std::atomic<int64_t> completedMeanLatenessUs{0};
     std::atomic<int64_t> completedMaxLatenessUs{0};
+    std::atomic<int64_t> completedMeanAbsIntervalErrorUs{0};
+    std::atomic<int64_t> completedRmsIntervalErrorUs{0};
+    std::atomic<int64_t> completedMaxAbsIntervalErrorUs{0};
+    std::atomic<int64_t> completedP95AbsIntervalErrorUs{0};
+    std::atomic<int64_t> completedP99AbsIntervalErrorUs{0};
     std::atomic<int> appendCallbackErrors{0};
     std::atomic<int> lastAppendCallbackError{0};
 
@@ -322,7 +327,7 @@ public:
             self->emit("scenario_start," + std::to_string(id) +
                 ",steps=" + std::to_string(self->startedScenarioSteps.load()) +
                 ",delivery_rate=1x,jitter_pattern=sinusoidal,jitter_amplitude_ms=" + jitter +
-                ",jitter_cycles=40,jitter_period_us=249833,sample_interval_ms=50" +
+                ",jitter_cycles=40,jitter_period_us=249833,sample_interval_ms=10,poll_interval_ms=5" +
                 ",start_local_us=" + std::to_string(self->startedScenarioStartLocalUs.load()) +
                 ",post_observation_ms=5000");
         }
@@ -351,13 +356,18 @@ public:
                 ",first_error=" + std::to_string(self->completedFirstAppendError.load()) +
                 ",mean_delivery_lateness_us=" + std::to_string(self->completedMeanLatenessUs.load()) +
                 ",max_delivery_lateness_us=" + std::to_string(self->completedMaxLatenessUs.load()) +
+                ",mean_abs_schedule_interval_error_us=" + std::to_string(self->completedMeanAbsIntervalErrorUs.load()) +
+                ",rms_schedule_interval_error_us=" + std::to_string(self->completedRmsIntervalErrorUs.load()) +
+                ",max_abs_schedule_interval_error_us=" + std::to_string(self->completedMaxAbsIntervalErrorUs.load()) +
+                ",p95_abs_schedule_interval_error_us=" + std::to_string(self->completedP95AbsIntervalErrorUs.load()) +
+                ",p99_abs_schedule_interval_error_us=" + std::to_string(self->completedP99AbsIntervalErrorUs.load()) +
                 ",callback_errors_observed_total=" + std::to_string(self->appendCallbackErrors.load()) +
                 ",last_callback_error_observed=" + std::to_string(self->lastAppendCallbackError.load()));
         }
 
         if (self->initialized.load()) {
             const int64_t nowUs = self->localUs();
-            if (sampleClockNow || nowUs - self->lastClockSampleUs >= 50000) {
+            if (sampleClockNow || nowUs - self->lastClockSampleUs >= 10000) {
                 self->lastClockSampleUs = nowUs;
                 auto result = self->media.GetCurrentTime();
                 const bool ok = static_cast<bool>(result);
@@ -369,7 +379,7 @@ public:
             }
         }
 
-        if (self->polling) emscripten_async_call(poll, self, 20);
+        if (self->polling) emscripten_async_call(poll, self, 5);
     }
 
     bool addAudioTrack() {
@@ -772,6 +782,10 @@ public:
         int64_t totalDeliveryLatenessUs = 0;
         int64_t maxDeliveryLatenessUs = 0;
         int deliveryTimingSamples = 0;
+        std::vector<int64_t> scheduleIntervalErrorsUs;
+        scheduleIntervalErrorsUs.reserve(steps.size() > 0 ? steps.size() - 1 : 0);
+        Clock::time_point previousDeliveryTime{};
+        int64_t previousDeadlineUs = 0;
         startedScenarioId.store(id);
         startedScenarioSteps.store(static_cast<int>(steps.size()));
         const Clock::time_point start = Clock::now();
@@ -803,6 +817,15 @@ public:
                     actualDeliveryTime - deadline).count());
             totalDeliveryLatenessUs += latenessUs;
             maxDeliveryLatenessUs = std::max(maxDeliveryLatenessUs, latenessUs);
+            if (deliveryTimingSamples > 0) {
+                const int64_t actualIntervalUs =
+                    std::chrono::duration_cast<std::chrono::microseconds>(
+                        actualDeliveryTime - previousDeliveryTime).count();
+                const int64_t scheduledIntervalUs = step.scheduleUs - previousDeadlineUs;
+                scheduleIntervalErrorsUs.push_back(actualIntervalUs - scheduledIntervalUs);
+            }
+            previousDeliveryTime = actualDeliveryTime;
+            previousDeadlineUs = step.scheduleUs;
             ++deliveryTimingSamples;
 
             if (step.video)
@@ -818,6 +841,34 @@ public:
         completedMeanLatenessUs.store(deliveryTimingSamples
             ? totalDeliveryLatenessUs / deliveryTimingSamples : 0);
         completedMaxLatenessUs.store(maxDeliveryLatenessUs);
+
+        int64_t intervalAbsSumUs = 0;
+        long double intervalSquareSum = 0.0L;
+        std::vector<int64_t> absoluteIntervalErrorsUs;
+        absoluteIntervalErrorsUs.reserve(scheduleIntervalErrorsUs.size());
+        for (const int64_t errorUs : scheduleIntervalErrorsUs) {
+            const int64_t absoluteErrorUs = std::llabs(errorUs);
+            intervalAbsSumUs += absoluteErrorUs;
+            intervalSquareSum += static_cast<long double>(errorUs) * errorUs;
+            absoluteIntervalErrorsUs.push_back(absoluteErrorUs);
+        }
+        std::sort(absoluteIntervalErrorsUs.begin(), absoluteIntervalErrorsUs.end());
+        const size_t intervalCount = absoluteIntervalErrorsUs.size();
+        const auto percentile = [&absoluteIntervalErrorsUs, intervalCount](double p) -> int64_t {
+            if (intervalCount == 0) return 0;
+            const size_t index = static_cast<size_t>(
+                std::ceil(p * static_cast<double>(intervalCount))) - 1;
+            return absoluteIntervalErrorsUs[std::min(index, intervalCount - 1)];
+        };
+        completedMeanAbsIntervalErrorUs.store(intervalCount
+            ? intervalAbsSumUs / static_cast<int64_t>(intervalCount) : 0);
+        completedRmsIntervalErrorUs.store(intervalCount
+            ? static_cast<int64_t>(std::llround(std::sqrt(
+                intervalSquareSum / static_cast<long double>(intervalCount)))) : 0);
+        completedMaxAbsIntervalErrorUs.store(intervalCount
+            ? absoluteIntervalErrorsUs.back() : 0);
+        completedP95AbsIntervalErrorUs.store(percentile(0.95));
+        completedP99AbsIntervalErrorUs.store(percentile(0.99));
 
         if (!cancelled) {
             // Mark the end of packet submission, then observe the media clock for
