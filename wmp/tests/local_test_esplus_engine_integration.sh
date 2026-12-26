@@ -14,7 +14,7 @@ root = pathlib.Path(sys.argv[1])
 output = pathlib.Path(sys.argv[2])
 streams = [
     ("video", "LFE-SBR-video-index.json", "h264", "LFE-SBR-video.h264"),
-    ("audio_ac3", "LFE-SBR-ac3-index.json", "ac3", "LFE-SBR-audio.ac3"),
+    ("audio", "LFE-SBR-ac3-index.json", "ac3", "LFE-SBR-audio.ac3"),
     ("opus", "LFE-SBR-opus-index.json", "opus", "LFE-SBR-audio.opus"),
 ]
 lines = ['#include "local_test_esplus.h"', '#include <stddef.h>']
