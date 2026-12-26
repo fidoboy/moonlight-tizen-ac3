@@ -162,23 +162,63 @@ namespace MoonlightWmpHost
             return available ? (value == 0 ? "false" : "true") : "null";
         }
 
-        public static string QueryJson()
+        public static string QueryJson(int expectedChannels)
         {
             int audioFormat, passThroughAvailable, earcEnabled, earcActive, speakerSelection;
             int sidAudioOutOptical, sidOptical, sidAudioOut;
-            bool hasAudioFormat, hasPassThrough, hasEarcEnabled, hasEarcActive, hasSpeakerSelection;
+            bool hasAudioFormat, hasPassThrough = false, hasEarcEnabled, hasEarcActive, hasSpeakerSelection;
             bool hasSidAudioOutOptical, hasSidOptical, hasSidAudioOut;
 
             lock (Gate)
             {
+                // AVOC is the first native source. If it independently proves
+                // PCM for a multichannel session, do not probe the other sources.
                 hasAudioFormat = TryGetAvocAudioFormat(out audioFormat);
-                hasPassThrough = TryCheckPassThrough(out passThroughAvailable);
-                hasEarcEnabled = TryGetAvocEarcEnabled(out earcEnabled);
-                hasEarcActive = TryGetEarcLinkState(out earcActive);
-                hasSpeakerSelection = TryGetSpeakerSelection(out speakerSelection);
-                hasSidAudioOutOptical = TryGetFmsBool("TV_SID_AUDIO_OUT_OPTICAL", out sidAudioOutOptical);
-                hasSidOptical = TryGetFmsBool("TV_SID_OPTICAL", out sidOptical);
-                hasSidAudioOut = TryGetFmsBool("TV_SID_AUDIO_OUT", out sidAudioOut);
+                passThroughAvailable = -1;
+                if (expectedChannels >= 6 && hasAudioFormat && audioFormat == 3)
+                {
+                    hasEarcEnabled = false;
+                    hasEarcActive = false;
+                    hasSpeakerSelection = false;
+                    hasSidAudioOutOptical = false;
+                    hasSidOptical = false;
+                    hasSidAudioOut = false;
+                    earcEnabled = earcActive = speakerSelection = -1;
+                    sidAudioOutOptical = sidOptical = sidAudioOut = -1;
+                }
+                else
+                {
+                    if (expectedChannels >= 6 && hasAudioFormat && audioFormat == 7)
+                    {
+                        hasPassThrough = TryCheckPassThrough(out passThroughAvailable);
+                    }
+                    else
+                    {
+                        hasPassThrough = TryCheckPassThrough(out passThroughAvailable);
+                    }
+
+                    if (expectedChannels >= 6 && hasAudioFormat && audioFormat == 7 &&
+                        hasPassThrough && passThroughAvailable == 0)
+                    {
+                        hasEarcEnabled = false;
+                        hasEarcActive = false;
+                        hasSpeakerSelection = false;
+                        hasSidAudioOutOptical = false;
+                        hasSidOptical = false;
+                        hasSidAudioOut = false;
+                        earcEnabled = earcActive = speakerSelection = -1;
+                        sidAudioOutOptical = sidOptical = sidAudioOut = -1;
+                    }
+                    else
+                    {
+                        hasEarcEnabled = TryGetAvocEarcEnabled(out earcEnabled);
+                        hasEarcActive = TryGetEarcLinkState(out earcActive);
+                        hasSpeakerSelection = TryGetSpeakerSelection(out speakerSelection);
+                        hasSidAudioOutOptical = TryGetFmsBool("TV_SID_AUDIO_OUT_OPTICAL", out sidAudioOutOptical);
+                        hasSidOptical = TryGetFmsBool("TV_SID_OPTICAL", out sidOptical);
+                        hasSidAudioOut = TryGetFmsBool("TV_SID_AUDIO_OUT", out sidAudioOut);
+                    }
+                }
             }
 
             return "{"

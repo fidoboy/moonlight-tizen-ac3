@@ -2905,7 +2905,9 @@
     getStatus: function() { return request('get_status'); },
     getLogs: function() { return request('get_new_logs'); },
     toggleStats: function() { return request('toggle_stats'); },
-    getTvAudioDiagnostics: function() { return request('get_tv_audio_diagnostics'); },
+    getTvAudioDiagnostics: function(expectedChannels) {
+      return request('get_tv_audio_diagnostics', {expectedChannels: expectedChannels});
+    },
     getSurroundUpmixStatus: function() { return request('get_surround_upmix_status'); },
     setSurroundUpmixEnabled: function(enabled) {
       return request('set_surround_upmix_enabled', {enabled: enabled ? 1 : 0});

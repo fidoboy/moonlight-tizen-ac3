@@ -64,7 +64,7 @@
       return Promise.resolve(null);
     }
     var request;
-    try { request = transport.getTvAudioDiagnostics(); }
+    try { request = transport.getTvAudioDiagnostics(compatibilityChannelCount); }
     catch (error) { return Promise.resolve(null); }
     nativeQueryPromise = Promise.resolve(request).then(function(response) {
       if (token !== sessionToken || finalized || !response || response.status !== 'ok') return null;
