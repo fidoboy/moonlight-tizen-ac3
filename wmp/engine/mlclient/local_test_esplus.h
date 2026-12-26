@@ -24,17 +24,20 @@ typedef struct {
  * (audio). The implementation copies all supplied data before returning.
  *
  * audio_codec: 1 = AC-3, 2 = Opus.
- * audio_direct: must be nonzero; software/transcode routes are not simulated.
+ * audio_playback_mode: saved playback mode resolved by audio_route_policy.
+ * Only compressed OPUS/AC-3 output routes are currently attached to this worker;
+ * PCM, E-AC-3 and PulseAudio selections fail closed until their converters are wired.
  * For Opus, codec_data must contain the OpusHead configuration for this track.
  */
 /* Negative start results:
- * -1 busy; -2 selected route is not direct; -3 unsupported audio codec;
- * -4 unsupported channel count; -5 sample rate must be 48 kHz; -6 invalid
- * OpusHead; -7 invalid video packet index; -8 invalid audio packet index;
+ * -1 busy; -3 unsupported audio codec; -4 fixture must be 5.1;
+ * -5 sample rate must be 48 kHz; -6 invalid OpusHead;
+ * -7 invalid video packet index; -8 invalid audio packet index;
  * -9 H.264 SPS could not provide dimensions; -10 allocation failure;
- * -11 worker creation failure; -12 AC-3 does not support 8 channels;
- * -13 PTS range cannot be represented by the ESPlus timestamp API;
- * -14 Opus cannot use the optical-output route without E-AC-3 transcoding.
+ * -11 worker creation failure; -13 PTS range cannot be represented by the
+ * ESPlus timestamp API; -15 the shared route resolver rejected the request;
+ * -16 audio output is disabled; -17 the resolved route needs a converter not
+ * yet attached to the local-test worker. No route is silently substituted.
  */
 int ml_local_esplus_test_start(
     const uint8_t *video_data, size_t video_size,

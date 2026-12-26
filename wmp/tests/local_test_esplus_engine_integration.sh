@@ -85,6 +85,7 @@ cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra \
   -I"$TMP" \
   "$ROOT/wmp/tests/local_test_esplus_engine_integration.c" \
   "$ROOT/common/local_test_feeder.c" \
+  "$ROOT/common/audio_route_policy.c" \
   "$ROOT/h264bitstream/h264_nal.c" \
   "$ROOT/h264bitstream/h264_sei.c" \
   "$ROOT/h264bitstream/h264_stream.c" \

@@ -80,6 +80,7 @@ require('"-frame_duration", "5"' in generator_source,
         "Opus fixture must use 5 ms packets like the ESPlus negotiation")
 require('#include "../../../common/audio_route_policy.h"' in (ROOT / "wmp/engine/mlclient/local_test_esplus.h").read_text() and
         "ml_audio_resolve_route(&routeRequest, &routeCapabilities" in esplus and
+        "ml_audio_playback_mode audio_playback_mode" in esplus and
         "test->audio_route.output_format" in esplus,
         "ESPlus local test must execute the shared route resolver and register its selected output format")
 require("test->audio_route.processing != ML_AUDIO_PROCESS_NONE" in esplus and
