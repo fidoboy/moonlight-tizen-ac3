@@ -33,7 +33,8 @@ int ml_local_esplus_test_start(
     const ml_local_esplus_packet_index *audio_index, size_t audio_count,
     int audio_codec, int audio_channels, int audio_sample_rate,
     const uint8_t *audio_codec_data, size_t audio_codec_data_size,
-    int audio_direct);
+    int audio_direct, int legacy_mode_enabled, int game_mode_enabled,
+    int audio_sync_enabled, int video_sync_enabled);
 
 void ml_local_esplus_test_stop(void);
 
