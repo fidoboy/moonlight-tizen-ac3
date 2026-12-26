@@ -105,7 +105,6 @@ public:
     std::vector<VideoPacket> videoPackets;
     std::vector<int16_t> pcm;
     std::vector<Step> steps;
-    size_t pacedTailStartIndex = 0;
 
     std::atomic<bool> sourceOpen{false};
     std::atomic<bool> sourceClosed{false};
@@ -123,12 +122,15 @@ public:
     std::atomic<bool> scenarioHasRun{false};
     std::atomic<bool> scenarioStartPending{false};
     std::atomic<bool> scenarioCompletePending{false};
+    std::atomic<bool> scenarioDeliveryEndPending{false};
     std::atomic<bool> scenarioCancelledPending{false};
     std::atomic<bool> fixtureReadyPending{false};
     std::atomic<uint64_t> fixtureBytes{0};
     std::atomic<int> completedScenarioId{0};
     std::atomic<int> startedScenarioId{0};
     std::atomic<int> startedScenarioSteps{0};
+    std::atomic<int64_t> startedScenarioStartLocalUs{0};
+    std::atomic<int64_t> completedDeliveryEndLocalUs{0};
     std::atomic<int> completedAppendCount{0};
     std::atomic<int> completedAppendErrors{0};
     std::atomic<int> completedFirstAppendError{0};
@@ -313,9 +315,19 @@ public:
         }
 
         if (self->scenarioStartPending.exchange(false)) {
-            self->emit("scenario_start," +
-                std::to_string(self->startedScenarioId.load()) +
-                ",steps=" + std::to_string(self->startedScenarioSteps.load()));
+            const int id = self->startedScenarioId.load();
+            const char* rate = id == 1 ? "1x" : (id == 2 ? "2x" : "0.5x");
+            self->emit("scenario_start," + std::to_string(id) +
+                ",steps=" + std::to_string(self->startedScenarioSteps.load()) +
+                ",delivery_rate=" + rate +
+                ",start_local_us=" + std::to_string(self->startedScenarioStartLocalUs.load()) +
+                ",post_observation_ms=5000");
+        }
+
+        if (self->scenarioDeliveryEndPending.exchange(false)) {
+            self->emit("scenario_append_submission_end," +
+                std::to_string(self->completedScenarioId.load()) +
+                ",local_us=" + std::to_string(self->completedDeliveryEndLocalUs.load()));
         }
 
         if (self->scenarioCancelledPending.exchange(false)) {
@@ -649,77 +661,34 @@ public:
     }
 
     bool buildScenario(int id) {
-        steps.clear();
-        pacedTailStartIndex = 0;
-        if (id == 1) {
-            size_t videoIndex = 0;
-            size_t audioIndex = 0;
-            while (videoIndex < videoPackets.size() || audioIndex < kAudioPacketCount) {
-                const int64_t videoPts = videoIndex < videoPackets.size()
-                    ? videoPackets[videoIndex].pts : std::numeric_limits<int64_t>::max();
-                const int64_t audioPts = audioIndex < kAudioPacketCount
-                    ? static_cast<int64_t>(audioIndex) * kAudioPacketDurationTicks
-                    : INT64_MAX;
-                if (videoPts <= audioPts) {
-                    steps.push_back({true, videoIndex, videoPts, ticksToUs(videoPts)});
-                    ++videoIndex;
-                } else {
-                    steps.push_back({false, audioIndex, audioPts, ticksToUs(audioPts)});
-                    ++audioIndex;
-                }
-            }
-        } else if (id == 2 || id == 3) {
-            // The first nine calls form the only ordering difference between B and C.
-            if (id == 2) {
-                for (size_t i = 0; i < 6; ++i) {
-                    const auto& packet = videoPackets[i];
-                    steps.push_back({true, i, packet.pts, 0});
-                }
-                for (size_t i = 0; i < 3; ++i) {
-                    const int64_t pts = static_cast<int64_t>(i) * kAudioPacketDurationTicks;
-                    steps.push_back({false, i, pts, 0});
-                }
-            } else {
-                for (size_t i = 0; i < 3; ++i) {
-                    const int64_t pts = static_cast<int64_t>(i) * kAudioPacketDurationTicks;
-                    steps.push_back({false, i, pts, 0});
-                }
-                for (size_t i = 0; i < 6; ++i) {
-                    const auto& packet = videoPackets[i];
-                    steps.push_back({true, i, packet.pts, 0});
-                }
-            }
+        if (id < 1 || id > 3) return false;
 
-            // After the burst, B and C share the exact same PTS-ordered tail.
-            // Rebase its wall-clock schedule at the end of the burst so that
-            // the tail is paced rather than sent as a catch-up burst.
-            pacedTailStartIndex = steps.size();
-            const size_t firstVideoTail = 6;
-            const size_t firstAudioTail = 3;
-            const int64_t firstVideoPts = videoPackets[firstVideoTail].pts;
-            const int64_t firstAudioPts =
-                static_cast<int64_t>(firstAudioTail) * kAudioPacketDurationTicks;
-            const int64_t firstTailPts = std::min(firstVideoPts, firstAudioPts);
-            size_t videoIndex = firstVideoTail;
-            size_t audioIndex = firstAudioTail;
-            while (videoIndex < videoPackets.size() || audioIndex < kAudioPacketCount) {
-                const int64_t videoPts = videoIndex < videoPackets.size()
-                    ? videoPackets[videoIndex].pts : std::numeric_limits<int64_t>::max();
-                const int64_t audioPts = audioIndex < kAudioPacketCount
-                    ? static_cast<int64_t>(audioIndex) * kAudioPacketDurationTicks
-                    : INT64_MAX;
-                if (videoPts <= audioPts) {
-                    steps.push_back({true, videoIndex, videoPts,
-                        ticksToUs(videoPts - firstTailPts)});
-                    ++videoIndex;
-                } else {
-                    steps.push_back({false, audioIndex, audioPts,
-                        ticksToUs(audioPts - firstTailPts)});
-                    ++audioIndex;
-                }
+        steps.clear();
+        size_t videoIndex = 0;
+        size_t audioIndex = 0;
+        while (videoIndex < videoPackets.size() || audioIndex < kAudioPacketCount) {
+            const int64_t videoPts = videoIndex < videoPackets.size()
+                ? videoPackets[videoIndex].pts : std::numeric_limits<int64_t>::max();
+            const int64_t audioPts = audioIndex < kAudioPacketCount
+                ? static_cast<int64_t>(audioIndex) * kAudioPacketDurationTicks
+                : INT64_MAX;
+
+            if (videoPts <= audioPts) {
+                steps.push_back({true, videoIndex, videoPts, ticksToUs(videoPts)});
+                ++videoIndex;
+            } else {
+                steps.push_back({false, audioIndex, audioPts, ticksToUs(audioPts)});
+                ++audioIndex;
             }
-        } else {
-            return false;
+        }
+
+        // Preserve all media timestamps. Only scale the worker's wall-clock deadlines:
+        // A = 1x, B = 2x delivery, C = 0.5x delivery.
+        const int64_t scaleNumerator = id == 3 ? 2 : 1;
+        const int64_t scaleDenominator = id == 2 ? 2 : 1;
+        for (auto& step : steps) {
+            step.scheduleUs =
+                step.scheduleUs * scaleNumerator / scaleDenominator;
         }
         return true;
     }
@@ -784,17 +753,15 @@ public:
         int firstError = 0;
         startedScenarioId.store(id);
         startedScenarioSteps.store(static_cast<int>(steps.size()));
+        const Clock::time_point start = Clock::now();
+        startedScenarioStartLocalUs.store(localUs());
         scenarioStartPending.store(true);
         scenarioHasRun.store(true);
 
-        const Clock::time_point start = Clock::now();
-        Clock::time_point scheduleBase = start;
         bool cancelled = false;
         for (size_t stepIndex = 0; stepIndex < steps.size(); ++stepIndex) {
-            if (pacedTailStartIndex > 0 && stepIndex == pacedTailStartIndex)
-                scheduleBase = Clock::now();
             const Step& step = steps[stepIndex];
-            const Clock::time_point deadline = scheduleBase +
+            const Clock::time_point deadline = start +
                 std::chrono::microseconds(step.scheduleUs);
             {
                 std::unique_lock<std::mutex> lock(stateMutex);
@@ -819,6 +786,25 @@ public:
         completedAppendCount.store(accepted);
         completedAppendErrors.store(errors);
         completedFirstAppendError.store(firstError);
+
+        if (!cancelled) {
+            // Mark the end of packet submission, then observe the media clock for
+            // a fixed five-second wall-clock interval without appending more data.
+            completedDeliveryEndLocalUs.store(localUs());
+            scenarioDeliveryEndPending.store(true);
+            const Clock::time_point observationEnd =
+                Clock::now() + std::chrono::seconds(5);
+            std::unique_lock<std::mutex> lock(stateMutex);
+            stateChanged.wait_until(lock, observationEnd, [this] {
+                return shutdown || restartRequested || !sourceOpen.load() ||
+                    !audioOpen.load() || !videoOpen.load();
+            });
+            if (shutdown || restartRequested || !sourceOpen.load() ||
+                !audioOpen.load() || !videoOpen.load()) {
+                cancelled = true;
+            }
+        }
+
         if (cancelled) scenarioCancelledPending.store(true);
         else scenarioCompletePending.store(true);
     }
