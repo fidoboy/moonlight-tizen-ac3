@@ -271,6 +271,7 @@ target_include_directories(moonlight-network-test PUBLIC common)
 target_compile_features(moonlight-network-test PUBLIC c_std_99)
 
 add_executable(moonlight-wasm
+    common/local_test_feeder.c
     wasm/libchelper.c
     wasm/auddec.cpp
     wasm/dolby_decoder.cpp
