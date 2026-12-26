@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+python3 - "$ROOT" "$TMP/fixture_index.h" <<'PY'
+import json
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+output = pathlib.Path(sys.argv[2])
+streams = [
+    ("video", "LFE-SBR-video-index.json", "h264", "LFE-SBR-video.h264"),
+    ("audio", "LFE-SBR-ac3-index.json", "ac3", "LFE-SBR-audio.ac3"),
+]
+lines = ['#include "local_test_esplus.h"', '#include <stddef.h>']
+for name, index_name, codec, media_name in streams:
+    document = json.loads((root / "res" / index_name).read_text())
+    media_size = (root / "res" / media_name).stat().st_size
+    if document.get("codec") != codec or document.get("time_unit") != "microseconds":
+        raise SystemExit(f"unexpected fixture metadata: {index_name}")
+    if document.get("media_size") != media_size:
+        raise SystemExit(f"fixture size mismatch: {media_name}")
+    packets = document["packets"]
+    if len(packets) != document.get("packet_count"):
+        raise SystemExit(f"fixture packet count mismatch: {index_name}")
+    lines.append(f"static const ml_local_esplus_packet_index fixture_{name}_index[] = {{")
+    expected = 0
+    for packet in packets:
+        pos, size = packet["pos"], packet["size"]
+        if pos != expected or size <= 0 or pos + size > media_size:
+            raise SystemExit(f"non-contiguous packet index: {index_name}")
+        expected += size
+        keyframe = 1 if packet.get("flags", "").startswith("K") else 0
+        lines.append(
+            "    {%d, %d, %dLL, %dLL, %dLL, %d}," % (
+                pos, size, packet["pts_us"], packet["dts_us"],
+                packet["duration_us"], keyframe))
+    if expected != media_size:
+        raise SystemExit(f"index does not cover media: {index_name}")
+    lines.append("};")
+    lines.append(f"static const size_t fixture_{name}_count = sizeof(fixture_{name}_index) / sizeof(fixture_{name}_index[0]);")
+output.write_text("\n".join(lines) + "\n")
+PY
+
+cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra \
+  -ffunction-sections -fdata-sections -pthread \
+  -I"$ROOT/common" \
+  -I"$ROOT/wmp/service/src" \
+  -I"$ROOT/wmp/engine/mlclient" \
+  -I"$ROOT/h264bitstream" \
+  -I"$TMP" \
+  "$ROOT/wmp/tests/local_test_esplus_engine_integration.c" \
+  "$ROOT/common/local_test_feeder.c" \
+  "$ROOT/h264bitstream/h264_nal.c" \
+  "$ROOT/h264bitstream/h264_sei.c" \
+  "$ROOT/h264bitstream/h264_stream.c" \
+  -Wl,--gc-sections -pthread -ldl -lm \
+  -o "$TMP/esplus-engine-integration"
+
+cc -std=c11 -Wall -Wextra -Werror -shared -fPIC -DFAKE_ECORE_CORE \
+  "$ROOT/wmp/tests/local_test_esplus_fake_ecore.c" -o "$TMP/libecore.so.1"
+cc -std=c11 -Wall -Wextra -Werror -shared -fPIC -DFAKE_ECORE_WL2 \
+  "$ROOT/wmp/tests/local_test_esplus_fake_ecore.c" -o "$TMP/libecore_wl2.so.1"
+
+LD_LIBRARY_PATH="$TMP${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+  "$TMP/esplus-engine-integration" "$ROOT"
