@@ -1,0 +1,842 @@
+#include "local_test_emss.h"
+
+#include "local_test_feeder.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include <pthread.h>
+#include <emscripten.h>
+#include <emscripten/val.h>
+
+#include <h264_stream.h>
+
+#include "samsung/wasm/elementary_audio_track_config.h"
+#include "samsung/wasm/elementary_media_packet.h"
+#include "samsung/wasm/elementary_media_stream_source.h"
+#include "samsung/wasm/elementary_media_stream_source_listener.h"
+#include "samsung/wasm/elementary_media_track.h"
+#include "samsung/wasm/elementary_media_track_listener.h"
+#include "samsung/wasm/elementary_video_track_config.h"
+#include "samsung/wasm/emss_version_info.h"
+#include "samsung/wasm/operation_result.h"
+#include "samsung/html/html_media_element.h"
+
+namespace {
+
+using Source = samsung::wasm::ElementaryMediaStreamSource;
+using Track = samsung::wasm::ElementaryMediaTrack;
+using OperationResult = samsung::wasm::OperationResult;
+using SessionId = samsung::wasm::SessionId;
+using Seconds = samsung::wasm::Seconds;
+
+constexpr int kIdle = 0;
+constexpr int kStarting = 1;
+constexpr int kRunning = 2;
+constexpr int kStopping = 3;
+constexpr int kFinished = 4;
+constexpr int kFailed = 5;
+constexpr int kSampleRate = 48000;
+constexpr int kSetupTimeoutMs = 10000;
+
+static bool readJsonInteger(const emscripten::val& object, const char* key,
+                            int64_t& output) {
+    const emscripten::val value = object[key];
+    if (value.isUndefined() || value.isNull() || !value.isNumber()) return false;
+    const double number = value.as<double>();
+    if (!std::isfinite(number) || std::floor(number) != number ||
+        number < static_cast<double>(INT64_MIN) ||
+        number > static_cast<double>(INT64_MAX)) return false;
+    output = static_cast<int64_t>(number);
+    return true;
+}
+
+static bool parseIndex(const char* json, const uint8_t* data, size_t dataSize,
+                      const char* expectedCodec, ml_local_test_stream stream,
+                      std::vector<uint8_t>& ownedData,
+                      std::vector<ml_local_test_packet>& packets) {
+    if (!json || !data || dataSize == 0) return false;
+
+    const emscripten::val root =
+        emscripten::val::global("JSON").call<emscripten::val>("parse",
+                                                              emscripten::val(json));
+    if (root.isUndefined() || root.isNull()) return false;
+
+    const emscripten::val codec = root["codec"];
+    const emscripten::val unit = root["time_unit"];
+    const emscripten::val packetArray = root["packets"];
+    if (!codec.isString() || codec.as<std::string>() != expectedCodec ||
+        !unit.isString() || unit.as<std::string>() != "microseconds" ||
+        !packetArray.isArray()) return false;
+
+    int64_t mediaSize = 0;
+    int64_t packetCount = 0;
+    if (!readJsonInteger(root, "media_size", mediaSize) ||
+        !readJsonInteger(root, "packet_count", packetCount) ||
+        mediaSize < 0 || static_cast<uint64_t>(mediaSize) != dataSize ||
+        packetCount <= 0 ||
+        packetArray["length"].as<int>() != packetCount) return false;
+
+    ownedData.assign(data, data + dataSize);
+    packets.clear();
+    packets.reserve(static_cast<size_t>(packetCount));
+
+    for (int i = 0; i < packetCount; ++i) {
+        const emscripten::val entry = packetArray[i];
+        int64_t pos = 0, size = 0, pts = 0, dts = 0, duration = 0;
+        if (!readJsonInteger(entry, "pos", pos) ||
+            !readJsonInteger(entry, "size", size) ||
+            !readJsonInteger(entry, "pts_us", pts) ||
+            !readJsonInteger(entry, "dts_us", dts) ||
+            !readJsonInteger(entry, "duration_us", duration) ||
+            pos < 0 || size <= 0 || duration <= 0 ||
+            static_cast<uint64_t>(pos) > dataSize ||
+            static_cast<uint64_t>(size) > dataSize - static_cast<size_t>(pos)) {
+            return false;
+        }
+
+        int keyframe = 0;
+        const emscripten::val flags = entry["flags"];
+        if (!flags.isUndefined() && !flags.isNull() && flags.isString()) {
+            const std::string flagText = flags.as<std::string>();
+            keyframe = !flagText.empty() && flagText[0] == 'K';
+        }
+
+        ml_local_test_packet packet{};
+        packet.stream = stream;
+        packet.data = ownedData.data() + static_cast<size_t>(pos);
+        packet.size = static_cast<uint32_t>(size);
+        packet.pts_us = pts;
+        packet.dts_us = dts;
+        packet.duration_us = duration;
+        packet.keyframe = keyframe;
+        packets.push_back(packet);
+    }
+
+    return true;
+}
+
+static bool findStartCode(const uint8_t* data, size_t size, size_t from,
+                          size_t& position, size_t& length) {
+    for (size_t i = from; i + 3 <= size; ++i) {
+        if (data[i] != 0 || data[i + 1] != 0) continue;
+        if (i + 4 <= size && data[i + 2] == 0 && data[i + 3] == 1) {
+            position = i;
+            length = 4;
+            return true;
+        }
+        if (data[i + 2] == 1) {
+            position = i;
+            length = 3;
+            return true;
+        }
+    }
+    return false;
+}
+
+struct VideoDescription {
+    int width{0};
+    int height{0};
+    int fps{0};
+    std::string mime;
+};
+
+static bool parseVideoDescription(const std::vector<uint8_t>& data,
+                                  const std::vector<ml_local_test_packet>& packets,
+                                  VideoDescription& description) {
+    h264_stream_t* parser = h264_new();
+    if (!parser) return false;
+
+    bool found = false;
+    for (const auto& packet : packets) {
+        const uint8_t* bytes = packet.data;
+        const size_t length = packet.size;
+        size_t searchFrom = 0;
+        size_t start = 0, startLength = 0;
+
+        while (findStartCode(bytes, length, searchFrom, start, startLength)) {
+            const size_t nalStart = start + startLength;
+            size_t nextStart = 0, nextStartLength = 0;
+            const bool hasNext = findStartCode(bytes, length, nalStart,
+                                               nextStart, nextStartLength);
+            size_t nalEnd = hasNext ? nextStart : length;
+            while (nalEnd > nalStart && bytes[nalEnd - 1] == 0) --nalEnd;
+            if (nalEnd > nalStart && (bytes[nalStart] & 0x1F) == 7) {
+                std::vector<uint8_t> nal(bytes + nalStart, bytes + nalEnd);
+                if (read_nal_unit(parser, nal.data(), static_cast<int>(nal.size())) >= 0 &&
+                    parser->sps) {
+                    const sps_t* sps = parser->sps;
+                    const int chroma = sps->chroma_format_idc;
+                    const int frameFactor = 2 - sps->frame_mbs_only_flag;
+                    const int subWidth = (chroma == 1 || chroma == 2) ? 2 : 1;
+                    const int subHeight = chroma == 1 ? 2 : 1;
+                    const int cropUnitX = chroma == 0 ? 1 : subWidth;
+                    const int cropUnitY = chroma == 0 ? frameFactor : subHeight * frameFactor;
+                    const int codedWidth = (sps->pic_width_in_mbs_minus1 + 1) * 16;
+                    const int codedHeight =
+                        frameFactor * (sps->pic_height_in_map_units_minus1 + 1) * 16;
+                    const int cropX = sps->frame_cropping_flag
+                        ? (sps->frame_crop_left_offset + sps->frame_crop_right_offset) * cropUnitX
+                        : 0;
+                    const int cropY = sps->frame_cropping_flag
+                        ? (sps->frame_crop_top_offset + sps->frame_crop_bottom_offset) * cropUnitY
+                        : 0;
+                    description.width = codedWidth - cropX;
+                    description.height = codedHeight - cropY;
+
+                    char codec[32];
+                    std::snprintf(codec, sizeof(codec), "avc1.%02X%02X%02X",
+                                  sps->profile_idc,
+                                  (sps->constraint_set0_flag << 7) |
+                                  (sps->constraint_set1_flag << 6) |
+                                  (sps->constraint_set2_flag << 5) |
+                                  (sps->constraint_set3_flag << 4) |
+                                  (sps->constraint_set4_flag << 3) |
+                                  (sps->constraint_set5_flag << 2),
+                                  sps->level_idc);
+                    description.mime = std::string("video/mp4; codecs=\"") +
+                        codec + "\"";
+                    found = description.width > 0 && description.height > 0;
+                    break;
+                }
+            }
+            if (!hasNext) break;
+            searchFrom = nextStart;
+        }
+        if (found) break;
+    }
+
+    h264_free(parser);
+    if (!found || packets.empty() || packets[0].duration_us <= 0) return false;
+    description.fps = static_cast<int>(
+        std::llround(1000000.0 / static_cast<double>(packets[0].duration_us)));
+    return description.fps > 0;
+}
+
+static bool parseChannelLayout(const char* value,
+                               samsung::wasm::ChannelLayout& layout) {
+    if (!value) return false;
+    const std::string name(value);
+    if (name == "Stereo") layout = samsung::wasm::ChannelLayout::kStereo;
+    else if (name == "Surround") layout = samsung::wasm::ChannelLayout::kSurround;
+    else if (name == "3_1") layout = samsung::wasm::ChannelLayout::k3_1;
+    else if (name == "Normal") layout = samsung::wasm::ChannelLayout::k5_1;
+    else if (name == "Back") layout = samsung::wasm::ChannelLayout::k5_1Back;
+    else if (name == "7_1") layout = samsung::wasm::ChannelLayout::k7_1;
+    else if (name == "Discrete") layout = samsung::wasm::ChannelLayout::kDiscrete;
+    else return false;
+    return true;
+}
+
+class LocalEmssTest final : public Source::ElementaryMediaStreamSourceListener {
+public:
+    class TrackEvents final : public samsung::wasm::ElementaryMediaTrackListener {
+    public:
+        TrackEvents(LocalEmssTest* owner, bool video) : owner_(owner), video_(video) {}
+        void OnTrackOpen() override { owner_->setTrackOpen(video_, true); }
+        void OnTrackClosed(Track::CloseReason) override { owner_->setTrackOpen(video_, false); }
+        void OnSessionIdChanged(SessionId id) override { owner_->setTrackSession(video_, id); }
+        void OnAppendError(OperationResult result) override {
+            owner_->setAppendError(static_cast<int>(result));
+        }
+    private:
+        LocalEmssTest* owner_;
+        bool video_;
+    };
+
+    int start(const uint8_t* videoData, size_t videoSize, const char* videoIndex,
+              const uint8_t* audioData, size_t audioSize, const char* audioIndex,
+              int audioCodec, int audioBackend, int audioChannels,
+              const char* channelLayoutName, const char* playbackMode,
+              int opticalOutputEnabled) {
+        if (m_state.load() == kStarting || m_state.load() == kRunning ||
+            m_state.load() == kStopping) return -1;
+        if (audioBackend != 0) return -2;
+        if (audioCodec != 1 && audioCodec != 2) return -3;
+        if (audioChannels != 2 && audioChannels != 6 && audioChannels != 8) return -4;
+        if (!playbackMode || !channelLayoutName) return -5;
+
+        m_workerFinished.store(false);
+        m_stopRequested.store(false);
+        m_sourceOpen.store(false);
+        m_sourceClosed.store(false);
+        m_audioOpen.store(false);
+        m_videoOpen.store(false);
+        m_audioSessionReady.store(false);
+        m_videoSessionReady.store(false);
+        m_audioAddDone = false;
+        m_videoAddDone = false;
+        m_openDone = false;
+        m_playDone = false;
+        m_closeDone = false;
+        m_appendError.store(0);
+        m_error.clear();
+        m_workerResult = -1;
+
+        const char* expectedAudioCodec = audioCodec == 1 ? "ac3" : "opus";
+        if (!parseIndex(videoIndex, videoData, videoSize, "h264",
+                        ML_LOCAL_TEST_VIDEO, m_videoData, m_videoPackets) ||
+            !parseIndex(audioIndex, audioData, audioSize, expectedAudioCodec,
+                        ML_LOCAL_TEST_AUDIO, m_audioData, m_audioPackets)) {
+            return -6;
+        }
+        if (!parseVideoDescription(m_videoData, m_videoPackets, m_videoDescription))
+            return -7;
+
+        if (audioCodec == 2 && opticalOutputEnabled) return -8;
+        const std::string mode(playbackMode);
+        if (audioCodec == 2 && mode == "EMSS_OPUS_SOFTWARE") return -9;
+
+        const auto version = samsung::wasm::EmssVersionInfo::Create();
+        if (!version.has_emss && !version.has_legacy_emss) return -10;
+        m_supportsAsyncAddTrack = version.has_decoding_mode;
+        m_audioCodec = audioCodec;
+        m_audioChannels = audioChannels;
+        if (audioCodec == 1 && m_audioChannels == 8) m_audioChannels = 6;
+        if (!parseChannelLayout(channelLayoutName, m_channelLayout)) return -11;
+
+        const bool modeNeedsApi3 =
+            mode == "EMSS_DOLBY_HARDWARE_FALLBACK" ||
+            mode == "EMSS_DOLBY_TV" ||
+            mode == "EMSS_OPUS_HARDWARE_FALLBACK" ||
+            mode == "EMSS_OPUS_TV";
+        if (modeNeedsApi3 && !version.has_decoding_mode) return -12;
+
+        m_audioDecodingMode = samsung::wasm::DecodingMode::kHardware;
+        if (mode == "EMSS_DOLBY_HARDWARE_FALLBACK" ||
+            mode == "EMSS_OPUS_HARDWARE_FALLBACK") {
+            m_audioDecodingMode = samsung::wasm::DecodingMode::kHardwareWithFallback;
+        } else if (mode == "EMSS_DOLBY_TV" || mode == "EMSS_OPUS_TV") {
+            m_audioDecodingMode = samsung::wasm::DecodingMode::kSoftware;
+        }
+
+        m_media.reset(new samsung::html::HTMLMediaElement("wasm_module"));
+        m_source.reset(new Source(Source::LatencyMode::kLow,
+                                  Source::RenderingMode::kMediaElement));
+        if (!m_source->IsValid()) {
+            resetObjectsOnMainThread();
+            return -13;
+        }
+        auto listenerResult = m_source->SetListener(this);
+        if (!listenerResult) {
+            resetObjectsOnMainThread();
+            return -14;
+        }
+        auto attachResult = m_media->SetSrc(m_source.get());
+        if (!attachResult) {
+            resetObjectsOnMainThread();
+            return -15;
+        }
+
+        if (ml_local_test_feeder_init(&m_feeder) != 0) {
+            resetObjectsOnMainThread();
+            return -16;
+        }
+        m_feederInitialized = true;
+
+        m_state.store(kStarting);
+        if (pthread_create(&m_worker, nullptr, workerEntry, this) != 0) {
+            m_state.store(kFailed);
+            ml_local_test_feeder_destroy(&m_feeder);
+            m_feederInitialized = false;
+            resetObjectsOnMainThread();
+            return -17;
+        }
+        m_workerStarted = true;
+        m_polling = true;
+        emscripten_async_call(poll, this, 20);
+        return 0;
+    }
+
+    void stop() {
+        const int state = m_state.load();
+        if (state != kStarting && state != kRunning && state != kStopping) return;
+        m_state.store(kStopping);
+        m_stopRequested.store(true);
+        if (m_feederInitialized) (void)ml_local_test_feeder_stop(&m_feeder);
+        m_changed.notify_all();
+    }
+
+    int state() const { return m_state.load(); }
+
+    void OnSourceOpen() override {
+        m_sourceOpen.store(true);
+        m_sourceClosed.store(false);
+        m_changed.notify_all();
+    }
+    void OnSourceOpenPending() override {
+        m_sourceOpen.store(false);
+        m_changed.notify_all();
+    }
+    void OnSourceClosed() override {
+        m_sourceOpen.store(false);
+        m_sourceClosed.store(true);
+        m_changed.notify_all();
+    }
+    void OnSourceDetached() override {
+        m_sourceOpen.store(false);
+        m_changed.notify_all();
+    }
+    void OnSourceEnded() override {
+        m_sourceOpen.store(false);
+        m_changed.notify_all();
+    }
+
+private:
+    static void* workerEntry(void* context) {
+        static_cast<LocalEmssTest*>(context)->workerLoop();
+        return nullptr;
+    }
+
+    static void poll(void* context) {
+        auto* self = static_cast<LocalEmssTest*>(context);
+        if (!self->m_workerFinished.load()) {
+            if (self->m_polling) emscripten_async_call(poll, self, 20);
+            return;
+        }
+
+        if (self->m_workerStarted) {
+            pthread_join(self->m_worker, nullptr);
+            self->m_workerStarted = false;
+        }
+        self->resetObjectsOnMainThread();
+        if (self->m_feederInitialized) {
+            ml_local_test_feeder_destroy(&self->m_feeder);
+            self->m_feederInitialized = false;
+        }
+        self->m_state.store(self->m_workerResult == 0 ? kFinished : kFailed);
+        self->m_polling = false;
+    }
+
+    void resetObjectsOnMainThread() {
+        if (m_media) {
+            (void)m_media->SetSrc(nullptr);
+        }
+        m_audioTrack = Track();
+        m_videoTrack = Track();
+        m_audioListener.reset();
+        m_videoListener.reset();
+        m_source.reset();
+        m_media.reset();
+    }
+
+    void setError(const char* message, int code = -1) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_error.empty()) {
+            m_error = message ? message : "unknown";
+            m_workerResult = code;
+        }
+        m_changed.notify_all();
+    }
+
+    void setTrackOpen(bool video, bool open) {
+        if (video) m_videoOpen.store(open);
+        else m_audioOpen.store(open);
+        m_changed.notify_all();
+    }
+
+    void setTrackSession(bool video, SessionId id) {
+        if (video) {
+            m_videoSession.store(id);
+            m_videoSessionReady.store(true);
+        } else {
+            m_audioSession.store(id);
+            m_audioSessionReady.store(true);
+        }
+        m_changed.notify_all();
+    }
+
+    void setAppendError(int result) {
+        m_appendError.store(result);
+        m_changed.notify_all();
+    }
+
+    bool waitFor(const std::function<bool()>& condition, int timeoutMs) {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        const bool signaled = m_changed.wait_for(
+            lock, std::chrono::milliseconds(timeoutMs),
+            [this, &condition] { return m_stopRequested.load() || condition(); });
+        return signaled && !m_stopRequested.load() && condition();
+    }
+
+    bool addAudioTrack() {
+        const char* mime = m_audioCodec == 1
+            ? "audio/mp4; codecs=\"ac-3\"" : "audio/webm; codecs=\"opus\"";
+        const auto sampleFormat = m_audioCodec == 1
+            ? samsung::wasm::SampleFormat::kAc3
+            : samsung::wasm::SampleFormat::kPlanarF32;
+        const samsung::wasm::ElementaryAudioTrackConfig config{
+            mime, {}, m_audioDecodingMode, sampleFormat, m_channelLayout, kSampleRate
+        };
+
+        if (m_supportsAsyncAddTrack) {
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_audioAddDone = false;
+                m_audioAddResult = static_cast<int>(OperationResult::kInvalidState);
+            }
+            auto request = m_source->AddTrack(config,
+                [this](OperationResult result, Track track) {
+                    {
+                        std::lock_guard<std::mutex> lock(m_mutex);
+                        m_audioAddResult = static_cast<int>(result);
+                        if (result == OperationResult::kSuccess)
+                            m_audioTrack = std::move(track);
+                        m_audioAddDone = true;
+                    }
+                    m_changed.notify_all();
+                });
+            if (!request) {
+                setError("audio_add_request_rejected",
+                         static_cast<int>(request.operation_result));
+                return false;
+            }
+            if (!waitFor([this] { return m_audioAddDone; }, kSetupTimeoutMs)) {
+                setError("audio_add_timeout");
+                return false;
+            }
+            if (m_audioAddResult != static_cast<int>(OperationResult::kSuccess)) {
+                setError("audio_add_failed", m_audioAddResult);
+                return false;
+            }
+        } else {
+            auto result = m_source->AddTrack(config);
+            if (!result) {
+                setError("audio_add_failed", static_cast<int>(result.operation_result));
+                return false;
+            }
+            m_audioTrack = std::move(*result);
+        }
+
+        m_audioListener.reset(new TrackEvents(this, false));
+        auto listenerResult = m_audioTrack.SetListener(m_audioListener.get());
+        if (!listenerResult) {
+            setError("audio_listener_failed",
+                     static_cast<int>(listenerResult.operation_result));
+            return false;
+        }
+        auto session = m_audioTrack.GetSessionId();
+        if (!session) {
+            setError("audio_session_id_failed", static_cast<int>(session.operation_result));
+            return false;
+        }
+        m_audioSession.store(*session);
+        m_audioSessionReady.store(true);
+        return true;
+    }
+
+    bool addVideoTrack() {
+        const samsung::wasm::ElementaryVideoTrackConfig config{
+            m_videoDescription.mime, {},
+            samsung::wasm::DecodingMode::kHardware,
+            static_cast<uint32_t>(m_videoDescription.width),
+            static_cast<uint32_t>(m_videoDescription.height),
+            static_cast<uint32_t>(m_videoDescription.fps), 1
+        };
+
+        if (m_supportsAsyncAddTrack) {
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_videoAddDone = false;
+                m_videoAddResult = static_cast<int>(OperationResult::kInvalidState);
+            }
+            auto request = m_source->AddTrack(config,
+                [this](OperationResult result, Track track) {
+                    {
+                        std::lock_guard<std::mutex> lock(m_mutex);
+                        m_videoAddResult = static_cast<int>(result);
+                        if (result == OperationResult::kSuccess)
+                            m_videoTrack = std::move(track);
+                        m_videoAddDone = true;
+                    }
+                    m_changed.notify_all();
+                });
+            if (!request) {
+                setError("video_add_request_rejected",
+                         static_cast<int>(request.operation_result));
+                return false;
+            }
+            if (!waitFor([this] { return m_videoAddDone; }, kSetupTimeoutMs)) {
+                setError("video_add_timeout");
+                return false;
+            }
+            if (m_videoAddResult != static_cast<int>(OperationResult::kSuccess)) {
+                setError("video_add_failed", m_videoAddResult);
+                return false;
+            }
+        } else {
+            auto result = m_source->AddTrack(config);
+            if (!result) {
+                setError("video_add_failed", static_cast<int>(result.operation_result));
+                return false;
+            }
+            m_videoTrack = std::move(*result);
+        }
+
+        m_videoListener.reset(new TrackEvents(this, true));
+        auto listenerResult = m_videoTrack.SetListener(m_videoListener.get());
+        if (!listenerResult) {
+            setError("video_listener_failed",
+                     static_cast<int>(listenerResult.operation_result));
+            return false;
+        }
+        auto session = m_videoTrack.GetSessionId();
+        if (!session) {
+            setError("video_session_id_failed", static_cast<int>(session.operation_result));
+            return false;
+        }
+        m_videoSession.store(*session);
+        m_videoSessionReady.store(true);
+        return true;
+    }
+
+    bool openAndPlay() {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_openDone = false;
+            m_openResult = static_cast<int>(OperationResult::kInvalidState);
+        }
+        auto openRequest = m_source->Open([this](OperationResult result) {
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_openResult = static_cast<int>(result);
+                m_openDone = true;
+            }
+            m_changed.notify_all();
+        });
+        if (!openRequest) {
+            setError("source_open_request_rejected",
+                     static_cast<int>(openRequest.operation_result));
+            return false;
+        }
+        if (!waitFor([this] {
+                return m_openDone &&
+                    m_openResult == static_cast<int>(OperationResult::kSuccess) &&
+                    m_sourceOpen.load() && m_audioOpen.load() && m_videoOpen.load() &&
+                    m_audioSessionReady.load() && m_videoSessionReady.load();
+            }, kSetupTimeoutMs)) {
+            setError("source_or_track_open_timeout");
+            return false;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_playDone = false;
+            m_playResult = static_cast<int>(OperationResult::kInvalidState);
+        }
+        auto playRequest = m_media->Play([this](OperationResult result) {
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_playResult = static_cast<int>(result);
+                m_playDone = true;
+            }
+            m_changed.notify_all();
+        });
+        if (!playRequest) {
+            setError("media_play_request_rejected",
+                     static_cast<int>(playRequest.operation_result));
+            return false;
+        }
+        if (!waitFor([this] {
+                return m_playDone &&
+                    m_playResult == static_cast<int>(OperationResult::kSuccess);
+            }, 5000)) {
+            setError("media_play_failed", m_playResult);
+            return false;
+        }
+        return true;
+    }
+
+    static int submitPacket(void* opaque, const ml_local_test_packet* packet) {
+        auto* self = static_cast<LocalEmssTest*>(opaque);
+        if (!packet) return -1;
+
+        if (packet->stream == ML_LOCAL_TEST_VIDEO) {
+            samsung::wasm::ElementaryMediaPacket emssPacket{
+                Seconds{static_cast<double>(packet->pts_us) / 1000000.0},
+                Seconds{static_cast<double>(packet->dts_us) / 1000000.0},
+                Seconds{static_cast<double>(packet->duration_us) / 1000000.0},
+                packet->keyframe != 0, packet->size,
+                const_cast<unsigned char*>(packet->data),
+                static_cast<uint32_t>(self->m_videoDescription.width),
+                static_cast<uint32_t>(self->m_videoDescription.height),
+                static_cast<uint32_t>(self->m_videoDescription.fps), 1,
+                self->m_videoSession.load()
+            };
+            auto result = self->m_videoTrack.AppendPacketAsync(emssPacket);
+            return result ? 0 : static_cast<int>(result.operation_result);
+        }
+
+        samsung::wasm::ElementaryMediaPacket emssPacket{
+            Seconds{static_cast<double>(packet->pts_us) / 1000000.0},
+            Seconds{static_cast<double>(packet->dts_us) / 1000000.0},
+            Seconds{static_cast<double>(packet->duration_us) / 1000000.0},
+            packet->keyframe != 0, packet->size,
+            const_cast<unsigned char*>(packet->data),
+            0, 0, 0, 1, self->m_audioSession.load()
+        };
+        auto result = self->m_audioTrack.AppendPacketAsync(emssPacket);
+        return result ? 0 : static_cast<int>(result.operation_result);
+    }
+
+    bool closeSource() {
+        if (!m_source || m_sourceClosed.load()) return true;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_closeDone = false;
+            m_closeResult = static_cast<int>(OperationResult::kInvalidState);
+        }
+        auto closeRequest = m_source->Close([this](OperationResult result) {
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_closeResult = static_cast<int>(result);
+                m_closeDone = true;
+            }
+            m_changed.notify_all();
+        });
+        if (!closeRequest) {
+            if (m_sourceClosed.load()) return true;
+            setError("source_close_request_rejected",
+                     static_cast<int>(closeRequest.operation_result));
+            return false;
+        }
+
+        std::unique_lock<std::mutex> lock(m_mutex);
+        const bool closed = m_changed.wait_for(
+            lock, std::chrono::milliseconds(kSetupTimeoutMs), [this] {
+                return m_sourceClosed.load() && m_closeDone;
+            });
+        if (!closed || m_closeResult != static_cast<int>(OperationResult::kSuccess)) {
+            if (m_error.empty()) {
+                m_error = "source_close_failed";
+                m_workerResult = m_closeResult;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    void workerLoop() {
+        bool ok = addAudioTrack() && addVideoTrack() && openAndPlay();
+        if (ok && !m_stopRequested.load()) {
+            ml_local_test_feeder_config config{};
+            config.video = m_videoPackets.data();
+            config.video_count = m_videoPackets.size();
+            config.audio = m_audioPackets.data();
+            config.audio_count = m_audioPackets.size();
+            config.submit = submitPacket;
+            config.userdata = this;
+            if (ml_local_test_feeder_start(&m_feeder, &config) != 0) {
+                setError("feeder_start_failed");
+                ok = false;
+            } else {
+                m_state.store(kRunning);
+                if (ml_local_test_feeder_join(&m_feeder) != 0) {
+                    setError("feeder_join_failed");
+                    ok = false;
+                } else if (m_feeder.result < 0) {
+                    setError("packet_append_failed", m_feeder.result);
+                    ok = false;
+                }
+            }
+        }
+
+        if (!closeSource()) ok = false;
+        if (ok || m_stopRequested.load()) m_workerResult = 0;
+        else if (m_workerResult == -1) m_workerResult = -18;
+        m_workerFinished.store(true);
+    }
+
+    std::atomic<int> m_state{kIdle};
+    std::atomic<bool> m_stopRequested{false};
+    std::atomic<bool> m_workerFinished{false};
+    std::atomic<bool> m_sourceOpen{false};
+    std::atomic<bool> m_sourceClosed{false};
+    std::atomic<bool> m_audioOpen{false};
+    std::atomic<bool> m_videoOpen{false};
+    std::atomic<bool> m_audioSessionReady{false};
+    std::atomic<bool> m_videoSessionReady{false};
+    std::atomic<SessionId> m_audioSession{0};
+    std::atomic<SessionId> m_videoSession{0};
+    std::atomic<int> m_appendError{0};
+
+    std::mutex m_mutex;
+    std::condition_variable m_changed;
+    std::string m_error;
+    int m_workerResult{-1};
+    int m_audioAddResult{-1};
+    int m_videoAddResult{-1};
+    int m_openResult{-1};
+    int m_playResult{-1};
+    int m_closeResult{-1};
+    bool m_audioAddDone{false};
+    bool m_videoAddDone{false};
+    bool m_openDone{false};
+    bool m_playDone{false};
+    bool m_closeDone{false};
+
+    pthread_t m_worker{};
+    bool m_workerStarted{false};
+    bool m_polling{false};
+    bool m_feederInitialized{false};
+    bool m_supportsAsyncAddTrack{false};
+
+    int m_audioCodec{0};
+    int m_audioChannels{0};
+    samsung::wasm::ChannelLayout m_channelLayout{
+        samsung::wasm::ChannelLayout::kStereo};
+    samsung::wasm::DecodingMode m_audioDecodingMode{
+        samsung::wasm::DecodingMode::kHardware};
+    VideoDescription m_videoDescription;
+
+    std::vector<uint8_t> m_videoData;
+    std::vector<uint8_t> m_audioData;
+    std::vector<ml_local_test_packet> m_videoPackets;
+    std::vector<ml_local_test_packet> m_audioPackets;
+
+    std::unique_ptr<samsung::html::HTMLMediaElement> m_media;
+    std::unique_ptr<Source> m_source;
+    std::unique_ptr<TrackEvents> m_audioListener;
+    std::unique_ptr<TrackEvents> m_videoListener;
+    Track m_audioTrack;
+    Track m_videoTrack;
+    ml_local_test_feeder m_feeder{};
+};
+
+LocalEmssTest g_localEmssTest;
+
+} // namespace
+
+extern "C" {
+
+EMSCRIPTEN_KEEPALIVE int ml_local_emss_test_start(
+    const uint8_t* video_data, size_t video_size, const char* video_index_json,
+    const uint8_t* audio_data, size_t audio_size, const char* audio_index_json,
+    int audio_codec, int audio_backend, int audio_channels,
+    const char* dolby_channel_layout, const char* audio_playback_mode,
+    int optical_output_enabled) {
+    return g_localEmssTest.start(
+        video_data, video_size, video_index_json,
+        audio_data, audio_size, audio_index_json,
+        audio_codec, audio_backend, audio_channels,
+        dolby_channel_layout, audio_playback_mode, optical_output_enabled);
+}
+
+EMSCRIPTEN_KEEPALIVE void ml_local_emss_test_stop(void) {
+    g_localEmssTest.stop();
+}
+
+EMSCRIPTEN_KEEPALIVE int ml_local_emss_test_state(void) {
+    return g_localEmssTest.state();
+}
+
+}
