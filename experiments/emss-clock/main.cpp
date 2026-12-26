@@ -134,6 +134,8 @@ public:
     std::atomic<int> completedAppendCount{0};
     std::atomic<int> completedAppendErrors{0};
     std::atomic<int> completedFirstAppendError{0};
+    std::atomic<int64_t> completedMeanLatenessUs{0};
+    std::atomic<int64_t> completedMaxLatenessUs{0};
     std::atomic<int> appendCallbackErrors{0};
     std::atomic<int> lastAppendCallbackError{0};
 
@@ -316,10 +318,11 @@ public:
 
         if (self->scenarioStartPending.exchange(false)) {
             const int id = self->startedScenarioId.load();
-            const char* rate = id == 1 ? "1x" : (id == 2 ? "2x" : "0.5x");
+            const char* jitter = id == 1 ? "0" : (id == 2 ? "2" : "4");
             self->emit("scenario_start," + std::to_string(id) +
                 ",steps=" + std::to_string(self->startedScenarioSteps.load()) +
-                ",delivery_rate=" + rate +
+                ",delivery_rate=1x,jitter_pattern=sinusoidal,jitter_amplitude_ms=" + jitter +
+                ",jitter_period_ms=250,sample_interval_ms=50" +
                 ",start_local_us=" + std::to_string(self->startedScenarioStartLocalUs.load()) +
                 ",post_observation_ms=5000");
         }
@@ -346,13 +349,15 @@ public:
                 ",accepted=" + std::to_string(self->completedAppendCount.load()) +
                 ",errors=" + std::to_string(self->completedAppendErrors.load()) +
                 ",first_error=" + std::to_string(self->completedFirstAppendError.load()) +
+                ",mean_delivery_lateness_us=" + std::to_string(self->completedMeanLatenessUs.load()) +
+                ",max_delivery_lateness_us=" + std::to_string(self->completedMaxLatenessUs.load()) +
                 ",callback_errors_observed_total=" + std::to_string(self->appendCallbackErrors.load()) +
                 ",last_callback_error_observed=" + std::to_string(self->lastAppendCallbackError.load()));
         }
 
         if (self->initialized.load()) {
             const int64_t nowUs = self->localUs();
-            if (sampleClockNow || nowUs - self->lastClockSampleUs >= 1000000) {
+            if (sampleClockNow || nowUs - self->lastClockSampleUs >= 50000) {
                 self->lastClockSampleUs = nowUs;
                 auto result = self->media.GetCurrentTime();
                 const bool ok = static_cast<bool>(result);
@@ -682,13 +687,23 @@ public:
             }
         }
 
-        // Preserve all media timestamps. Only scale the worker's wall-clock deadlines:
-        // A = 1x, B = 2x delivery, C = 0.5x delivery.
-        const int64_t scaleNumerator = id == 3 ? 2 : 1;
-        const int64_t scaleDenominator = id == 2 ? 2 : 1;
+        // Keep the average delivery rate at 1x while applying a smooth,
+        // zero-mean sinusoidal phase offset to wall-clock deadlines.
+        // The 250 ms period divides the 10 s media timeline exactly, so the
+        // offset is zero at both ends. Media PTS/DTS/duration remain untouched.
+        const int64_t amplitudeUs = id == 1 ? 0 : (id == 2 ? 2000 : 4000);
+        constexpr double kPi = 3.14159265358979323846;
+        constexpr int64_t kJitterPeriodUs = 250000;
+        int64_t previousDeadlineUs = -1;
         for (auto& step : steps) {
-            step.scheduleUs =
-                step.scheduleUs * scaleNumerator / scaleDenominator;
+            const double phase = 2.0 * kPi *
+                static_cast<double>(step.scheduleUs % kJitterPeriodUs) /
+                static_cast<double>(kJitterPeriodUs);
+            const int64_t offsetUs = static_cast<int64_t>(std::llround(
+                static_cast<double>(amplitudeUs) * std::sin(phase)));
+            step.scheduleUs += offsetUs;
+            if (step.scheduleUs < previousDeadlineUs) return false;
+            previousDeadlineUs = step.scheduleUs;
         }
         return true;
     }
@@ -751,6 +766,9 @@ public:
         int accepted = 0;
         int errors = 0;
         int firstError = 0;
+        int64_t totalDeliveryLatenessUs = 0;
+        int64_t maxDeliveryLatenessUs = 0;
+        int deliveryTimingSamples = 0;
         startedScenarioId.store(id);
         startedScenarioSteps.store(static_cast<int>(steps.size()));
         const Clock::time_point start = Clock::now();
@@ -776,6 +794,14 @@ public:
             }
             if (cancelled) break;
 
+            const auto actualDeliveryTime = Clock::now();
+            const int64_t latenessUs = std::max<int64_t>(0,
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    actualDeliveryTime - deadline).count());
+            totalDeliveryLatenessUs += latenessUs;
+            maxDeliveryLatenessUs = std::max(maxDeliveryLatenessUs, latenessUs);
+            ++deliveryTimingSamples;
+
             if (step.video)
                 appendVideo(step.index, accepted, errors, firstError);
             else
@@ -786,6 +812,9 @@ public:
         completedAppendCount.store(accepted);
         completedAppendErrors.store(errors);
         completedFirstAppendError.store(firstError);
+        completedMeanLatenessUs.store(deliveryTimingSamples
+            ? totalDeliveryLatenessUs / deliveryTimingSamples : 0);
+        completedMaxLatenessUs.store(maxDeliveryLatenessUs);
 
         if (!cancelled) {
             // Mark the end of packet submission, then observe the media clock for
