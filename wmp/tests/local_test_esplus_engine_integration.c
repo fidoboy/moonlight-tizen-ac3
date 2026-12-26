@@ -29,6 +29,7 @@ static uint64_t mock_first_audio_pts_ns;
 static uint64_t mock_first_audio_duration_ns;
 static uint8_t mock_audio_codec_data[64];
 static size_t mock_audio_codec_data_size;
+static int mock_audio_submit_seen;
 
 static wmp_esplus_call_result_t call_ok(void)
 {
@@ -193,10 +194,10 @@ wmp_esplus_submit_result_t wmp_esplus_adapter_submit(
     assert(packet && packet->data && packet->size > 0);
     assert(packet->type == WMP_ESPLUS_STREAM_AUDIO ||
            packet->type == WMP_ESPLUS_STREAM_VIDEO);
-    if (packet->type == WMP_ESPLUS_STREAM_AUDIO &&
-        atomic_load(&mock_submit_count) == 0) {
+    if (packet->type == WMP_ESPLUS_STREAM_AUDIO && !mock_audio_submit_seen) {
         mock_first_audio_pts_ns = packet->pts_ns;
         mock_first_audio_duration_ns = packet->duration_ns;
+        mock_audio_submit_seen = 1;
     }
     atomic_fetch_add(&mock_submit_count, 1);
     return submit_ok();
@@ -262,7 +263,9 @@ int main(int argc, char **argv)
 
     assert(ml_local_esplus_test_start(
         video, video_size, fixture_video_index, fixture_video_count,
-        audio, audio_size, fixture_audio_index, fixture_audio_count,
+        audio, audio_size,
+        audio_codec == 2 ? fixture_opus_index : fixture_audio_index,
+        audio_codec == 2 ? fixture_opus_count : fixture_audio_count,
         audio_codec, 6, 48000, codec_data, codec_data_size,
         1, 0, 0, 0, 1, 1) == 0);
 
