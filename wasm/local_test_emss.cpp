@@ -778,7 +778,8 @@ private:
                 setError("feeder_start_failed");
                 ok = false;
             } else {
-                m_state.store(kRunning);
+                int expectedState = kStarting;
+                (void)m_state.compare_exchange_strong(expectedState, kRunning);
                 if (ml_local_test_feeder_join(&m_feeder) != 0) {
                     setError("feeder_join_failed");
                     ok = false;
