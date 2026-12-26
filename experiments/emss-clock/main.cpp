@@ -910,10 +910,10 @@ public:
                 }
                 const int64_t elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(
                     now - firstAppend).count();
-                // Native Dolby reference semantics: PTS advances even when
-                // the 100 ms pending-audio guard drops this packet.
+                // The fixture is 20 ms PCM, so model Moonlight's PCM
+                // submission branch: overflow drops do not consume PTS;
+                // PTS and estimated end advance only after AppendPacket succeeds.
                 const int64_t thisPtsTicks = packetPtsTicks;
-                packetPtsTicks += kAudioPacketDurationTicks;
                 if (elapsedUs + audioBufferMarginUs < estimatedAudioEndUs) {
                     std::lock_guard<std::mutex> lock(statsMutex);
                     ++audioDrops;
@@ -931,12 +931,15 @@ public:
                 if (audioTrack.AppendPacket(packet)) {
                     std::lock_guard<std::mutex> lock(statsMutex);
                     ++accepted;
+                    packetPtsTicks += kAudioPacketDurationTicks;
                     estimatedAudioEndUs =
                         std::max(estimatedAudioEndUs, elapsedUs) + audioDurationUs;
                 } else {
                     recordError(-3);
                 }
-                recordDelivery(0);
+                recordDelivery(std::max<int64_t>(0,
+                    std::chrono::duration_cast<std::chrono::microseconds>(
+                        now - (availabilityEpoch + std::chrono::microseconds(step.scheduleUs))).count()));
             }
         });
 
