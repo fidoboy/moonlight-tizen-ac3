@@ -180,6 +180,7 @@ cp wmp/dotnet-host/Program.cs \
    wmp/dotnet-host/HostProtocol.cs \
    wmp/dotnet-host/SurroundUpmixFailureCoordinator.cs \
    wmp/dotnet-host/SurroundUpmixPendingRequestDispatcher.cs \
+   wmp/dotnet-host/TvAudioNativeDiagnostics.cs \
    wmp/dotnet-host/ManualLoader.cs \
    wmp/dotnet-host/WmpSupervisor.cs \
    "$wmp_service_project/"
