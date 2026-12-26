@@ -2280,6 +2280,14 @@ vm.runInNewContext(source, transportContext);
     wmpTransport.includes('isApplicationBackendActive: function()') &&
     wmpTransport.includes('if (applicationLifetimeActive) {\n        return global.ESPlusPlayerTransport.releaseSession()'),
     'WMP transport must expose idempotent app-lifetime startup, stream reuse, and app-lifetime shutdown');
+  assert.ok(wmpTransport.includes('beginLocalTest: function()') &&
+    wmpTransport.includes('endLocalTest: function(lease)') &&
+    wmpTransport.includes('applicationScoped: applicationScoped') &&
+    wmpTransport.includes('return global.ESPlusPlayerTransport.releaseSession();') &&
+    wmpTransport.includes('return global.ESPlusPlayerTransport.abortPreparedStartup();') &&
+    wmpTransport.includes('refusing to stop WMP after its ownership changed to application scope') &&
+    wmpTransport.includes('local-test WMP startup is forbidden while a streaming session owns the service'),
+    'local-test WMP lifecycle must use an explicit ownership lease, retain application-owned WMP, and stop only test-owned WMP');
   assert.ok(wmpTransport.includes('function requiresNativeOnlyApplicationBackend()') &&
     wmpTransport.includes('application-lifetime WMP is reserved for Tizen 5.0 and 5.5') &&
     wmpTransport.includes('Tizen 5.0 and 5.5 require startApplicationBackend() before stream preparation'),

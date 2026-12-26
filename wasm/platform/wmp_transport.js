@@ -37,6 +37,8 @@
   var persistentBackendReconnectPromise = null;
   var applicationBackendStartPromise = null;
   var applicationShutdownPromise = null;
+  var localTestLifecycleLease = null;
+  var localTestLeaseSequence = 0;
   var nativeHttpQueue = Promise.resolve();
   var nativeHttpIdentity = null;
   var nativeHttpInitialized = false;
@@ -2691,6 +2693,84 @@
         throw error;
       });
       return applicationBackendStartPromise;
+    },
+    beginLocalTest: function() {
+      if (localTestLifecycleLease) {
+        return Promise.reject(makeError('a local-test WMP lifecycle is already active'));
+      }
+      var applicationScoped;
+      try {
+        applicationScoped = requiresNativeOnlyApplicationBackend();
+      } catch (platformError) {
+        return Promise.reject(platformError);
+      }
+      if (sessionLifecycleActive || startSessionAccepted || sessionAcceptedForRelease) {
+        return Promise.reject(makeError('local-test WMP startup is forbidden while a streaming session owns the service'));
+      }
+      if (applicationScoped && !applicationLifetimeActive) {
+        return Promise.reject(makeError('the application-lifetime WMP backend is not active'));
+      }
+      if (!applicationScoped && applicationLifetimeActive) {
+        return Promise.reject(makeError('WMP application ownership does not match the platform decision'));
+      }
+
+      return global.ESPlusPlayerTransport.prepare().then(function(status) {
+        if (applicationScoped !== applicationLifetimeActive) {
+          throw makeError('WMP ownership changed while preparing the local test');
+        }
+        var lease = {
+          id: ++localTestLeaseSequence,
+          applicationScoped: applicationScoped,
+          endingPromise: null
+        };
+        localTestLifecycleLease = lease;
+        return {status: status, lease: lease};
+      }).catch(function(error) {
+        var cleanup = applicationScoped
+          ? global.ESPlusPlayerTransport.releaseSession()
+          : global.ESPlusPlayerTransport.abortPreparedStartup();
+        return cleanup.catch(function(cleanupError) {
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) {
+            debugLog('WMP cleanup after local-test preparation failure was incomplete', {
+              error: errorDetails(cleanupError)
+            });
+          }
+        }).then(function() {
+          throw error;
+        });
+      });
+    },
+    endLocalTest: function(lease) {
+      if (!lease || lease !== localTestLifecycleLease) {
+        if (lease && lease.endingPromise) return lease.endingPromise;
+        return Promise.reject(makeError('invalid or stale local-test WMP lifecycle lease'));
+      }
+      if (lease.endingPromise) return lease.endingPromise;
+
+      if (lease.applicationScoped) {
+        if (!applicationLifetimeActive) {
+          return Promise.reject(makeError('application-lifetime WMP backend was lost during the local test'));
+        }
+        // Tizen 5.0/5.5 need WMP for Moonlight's ordinary application work.
+        // Releasing this test must never shut down that application-owned process.
+        lease.endingPromise = global.ESPlusPlayerTransport.releaseSession();
+      } else {
+        if (applicationLifetimeActive) {
+          return Promise.reject(makeError('refusing to stop WMP after its ownership changed to application scope'));
+        }
+        // On platforms with WASM as the application backend, WMP exists only
+        // as a local-test auxiliary and is owned by this lease.
+        lease.endingPromise = global.ESPlusPlayerTransport.abortPreparedStartup();
+      }
+
+      lease.endingPromise = lease.endingPromise.then(function(result) {
+        if (localTestLifecycleLease === lease) localTestLifecycleLease = null;
+        return result;
+      }, function(error) {
+        if (localTestLifecycleLease === lease) localTestLifecycleLease = null;
+        throw error;
+      });
+      return lease.endingPromise;
     },
     prepare: function() {
       // This explicit lifecycle entry point is the only way to authorize a
