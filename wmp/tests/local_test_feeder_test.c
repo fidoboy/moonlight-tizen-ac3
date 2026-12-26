@@ -15,6 +15,10 @@ typedef struct {
     int wrong_thread;
     int finished;
     int finish_result;
+    int submit_result;
+    int attempt_self_join;
+    int self_join_result;
+    ml_local_test_feeder *feeder;
     int order[8];
 } test_state;
 
@@ -26,7 +30,11 @@ static int submit_packet(void *opaque, const ml_local_test_packet *packet)
     if (packet->stream == ML_LOCAL_TEST_VIDEO) state->video++;
     if (packet->stream == ML_LOCAL_TEST_AUDIO) state->audio++;
     state->order[state->submitted - 1] = (int)packet->stream;
-    return 0;
+    if (state->attempt_self_join) {
+        state->attempt_self_join = 0;
+        state->self_join_result = ml_local_test_feeder_join(state->feeder);
+    }
+    return state->submit_result;
 }
 
 static void finished(void *opaque, int result)
@@ -113,6 +121,65 @@ static void test_stop_interrupts_future_deadline(void)
     ml_local_test_feeder_destroy(&feeder);
 }
 
+static void test_submit_failure_propagates(void)
+{
+    static const uint8_t v[] = {1};
+    ml_local_test_packet video[] = {
+        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 0, 0, 40000 },
+        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 40000, 40000, 40000 }
+    };
+    ml_local_test_feeder feeder;
+    test_state state;
+    ml_local_test_feeder_config config;
+
+    memset(&state, 0, sizeof(state));
+    state.caller = pthread_self();
+    state.submit_result = 1;
+    memset(&config, 0, sizeof(config));
+    config.video = video;
+    config.video_count = 2;
+    config.submit = submit_packet;
+    config.finished = finished;
+    config.userdata = &state;
+
+    assert(ml_local_test_feeder_init(&feeder) == 0);
+    assert(ml_local_test_feeder_start(&feeder, &config) == 0);
+    assert(ml_local_test_feeder_join(&feeder) == 0);
+    assert(state.submitted == 1);
+    assert(state.finished == 1 && state.finish_result == -4);
+    ml_local_test_feeder_destroy(&feeder);
+}
+
+static void test_callback_cannot_self_join(void)
+{
+    static const uint8_t v[] = {1};
+    ml_local_test_packet video[] = {
+        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 0, 0, 40000 }
+    };
+    ml_local_test_feeder feeder;
+    test_state state;
+    ml_local_test_feeder_config config;
+
+    memset(&state, 0, sizeof(state));
+    state.caller = pthread_self();
+    state.attempt_self_join = 1;
+    state.feeder = &feeder;
+    memset(&config, 0, sizeof(config));
+    config.video = video;
+    config.video_count = 1;
+    config.submit = submit_packet;
+    config.finished = finished;
+    config.userdata = &state;
+
+    assert(ml_local_test_feeder_init(&feeder) == 0);
+    assert(ml_local_test_feeder_start(&feeder, &config) == 0);
+    assert(ml_local_test_feeder_join(&feeder) == 0);
+    assert(state.submitted == 1);
+    assert(state.self_join_result == -1);
+    assert(state.finished == 1 && state.finish_result == 0);
+    ml_local_test_feeder_destroy(&feeder);
+}
+
 static void test_rejects_non_monotonic_input(void)
 {
     static const uint8_t v[] = {1};
@@ -135,6 +202,8 @@ int main(void)
 {
     test_start_feed_join_and_thread_isolation();
     test_stop_interrupts_future_deadline();
+    test_submit_failure_propagates();
+    test_callback_cannot_self_join();
     test_rejects_non_monotonic_input();
     puts("Local media feeder lifecycle tests passed.");
     return 0;
