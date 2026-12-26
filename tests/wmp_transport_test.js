@@ -2288,6 +2288,16 @@ vm.runInNewContext(source, transportContext);
     wmpTransport.includes('refusing to stop WMP after its ownership changed to application scope') &&
     wmpTransport.includes('local-test WMP startup is forbidden while a streaming session owns the service'),
     'local-test WMP lifecycle must use an explicit ownership lease, retain application-owned WMP, and stop only test-owned WMP');
+  const localTestLifecycleStart = wmpTransport.indexOf('beginLocalTest: function()');
+  const localTestLifecycleEnd = wmpTransport.indexOf('prepare: function()', localTestLifecycleStart);
+  const localTestLifecycle = sliceRequired(wmpTransport, localTestLifecycleStart,
+    localTestLifecycleEnd, 'local-test WMP ownership lease');
+  assert.ok(localTestLifecycle.includes('localTestLifecycleStarting') &&
+    localTestLifecycle.includes('applicationScoped !== applicationLifetimeActive') &&
+    localTestLifecycle.includes('global.ESPlusPlayerTransport.releaseSession()') &&
+    localTestLifecycle.includes('global.ESPlusPlayerTransport.abortPreparedStartup()') &&
+    !localTestLifecycle.includes('shutdownApplicationBackend()'),
+    'local-test WMP acquisition must be serialized and release only the lifecycle it acquired, never shut down the application backend');
   assert.ok(wmpTransport.includes('function requiresNativeOnlyApplicationBackend()') &&
     wmpTransport.includes('application-lifetime WMP is reserved for Tizen 5.0 and 5.5') &&
     wmpTransport.includes('Tizen 5.0 and 5.5 require startApplicationBackend() before stream preparation'),
