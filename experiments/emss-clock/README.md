@@ -11,9 +11,9 @@ ESPlus Player, WMP, network streaming, or Moonlight's pacing/synchronization cod
   offset with ±2 ms amplitude and a 250 ms period.
 - C — stronger variation: identical to B except for a ±4 ms amplitude.
 
-All three scenarios retain a 1× average delivery rate. The sinusoidal offset has
-zero mean and returns to zero at the beginning and end of the ten-second media
-timeline. Its 250 ms period completes exactly 40 cycles. The selected amplitudes
+All three scenarios retain a 1× average delivery rate. The sinusoidal offset
+completes 40 cycles across the exact first-to-last packet PTS span (approximately
+249.83 ms per cycle), returning to zero at both endpoints. The selected amplitudes
 change only worker wall-clock deadlines; PTS, DTS, duration, keyframe flags,
 payloads and packet order remain identical. The implementation rejects a schedule
 if modulation would make deadlines non-monotonic.
@@ -92,7 +92,7 @@ All three scenarios submit the same ten-second media timeline over approximately
 ten seconds. After the final packet submission, every scenario waits a further five
 seconds without appending packets. During the run and post-submission interval, the
 main thread samples GetCurrentTime() every 50 ms. The CSV marks scenario start,
-jitter amplitude and period, end of packet submission, observation completion,
+jitter amplitude and cycle count, end of packet submission, observation completion,
 deadline-lateness aggregates and append results. This permits comparison of clock
 response against the imposed timing modulation. Do not start another scenario until
 the current scenario reports scenario_end; doing so cancels the current run and its
