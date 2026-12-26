@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include "../../../common/network_test.h"
+#include "local_test_esplus.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -273,6 +274,21 @@ int ml_engine_gamepad_state(int index, int active_mask, int buttons, int left_tr
 int  ml_engine_stun(char **external_ipv4);
 int  ml_engine_wake_on_lan(const char *mac_address);
 int  ml_engine_probe_host_ipv4(const char *address, int port, int timeout_ms);
+
+/* Isolated local A/V test. It is rejected while a Moonlight session is active.
+ * Start input buffers and index arrays are copied before the call returns.
+ */
+int ml_engine_local_esplus_test_start(
+    const uint8_t *video_data, size_t video_size,
+    const ml_local_esplus_packet_index *video_index, size_t video_count,
+    const uint8_t *audio_data, size_t audio_size,
+    const ml_local_esplus_packet_index *audio_index, size_t audio_count,
+    int audio_codec, int audio_channels, int audio_sample_rate,
+    const uint8_t *audio_codec_data, size_t audio_codec_data_size,
+    int audio_direct);
+void ml_engine_local_esplus_test_stop(void);
+int ml_engine_local_esplus_test_state(void);
+size_t ml_engine_local_esplus_test_get_error(char *buffer, size_t capacity);
 
 #ifdef __cplusplus
 }
