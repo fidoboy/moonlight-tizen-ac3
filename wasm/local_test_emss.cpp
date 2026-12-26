@@ -378,6 +378,17 @@ public:
 
     int state() const { return m_state.load(); }
 
+    size_t copyError(char* buffer, size_t capacity) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const size_t length = m_error.size();
+        if (buffer && capacity > 0) {
+            const size_t copied = std::min(length, capacity - 1);
+            if (copied) std::memcpy(buffer, m_error.data(), copied);
+            buffer[copied] = 0;
+        }
+        return length;
+    }
+
     void OnSourceOpen() override {
         m_sourceOpen.store(true);
         m_sourceClosed.store(false);
@@ -870,6 +881,10 @@ EMSCRIPTEN_KEEPALIVE void ml_local_emss_test_stop(void) {
 
 EMSCRIPTEN_KEEPALIVE int ml_local_emss_test_state(void) {
     return g_localEmssTest.state();
+}
+
+EMSCRIPTEN_KEEPALIVE size_t ml_local_emss_test_get_error(char* buffer, size_t capacity) {
+    return g_localEmssTest.copyError(buffer, capacity);
 }
 
 }
