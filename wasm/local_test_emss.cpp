@@ -309,6 +309,10 @@ public:
             mode = opticalOutputEnabled ? "EMSS_DOLBY_HARDWARE" : "EMSS_OPUS_SOFTWARE";
         }
         if (audioCodec == 2 && mode == "EMSS_OPUS_SOFTWARE") return -9;
+        if (audioCodec == 2 &&
+            mode != "EMSS_OPUS_HARDWARE" &&
+            mode != "EMSS_OPUS_HARDWARE_FALLBACK" &&
+            mode != "EMSS_OPUS_TV") return -19;
 
         const auto version = samsung::wasm::EmssVersionInfo::Create();
         if (!version.has_emss && !version.has_legacy_emss) return -10;
