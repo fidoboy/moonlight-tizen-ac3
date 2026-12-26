@@ -1,0 +1,89 @@
+name: Generate local test media
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - canary
+    paths:
+      - "scripts/generate-local-test-media.py"
+      - ".github/workflows/generate-local-test-media.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: generate-local-test-media-canary
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    name: Generate and publish the six WGT media resources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out canary
+        uses: actions/checkout@v7
+        with:
+          ref: canary
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y ffmpeg
+
+      - name: Generate media and packet indexes from the original MP4
+        run: python3 scripts/generate-local-test-media.py
+
+      - name: Validate the six packaged resources
+        run: |
+          set -euo pipefail
+          files=(
+            res/LFE-SBR-video.h264
+            res/LFE-SBR-audio.ac3
+            res/LFE-SBR-audio.opus
+            res/LFE-SBR-video-index.json
+            res/LFE-SBR-ac3-index.json
+            res/LFE-SBR-opus-index.json
+          )
+          for file in "${files[@]}"; do
+            test -s "$file"
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          pairs = [
+              ("res/LFE-SBR-video.h264", "res/LFE-SBR-video-index.json"),
+              ("res/LFE-SBR-audio.ac3", "res/LFE-SBR-ac3-index.json"),
+              ("res/LFE-SBR-audio.opus", "res/LFE-SBR-opus-index.json"),
+          ]
+          for media_name, index_name in pairs:
+              media = Path(media_name)
+              index = json.loads(Path(index_name).read_text(encoding="utf-8"))
+              assert index["media_size"] == media.stat().st_size, (media_name, index_name)
+              assert index["packet_count"] == len(index["packets"]), index_name
+              assert index["packet_count"] > 0, index_name
+              assert index["packets"][0]["pos"] == 0, index_name
+              assert index["packets"][-1]["pos"] + index["packets"][-1]["size"] == media.stat().st_size, index_name
+              print(f"{media_name}: {media.stat().st_size} bytes, {index['packet_count']} packets")
+          opus = json.loads(Path("res/LFE-SBR-opus-index.json").read_text(encoding="utf-8"))
+          assert opus["opus_head"]["channels"] == 6
+          assert opus["sample_rate"] == 48000 and opus["channels"] == 6
+          ac3 = json.loads(Path("res/LFE-SBR-ac3-index.json").read_text(encoding="utf-8"))
+          assert ac3["sample_rate"] == 48000 and ac3["channels"] == 6
+          PY
+
+      - name: Commit only the six WGT resources
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --             res/LFE-SBR-video.h264             res/LFE-SBR-audio.ac3             res/LFE-SBR-audio.opus             res/LFE-SBR-video-index.json             res/LFE-SBR-ac3-index.json             res/LFE-SBR-opus-index.json
+          if git diff --cached --quiet; then
+            echo "Generated resources are already up to date."
+            exit 0
+          fi
+          git diff --cached --check
+          git commit -m "Generate local A/V test media resources"
+          git push origin HEAD:canary
