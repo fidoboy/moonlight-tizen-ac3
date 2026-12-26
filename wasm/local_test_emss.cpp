@@ -6,6 +6,8 @@
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
+#include <chrono>
+#include <functional>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -237,7 +239,7 @@ static bool parseChannelLayout(const char* value,
     return true;
 }
 
-class LocalEmssTest final : public Source::ElementaryMediaStreamSourceListener {
+class LocalEmssTest final : public samsung::wasm::ElementaryMediaStreamSourceListener {
 public:
     class TrackEvents final : public samsung::wasm::ElementaryMediaTrackListener {
     public:
