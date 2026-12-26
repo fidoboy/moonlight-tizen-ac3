@@ -124,6 +124,8 @@ public:
     std::atomic<bool> scenarioStartPending{false};
     std::atomic<bool> scenarioCompletePending{false};
     std::atomic<bool> scenarioCancelledPending{false};
+    std::atomic<bool> fixtureReadyPending{false};
+    std::atomic<uint64_t> fixtureBytes{0};
     std::atomic<int> completedScenarioId{0};
     std::atomic<int> startedScenarioId{0};
     std::atomic<int> startedScenarioSteps{0};
@@ -296,6 +298,12 @@ public:
             error.swap(self->workerError);
         }
         if (!error.empty()) self->emit("worker_error," + error);
+
+        if (self->fixtureReadyPending.exchange(false)) {
+            self->emit("video_fixture,packets=600,bytes=" +
+                std::to_string(self->fixtureBytes.load()) +
+                ",keyframes=10,resolution=1920x1080,fps=59.94,timebase=1/60000");
+        }
 
         if (self->scenarioStartPending.exchange(false)) {
             self->emit("scenario_start," +
@@ -784,6 +792,7 @@ public:
     }
 
     void workerLoop() {
+        if (!loadFixtures()) return;
         bool tracksConfigured = false;
 
         while (true) {
@@ -845,12 +854,12 @@ public:
 
     bool loadFixtures() {
         std::ifstream input("/test-video-1080p-5994.h264", std::ios::binary);
-        if (!input) { emit("error,missing_real_h264_fixture"); return false; }
+        if (!input) { setWorkerError("missing_real_h264_fixture"); return false; }
         videoSample.assign(std::istreambuf_iterator<char>(input), {});
-        if (videoSample.empty()) { emit("error,empty_real_h264_fixture"); return false; }
+        if (videoSample.empty()) { setWorkerError("empty_real_h264_fixture"); return false; }
 
         std::ifstream manifest("/video_manifest.csv");
-        if (!manifest) { emit("error,missing_video_manifest"); return false; }
+        if (!manifest) { setWorkerError("missing_video_manifest"); return false; }
         std::string line;
         uint64_t expectedOffset = 0;
         while (std::getline(manifest, line)) {
@@ -861,7 +870,7 @@ public:
             std::vector<std::string> fields;
             while (std::getline(row, field, ',')) fields.push_back(field);
             if (fields.size() != 7) {
-                emit("error,invalid_video_manifest_columns," + std::to_string(videoPackets.size()));
+                setWorkerError("invalid_video_manifest_columns_" + std::to_string(videoPackets.size()));
                 return false;
             }
             try {
@@ -878,27 +887,27 @@ public:
                     packet.size == 0 || packet.duration <= 0 ||
                     packet.offset + packet.size > videoSample.size() ||
                     packet.pts < 0 || packet.dts < 0) {
-                    emit("error,invalid_video_manifest_packet," + std::to_string(index));
+                    setWorkerError("invalid_video_manifest_packet_" + std::to_string(index));
                     return false;
                 }
                 expectedOffset += packet.size;
                 videoPackets.push_back(packet);
             } catch (...) {
-                emit("error,invalid_video_manifest_value," + std::to_string(videoPackets.size()));
+                setWorkerError("invalid_video_manifest_value_" + std::to_string(videoPackets.size()));
                 return false;
             }
         }
         if (videoPackets.size() != 600 || expectedOffset != videoSample.size()) {
-            emit("error,video_manifest_fixture_mismatch,packets=" +
-                 std::to_string(videoPackets.size()) + ",bytes=" +
-                 std::to_string(expectedOffset) + ",fixture_bytes=" +
-                 std::to_string(videoSample.size()));
+            setWorkerError("video_manifest_fixture_mismatch_packets_" +
+                std::to_string(videoPackets.size()) + "_bytes_" +
+                std::to_string(expectedOffset) + "_fixture_bytes_" +
+                std::to_string(videoSample.size()));
             return false;
         }
         size_t keyframeCount = 0;
         for (const auto& packet : videoPackets) if (packet.keyframe) ++keyframeCount;
         if (keyframeCount != 10) {
-            emit("error,unexpected_video_keyframe_count," + std::to_string(keyframeCount));
+            setWorkerError("unexpected_video_keyframe_count_" + std::to_string(keyframeCount));
             return false;
         }
 
@@ -911,15 +920,13 @@ public:
             pcm[frame * 2 + 1] = sample;
         }
 
-        emit("video_fixture,packets=600,bytes=" + std::to_string(videoSample.size()) +
-             ",keyframes=" + std::to_string(keyframeCount) +
-             ",resolution=1920x1080,fps=59.94,timebase=1/60000");
+        fixtureBytes.store(videoSample.size());
+        fixtureReadyPending.store(true);
         return true;
     }
 
     bool init() {
         if (initStarted) return true;
-        if (!loadFixtures()) return false;
 
         const auto version = samsung::wasm::EmssVersionInfo::Create();
         supportsAsyncAddTrack = version.has_decoding_mode;
