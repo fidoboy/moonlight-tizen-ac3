@@ -15,4 +15,6 @@ c++ -std=c++14 -Wall -Wextra -Werror -pthread \
   -o "$EMSS_TMP/emss-lifecycle-test"
 # Exercise the production ESPlus core's callback, packet hand-off and teardown paths.
 bash "$ROOT/wmp/tests/local_test_esplus_core_harness.sh"
+# Run the complete production worker, feeder and teardown against mocked firmware.
+bash "$ROOT/wmp/tests/local_test_esplus_engine_integration.sh"
 "$EMSS_TMP/emss-lifecycle-test"
