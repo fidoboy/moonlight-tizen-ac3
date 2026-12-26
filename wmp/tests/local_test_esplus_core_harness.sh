@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror \
+cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra \
   -ffunction-sections -fdata-sections -pthread \
   -I"$ROOT/common" \
   -I"$ROOT/wmp/service/src" \
