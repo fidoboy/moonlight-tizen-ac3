@@ -343,6 +343,11 @@ public:
                 ",algorithm=" + algorithm + ",mode=" + mode + ",steps=" + std::to_string(self->startedScenarioSteps.load()) +
                 ",delivery_rate=1x,jitter_pattern=sinusoidal,jitter_amplitude_ms=" + jitter +
                 ",jitter_cycles=40,jitter_period_us=249833,sample_interval_ms=10,poll_interval_ms=5" +
+                ",pts_policy=" + (self->startedScenarioAlgorithm.load() == 1
+                    ? "independent_nominal_video_and_pcm_audio" : "source_pts_common_schedule") +
+                ",epoch_policy=" + (self->startedScenarioAlgorithm.load() == 1 ? "independent_per_track" : "shared") +
+                ",frame_pacing=" + (self->startedScenarioAlgorithm.load() == 1 ? "enabled" : "not_applicable") +
+                ",audio_sync=" + (self->startedScenarioAlgorithm.load() == 1 ? "enabled" : "not_applicable") +
                 ",start_local_us=" + std::to_string(self->startedScenarioStartLocalUs.load()) +
                 ",post_observation_ms=5000");
         }
@@ -378,6 +383,8 @@ public:
                 ",p99_abs_schedule_interval_error_us=" + std::to_string(self->completedP99AbsIntervalErrorUs.load()) +
                 ",audio_overflow_drops=" + std::to_string(self->completedAudioDrops.load()) +
                 ",append_api=" + (self->startedScenarioAlgorithm.load() == 1 ? "sync" : "async") +
+                ",interval_metrics=" + (self->startedScenarioAlgorithm.load() == 1
+                    ? "per_track_not_merged" : "merged") +
                 ",callback_errors_observed_total=" + std::to_string(self->appendCallbackErrors.load()) +
                 ",last_callback_error_observed=" + std::to_string(self->lastAppendCallbackError.load()));
         }
