@@ -137,11 +137,29 @@ def build_audio_asset(ffmpeg: str, ffprobe: str, source: Path, stream: dict[str,
             raise RuntimeError(f"Paquete {number} de {codec} con tamaño no válido")
         pts = ticks_to_us(packet.get("pts"), time_base, f"PTS {codec}[{number}]")
         dts = ticks_to_us(packet.get("dts"), time_base, f"DTS {codec}[{number}]")
-        duration = ticks_to_us(packet.get("duration"), time_base,
-                               f"duración {codec}[{number}]")
-        entry = {"pos": offset, "size": size, "pts_us": pts, "dts_us": dts,
-                 "duration_us": duration, "flags": packet.get("flags", "")}
+        coded_duration = ticks_to_us(packet.get("duration"), time_base,
+                                     f"duración {codec}[{number}]")
+        duration = coded_duration
         side_data = packet_side_data(packet)
+        discard_padding = sum(
+            int(item.get("discard_padding", 0) or 0)
+            for item in side_data
+            if item.get("side_data_type") == "Skip Samples"
+        )
+        sample_rate = int(stream.get("sample_rate", 0) or 0)
+        if discard_padding:
+            if sample_rate <= 0 or discard_padding * 1000000 >= coded_duration * sample_rate:
+                raise RuntimeError(
+                    f"Recorte final no válido en {codec}[{number}]: "
+                    f"{discard_padding} muestras para {coded_duration} us")
+            duration = coded_duration - (
+                discard_padding * 1000000 + sample_rate // 2
+            ) // sample_rate
+        entry = {"pos": offset, "size": size, "pts_us": pts, "dts_us": dts,
+                 "duration_us": duration, "coded_duration_us": coded_duration,
+                 "flags": packet.get("flags", "")}
+        if discard_padding:
+            entry["discard_padding_samples"] = discard_padding
         if side_data:
             entry["side_data"] = side_data
         entries.append(entry)
