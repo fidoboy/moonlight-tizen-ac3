@@ -85,7 +85,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 ARCH="-mcpu=cortex-a53 -mfpu=neon-vfpv4 -mfloat-abi=softfp"
 FLAGS="--sysroot=$SYSROOT $ARCH $OPT -std=gnu11 -Wall -Wextra -fPIC -DWMP_NUDGE_OBSERVER_ENABLE"
-INC="-I$MLT/common -I$C/src -I$OUT -I$HERE -I$MLT/wmp/service/src -I$MLT/libgamestream -I$MLT/opus/include -I$MLT/opus/src -I$MLT/opus/silk -I$MLT/opus/celt -I$MLT/opus/silk/fixed -I$CRYPTO_PREFIX/include"
+INC="-I$MLT/common -I$C/src -I$OUT -I$HERE -I$MLT/h264bitstream -I$MLT/wmp/service/src -I$MLT/libgamestream -I$MLT/opus/include -I$MLT/opus/src -I$MLT/opus/silk -I$MLT/opus/celt -I$MLT/opus/silk/fixed -I$CRYPTO_PREFIX/include"
 FFMPEG_INC="-I$FFMPEG_PREFIX/include"
 test -s "$FFMPEG_PREFIX/lib/libavcodec.a"
 test -s "$FFMPEG_PREFIX/lib/libavutil.a"
@@ -99,7 +99,7 @@ test -s "$FFMPEG_PREFIX/lib/libavfilter.a"
 # Shared local A/V test feeder: worker-thread scheduler, independent of sessions.
 "$GCC" $FLAGS $INC -c "$MLT/common/local_test_feeder.c" -o "$OUT/local_test_feeder.o"
 
-for src in client_credentials engine_api engine_ui engine_pad video_esplus audio_opus engine_pulseaudio esplus_player nudge_obs nudge_obs_queue nudge_obs_transport mldiag ctlcrypto; do
+for src in client_credentials engine_api engine_ui engine_pad video_esplus audio_opus engine_pulseaudio esplus_player local_test_esplus nudge_obs nudge_obs_queue nudge_obs_transport mldiag ctlcrypto; do
   "$GCC" $FLAGS $INC -c "$HERE/$src.c" -o "$OUT/$src.o"
 done
 
@@ -129,6 +129,11 @@ fi
 
 "$AR" rcs "$OUT/libopus.a" $OPUS_OBJECTS
 
+# Reuse the repository's H.264 SPS parser for fixture-derived video dimensions.
+for src in h264_nal h264_sei h264_stream; do
+  "$GCC" $FLAGS $INC -c "$MLT/h264bitstream/$src.c" -o "$OUT/$src.o"
+done
+
 # Project-owned, typed ESPlus ABI discovery and ADD/SET adapter layer.
 "$GCC" $FLAGS $INC -c "$MLT/wmp/service/src/wmp_esplus_abi.c" -o "$OUT/wmp_esplus_abi.o"
 "$GCC" $FLAGS $INC -c "$MLT/wmp/service/src/wmp_esplus_adapter.c" -o "$OUT/wmp_esplus_adapter.o"
@@ -139,7 +144,7 @@ fi
 "$GCC" --sysroot=$SYSROOT $ARCH $LOPT -shared -Wl,-soname,$ENGINE_SONAME \
   -Wl,--hash-style=both -Wl,--wrap=PltEncryptMessage \
   -o "$OUT/$ENGINE_BASENAME" \
-  "$OUT"/client_credentials.o "$OUT"/engine_api.o "$OUT"/engine_ui.o "$OUT"/libnetworktest.a "$OUT"/local_test_feeder.o "$OUT"/engine_pad.o "$OUT"/video_esplus.o "$OUT"/audio_opus.o \
+  "$OUT"/client_credentials.o "$OUT"/engine_api.o "$OUT"/engine_ui.o "$OUT"/libnetworktest.a "$OUT"/local_test_feeder.o "$OUT"/local_test_esplus.o "$OUT"/h264_nal.o "$OUT"/h264_sei.o "$OUT"/h264_stream.o "$OUT"/engine_pad.o "$OUT"/video_esplus.o "$OUT"/audio_opus.o \
   "$OUT"/engine_pulseaudio.o "$OUT"/esplus_player.o "$OUT"/nudge_obs.o "$OUT"/nudge_obs_queue.o "$OUT"/nudge_obs_transport.o "$OUT"/mldiag.o "$OUT"/ctlcrypto.o \
   "$OUT"/wmp_esplus_abi.o "$OUT"/wmp_esplus_adapter.o \
   "$OUT"/dolby_pcm_decoder.o \
@@ -169,6 +174,8 @@ for s in ml_engine_running ml_engine_wait ml_engine_stop \
          ml_engine_set_surround_upmix_enabled \
          ml_engine_set_surround_upmix_callback \
          ml_engine_gamepad_arrival ml_engine_gamepad_state \
+         ml_engine_local_esplus_test_start ml_engine_local_esplus_test_stop \
+         ml_engine_local_esplus_test_state ml_engine_local_esplus_test_get_error \
          wmp_esplus_probe wmp_esplus_probe_result_name wmp_esplus_family_name wmp_esplus_close; do
   "$NM" -D --defined-only "$OUT/$ENGINE_BASENAME" | awk -v symbol="$s" '$NF == symbol { found=1 } END { exit !found }' || miss="$miss $s"
 done
