@@ -13,4 +13,6 @@ trap 'rm -rf "$EMSS_TMP"' EXIT
 c++ -std=c++14 -Wall -Wextra -Werror -pthread \
   "$ROOT/wasm/tests/local_test_emss_lifecycle_test.cpp" \
   -o "$EMSS_TMP/emss-lifecycle-test"
+# Exercise the production ESPlus core's callback, packet hand-off and teardown paths.
+bash "$ROOT/wmp/tests/local_test_esplus_core_harness.sh"
 "$EMSS_TMP/emss-lifecycle-test"
