@@ -652,17 +652,15 @@ private:
                      static_cast<int>(playRequest.operation_result));
             return false;
         }
-        if (!waitFor([this] {
-                return m_playDone &&
-                    m_playResult != static_cast<int>(OperationResult::kSuccess);
-            }, 5000)) {
-            if (m_playDone &&
-                m_playResult == static_cast<int>(OperationResult::kSuccess)) return true;
+        if (!waitFor([this] { return m_playDone; }, 5000)) {
             setError("media_play_timeout");
             return false;
         }
-        setError("media_play_failed", m_playResult);
-        return false;
+        if (m_playResult != static_cast<int>(OperationResult::kSuccess)) {
+            setError("media_play_failed", m_playResult);
+            return false;
+        }
+        return true;
     }
 
     static int submitPacket(void* opaque, const ml_local_test_packet* packet) {
