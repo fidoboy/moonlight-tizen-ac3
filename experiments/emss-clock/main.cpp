@@ -964,7 +964,7 @@ public:
                         estimatedAudioEndUs =
                             std::max(estimatedAudioEndUs, elapsedUs) + audioDurationUs;
                     }
-                    const auto delivered = Clock::now();
+                    const auto delivered = now;
                     int64_t intervalError = -1;
                     if (hasPreviousDelivery) {
                         const int64_t actualIntervalUs =
