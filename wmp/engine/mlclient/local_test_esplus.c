@@ -654,7 +654,8 @@ static int submit_packet(void *opaque, const ml_local_test_packet *packet)
     wmp_esplus_call_result_t start_result;
 
     if (!test || !packet ||
-        atomic_load_explicit(&test->stop_requested, memory_order_acquire))
+        atomic_load_explicit(&test->stop_requested, memory_order_acquire) ||
+        atomic_load_explicit(&test->error_code, memory_order_acquire) != 0)
         return -1;
 
     /*
@@ -783,6 +784,11 @@ static int prime_preroll(local_esplus_test *test,
 
 static void teardown_player(local_esplus_test *test)
 {
+    unsigned generation = atomic_fetch_add_explicit(
+        &test->generation, 1, memory_order_acq_rel) + 1;
+    if (generation == 0)
+        (void)atomic_fetch_add_explicit(&test->generation, 1, memory_order_acq_rel);
+
     if (__atomic_load_n(&test->feeder_initialized, __ATOMIC_ACQUIRE)) {
         (void)ml_local_test_feeder_stop(&test->feeder);
         (void)ml_local_test_feeder_join(&test->feeder);
