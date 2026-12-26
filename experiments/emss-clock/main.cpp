@@ -286,6 +286,7 @@ public:
                 self->selectedLatencyMode.load() == 1 ? Source::LatencyMode::kUltraLow : Source::LatencyMode::kLow,
                 Source::RenderingMode::kMediaElement);
             self->activeSourceMode.store(self->selectedLatencyMode.load());
+            self->activeScenarioId.store(0);
             if (!self->source->IsValid()) {
                 self->emit("error,restart_source_invalid");
                 self->restartInProgress.store(false);
@@ -1058,6 +1059,10 @@ public:
              ",ultra_low=" + (version.has_ultra_low_latency ? "1" : "0"));
         if (!version.has_emss && !version.has_legacy_emss) {
             emit("error,emss_not_supported");
+            return false;
+        }
+        if (selectedLatencyMode.load() == 1 && !supportsUltraLowLatency) {
+            emit("error,ultra_low_latency_not_supported");
             return false;
         }
 
