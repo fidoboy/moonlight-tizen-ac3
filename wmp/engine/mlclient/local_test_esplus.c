@@ -239,6 +239,10 @@ static void callback_prepared(bool success, void *context)
 {
     local_esplus_test *test = callback_owner(context);
     if (!test) return;
+    if (atomic_load_explicit(&test->stop_requested, memory_order_acquire)) {
+        callback_leave(test);
+        return;
+    }
     pthread_mutex_lock(&test->state_mutex);
     test->prepare_success = success ? 1 : 0;
     test->prepare_done = 1;
