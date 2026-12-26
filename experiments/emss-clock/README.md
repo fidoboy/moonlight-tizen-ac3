@@ -1,6 +1,6 @@
 # EMSS Low-Latency Clock Diagnostic
 
-The diagnostic exposes eight independent test buttons: A–D under `kLow` and A–D under `kUltraLow`. Each button runs one scenario using a single EMSS source. The source is closed, detached and recreated between scenario runs; the diagnostic application and its CSV stream remain alive, so all eight result sets (and any repeats) accumulate in one CSV. Every `scenario_start` row records the selected mode, and every `sample` row records both mode and scenario ID. `kUltraLow` is rejected when the device reports `has_ultra_low_latency=false`.
+The diagnostic exposes two submission algorithms and eight workload buttons: A–D under `kLow` and A–D under `kUltraLow`. Select the algorithm first, then select a workload. Each run uses one EMSS source; the source is closed, detached and recreated between runs. The diagnostic application and CSV stream remain alive, so results accumulate in one CSV. Every `scenario_start` row records algorithm, latency mode, PTS policy and epoch policy; every `sample` row records mode and scenario ID. `kUltraLow` is rejected when the device reports `has_ultra_low_latency=false`.
 
 This is an isolated Samsung Tizen WASM Player experiment. It does not link Moonlight,
 ESPlus Player, WMP, network streaming, or Moonlight's pacing/synchronization code.
@@ -19,11 +19,14 @@ changes only worker wall-clock deadlines; PTS, DTS, duration, keyframe flags,
 payloads and packet order remain identical. The implementation rejects a schedule
 if modulation would make deadlines non-monotonic.
 
-Each scenario uses a fresh EMSS source and submits the same 600 video and 500 audio
-packets in the same interleaved PTS order. The nominal deadline for each packet is
-derived from its original PTS relative to scenario start; B, C and D add a
-sinusoidal phase offset to that deadline. PTS, DTS, duration, keyframe flags and
-payloads are never scaled or rewritten.
+Each scenario uses a fresh EMSS source and the same 600 video and 500 audio
+fixture packets. The shared-scheduler arm submits them in merged source-PTS order.
+The Moonlight-reference arm submits each track independently, preserving packet
+order within that track. Both arms use the same deterministic availability deadline
+for each corresponding fixture packet. B, C and D add the same sinusoidal phase
+offset to those deadlines. The reference arm deliberately rewrites track PTS to
+match Moonlight's per-track generated timestamp policy; payload bytes and video
+keyframe flags remain unchanged.
 
 The purpose is to increase the magnitude of delivery-cadence variation while
 holding the average rate and media timeline constant, then look for a reproducible
@@ -99,15 +102,15 @@ that a difference was caused only by the scheduler, nor that physical display
 or speaker output is better. The EMSS media clock and submission statistics
 are pipeline observations, not measurements of photons or acoustic output.
 
-The WGT now exposes two selectable arms. The shared-scheduler arm is the
-original merged `steps` loop and uses `AppendPacketAsync()`. The Moonlight
-reference arm runs independent audio and video producer threads over the same
-fixtures and source. Video reproduces the audited 0.5 ms margin, 1 ms final
-spin window and one-second offset recalibration, with nominal 60 fps PTS.
-Audio reproduces the PCM-path 100 ms overflow guard, independent PTS origin
-and 20 ms packet duration. Both tracks use synchronous `AppendPacket()` in
-that arm. Cancellation joins both producers before source teardown. The UI
-selects algorithm independently from `kLow`/`kUltraLow` and scenario A–D.
+The WGT exposes two selectable arms. The shared-scheduler arm is the original
+merged `steps` loop and uses `AppendPacketAsync()`. The Moonlight-reference
+arm runs independent audio and video producer threads over the same fixtures
+and source. Video reproduces the audited 0.5 ms margin, 1 ms final spin window
+and one-second offset recalibration, with nominal 60 fps PTS. Audio reproduces
+the PCM-path 100 ms overflow guard, independent PTS origin and 20 ms packet
+duration. Both tracks use synchronous `AppendPacket()` in that arm.
+Cancellation joins both producers before source teardown. The UI selects
+algorithm independently from `kLow`/`kUltraLow` and scenario A–D.
 
 The controlled input arrival deadlines are the fixture timeline plus the
 scenario's existing sinusoidal modulation. This is a deterministic callback-
