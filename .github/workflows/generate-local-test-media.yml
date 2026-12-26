@@ -67,6 +67,13 @@ jobs:
               assert index["packets"][0]["pos"] == 0, index_name
               assert index["packets"][-1]["pos"] + index["packets"][-1]["size"] == media.stat().st_size, index_name
               print(f"{media_name}: {media.stat().st_size} bytes, {index['packet_count']} packets")
+          video = json.loads(Path("res/LFE-SBR-video-index.json").read_text(encoding="utf-8"))
+          assert video["width"] == 800 and video["height"] == 600
+          assert video["frame_rate"] == "30"
+          assert video["frame_rate_conversion"] == "duplicate"
+          assert video["packet_count"] > 1000
+          assert all(packet["duration_us"] in (33333, 33334)
+                     for packet in video["packets"])
           opus = json.loads(Path("res/LFE-SBR-opus-index.json").read_text(encoding="utf-8"))
           assert opus["opus_head"]["channels"] == 6
           assert opus["sample_rate"] == 48000 and opus["channels"] == 6
