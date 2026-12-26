@@ -1477,6 +1477,7 @@ function ensurePerformanceStatsOverlayElements() {
   setPerformanceStatsTextNode(engineLabelText, activeEngine ? 'Motor:' : '');
   setPerformanceStatsTextNode(engineValueText, activeEngine === 'ESPLUSPLAYER'
     ? t('Native') : activeEngine === 'EMSS' ? 'EMSS' : '');
+  engineWarningSeparator.textContent = activeEngine === 'EMSS' ? ' | ' : ' ';
   performanceStatsOverlayElements = {
     container:container,text:textElement,textRows:textRows,textRowsById:textRowsById,
     captureTimingRow:captureTimingRow,captureTimingValueText:captureTimingValueText,nudgeRow:nudgeRow,canvas:canvas,hostCanvas:hostCanvas,
