@@ -2283,8 +2283,8 @@ vm.runInNewContext(source, transportContext);
   assert.ok(wmpTransport.includes('beginLocalTest: function()') &&
     wmpTransport.includes('endLocalTest: function(lease)') &&
     wmpTransport.includes('applicationScoped: applicationScoped') &&
-    wmpTransport.includes('return global.ESPlusPlayerTransport.releaseSession();') &&
-    wmpTransport.includes('return global.ESPlusPlayerTransport.abortPreparedStartup();') &&
+    wmpTransport.includes('lease.endingPromise = global.ESPlusPlayerTransport.releaseSession()') &&
+    wmpTransport.includes('lease.endingPromise = global.ESPlusPlayerTransport.abortPreparedStartup()') &&
     wmpTransport.includes('refusing to stop WMP after its ownership changed to application scope') &&
     wmpTransport.includes('local-test WMP startup is forbidden while a streaming session owns the service'),
     'local-test WMP lifecycle must use an explicit ownership lease, retain application-owned WMP, and stop only test-owned WMP');

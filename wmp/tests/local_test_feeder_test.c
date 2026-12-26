@@ -61,8 +61,8 @@ static void test_start_feed_join_and_thread_isolation(void)
 {
     static const uint8_t v0[] = {1}, v1[] = {2}, a0[] = {3}, a1[] = {4};
     ml_local_test_packet video[] = {
-        { ML_LOCAL_TEST_VIDEO, v0, sizeof(v0), 0, 0, 40000, 1 },
-        { ML_LOCAL_TEST_VIDEO, v1, sizeof(v1), 40000, 40000, 40000, 0 }
+        { ML_LOCAL_TEST_VIDEO, v0, sizeof(v0), 0, 0, 40000, 1, 0, 0 },
+        { ML_LOCAL_TEST_VIDEO, v1, sizeof(v1), 40000, 40000, 40000, 0, 0, 0 }
     };
     ml_local_test_packet audio[] = {
         { ML_LOCAL_TEST_AUDIO, a0, sizeof(a0), 0, 0, 20000, 0, 120, 0 },
@@ -104,8 +104,8 @@ static void test_stop_interrupts_future_deadline(void)
 {
     static const uint8_t v[] = {1};
     ml_local_test_packet video[] = {
-        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 0, 0, 40000, 1 },
-        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 5000000, 5000000, 40000, 0 }
+        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 0, 0, 40000, 1, 0, 0 },
+        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 5000000, 5000000, 40000, 0, 0, 0 }
     };
     ml_local_test_feeder feeder;
     test_state state;
@@ -134,8 +134,8 @@ static void test_submit_failure_propagates(void)
 {
     static const uint8_t v[] = {1};
     ml_local_test_packet video[] = {
-        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 0, 0, 40000, 1 },
-        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 40000, 40000, 40000, 0 }
+        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 0, 0, 40000, 1, 0, 0 },
+        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 40000, 40000, 40000, 0, 0, 0 }
     };
     ml_local_test_feeder feeder;
     test_state state;
@@ -163,7 +163,7 @@ static void test_callback_cannot_self_join(void)
 {
     static const uint8_t v[] = {1};
     ml_local_test_packet video[] = {
-        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 0, 0, 40000, 1 }
+        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 0, 0, 40000, 1, 0, 0 }
     };
     ml_local_test_feeder feeder;
     test_state state;
@@ -193,8 +193,8 @@ static void test_rejects_non_monotonic_input(void)
 {
     static const uint8_t v[] = {1};
     ml_local_test_packet video[] = {
-        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 100, 100, 40, 1 },
-        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 50, 50, 40, 0 }
+        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 100, 100, 40, 1, 0, 0 },
+        { ML_LOCAL_TEST_VIDEO, v, sizeof(v), 50, 50, 40, 0, 0, 0 }
     };
     ml_local_test_feeder feeder;
     ml_local_test_feeder_config config;

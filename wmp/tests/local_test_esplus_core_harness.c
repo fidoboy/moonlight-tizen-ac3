@@ -94,11 +94,11 @@ static void test_audio_preroll_waits_for_video_start(void)
     static const uint8_t video_bytes[] = { 0x00, 0x00, 0x01, 0x65 };
     ml_local_test_packet audio = {
         ML_LOCAL_TEST_AUDIO, audio_bytes, sizeof(audio_bytes),
-        200, 200, 20000, 0
+        200, 200, 20000, 0, 0, 0
     };
     ml_local_test_packet video = {
         ML_LOCAL_TEST_VIDEO, video_bytes, sizeof(video_bytes),
-        150, 150, 40000, 1
+        150, 150, 40000, 1, 0, 0
     };
 
     reset_test_state();
@@ -124,7 +124,7 @@ static void test_opus_end_trim_duration_reaches_native_packet(void)
     static const uint8_t audio_bytes[] = { 0x7f, 0xe0 };
     ml_local_test_packet audio = {
         ML_LOCAL_TEST_AUDIO, audio_bytes, sizeof(audio_bytes),
-        200, 200, 1417, 0
+        200, 200, 1417, 0, 0, 0
     };
 
     reset_test_state();
