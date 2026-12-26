@@ -273,9 +273,16 @@ def main() -> int:
     ac3s = [s for s in streams if s.get("codec_type") == "audio" and s.get("codec_name") == "ac3"]
     opuss = [s for s in streams if s.get("codec_type") == "audio" and s.get("codec_name") == "opus"]
     if len(videos) != 1 or len(ac3s) != 1 or len(opuss) != 1:
+        inventory = [
+            {"index": stream.get("index"), "codec_type": stream.get("codec_type"),
+             "codec_name": stream.get("codec_name"), "codec_tag_string": stream.get("codec_tag_string"),
+             "sample_rate": stream.get("sample_rate"), "channels": stream.get("channels")}
+            for stream in streams
+        ]
         raise RuntimeError(
             f"Se esperaba una pista H.264, una AC-3 y una Opus; encontradas: "
-            f"H.264={len(videos)}, AC-3={len(ac3s)}, Opus={len(opuss)}")
+            f"H.264={len(videos)}, AC-3={len(ac3s)}, Opus={len(opuss)}. "
+            f"Inventario FFprobe: {json.dumps(inventory, ensure_ascii=False)}")
     validate_audio_stream(ac3s[0], "AC-3")
     validate_audio_stream(opuss[0], "Opus")
 
