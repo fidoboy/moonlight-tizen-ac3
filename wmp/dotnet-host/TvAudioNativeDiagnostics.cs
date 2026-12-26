@@ -25,10 +25,15 @@ namespace MoonlightWmpHost
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int GetEarcDriverStateDelegate(int port, out int state);
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        private delegate int GetCustomBoolDelegate(
+            [MarshalAs(UnmanagedType.LPStr)] string key, out byte value);
+
         private static readonly object Gate = new object();
         private static IntPtr _avocHandle = IntPtr.Zero;
         private static IntPtr _hdmiControlHandle = IntPtr.Zero;
         private static IntPtr _soundManagerHandle = IntPtr.Zero;
+        private static IntPtr _systemInfoHandle = IntPtr.Zero;
 
         private static IntPtr OpenLibrary(ref IntPtr handle, string path)
         {
@@ -129,6 +134,24 @@ namespace MoonlightWmpHost
             catch { selection = -1; return false; }
         }
 
+        private static bool TryGetFmsBool(string key, out int value)
+        {
+            value = -1;
+            IntPtr handle = OpenLibrary(ref _systemInfoHandle,
+                "/usr/lib/libcapi-system-info.so.0.2.1");
+            GetCustomBoolDelegate getter = Resolve<GetCustomBoolDelegate>(handle, "system_info_get_custom_bool");
+            if (getter == null) return false;
+            try
+            {
+                byte raw;
+                int status = getter(key, out raw);
+                if (status != 0 || raw > 1) return false;
+                value = raw;
+                return true;
+            }
+            catch { value = -1; return false; }
+        }
+
         private static string NumberOrNull(bool available, int value)
         {
             return available ? value.ToString(CultureInfo.InvariantCulture) : "null";
@@ -142,7 +165,9 @@ namespace MoonlightWmpHost
         public static string QueryJson()
         {
             int audioFormat, passThroughAvailable, earcEnabled, earcActive, speakerSelection;
+            int sidAudioOutOptical, sidOptical, sidAudioOut;
             bool hasAudioFormat, hasPassThrough, hasEarcEnabled, hasEarcActive, hasSpeakerSelection;
+            bool hasSidAudioOutOptical, hasSidOptical, hasSidAudioOut;
 
             lock (Gate)
             {
@@ -151,6 +176,9 @@ namespace MoonlightWmpHost
                 hasEarcEnabled = TryGetAvocEarcEnabled(out earcEnabled);
                 hasEarcActive = TryGetEarcLinkState(out earcActive);
                 hasSpeakerSelection = TryGetSpeakerSelection(out speakerSelection);
+                hasSidAudioOutOptical = TryGetFmsBool("TV_SID_AUDIO_OUT_OPTICAL", out sidAudioOutOptical);
+                hasSidOptical = TryGetFmsBool("TV_SID_OPTICAL", out sidOptical);
+                hasSidAudioOut = TryGetFmsBool("TV_SID_AUDIO_OUT", out sidAudioOut);
             }
 
             return "{"
@@ -159,6 +187,9 @@ namespace MoonlightWmpHost
                 + "\"avocEarcEnabled\":" + BoolOrNull(hasEarcEnabled, earcEnabled) + ","
                 + "\"earcLinkActive\":" + BoolOrNull(hasEarcActive, earcActive) + ","
                 + "\"speakerSelection\":" + NumberOrNull(hasSpeakerSelection, speakerSelection) + ","
+                + "\"tvSidAudioOutOptical\":" + BoolOrNull(hasSidAudioOutOptical, sidAudioOutOptical) + ","
+                + "\"tvSidOptical\":" + BoolOrNull(hasSidOptical, sidOptical) + ","
+                + "\"tvSidAudioOut\":" + BoolOrNull(hasSidAudioOut, sidAudioOut) + ","
                 + "\"opticalOutputSelected\":null"
                 + "}";
         }

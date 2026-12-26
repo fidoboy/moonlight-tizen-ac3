@@ -4,59 +4,117 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const source = fs.readFileSync(path.join(__dirname, '../wasm/platform/tv_audio_diagnostics.js'), 'utf8');
-function run(audioBackend, audioConfig, outputMode, options) {
+
+function create(audioBackend, audioConfig, outputMode, options) {
   options = options || {};
-  let calls = 0;
+  let publicCalls = 0;
+  let nativeCalls = 0;
+  let resolveNative;
   const windowObject = {};
   if (!options.missingApi) {
     windowObject.tizen = {tvaudiocontrol: {getOutputMode: function() {
-      calls++;
+      publicCalls++;
       if (options.throwApi) throw new Error('simulated TV API failure');
       return outputMode;
     }}};
   }
-  const context = {window: windowObject};
+  if (options.nativePayload !== undefined || options.nativeReject || options.nativePending) {
+    windowObject.ESPlusPlayerTransport = {
+      getTvAudioDiagnostics: function() {
+        nativeCalls++;
+        if (options.nativeReject) return Promise.reject(new Error('simulated native failure'));
+        if (options.nativePending) {
+          return new Promise(function(resolve) { resolveNative = resolve; });
+        }
+        return Promise.resolve({status: 'ok', payload: options.nativePayload || {}});
+      }
+    };
+  }
+  const context = {window: windowObject, Promise: Promise};
   vm.createContext(context);
   vm.runInContext(source, context, {filename: 'tv_audio_diagnostics.js'});
-  const state = windowObject.MoonlightTvAudioDiagnostics.beginSession(audioBackend, audioConfig);
+  const api = windowObject.MoonlightTvAudioDiagnostics;
+  const state = api.beginSession(audioBackend, audioConfig);
   return {
+    window: windowObject,
+    api: api,
     state: state,
-    channels: windowObject.tvAudioCompatibilityChannelCount,
-    outputMode: windowObject.tvAudioOutputModeForSession,
-    calls: calls,
-    finalize: windowObject.MoonlightTvAudioDiagnostics.finalize,
-    getState: windowObject.MoonlightTvAudioDiagnostics.getState
+    publicCalls: publicCalls,
+    nativeCalls: function() { return nativeCalls; },
+    resolveNative: function(value) { if (resolveNative) resolveNative(value); }
   };
 }
-let result = run('EMSS', '51Surround', 'PCM');
-assert.strictEqual(result.state, 'WRONG');
-assert.strictEqual(result.channels, 6);
-assert.strictEqual(result.outputMode, 'PCM');
-assert.strictEqual(result.getState(), 'WRONG');
-assert.strictEqual(result.finalize(), 'WRONG');
-result = run('ESPLUSPLAYER', '71Surround', 'PCM');
-assert.strictEqual(result.state, 'WRONG');
-assert.strictEqual(result.channels, 8);
-result = run('EMSS', '51Surround', 'DOLBY');
-assert.strictEqual(result.state, 'OK');
-assert.strictEqual(result.outputMode, 'DOLBY');
-result = run('ESPLUSPLAYER', '71Surround', 'DOLBY_DIGITAL_PLUS');
-assert.strictEqual(result.state, 'OK');
-result = run('EMSS', 'Stereo', 'PCM');
-assert.strictEqual(result.state, 'OK');
-assert.strictEqual(result.calls, 0);
-result = run('Disabled', '51Surround', 'PCM');
-assert.strictEqual(result.state, 'OK');
-assert.strictEqual(result.calls, 0);
-result = run('EMSS', '51Surround', null, {missingApi: true});
-assert.strictEqual(result.state, 'OK');
-assert.strictEqual(result.calls, 0);
-result = run('EMSS', '51Surround', null, {throwApi: true});
-assert.strictEqual(result.state, 'OK');
-result = run('EMSS', '51Surround', '');
-assert.strictEqual(result.state, 'OK');
-result = run('EMSS', '51Surround', 'PCM');
-assert.strictEqual(result.state, 'WRONG');
-result = run('EMSS', 'Stereo', 'PCM');
-assert.strictEqual(result.state, 'OK', 'each session must start from OK');
-console.log('PASS: TV audio compatibility diagnostic is conservative and fail-safe');
+
+(async function() {
+  let result = create('EMSS', '51Surround', 'PCM', {nativePayload:{avocAudioFormat:8}});
+  assert.strictEqual(result.state, 'WRONG');
+  assert.strictEqual(result.window.tvAudioCompatibilityChannelCount, 6);
+  assert.strictEqual(result.window.tvAudioOutputModeForSession, 'PCM');
+  assert.strictEqual(result.nativeCalls(), 0, 'public PCM mismatch short-circuits native probes');
+  assert.strictEqual(result.api.finalize(), 'WRONG');
+
+  result = create('EMSS', '51Surround', 'DOLBY', {nativePayload:{avocAudioFormat:3}});
+  await result.api.runNativeDiagnostics();
+  assert.strictEqual(result.api.getState(), 'WRONG', 'AVOC PCM is incompatible with multichannel');
+
+  result = create('EMSS', '71Surround', 'DOLBY', {
+    nativePayload:{avocAudioFormat:7,passThroughAvailable:false}
+  });
+  await result.api.runNativeDiagnostics();
+  assert.strictEqual(result.api.getState(), 'WRONG', 'unavailable selected pass-through is incompatible');
+
+  result = create('EMSS', '71Surround', 'DOLBY_DIGITAL_PLUS', {
+    nativePayload:{avocAudioFormat:8,earcLinkActive:false,speakerSelection:1,
+      tvSidAudioOutOptical:true,opticalOutputSelected:null}
+  });
+  await result.api.runNativeDiagnostics();
+  assert.strictEqual(result.api.getState(), 'OK', 'unmapped route/earc values are inconclusive');
+
+  result = create('EMSS', '71Surround', 'DOLBY', {
+    nativePayload:{avocAudioFormat:8,opticalOutputSelected:true}
+  });
+  await result.api.runNativeDiagnostics();
+  assert.strictEqual(result.api.getState(), 'WRONG', 'confirmed optical route cannot carry 7.1');
+
+  result = create('EMSS', '51Surround', 'DOLBY', {
+    nativePayload:{avocAudioFormat:8,opticalOutputSelected:true}
+  });
+  await result.api.runNativeDiagnostics();
+  assert.strictEqual(result.api.getState(), 'OK', 'optical supports compressed 5.1');
+
+  result = create('EMSS', '51Surround', 'DOLBY', {nativeReject:true});
+  await result.api.runNativeDiagnostics();
+  assert.strictEqual(result.api.getState(), 'OK', 'native failure is fail-safe');
+
+  result = create('EMSS', '51Surround', null, {missingApi:true});
+  assert.strictEqual(result.state, 'OK');
+  await result.api.runNativeDiagnostics();
+  assert.strictEqual(result.api.getState(), 'OK');
+
+  result = create('EMSS', '51Surround', null, {throwApi:true});
+  await result.api.runNativeDiagnostics();
+  assert.strictEqual(result.api.getState(), 'OK');
+
+  result = create('EMSS', 'Stereo', 'PCM', {nativePayload:{avocAudioFormat:3}});
+  assert.strictEqual(result.state, 'OK');
+  assert.strictEqual(result.nativeCalls(), 0);
+
+  result = create('Disabled', '51Surround', 'PCM', {nativePayload:{avocAudioFormat:3}});
+  assert.strictEqual(result.state, 'OK');
+  assert.strictEqual(result.nativeCalls(), 0);
+
+  result = create('EMSS', '71Surround', 'DOLBY', {nativePending:true});
+  result.api.finalize();
+  result.resolveNative({status:'ok',payload:{avocAudioFormat:3}});
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.strictEqual(result.api.getState(), 'OK', 'late native result cannot alter finalized state');
+
+  result = create('EMSS', 'Stereo', 'PCM');
+  result.api.beginSession('EMSS', '51Surround');
+  assert.strictEqual(result.api.getState(), 'OK', 'new session resets state to OK');
+  console.log('PASS: TV audio diagnostics, native fallbacks and finalization');
+})().catch(function(error) {
+  console.error(error);
+  process.exitCode = 1;
+});
