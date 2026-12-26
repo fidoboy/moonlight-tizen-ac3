@@ -82,7 +82,6 @@ typedef struct {
     int ready_video;
     int prepare_done;
     int prepare_success;
-    int opened;
     int open_attempted;
     int started;
     int bound;
@@ -175,7 +174,7 @@ static int wait_for(local_esplus_test *test, int (*predicate)(local_esplus_test 
            !predicate(test)) {
         int rc = pthread_cond_timedwait(&test->state_changed,
                                         &test->state_mutex, &deadline);
-        if (rc == ETIMEDOUT) break;
+        if (rc != 0) break;
     }
     result = !atomic_load_explicit(&test->stop_requested, memory_order_acquire) &&
              atomic_load_explicit(&test->error_code, memory_order_acquire) == 0 &&
@@ -803,7 +802,6 @@ static void teardown_player(local_esplus_test *test)
         test->bound = 0;
     }
     if (test->api.library) wmp_esplus_close(&test->api);
-    test->opened = 0;
     test->open_attempted = 0;
     test->started = 0;
     test->prepared = 0;
@@ -863,7 +861,6 @@ static void *worker_main(void *opaque)
         set_error(test, "esplus_open_failed", result.raw_status);
         goto done;
     }
-    test->opened = 1;
     configure_player_options(test, test->legacy_mode_enabled,
                              test->game_mode_enabled,
                              test->audio_sync_enabled,
@@ -1054,7 +1051,6 @@ int ml_local_esplus_test_start(
     g_test.ready_video = 0;
     g_test.prepare_done = 0;
     g_test.prepare_success = 0;
-    g_test.opened = 0;
     g_test.open_attempted = 0;
     g_test.started = 0;
     g_test.prepared = 0;
