@@ -213,6 +213,26 @@ void TestChannelCount(int channels) {
   Check(MoonlightCompensateFfmpegOpusMapping(
       f.mapping.data(), compensated.data(), channels, f.streams + f.coupled),
     "shared production mapping helper accepts the 5.1/7.1 fixture");
+  std::array<uint8_t, 8> restored = {};
+  Check(MoonlightRestoreFfmpegOpusMapping(
+      compensated.data(), restored.data(), channels, f.streams + f.coupled),
+    "inverse mapping helper accepts compensated 5.1/7.1 mappings");
+  Check(restored == f.mapping,
+    "restoring a compensated mapping reproduces the original host mapping");
+
+  if (channels == 6) {
+    const std::array<uint8_t, 6> containerMapping = {0, 4, 1, 2, 3, 5};
+    std::array<uint8_t, 6> hostMapping = {};
+    std::array<uint8_t, 6> roundTrip = {};
+    Check(MoonlightRestoreFfmpegOpusMapping(containerMapping.data(),
+        hostMapping.data(), 6, f.streams + f.coupled),
+      "restore the 5.1 Ogg OpusHead mapping");
+    Check(MoonlightCompensateFfmpegOpusMapping(hostMapping.data(),
+        roundTrip.data(), 6, f.streams + f.coupled),
+      "reapply FFmpeg's Opus mapping compensation");
+    Check(roundTrip == containerMapping,
+      "OpusHead mapping survives inverse/forward compensation exactly");
+  }
 
   const auto originalPcm = Decode(f, f.mapping.data());
   const auto compensatedPcm = Decode(f, compensated.data());

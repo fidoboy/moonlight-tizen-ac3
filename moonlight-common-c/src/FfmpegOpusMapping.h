@@ -55,3 +55,42 @@ static inline int MoonlightCompensateFfmpegOpusMapping(
 
     return 1;
 }
+
+/*
+ * Inverse of MoonlightCompensateFfmpegOpusMapping. This reconstructs the
+ * Moonlight input mapping from a mapping table already stored in OpusHead.
+ * It allows fixture/container OpusHead data to enter the same tested FFmpeg
+ * decoder path without applying the Vorbis permutation twice.
+ */
+static inline int MoonlightRestoreFfmpegOpusMapping(
+    const uint8_t* compensated,
+    uint8_t* incoming,
+    int channels,
+    int codedChannels)
+{
+    static const uint8_t inverseVorbis6[6] = {0, 2, 1, 4, 5, 3};
+    static const uint8_t inverseVorbis8[8] = {0, 2, 1, 6, 7, 4, 5, 3};
+    int i;
+
+    if (compensated == 0 || incoming == 0 ||
+        channels <= 0 || channels > 8 ||
+        codedChannels <= 0 || codedChannels > 255) {
+        return 0;
+    }
+
+    for (i = 0; i < channels; ++i) {
+        if (compensated[i] != 255 && compensated[i] >= codedChannels) {
+            return 0;
+        }
+    }
+
+    if (channels == 6) {
+        for (i = 0; i < 6; ++i) incoming[inverseVorbis6[i]] = compensated[i];
+    } else if (channels == 8) {
+        for (i = 0; i < 8; ++i) incoming[inverseVorbis8[i]] = compensated[i];
+    } else {
+        for (i = 0; i < channels; ++i) incoming[i] = compensated[i];
+    }
+
+    return 1;
+}
