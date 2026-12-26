@@ -361,8 +361,10 @@ install(FILES res/LFE-SBR-5.1-master.mp4 DESTINATION widget/static/res RENAME LF
 install(FILES
     res/LFE-SBR-video.h264
     res/LFE-SBR-audio.ac3
+    res/LFE-SBR-audio.opus
     res/LFE-SBR-video-index.json
     res/LFE-SBR-ac3-index.json
+    res/LFE-SBR-opus-index.json
     DESTINATION widget/static/res
 )
 install(DIRECTORY wasm/platform DESTINATION widget)
