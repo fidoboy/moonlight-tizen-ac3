@@ -396,7 +396,6 @@ public:
 
     void OnSourceOpen() override {
         m_events.source_opened();
-        m_events.source_opened();
         m_changed.notify_all();
     }
     void OnSourceOpenPending() override {
@@ -716,7 +715,7 @@ private:
                 static_cast<uint32_t>(self->m_videoDescription.width),
                 static_cast<uint32_t>(self->m_videoDescription.height),
                 static_cast<uint32_t>(self->m_videoDescription.fps), 1,
-                self->static_cast<SessionId>(m_events.session_id(true))
+                static_cast<SessionId>(self->m_events.session_id(true))
             };
             auto result = self->m_videoTrack.AppendPacketAsync(emssPacket);
             return result ? 0 : static_cast<int>(result.operation_result);
@@ -728,7 +727,7 @@ private:
             Seconds{static_cast<double>(packet->duration_us) / 1000000.0},
             packet->keyframe != 0, packet->size,
             const_cast<unsigned char*>(packet->data),
-            0, 0, 0, 1, self->static_cast<SessionId>(m_events.session_id(false))
+            0, 0, 0, 1, static_cast<SessionId>(self->m_events.session_id(false))
         };
         auto result = self->m_audioTrack.AppendPacketAsync(emssPacket);
         return result ? 0 : static_cast<int>(result.operation_result);
