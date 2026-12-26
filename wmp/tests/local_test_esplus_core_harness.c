@@ -124,7 +124,7 @@ static void test_opus_end_trim_duration_reaches_native_packet(void)
     static const uint8_t audio_bytes[] = { 0x7f, 0xe0 };
     ml_local_test_packet audio = {
         ML_LOCAL_TEST_AUDIO, audio_bytes, sizeof(audio_bytes),
-        200, 200, 5417, 0
+        200, 200, 2917, 0
     };
 
     reset_test_state();
@@ -132,7 +132,7 @@ static void test_opus_end_trim_duration_reaches_native_packet(void)
     assert(submit_packet(&g_test, &audio) == 0);
     assert(mock_submit_calls == 1);
     assert(mock_pts[0] == 100000);
-    assert(mock_duration[0] == 5417000);
+    assert(mock_duration[0] == 2917000);
 }
 
 static void test_prepare_and_error_callbacks_are_generation_scoped(void)
