@@ -22,6 +22,8 @@ def body(source, start, end):
 
 emss = (ROOT / "wasm/local_test_emss.cpp").read_text()
 esplus = (ROOT / "wmp/engine/mlclient/local_test_esplus.c").read_text()
+opus_renderer = (ROOT / "wmp/engine/mlclient/audio_opus.c").read_text()
+sdp_generator = (ROOT / "moonlight-common-c/src/SdpGenerator.c").read_text()
 feeder = (ROOT / "common/local_test_feeder.c").read_text()
 
 require("pthread_create(&m_worker, nullptr, workerEntry, this)" in emss,
@@ -52,6 +54,17 @@ for forbidden in ("StartStream(", "StartSessionV2(", "LiStartConnection("):
     require(forbidden not in emss,
             f"EMSS local test must not call {forbidden}")
 
+require("callbacks->capabilities = CAPABILITY_DIRECT_SUBMIT;" in opus_renderer and
+        "CAPABILITY_SUPPORTS_ARBITRARY_AUDIO_DURATION" not in opus_renderer and
+        "CAPABILITY_SLOW_OPUS_DECODER" not in opus_renderer,
+        "ESPlus Opus renderer must retain the 5 ms negotiated packet-duration contract")
+require("AudioPacketDuration = 5;" in sdp_generator and
+        "AudioPacketDuration = 10;" in sdp_generator,
+        "SDP negotiation must document 5 ms default and conditional 10 ms Opus packets")
+generator_source = (ROOT / "scripts/generate-local-test-media.py").read_text()
+require('" -frame_duration", "5"' in generator_source or
+        '"-frame_duration", "5"' in generator_source,
+        "Opus fixture must use 5 ms packets like the ESPlus negotiation")
 require("pthread_create(&g_test.worker, NULL, worker_main, &g_test)" in esplus,
         "ESPlus local test must create its own worker")
 require("feeder_config.video = test->video_packets + feeder_video_start" in esplus and
@@ -100,14 +113,14 @@ spec = importlib.util.spec_from_file_location(
 generator_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(generator_module)
 valid_duration, discarded = generator_module.packet_valid_duration_us(
-    20000, [{"side_data_type": "Skip Samples", "discard_padding": 700}], 48000, "opus-last")
-require((valid_duration, discarded) == (5417, 700),
+    5000, [{"side_data_type": "Skip Samples", "discard_padding": 100}], 48000, "opus-last")
+require((valid_duration, discarded) == (2917, 100),
         "700 Opus end-trim samples must shorten a 20 ms packet to 5.417 ms")
 require(generator_module.packet_valid_duration_us(32000, [], 48000, "ac3") ==
         (32000, 0), "AC-3 packet duration must remain unchanged")
 require(generator_module.packet_valid_duration_us(
-        20000, [{"side_data_type": "Skip Samples", "discard_padding": 312}], 48000, "opus") ==
-        (13500, 312), "Opus 312-sample end trim must be represented as 6.5 ms")
+        5000, [{"side_data_type": "Skip Samples", "discard_padding": 100}], 48000, "opus") ==
+        (2917, 100), "Opus 100-sample end trim must shorten a 5 ms packet")
 try:
     generator_module.packet_valid_duration_us(
         1000, [{"side_data_type": "Skip Samples", "discard_padding": 100}], 48000, "bad")
