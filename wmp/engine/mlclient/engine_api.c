@@ -880,6 +880,14 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
                               int game_mode, int audio_sync_enabled, int video_sync_enabled, int legacy_mode_enabled) {
   MLT("ml_engine_start_session legacy_mode=%d game_mode=%d audio_sync_enabled=%d video_sync_enabled=%d",
       legacy_mode_enabled != 0, game_mode != 0, audio_sync_enabled != 0, video_sync_enabled != 0);
+  {
+    int local_test_state = ml_local_esplus_test_state();
+    if (local_test_state == 1 || local_test_state == 2 || local_test_state == 3) {
+      MLT("ml_engine_start_session rejected: isolated ESPlus test is active state=%d",
+          local_test_state);
+      return GS_INVALID;
+    }
+  }
   MLT("ml_engine_start_session host=%s %dx%d@%d %dkbps rikey=%s rikeyid=%d appver=%s gfever=%s rtsp=%s scm=%d codec=%s hdr=%d audio=%s full_range=%d audio_enabled=%d",
       host ? "(configured)" : "(null)", width, height, fps, bitrate_kbps, rikey_hex ? "(set)" : "(null)",
       rikeyid, app_version ? app_version : "(null)", gfe_version ? gfe_version : "(null)",
