@@ -5,21 +5,24 @@ ESPlus Player, WMP, network streaming, or Moonlight's pacing/synchronization cod
 
 ## Test matrix
 
-- A — normal delivery (1×): all 600 real H.264 access units and 500 synthetic PCM
-  packets are interleaved by PTS and scheduled against a monotonic wall-clock timeline.
-- B — fast delivery (2×): the same 1,100 packets are delivered in PTS order, with
-  wall-clock deadlines compressed to half the normal intervals. The complete media
-  timeline and all packet timestamps remain unchanged.
-- C — slow delivery (0.5×): the same 1,100 packets are delivered in PTS order, with
-  wall-clock deadlines expanded to twice the normal intervals. The complete media
-  timeline and all packet timestamps remain unchanged.
+- A — uniform delivery (1×): the reference schedule, with no intentional timing
+  modulation.
+- B — mild variation: the same 1,100 packets use a sinusoidal wall-clock deadline
+  offset with ±2 ms amplitude and a 250 ms period.
+- C — stronger variation: identical to B except for a ±4 ms amplitude.
+
+All three scenarios retain a 1× average delivery rate. The sinusoidal offset has
+zero mean and returns to zero at the beginning and end of the ten-second media
+timeline. Its 250 ms period completes exactly 40 cycles. The selected amplitudes
+change only worker wall-clock deadlines; PTS, DTS, duration, keyframe flags,
+payloads and packet order remain identical. The implementation rejects a schedule
+if modulation would make deadlines non-monotonic.
 
 Each scenario uses a fresh EMSS source and submits the same 600 video and 500 audio
-packets in the same interleaved PTS order. Only the wall-clock delivery cadence changes.
-The first packet is submitted immediately; subsequent deadlines are derived from the
-original packet PTS relative to the scenario start, multiplied by the scenario's
-delivery-time scale (1×, 0.5× or 2×). PTS, DTS, duration, keyframe flags and payloads
-are never scaled or rewritten.
+packets in the same interleaved PTS order. The nominal deadline for each packet is
+derived from its original PTS relative to scenario start; B and C add a sinusoidal
+phase offset to that deadline. PTS, DTS, duration, keyframe flags and payloads are
+never scaled or rewritten.
 
 The primary video fixture is the 600-access-unit H.264 Annex B stream in
 `media/test-video-1080p-5994.h264`. The accompanying
@@ -59,14 +62,18 @@ worker, so there is no cross-worker synchronization or timer chain. Packet deliv
 uses `AppendPacketAsync()` from the worker. The worker does not call JavaScript,
 write stdout, update the DOM, or query `GetCurrentTime()` per packet.
 
-The main thread performs only lightweight lifecycle polling, samples
-`GetCurrentTime()` once per second while playback is initialized, and reports
-aggregated append results after each scenario. This clock is a pipeline-clock
-observation, not a measurement of physical display or speaker output. Synchronous
-append acceptance/errors are scenario-specific. Track `OnAppendError()` callbacks
-are asynchronous, so the CSV reports their cumulative observed count and last
-observed error at summary time; that snapshot is not a guaranteed final count for
-the scenario and must not be attributed to an individual scenario.
+The main thread performs lightweight lifecycle polling and samples
+`GetCurrentTime()` every 50 ms while playback is initialized. The CSV stores every
+sample, while the on-screen log throttles sample display to avoid excessive DOM
+updates. This clock is a pipeline-clock observation, not a measurement of physical
+display or speaker output. Synchronous append acceptance/errors are scenario-specific.
+The worker also reports mean and maximum delivery-deadline lateness, aggregated over
+all packet submissions; these metrics indicate scheduler execution error relative to
+the requested deadlines, not decoder or presentation latency. Track
+`OnAppendError()` callbacks are asynchronous, so the CSV reports their cumulative
+observed count and last observed error at summary time; that snapshot is not a
+guaranteed final count for the scenario and must not be attributed to an individual
+scenario.
 
 Source creation, `SetListener()`, `SetSrc()`, source detachment and replacement
 remain on the main thread. Track registration, `Open()`, `Play()`, packet delivery
@@ -81,16 +88,15 @@ the source. The worker resumes track registration only after the replacement sou
 has been attached and has reached the closed state. Further button presses during
 replacement overwrite the pending scenario; the most recent request runs next.
 
-A is the ten-second reference. B submits the same media timeline in approximately
-five seconds; C submits it in approximately twenty seconds. After the final packet
-submission, every scenario waits a further five seconds without appending packets.
-During this post-submission interval, the main thread continues sampling
-GetCurrentTime() once per second. The CSV marks scenario start (including delivery
-rate and local monotonic start time), the end of packet submission, the five-second
-observation completion, and aggregate append results. This allows clock samples to
-be aligned both to scenario start and to the final packet submission. Do not start
-another scenario until the current scenario reports scenario_end; doing so cancels
-the current run and its observation interval.
+All three scenarios submit the same ten-second media timeline over approximately
+ten seconds. After the final packet submission, every scenario waits a further five
+seconds without appending packets. During the run and post-submission interval, the
+main thread samples GetCurrentTime() every 50 ms. The CSV marks scenario start,
+jitter amplitude and period, end of packet submission, observation completion,
+deadline-lateness aggregates and append results. This permits comparison of clock
+response against the imposed timing modulation. Do not start another scenario until
+the current scenario reports scenario_end; doing so cancels the current run and its
+observation interval.
 
 The experiment deliberately does not emit one log line per packet, so logging and
 DOM updates are removed from the packet-delivery path. The delivery-rate variants
