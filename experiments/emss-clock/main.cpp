@@ -129,6 +129,11 @@ public:
     std::atomic<uint64_t> fixtureBytes{0};
     std::atomic<int> completedScenarioId{0};
     std::atomic<int> startedScenarioId{0};
+    std::atomic<int> startedScenarioMode{0};
+    std::atomic<int> activeScenarioId{0};
+    std::atomic<int> activeSourceMode{0};
+    bool supportsUltraLowLatency = false;
+    std::atomic<int> selectedLatencyMode{0};
     std::atomic<int> startedScenarioSteps{0};
     std::atomic<int64_t> startedScenarioStartLocalUs{0};
     std::atomic<int64_t> completedDeliveryEndLocalUs{0};
@@ -278,7 +283,9 @@ public:
             self->replacementAttached.store(false);
 
             self->source = std::make_unique<Source>(
-                Source::LatencyMode::kLow, Source::RenderingMode::kMediaElement);
+                self->selectedLatencyMode.load() == 1 ? Source::LatencyMode::kUltraLow : Source::LatencyMode::kLow,
+                Source::RenderingMode::kMediaElement);
+            self->activeSourceMode.store(self->selectedLatencyMode.load());
             if (!self->source->IsValid()) {
                 self->emit("error,restart_source_invalid");
                 self->restartInProgress.store(false);
@@ -325,8 +332,9 @@ public:
         if (self->scenarioStartPending.exchange(false)) {
             const int id = self->startedScenarioId.load();
             const char* jitter = id == 1 ? "0" : (id == 2 ? "8" : (id == 3 ? "16" : "24"));
+            const char* mode = self->startedScenarioMode.load() == 1 ? "kUltraLow" : "kLow";
             self->emit("scenario_start," + std::to_string(id) +
-                ",steps=" + std::to_string(self->startedScenarioSteps.load()) +
+                ",mode=" + mode + ",steps=" + std::to_string(self->startedScenarioSteps.load()) +
                 ",delivery_rate=1x,jitter_pattern=sinusoidal,jitter_amplitude_ms=" + jitter +
                 ",jitter_cycles=40,jitter_period_us=249833,sample_interval_ms=10,poll_interval_ms=5" +
                 ",start_local_us=" + std::to_string(self->startedScenarioStartLocalUs.load()) +
@@ -373,7 +381,9 @@ public:
                 auto result = self->media.GetCurrentTime();
                 const bool ok = static_cast<bool>(result);
                 char line[160];
-                std::snprintf(line, sizeof(line), "sample,%lld,%.6f,%d",
+                const char* mode = self->activeSourceMode.load() == 1 ? "kUltraLow" : "kLow";
+                std::snprintf(line, sizeof(line), "sample,%s,%d,%lld,%.6f,%d",
+                    mode, self->activeScenarioId.load(),
                     static_cast<long long>(nowUs),
                     ok ? (*result).count() : -1.0, ok ? 1 : 0);
                 self->emit(line);
@@ -788,6 +798,8 @@ public:
         Clock::time_point previousDeliveryTime{};
         int64_t previousDeadlineUs = 0;
         startedScenarioId.store(id);
+        startedScenarioMode.store(selectedLatencyMode.load());
+        activeScenarioId.store(id);
         startedScenarioSteps.store(static_cast<int>(steps.size()));
         const Clock::time_point start = Clock::now();
         startedScenarioStartLocalUs.store(localUs());
@@ -1039,6 +1051,7 @@ public:
 
         const auto version = samsung::wasm::EmssVersionInfo::Create();
         supportsAsyncAddTrack = version.has_decoding_mode;
+        supportsUltraLowLatency = version.has_ultra_low_latency;
         emit(std::string("capabilities,emss=") + (version.has_emss ? "1" : "0") +
              ",legacy_emss=" + (version.has_legacy_emss ? "1" : "0") +
              ",decoding_mode=" + (version.has_decoding_mode ? "1" : "0") +
@@ -1049,7 +1062,9 @@ public:
         }
 
         source = std::make_unique<Source>(
-            Source::LatencyMode::kLow, Source::RenderingMode::kMediaElement);
+            selectedLatencyMode.load() == 1 ? Source::LatencyMode::kUltraLow : Source::LatencyMode::kLow,
+            Source::RenderingMode::kMediaElement);
+        activeSourceMode.store(selectedLatencyMode.load());
         if (!source->IsValid()) {
             emit("error,source_invalid");
             return false;
@@ -1086,13 +1101,18 @@ public:
         return true;
     }
 
-    void runScenario(int id) {
-        if (id < 1 || id > 4) {
-            emit("error,unknown_scenario");
+    void runScenario(int mode, int id) {
+        if (mode < 0 || mode > 1 || id < 1 || id > 4) {
+            emit("error,unknown_mode_or_scenario");
             return;
         }
+        selectedLatencyMode.store(mode);
         if (!initStarted && !init()) {
             emit("scenario_rejected," + std::to_string(id) + ",initialization_failed");
+            return;
+        }
+        if (mode == 1 && !supportsUltraLowLatency) {
+            emit("scenario_rejected," + std::to_string(id) + ",mode=kUltraLow,reason=not_supported");
             return;
         }
 
@@ -1106,7 +1126,7 @@ public:
             }
         }
         stateChanged.notify_all();
-        emit("scenario_request," + std::to_string(id));
+        emit(std::string("scenario_request,") + (mode == 1 ? "kUltraLow," : "kLow,") + std::to_string(id));
     }
 };
 
@@ -1138,8 +1158,8 @@ Diagnostic g_diag;
 
 extern "C" {
 EMSCRIPTEN_KEEPALIVE int diagInit() { return g_diag.init() ? 0 : -1; }
-EMSCRIPTEN_KEEPALIVE void diagRunScenario(int scenario) {
-    g_diag.runScenario(scenario);
+EMSCRIPTEN_KEEPALIVE void diagRunScenario(int mode, int scenario) {
+    g_diag.runScenario(mode, scenario);
 }
 }
 
