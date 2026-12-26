@@ -35,13 +35,13 @@ require("config.video = m_videoPackets.data()" in emss and
 require(emss.count("AppendPacketAsync(emssPacket)") == 2,
         "EMSS audio and video must both use AppendPacketAsync")
 require("OnSessionIdChanged(SessionId id)" in emss and
-        "m_videoSession.load()" in emss and "m_audioSession.load()" in emss,
+        "m_events.session_id(true)" in emss and "m_events.session_id(false)" in emss,
         "EMSS packet submission must use current per-track session IDs")
 for callback in ("OnSourceOpen()", "OnSourceClosed()", "OnTrackOpen()",
                  "OnTrackClosed(", "OnAppendError("):
     require(callback in emss, f"EMSS lifecycle callback missing: {callback}")
 require("pthread_join(self->m_worker, nullptr)" in emss and
-        "!self->m_sourceClosed.load()" in emss,
+        "!self->m_events.source_is_closed()" in emss,
         "EMSS teardown must wait for worker and source-close notification")
 require("m_feeder.result < 0" in emss,
         "EMSS worker must propagate feeder submission failures")
@@ -110,7 +110,7 @@ require("void OnTrackOpen() override" in emss and
         "void OnTrackClosed(Track::CloseReason)" in emss and
         "void OnSessionIdChanged(SessionId id)" in emss,
         "EMSS track lifecycle and session callbacks must be handled")
-require("m_audioSessionReady.load() && m_videoSessionReady.load()" in emss,
+require("m_events.session_is_ready(false) && m_events.session_is_ready(true)" in emss,
         "EMSS setup must wait for both track session IDs")
 require("m_audioTrack.AppendPacketAsync(emssPacket)" in emss and
         "m_videoTrack.AppendPacketAsync(emssPacket)" in emss,
@@ -120,11 +120,11 @@ require("m_videoDescription.width" in emss and
         "EMSS video packets must carry parsed source dimensions")
 require("m_stopRequested.load() || condition()" in emss,
         "EMSS setup waits must be interruptible by stop")
-require("!self->m_sourceClosed.load()" in emss and
+require("!self->m_events.source_is_closed()" in emss and
         "pthread_join(self->m_worker, nullptr)" in emss,
         "EMSS objects must outlive asynchronous source close and worker completion")
 emss_poll = body(emss, "static void poll(void* context)", "void resetObjectsOnMainThread()")
-require(emss_poll.find("!self->m_sourceClosed.load()") <
+require(emss_poll.find("!self->m_events.source_is_closed()") <
         emss_poll.find("pthread_join(self->m_worker, nullptr)") <
         emss_poll.find("self->resetObjectsOnMainThread()"),
         "EMSS teardown must wait for source close, join worker, then release objects")
