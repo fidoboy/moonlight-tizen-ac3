@@ -46,8 +46,8 @@ static void test_start_feed_join_and_thread_isolation(void)
 {
     static const uint8_t v0[] = {1}, v1[] = {2}, a0[] = {3}, a1[] = {4};
     ml_local_test_packet video[] = {
-        { ML_LOCAL_TEST_VIDEO, v0, sizeof(v0), 0, 0, 40000 },
-        { ML_LOCAL_TEST_VIDEO, v1, sizeof(v1), 40000, 40000, 40000 }
+        { ML_LOCAL_TEST_VIDEO, v0, sizeof(v0), 0, 0, 40000, 1 },
+        { ML_LOCAL_TEST_VIDEO, v1, sizeof(v1), 40000, 40000, 40000, 0 }
     };
     ml_local_test_packet audio[] = {
         { ML_LOCAL_TEST_AUDIO, a0, sizeof(a0), 0, 0, 20000 },
@@ -74,6 +74,7 @@ static void test_start_feed_join_and_thread_isolation(void)
     assert(ml_local_test_feeder_get_state(&feeder) == ML_LOCAL_TEST_FEEDER_FINISHED);
     assert(state.submitted == 4 && state.video == 2 && state.audio == 2);
     assert(!state.wrong_thread);
+    assert(video[0].keyframe == 1 && video[1].keyframe == 0);
     assert(state.order[0] == ML_LOCAL_TEST_VIDEO);
     assert(state.order[1] == ML_LOCAL_TEST_AUDIO);
     assert(state.order[2] == ML_LOCAL_TEST_AUDIO);
