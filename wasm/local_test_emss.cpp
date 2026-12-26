@@ -359,13 +359,13 @@ public:
             resetObjectsOnMainThread();
             return -16;
         }
-        m_feederInitialized = true;
+        m_feederInitialized.store(true, std::memory_order_release);
 
         m_state.store(kStarting);
         if (pthread_create(&m_worker, nullptr, workerEntry, this) != 0) {
             m_state.store(kFailed);
             ml_local_test_feeder_destroy(&m_feeder);
-            m_feederInitialized = false;
+            m_feederInitialized.store(false, std::memory_order_release);
             resetObjectsOnMainThread();
             return -17;
         }
@@ -380,7 +380,8 @@ public:
         if (state != kStarting && state != kRunning && state != kStopping) return;
         m_state.store(kStopping);
         m_stopRequested.store(true);
-        if (m_feederInitialized) (void)ml_local_test_feeder_stop(&m_feeder);
+        if (m_feederInitialized.load(std::memory_order_acquire))
+            (void)ml_local_test_feeder_stop(&m_feeder);
         m_changed.notify_all();
     }
 
@@ -446,7 +447,7 @@ private:
             self->m_workerStarted = false;
         }
         self->resetObjectsOnMainThread();
-        if (self->m_feederInitialized) {
+        if (self->m_feederInitialized.load(std::memory_order_acquire)) {
             ml_local_test_feeder_destroy(&self->m_feeder);
             self->m_feederInitialized = false;
         }
@@ -498,6 +499,8 @@ private:
 
     void setAppendError(int result) {
         m_appendError.store(result);
+        if (m_feederInitialized.load(std::memory_order_acquire))
+            (void)ml_local_test_feeder_stop(&m_feeder);
         m_changed.notify_all();
     }
 
@@ -844,7 +847,7 @@ private:
     pthread_t m_worker{};
     bool m_workerStarted{false};
     bool m_polling{false};
-    bool m_feederInitialized{false};
+    std::atomic<bool> m_feederInitialized{false};
     bool m_supportsAsyncAddTrack{false};
 
     int m_audioCodec{0};
