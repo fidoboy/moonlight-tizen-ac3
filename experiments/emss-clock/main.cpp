@@ -415,7 +415,7 @@ public:
                 std::to_string(static_cast<int>(session.operation_result)));
             return false;
         }
-        setTrackSession(false, *session);
+        setTrackSession(false, *session, trackGeneration.load());
         return true;
     }
 
@@ -482,7 +482,7 @@ public:
                 std::to_string(static_cast<int>(session.operation_result)));
             return false;
         }
-        setTrackSession(true, *session);
+        setTrackSession(true, *session, trackGeneration.load());
         return true;
     }
 
