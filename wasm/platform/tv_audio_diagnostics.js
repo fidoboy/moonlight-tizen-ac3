@@ -3,46 +3,110 @@
   var compatibilityState = 'OK';
   var compatibilityChannelCount = 0;
   var outputMode = null;
+  var sessionBackend = null;
   var finalized = true;
+  var nativeQueryPromise = null;
+  var nativeDiagnostics = null;
+
+  function refreshPresentation() {
+    try {
+      if (typeof global.refreshTvAudioCompatibilityPresentation === 'function') {
+        global.refreshTvAudioCompatibilityPresentation();
+      }
+    } catch (error) {}
+  }
   function publishState() {
     global.tvAudioCompatibilityState = compatibilityState;
     global.tvAudioCompatibilityChannelCount = compatibilityChannelCount;
     global.tvAudioOutputModeForSession = outputMode;
+    global.tvAudioNativeDiagnosticsForSession = nativeDiagnostics;
+    refreshPresentation();
   }
   function getExpectedChannelCount(audioConfig) {
     if (audioConfig === '51Surround') return 6;
     if (audioConfig === '71Surround') return 8;
     return 0;
   }
+  function markWrong() {
+    if (finalized || compatibilityState === 'WRONG') return;
+    compatibilityState = 'WRONG';
+    publishState();
+  }
+  function applyNativeDiagnostics(payload) {
+    if (finalized || compatibilityState === 'WRONG' ||
+        compatibilityChannelCount < 6 || !payload || typeof payload !== 'object') return;
+    nativeDiagnostics = payload;
+    var avocAudioFormat = Number(payload.avocAudioFormat);
+    if (avocAudioFormat === 3) {
+      markWrong();
+      return;
+    }
+    if (avocAudioFormat === 7 && payload.passThroughAvailable === false) {
+      markWrong();
+      return;
+    }
+    if (compatibilityChannelCount >= 8 && payload.opticalOutputSelected === true) {
+      markWrong();
+      return;
+    }
+    publishState();
+  }
+  function runNativeDiagnostics() {
+    if (finalized || compatibilityState === 'WRONG' ||
+        compatibilityChannelCount < 6 || sessionBackend === 'Disabled') {
+      return Promise.resolve(null);
+    }
+    if (nativeQueryPromise) return nativeQueryPromise;
+    var transport = global.ESPlusPlayerTransport;
+    if (!transport || typeof transport.getTvAudioDiagnostics !== 'function') {
+      return Promise.resolve(null);
+    }
+    var request;
+    try { request = transport.getTvAudioDiagnostics(); }
+    catch (error) { return Promise.resolve(null); }
+    nativeQueryPromise = Promise.resolve(request).then(function(response) {
+      if (finalized || !response || response.status !== 'ok') return null;
+      var payload = response.payload && typeof response.payload === 'object'
+        ? response.payload : {};
+      applyNativeDiagnostics(payload);
+      return payload;
+    }).catch(function() {
+      return null;
+    }).then(function(result) {
+      nativeQueryPromise = null;
+      return result;
+    });
+    return nativeQueryPromise;
+  }
   function beginSession(audioBackend, audioConfig) {
     compatibilityState = 'OK';
     compatibilityChannelCount = getExpectedChannelCount(audioConfig);
     outputMode = null;
+    sessionBackend = typeof audioBackend === 'string' ? audioBackend : null;
     finalized = false;
+    nativeQueryPromise = null;
+    nativeDiagnostics = null;
     publishState();
-    if (audioBackend === 'Disabled' || compatibilityChannelCount < 6) {
-      finalized = true;
+    if (sessionBackend === 'Disabled' || compatibilityChannelCount < 6) {
       return compatibilityState;
     }
-    // AVOC and HDMI-switch exports are native-only on this firmware. No
-    // speculative bridge, device-node access, or library probing is attempted.
     try {
       var tvAudioControl = global.tizen && global.tizen.tvaudiocontrol;
-      if (!tvAudioControl || typeof tvAudioControl.getOutputMode !== 'function') {
-        finalized = true;
-        return compatibilityState;
-      }
-      var mode = tvAudioControl.getOutputMode();
-      if (typeof mode === 'string' && mode.trim()) {
-        outputMode = mode.trim().toUpperCase();
-        if (outputMode === 'PCM') compatibilityState = 'WRONG';
+      if (tvAudioControl && typeof tvAudioControl.getOutputMode === 'function') {
+        var mode = tvAudioControl.getOutputMode();
+        if (typeof mode === 'string' && mode.trim()) {
+          outputMode = mode.trim().toUpperCase();
+          if (outputMode === 'PCM') {
+            markWrong();
+            return compatibilityState;
+          }
+        }
       }
     } catch (error) {
       outputMode = null;
-      compatibilityState = 'OK';
     }
-    finalized = true;
     publishState();
+    runNativeDiagnostics();
     return compatibilityState;
   }
   function finalize() {
@@ -56,8 +120,10 @@
   global.tvAudioCompatibilityState = 'OK';
   global.tvAudioCompatibilityChannelCount = 0;
   global.tvAudioOutputModeForSession = null;
+  global.tvAudioNativeDiagnosticsForSession = null;
   global.MoonlightTvAudioDiagnostics = {
     beginSession: beginSession,
+    runNativeDiagnostics: runNativeDiagnostics,
     finalize: finalize,
     getState: getState
   };

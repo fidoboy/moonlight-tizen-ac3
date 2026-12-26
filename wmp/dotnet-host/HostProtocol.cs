@@ -1401,6 +1401,9 @@ namespace MoonlightWmpHost
                     case "toggle_stats":
                         ToggleStats(appId, remotePort, id);
                         return;
+                    case "get_tv_audio_diagnostics":
+                        GetTvAudioDiagnostics(appId, remotePort, id);
+                        return;
                     case "get_surround_upmix_status":
                         GetSurroundUpmixStatus(bundle, appId, remotePort, id);
                         return;
@@ -1873,6 +1876,18 @@ namespace MoonlightWmpHost
                     EndNativeHttpOperation();
                 }
             });
+        }
+
+        private static void GetTvAudioDiagnostics(string appId, string remotePort, string id)
+        {
+            bool queued = ThreadPool.QueueUserWorkItem(delegate(object state)
+            {
+                string payload = "{}";
+                try { payload = TvAudioNativeDiagnostics.QueryJson(); }
+                catch { payload = "{}"; }
+                Respond(appId, remotePort, id, "ok", payload);
+            });
+            if (!queued) Respond(appId, remotePort, id, "ok", "{}");
         }
 
         private static void GetSurroundUpmixStatus(Bundle bundle, string appId, string remotePort, string id)

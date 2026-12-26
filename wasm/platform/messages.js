@@ -159,7 +159,15 @@ function startESPlusPlayerSession(args, sessionId) {
         timestamp: Date.now()
       });
     }
-    return window.ESPlusPlayerTransport.startStream(parameters);
+    return window.ESPlusPlayerTransport.startStream(parameters).then(function(response) {
+      try {
+        if (window.MoonlightTvAudioDiagnostics &&
+            typeof window.MoonlightTvAudioDiagnostics.runNativeDiagnostics === 'function') {
+          window.MoonlightTvAudioDiagnostics.runNativeDiagnostics();
+        }
+      } catch (audioNativeDiagnosticError) {}
+      return response;
+    });
   }).catch(function(error) {
     pendingStreamApiMessage = error && error.message
       ? error.message
@@ -865,8 +873,13 @@ function renderTvAudioCompatibilityPresentation() {
   var warningPillName = channels >= 8 ? '71' : channels >= 6 ? '51' : null;
   var pills = document.querySelectorAll('#performance-stats .performance-stats-pill[data-pill="51"], #performance-stats .performance-stats-pill[data-pill="71"]');
   Array.prototype.forEach.call(pills, function(pill) {
-    pill.classList.toggle('is-tv-audio-incompatible',
-      wrong && pill.getAttribute('data-pill') === warningPillName);
+    var isWarningPill = wrong && pill.getAttribute('data-pill') === warningPillName;
+    pill.classList.toggle('is-tv-audio-incompatible', isWarningPill);
+    var animation = isWarningPill
+      ? 'performance-stats-tv-audio-warning-pulse 1s steps(1, start) infinite'
+      : '';
+    pill.style.webkitAnimation = animation;
+    pill.style.animation = animation;
   });
   var elements = performanceStatsOverlayElements;
   if (elements && elements.tvAudioWarning) {
@@ -875,6 +888,7 @@ function renderTvAudioCompatibilityPresentation() {
     elements.tvAudioWarningSeparator.style.display = display;
   }
 }
+window.refreshTvAudioCompatibilityPresentation = renderTvAudioCompatibilityPresentation;
 function resetPerformanceStatsPills() {
   PERFORMANCE_STATS_PILL_DEFINITIONS.forEach(function(def) {
     window._performanceStatsPillState[def[0]] = false;

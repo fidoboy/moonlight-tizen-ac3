@@ -1585,7 +1585,8 @@
         command === 'cancel_network_test') return 'cleanup';
     if (command === 'network_test') return 'persistent-or-session';
     if (command === 'ping' || command === 'get_status' ||
-        command === 'get_new_logs' || command === 'probe_esplus') return 'diagnostic';
+        command === 'get_new_logs' || command === 'probe_esplus' ||
+        command === 'get_tv_audio_diagnostics') return 'diagnostic';
     if (command === 'set_app_lifetime') return 'application-startup';
     if (command === 'shutdown_app') return 'application-shutdown';
     return null;
@@ -1714,8 +1715,9 @@
     var commandTimeoutMs = command === 'open_url' ? Number(requestPayload.timeoutMs) :
       (command === 'network_test' ? Math.min(600000, Math.max(120000, Number(requestPayload.durationMs) + 300000)) :
       (command === 'pair' || command === 'release_session' ? 60000 :
+      (command === 'get_tv_audio_diagnostics' ? 1800 :
       (command === 'make_cert' || command === 'http_init' ||
-       command === 'cancel_request' || command === 'cancel_network_test' ? 10000 : undefined)));
+       command === 'cancel_request' || command === 'cancel_network_test' ? 10000 : undefined))));
 
     var completeCommand;
     var nativeRequestDispatched = false;
@@ -2903,6 +2905,7 @@
     getStatus: function() { return request('get_status'); },
     getLogs: function() { return request('get_new_logs'); },
     toggleStats: function() { return request('toggle_stats'); },
+    getTvAudioDiagnostics: function() { return request('get_tv_audio_diagnostics'); },
     getSurroundUpmixStatus: function() { return request('get_surround_upmix_status'); },
     setSurroundUpmixEnabled: function(enabled) {
       return request('set_surround_upmix_enabled', {enabled: enabled ? 1 : 0});
