@@ -384,7 +384,7 @@ public:
                 ",audio_overflow_drops=" + std::to_string(self->completedAudioDrops.load()) +
                 ",append_api=" + (self->startedScenarioAlgorithm.load() == 1 ? "sync" : "async") +
                 ",interval_metrics=" + (self->startedScenarioAlgorithm.load() == 1
-                    ? "not_computed_independent_tracks" : "merged") +
+                    ? "per_track_absolute_interval_error_distribution" : "merged") +
                 ",callback_errors_observed_total=" + std::to_string(self->appendCallbackErrors.load()) +
                 ",last_callback_error_observed=" + std::to_string(self->lastAppendCallbackError.load()));
         }
@@ -807,6 +807,7 @@ public:
         int64_t totalLatenessUs = 0;
         int64_t maxLatenessUs = 0;
         int latenessSamples = 0;
+        std::vector<int64_t> absoluteIntervalErrorsUs;
         std::mutex statsMutex;
         std::atomic<bool> cancelled{false};
         const Clock::time_point availabilityEpoch = Clock::now();
@@ -819,11 +820,12 @@ public:
         scenarioStartPending.store(true);
         scenarioHasRun.store(true);
 
-        const auto recordDelivery = [&](int64_t lateness) {
+        const auto recordDelivery = [&](int64_t lateness, int64_t intervalError) {
             std::lock_guard<std::mutex> lock(statsMutex);
             totalLatenessUs += lateness;
             maxLatenessUs = std::max(maxLatenessUs, lateness);
             ++latenessSamples;
+            if (intervalError >= 0) absoluteIntervalErrorsUs.push_back(intervalError);
         };
         const auto recordError = [&](int result) {
             std::lock_guard<std::mutex> lock(statsMutex);
@@ -852,6 +854,9 @@ public:
             Clock::duration lastSec = Clock::duration::zero();
             Clock::duration ptsDiff = Clock::duration::zero();
             bool hasFirstFrame = false;
+            bool hasPreviousDelivery = false;
+            Clock::time_point previousDeliveryTime{};
+            int64_t previousDeadlineUs = 0;
             for (const Step& step : steps) {
                 if (!step.video) continue;
                 if (!waitForAvailability(step.scheduleUs)) { cancelled.store(true); return; }
@@ -880,8 +885,6 @@ public:
                 const int64_t lateness = std::max<int64_t>(0,
                     std::chrono::duration_cast<std::chrono::microseconds>(
                         now - (availabilityEpoch + std::chrono::microseconds(step.scheduleUs))).count());
-                recordDelivery(lateness);
-
                 const VideoPacket& sourcePacket = videoPackets[step.index];
                 const double generatedPts = std::chrono::duration<double>(packetPts).count();
                 samsung::wasm::ElementaryMediaPacket packet{
@@ -891,9 +894,24 @@ public:
                     kVideoWidth, kVideoHeight, kVideoFps, 1, videoSession.load()
                 };
                 if (videoTrack.AppendPacket(packet)) {
-                    std::lock_guard<std::mutex> lock(statsMutex);
-                    ++accepted;
-                    packetPts += frameDuration;
+                    const auto delivered = Clock::now();
+                    int64_t intervalError = -1;
+                    if (hasPreviousDelivery) {
+                        const int64_t actualIntervalUs =
+                            std::chrono::duration_cast<std::chrono::microseconds>(
+                                delivered - previousDeliveryTime).count();
+                        const int64_t scheduledIntervalUs = step.scheduleUs - previousDeadlineUs;
+                        intervalError = std::llabs(actualIntervalUs - scheduledIntervalUs);
+                    }
+                    {
+                        std::lock_guard<std::mutex> lock(statsMutex);
+                        ++accepted;
+                        packetPts += frameDuration;
+                    }
+                    recordDelivery(lateness, intervalError);
+                    previousDeliveryTime = delivered;
+                    previousDeadlineUs = step.scheduleUs;
+                    hasPreviousDelivery = true;
                 } else {
                     recordError(-2);
                 }
@@ -905,6 +923,9 @@ public:
             bool hasFirstFrame = false;
             int64_t packetPtsTicks = 0;
             int64_t estimatedAudioEndUs = 0;
+            bool hasPreviousDelivery = false;
+            Clock::time_point previousDeliveryTime{};
+            int64_t previousDeadlineUs = 0;
             constexpr int64_t audioDurationUs = 20000;
             constexpr int64_t audioBufferMarginUs = 100000;
             for (const Step& step : steps) {
@@ -936,17 +957,32 @@ public:
                     0, 0, 0, 1, audioSession.load()
                 };
                 if (audioTrack.AppendPacket(packet)) {
-                    std::lock_guard<std::mutex> lock(statsMutex);
-                    ++accepted;
-                    packetPtsTicks += kAudioPacketDurationTicks;
-                    estimatedAudioEndUs =
-                        std::max(estimatedAudioEndUs, elapsedUs) + audioDurationUs;
+                    {
+                        std::lock_guard<std::mutex> lock(statsMutex);
+                        ++accepted;
+                        packetPtsTicks += kAudioPacketDurationTicks;
+                        estimatedAudioEndUs =
+                            std::max(estimatedAudioEndUs, elapsedUs) + audioDurationUs;
+                    }
+                    const auto delivered = Clock::now();
+                    int64_t intervalError = -1;
+                    if (hasPreviousDelivery) {
+                        const int64_t actualIntervalUs =
+                            std::chrono::duration_cast<std::chrono::microseconds>(
+                                delivered - previousDeliveryTime).count();
+                        const int64_t scheduledIntervalUs = step.scheduleUs - previousDeadlineUs;
+                        intervalError = std::llabs(actualIntervalUs - scheduledIntervalUs);
+                    }
+                    const int64_t lateness = std::max<int64_t>(0,
+                        std::chrono::duration_cast<std::chrono::microseconds>(
+                            delivered - (availabilityEpoch + std::chrono::microseconds(step.scheduleUs))).count());
+                    recordDelivery(lateness, intervalError);
+                    previousDeliveryTime = delivered;
+                    previousDeadlineUs = step.scheduleUs;
+                    hasPreviousDelivery = true;
                 } else {
                     recordError(-3);
                 }
-                recordDelivery(std::max<int64_t>(0,
-                    std::chrono::duration_cast<std::chrono::microseconds>(
-                        now - (availabilityEpoch + std::chrono::microseconds(step.scheduleUs))).count()));
             }
         });
 
@@ -962,11 +998,29 @@ public:
             completedMeanLatenessUs.store(latenessSamples
                 ? totalLatenessUs / latenessSamples : 0);
             completedMaxLatenessUs.store(maxLatenessUs);
-            completedMeanAbsIntervalErrorUs.store(0);
-            completedRmsIntervalErrorUs.store(0);
-            completedMaxAbsIntervalErrorUs.store(0);
-            completedP95AbsIntervalErrorUs.store(0);
-            completedP99AbsIntervalErrorUs.store(0);
+            std::sort(absoluteIntervalErrorsUs.begin(), absoluteIntervalErrorsUs.end());
+            const size_t intervalCount = absoluteIntervalErrorsUs.size();
+            int64_t intervalSumUs = 0;
+            long double intervalSquareSum = 0.0L;
+            for (const int64_t errorUs : absoluteIntervalErrorsUs) {
+                intervalSumUs += errorUs;
+                intervalSquareSum += static_cast<long double>(errorUs) * errorUs;
+            }
+            const auto percentile = [&](double p) -> int64_t {
+                if (intervalCount == 0) return 0;
+                const size_t index = static_cast<size_t>(
+                    std::ceil(p * static_cast<double>(intervalCount))) - 1;
+                return absoluteIntervalErrorsUs[std::min(index, intervalCount - 1)];
+            };
+            completedMeanAbsIntervalErrorUs.store(intervalCount
+                ? intervalSumUs / static_cast<int64_t>(intervalCount) : 0);
+            completedRmsIntervalErrorUs.store(intervalCount
+                ? static_cast<int64_t>(std::llround(std::sqrt(
+                    intervalSquareSum / static_cast<long double>(intervalCount)))) : 0);
+            completedMaxAbsIntervalErrorUs.store(intervalCount
+                ? absoluteIntervalErrorsUs.back() : 0);
+            completedP95AbsIntervalErrorUs.store(percentile(0.95));
+            completedP99AbsIntervalErrorUs.store(percentile(0.99));
         }
 
         if (!cancelled.load() && !isCancelled()) {
