@@ -92,6 +92,24 @@ require("timestampOriginUs = std::min(" in emss and
         "packet.pts_us -= timestampOriginUs" in emss and
         "packet.dts_us -= timestampOriginUs" in emss,
         "EMSS must normalize both streams to one non-negative A/V timeline")
+import importlib.util
+spec = importlib.util.spec_from_file_location(
+    "generate_local_test_media", ROOT / "scripts/generate-local-test-media.py")
+generator_module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(generator_module)
+valid_duration, discarded = generator_module.packet_valid_duration_us(
+    20000, [{"side_data_type": "Skip Samples", "discard_padding": 700}], 48000, "opus-last")
+require((valid_duration, discarded) == (5417, 700),
+        "700 Opus end-trim samples must shorten a 20 ms packet to 5.417 ms")
+require(generator_module.packet_valid_duration_us(32000, [], 48000, "ac3") ==
+        (32000, 0), "AC-3 packet duration must remain unchanged")
+try:
+    generator_module.packet_valid_duration_us(
+        1000, [{"side_data_type": "Skip Samples", "discard_padding": 100}], 48000, "bad")
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("invalid end-trim larger than packet duration must be rejected")
 generator = (ROOT / "scripts/generate-local-test-media.py").read_text()
 require('"discard_padding_samples"' in generator and
         '"coded_duration_us": coded_duration' in generator and
