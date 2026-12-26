@@ -271,6 +271,7 @@ target_include_directories(moonlight-network-test PUBLIC common)
 target_compile_features(moonlight-network-test PUBLIC c_std_99)
 
 add_executable(moonlight-wasm
+    common/audio_route_policy.c
     common/local_test_feeder.c
     wasm/local_test_emss.cpp
     wasm/libchelper.c
