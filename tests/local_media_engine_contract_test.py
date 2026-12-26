@@ -89,9 +89,11 @@ for forbidden in ("StartStream(", "StartSessionV2(", "LiStartConnection("):
             f"ESPlus local test must not call {forbidden}")
 
 require("timestampOriginUs = std::min(" in emss and
+        "for (const auto& packet : m_videoPackets)" in emss and
+        "for (const auto& packet : m_audioPackets)" in emss and
         "packet.pts_us -= timestampOriginUs" in emss and
         "packet.dts_us -= timestampOriginUs" in emss,
-        "EMSS must normalize both streams to one non-negative A/V timeline")
+        "EMSS must derive one origin from every PTS/DTS before normalizing A/V")
 import importlib.util
 spec = importlib.util.spec_from_file_location(
     "generate_local_test_media", ROOT / "scripts/generate-local-test-media.py")
@@ -103,6 +105,9 @@ require((valid_duration, discarded) == (5417, 700),
         "700 Opus end-trim samples must shorten a 20 ms packet to 5.417 ms")
 require(generator_module.packet_valid_duration_us(32000, [], 48000, "ac3") ==
         (32000, 0), "AC-3 packet duration must remain unchanged")
+require(generator_module.packet_valid_duration_us(
+        20000, [{"side_data_type": "Skip Samples", "discard_padding": 312}], 48000, "opus") ==
+        (13500, 312), "Opus 312-sample end trim must be represented as 6.5 ms")
 try:
     generator_module.packet_valid_duration_us(
         1000, [{"side_data_type": "Skip Samples", "discard_padding": 100}], 48000, "bad")
