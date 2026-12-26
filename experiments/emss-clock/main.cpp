@@ -894,7 +894,7 @@ public:
                     kVideoWidth, kVideoHeight, kVideoFps, 1, videoSession.load()
                 };
                 if (videoTrack.AppendPacket(packet)) {
-                    const auto delivered = Clock::now();
+                    const auto delivered = now;
                     int64_t intervalError = -1;
                     if (hasPreviousDelivery) {
                         const int64_t actualIntervalUs =
