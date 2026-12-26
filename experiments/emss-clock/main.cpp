@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <pthread.h>
+#include <thread>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -130,6 +131,8 @@ public:
     std::atomic<int> completedScenarioId{0};
     std::atomic<int> startedScenarioId{0};
     std::atomic<int> startedScenarioMode{0};
+    std::atomic<int> startedScenarioAlgorithm{0};
+    std::atomic<int> completedAudioDrops{0};
     std::atomic<int> activeScenarioId{0};
     std::atomic<int> activeSourceMode{0};
     bool supportsUltraLowLatency = false;
@@ -163,6 +166,7 @@ public:
     bool shutdown = false;
     bool restartRequested = false;
     int pendingScenario = 0;
+    int pendingScenarioAlgorithm = 0;
     bool sourceOpenCallbackDone = false;
     int sourceOpenCallbackResult = static_cast<int>(OperationResult::kInvalidState);
     bool playCallbackDone = false;
@@ -782,9 +786,198 @@ public:
         }
     }
 
-    void executeScenario(int id) {
+    void executeMoonlightScenario(int id) {
+        // Reproduce the current EMSS submission policy with independent video
+        // and audio callback threads. Fixture arrival times are deterministic;
+        // the two tracks deliberately retain independent first-append epochs.
+        int accepted = 0;
+        int errors = 0;
+        int firstError = 0;
+        int audioDrops = 0;
+        int64_t totalLatenessUs = 0;
+        int64_t maxLatenessUs = 0;
+        int latenessSamples = 0;
+        std::mutex statsMutex;
+        std::atomic<bool> cancelled{false};
+        const Clock::time_point availabilityEpoch = Clock::now();
+        startedScenarioId.store(id);
+        startedScenarioMode.store(selectedLatencyMode.load());
+        startedScenarioAlgorithm.store(1);
+        activeScenarioId.store(id);
+        startedScenarioSteps.store(static_cast<int>(steps.size()));
+        startedScenarioStartLocalUs.store(localUs());
+        scenarioStartPending.store(true);
+        scenarioHasRun.store(true);
+
+        const auto recordDelivery = [&](int64_t lateness) {
+            std::lock_guard<std::mutex> lock(statsMutex);
+            totalLatenessUs += lateness;
+            maxLatenessUs = std::max(maxLatenessUs, lateness);
+            ++latenessSamples;
+        };
+        const auto recordError = [&](int result) {
+            std::lock_guard<std::mutex> lock(statsMutex);
+            ++errors;
+            if (!firstError) firstError = result;
+        };
+        const auto isCancelled = [&]() {
+            return shutdown || restartRequested || !sourceOpen.load() ||
+                !audioOpen.load() || !videoOpen.load();
+        };
+        const auto waitForAvailability = [&](int64_t scheduleUs) {
+            const Clock::time_point deadline =
+                availabilityEpoch + std::chrono::microseconds(scheduleUs);
+            std::unique_lock<std::mutex> lock(stateMutex);
+            stateChanged.wait_until(lock, deadline, [&]() {
+                return isCancelled();
+            });
+            return !isCancelled();
+        };
+
+        std::thread videoProducer([&]() {
+            Clock::time_point firstAppend{};
+            Clock::duration packetPts = Clock::duration::zero();
+            Clock::duration frameDuration =
+                std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / kVideoFps));
+            Clock::duration lastSec = Clock::duration::zero();
+            Clock::duration ptsDiff = Clock::duration::zero();
+            bool hasFirstFrame = false;
+            for (const Step& step : steps) {
+                if (!step.video) continue;
+                if (!waitForAvailability(step.scheduleUs)) { cancelled.store(true); return; }
+                auto now = Clock::now();
+                if (!hasFirstFrame) {
+                    firstAppend = now;
+                    hasFirstFrame = true;
+                }
+                auto fromStart = now - firstAppend;
+                // Moonlight's 0.5 ms frame margin and final 1 ms spin window.
+                while (packetPts > fromStart - ptsDiff +
+                        std::chrono::microseconds(500)) {
+                    const auto waitTime = packetPts -
+                        (fromStart - ptsDiff + std::chrono::microseconds(500));
+                    if (waitTime > std::chrono::milliseconds(1)) {
+                        std::this_thread::sleep_for(waitTime - std::chrono::milliseconds(1));
+                    }
+                    now = Clock::now();
+                    fromStart = now - firstAppend;
+                    if (isCancelled()) { cancelled.store(true); return; }
+                }
+                if (fromStart > lastSec + std::chrono::seconds(1)) {
+                    lastSec += std::chrono::seconds(1);
+                    ptsDiff = fromStart - packetPts;
+                }
+                const int64_t lateness = std::max<int64_t>(0,
+                    std::chrono::duration_cast<std::chrono::microseconds>(
+                        now - (availabilityEpoch + std::chrono::microseconds(step.scheduleUs))).count());
+                recordDelivery(lateness);
+
+                const VideoPacket& sourcePacket = videoPackets[step.index];
+                const double generatedPts = static_cast<double>(step.index) / kVideoFps;
+                samsung::wasm::ElementaryMediaPacket packet{
+                    Seconds{generatedPts}, Seconds{generatedPts}, Seconds{1.0 / kVideoFps},
+                    sourcePacket.keyframe, sourcePacket.size,
+                    videoSample.data() + sourcePacket.offset,
+                    kVideoWidth, kVideoHeight, kVideoFps, 1, videoSession.load()
+                };
+                if (videoTrack.AppendPacket(packet)) {
+                    std::lock_guard<std::mutex> lock(statsMutex);
+                    ++accepted;
+                    packetPts += frameDuration;
+                } else {
+                    recordError(-2);
+                }
+            }
+        });
+
+        std::thread audioProducer([&]() {
+            Clock::time_point firstAppend{};
+            bool hasFirstFrame = false;
+            int64_t packetPtsTicks = 0;
+            int64_t estimatedAudioEndUs = 0;
+            constexpr int64_t audioDurationUs = 20000;
+            constexpr int64_t audioBufferMarginUs = 100000;
+            for (const Step& step : steps) {
+                if (step.video) continue;
+                if (!waitForAvailability(step.scheduleUs)) { cancelled.store(true); return; }
+                const auto now = Clock::now();
+                if (!hasFirstFrame) {
+                    firstAppend = now;
+                    hasFirstFrame = true;
+                }
+                const int64_t elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                    now - firstAppend).count();
+                // Native Dolby reference semantics: PTS advances even when
+                // the 100 ms pending-audio guard drops this packet.
+                const int64_t thisPtsTicks = packetPtsTicks;
+                packetPtsTicks += kAudioPacketDurationTicks;
+                if (elapsedUs + audioBufferMarginUs < estimatedAudioEndUs) {
+                    std::lock_guard<std::mutex> lock(statsMutex);
+                    ++audioDrops;
+                    continue;
+                }
+                samsung::wasm::ElementaryMediaPacket packet{
+                    Seconds{static_cast<double>(thisPtsTicks) / kVideoTimeScale},
+                    Seconds{static_cast<double>(thisPtsTicks) / kVideoTimeScale},
+                    Seconds{0.020}, true,
+                    kAudioFrames * 2 * sizeof(int16_t),
+                    reinterpret_cast<unsigned char*>(pcm.data() +
+                        step.index * kAudioFrames * 2),
+                    0, 0, 0, 1, audioSession.load()
+                };
+                if (audioTrack.AppendPacket(packet)) {
+                    std::lock_guard<std::mutex> lock(statsMutex);
+                    ++accepted;
+                    estimatedAudioEndUs =
+                        std::max(estimatedAudioEndUs, elapsedUs) + audioDurationUs;
+                } else {
+                    recordError(-3);
+                }
+                recordDelivery(0);
+            }
+        });
+
+        videoProducer.join();
+        audioProducer.join();
+        {
+            std::lock_guard<std::mutex> lock(statsMutex);
+            completedScenarioId.store(id);
+            completedAppendCount.store(accepted);
+            completedAppendErrors.store(errors);
+            completedFirstAppendError.store(firstError);
+            completedAudioDrops.store(audioDrops);
+            completedMeanLatenessUs.store(latenessSamples
+                ? totalLatenessUs / latenessSamples : 0);
+            completedMaxLatenessUs.store(maxLatenessUs);
+            completedMeanAbsIntervalErrorUs.store(0);
+            completedRmsIntervalErrorUs.store(0);
+            completedMaxAbsIntervalErrorUs.store(0);
+            completedP95AbsIntervalErrorUs.store(0);
+            completedP99AbsIntervalErrorUs.store(0);
+        }
+
+        if (!cancelled.load() && !isCancelled()) {
+            completedDeliveryEndLocalUs.store(localUs());
+            scenarioDeliveryEndPending.store(true);
+            const Clock::time_point observationEnd =
+                Clock::now() + std::chrono::seconds(5);
+            std::unique_lock<std::mutex> lock(stateMutex);
+            stateChanged.wait_until(lock, observationEnd, [&]() {
+                return isCancelled();
+            });
+            if (isCancelled()) cancelled.store(true);
+        }
+        if (cancelled.load()) scenarioCancelledPending.store(true);
+        else scenarioCompletePending.store(true);
+    }
+
+    void executeScenario(int id, int algorithm) {
         if (!buildScenario(id)) {
             setWorkerError("unknown_scenario_" + std::to_string(id));
+            return;
+        }
+        if (algorithm == 1) {
+            executeMoonlightScenario(id);
             return;
         }
 
@@ -800,6 +993,8 @@ public:
         int64_t previousDeadlineUs = 0;
         startedScenarioId.store(id);
         startedScenarioMode.store(selectedLatencyMode.load());
+        startedScenarioAlgorithm.store(0);
+        completedAudioDrops.store(0);
         activeScenarioId.store(id);
         startedScenarioSteps.store(static_cast<int>(steps.size()));
         const Clock::time_point start = Clock::now();
@@ -970,7 +1165,12 @@ public:
                     pendingScenario = 0;
                 }
             }
-            if (scenario > 0) executeScenario(scenario);
+            int algorithm = 0;
+            {
+                std::lock_guard<std::mutex> lock(stateMutex);
+                algorithm = pendingScenarioAlgorithm;
+            }
+            if (scenario > 0) executeScenario(scenario, algorithm);
         }
     }
 
@@ -1106,8 +1306,8 @@ public:
         return true;
     }
 
-    void runScenario(int mode, int id) {
-        if (mode < 0 || mode > 1 || id < 1 || id > 4) {
+    void runScenario(int mode, int id, int algorithm) {
+        if (mode < 0 || mode > 1 || id < 1 || id > 4 || algorithm < 0 || algorithm > 1) {
             emit("error,unknown_mode_or_scenario");
             return;
         }
@@ -1124,6 +1324,7 @@ public:
         {
             std::lock_guard<std::mutex> lock(stateMutex);
             pendingScenario = id;
+            pendingScenarioAlgorithm = algorithm;
             const bool sourceModeChange = activeSourceMode.load() != mode;
             if ((scenarioHasRun.load() || sourceModeChange) &&
                 !restartInProgress.exchange(true)) {
@@ -1132,7 +1333,7 @@ public:
             }
         }
         stateChanged.notify_all();
-        emit(std::string("scenario_request,") + (mode == 1 ? "kUltraLow," : "kLow,") + std::to_string(id));
+        emit(std::string("scenario_request,") + (mode == 1 ? "kUltraLow," : "kLow,") + std::to_string(id) + ",algorithm=" + (algorithm == 1 ? "moonlight_reference" : "shared_scheduler"));
     }
 };
 
@@ -1164,8 +1365,8 @@ Diagnostic g_diag;
 
 extern "C" {
 EMSCRIPTEN_KEEPALIVE int diagInit() { return g_diag.init() ? 0 : -1; }
-EMSCRIPTEN_KEEPALIVE void diagRunScenario(int mode, int scenario) {
-    g_diag.runScenario(mode, scenario);
+EMSCRIPTEN_KEEPALIVE void diagRunScenario(int mode, int scenario, int algorithm) {
+    g_diag.runScenario(mode, scenario, algorithm);
 }
 }
 
