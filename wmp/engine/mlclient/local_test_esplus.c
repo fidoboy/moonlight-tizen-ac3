@@ -82,7 +82,6 @@ typedef struct {
     int ready_video;
     int prepare_done;
     int prepare_success;
-    int open_attempted;
     int started;
     int bound;
     int feeder_initialized;
@@ -842,7 +841,7 @@ static void teardown_player(local_esplus_test *test)
 
     if (test->player) {
         if (test->started) (void)wmp_esplus_adapter_stop(&test->adapter);
-        if (test->open_attempted) (void)wmp_esplus_adapter_close(&test->adapter);
+        (void)wmp_esplus_adapter_close(&test->adapter);
         if (test->api.destroy)
             (void)wmp_esplus_adapter_destroy(&test->adapter);
         test->player = NULL;
@@ -852,7 +851,6 @@ static void teardown_player(local_esplus_test *test)
         test->bound = 0;
     }
     if (test->api.library) wmp_esplus_close(&test->api);
-    test->open_attempted = 0;
     test->started = 0;
     test->prepared = 0;
     test->pending_audio_count = 0;
@@ -905,7 +903,6 @@ static void *worker_main(void *opaque)
         goto done;
     }
 
-    test->open_attempted = 1;
     result = wmp_esplus_adapter_open(&test->adapter);
     if (result.status != WMP_ESPLUS_CALL_SUCCESS) {
         set_error(test, "esplus_open_failed", result.raw_status);
@@ -1104,7 +1101,6 @@ int ml_local_esplus_test_start(
     g_test.ready_video = 0;
     g_test.prepare_done = 0;
     g_test.prepare_success = 0;
-    g_test.open_attempted = 0;
     g_test.started = 0;
     g_test.prepared = 0;
     g_test.pending_audio_count = 0;
