@@ -86,7 +86,6 @@ typedef struct {
     int open_attempted;
     int started;
     int bound;
-    int source_created;
     int feeder_initialized;
     int video_submitted;
     char error[192];
@@ -364,8 +363,7 @@ static int parse_video_description(const uint8_t *data, size_t size,
     return description->fps > 0 ? 0 : -1;
 }
 
-static int copy_indexed_stream(local_esplus_test *test,
-                               const uint8_t *source, size_t source_size,
+static int copy_indexed_stream(const uint8_t *source, size_t source_size,
                                const ml_local_esplus_packet_index *index,
                                size_t count, ml_local_test_stream stream,
                                uint8_t **owned_data,
@@ -982,13 +980,13 @@ static int validate_input(local_esplus_test *test,
          !validate_opus_head(audio_codec_data, audio_codec_data_size,
                              audio_channels))) return -6;
 
-    if (copy_indexed_stream(test, video_data, video_size, video_index,
+    if (copy_indexed_stream(video_data, video_size, video_index,
                             video_count, ML_LOCAL_TEST_VIDEO,
                             &test->video_data, &test->video_packets) != 0)
         return -7;
     test->video_size = video_size;
     test->video_count = video_count;
-    if (copy_indexed_stream(test, audio_data, audio_size, audio_index,
+    if (copy_indexed_stream(audio_data, audio_size, audio_index,
                             audio_count, ML_LOCAL_TEST_AUDIO,
                             &test->audio_data, &test->audio_packets) != 0)
         return -8;
