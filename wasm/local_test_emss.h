@@ -30,6 +30,9 @@ void ml_local_emss_test_stop(void);
 /* 0=idle, 1=starting, 2=running, 3=stopping, 4=finished, 5=failed. */
 int ml_local_emss_test_state(void);
 
+/* Copies the current asynchronous error into the caller's buffer. */
+size_t ml_local_emss_test_get_error(char *buffer, size_t capacity);
+
 #ifdef __cplusplus
 }
 #endif
