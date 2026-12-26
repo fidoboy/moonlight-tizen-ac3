@@ -525,6 +525,34 @@ cleanup:
   return success;
 }
 
+void TestOpusPreSkipAndPacketTrim() {
+  const OpusFixture fixture = MakeOpusFixture(6, 2);
+  DolbySoftwareDecoder decoder;
+  Check(decoder.InitializeOpus(
+      kSampleRate, fixture.config.channelCount, fixture.config.channelCount,
+      fixture.config.streams, fixture.config.coupledStreams, fixture.config.mapping,
+      DolbyOpusOutputLayout::FiveOne, 120),
+    "initialize Opus decoder with the fixture pre-skip");
+  decoder.SetUpmixEnabled(false);
+
+  std::vector<int16_t> firstPcm;
+  int firstSamples = 0;
+  Check(decoder.Decode(fixture.packets[0].data(),
+      static_cast<int>(fixture.packets[0].size()), firstPcm,
+      firstSamples, 0, 0), "decode first Opus packet with pre-skip");
+  Check(firstSamples == kFrameSamples - 120,
+    "OpusHead pre-skip must remove exactly 120 initial samples");
+
+  std::vector<int16_t> lastPcm;
+  int lastSamples = 0;
+  Check(decoder.Decode(fixture.packets[1].data(),
+      static_cast<int>(fixture.packets[1].size()), lastPcm,
+      lastSamples, 0, 172), "decode final Opus packet with discard padding");
+  Check(lastSamples == kFrameSamples - 172,
+    "packet discard padding must remove exactly 172 final samples");
+  decoder.Cleanup();
+}
+
 std::vector<std::vector<uint8_t>> RunDolbyTranscode(
   const OpusFixture& fixture, bool upmixEnabled, bool useBackSurround = false) {
   std::vector<std::vector<uint8_t>> encoded;
@@ -785,6 +813,7 @@ void TestEac3StereoUpmix() {
 int main() {
   av_log_set_level(AV_LOG_ERROR);
 
+  TestOpusPreSkipAndPacketTrim();
   TestPcmRoute(6);
   TestPcmRoute(8);
   TestEac3Route(6);
