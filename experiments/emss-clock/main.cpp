@@ -186,8 +186,13 @@ public:
     }
 
     void setTrackOpen(bool isVideo, bool open) {
-        if (isVideo) videoOpen.store(open);
-        else audioOpen.store(open);
+        if (isVideo) {
+            videoOpen.store(open);
+            if (!open) videoSessionReady.store(false);
+        } else {
+            audioOpen.store(open);
+            if (!open) audioSessionReady.store(false);
+        }
         stateChanged.notify_all();
     }
 
@@ -478,13 +483,19 @@ public:
         videoOpen.store(false);
         audioSessionReady.store(false);
         videoSessionReady.store(false);
-        sourceOpenCallbackDone = false;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            sourceOpenCallbackDone = false;
+        }
 
         if (!addAudioTrack() || !addVideoTrack()) return false;
 
         auto openRequest = source->Open([this](OperationResult result) {
-            sourceOpenCallbackResult = static_cast<int>(result);
-            sourceOpenCallbackDone = true;
+            {
+                std::lock_guard<std::mutex> lock(stateMutex);
+                sourceOpenCallbackResult = static_cast<int>(result);
+                sourceOpenCallbackDone = true;
+            }
             stateChanged.notify_all();
         });
         if (!openRequest) {
@@ -496,20 +507,35 @@ public:
         {
             std::unique_lock<std::mutex> lock(stateMutex);
             if (!stateChanged.wait_for(lock, std::chrono::seconds(10), [this] {
-                    return shutdown || (sourceOpen.load() && audioOpen.load() &&
-                        videoOpen.load() && audioSessionReady.load() &&
-                        videoSessionReady.load());
+                    return shutdown ||
+                        (sourceOpenCallbackDone &&
+                            sourceOpenCallbackResult != static_cast<int>(OperationResult::kSuccess)) ||
+                        (sourceOpen.load() && audioOpen.load() &&
+                            videoOpen.load() && audioSessionReady.load() &&
+                            videoSessionReady.load());
                 })) {
                 setWorkerError("source_or_track_open_timeout");
                 return false;
             }
             if (shutdown) return false;
+            if (sourceOpenCallbackDone &&
+                sourceOpenCallbackResult != static_cast<int>(OperationResult::kSuccess)) {
+                setWorkerError("source_open_callback_" +
+                    std::to_string(sourceOpenCallbackResult));
+                return false;
+            }
         }
 
-        playCallbackDone = false;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            playCallbackDone = false;
+        }
         auto playRequest = media.Play([this](OperationResult result) {
-            playCallbackResult = static_cast<int>(result);
-            playCallbackDone = true;
+            {
+                std::lock_guard<std::mutex> lock(stateMutex);
+                playCallbackResult = static_cast<int>(result);
+                playCallbackDone = true;
+            }
             stateChanged.notify_all();
         });
         if (!playRequest) {
@@ -535,18 +561,21 @@ public:
 
         initialized.store(true);
         restartInProgress.store(false);
-        emitWorkerReady.store(true);
         return true;
     }
 
-    std::atomic<bool> emitWorkerReady{false};
-
     bool closeForRestart() {
-        closeCallbackDone = false;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            closeCallbackDone = false;
+        }
         sourceClosed.store(false);
         auto closeRequest = source->Close([this](OperationResult result) {
-            closeCallbackResult = static_cast<int>(result);
-            closeCallbackDone = true;
+            {
+                std::lock_guard<std::mutex> lock(stateMutex);
+                closeCallbackResult = static_cast<int>(result);
+                closeCallbackDone = true;
+            }
             stateChanged.notify_all();
         });
         if (!closeRequest) {
@@ -773,6 +802,8 @@ public:
                 replacementAttached.load()) {
                 if (!registerTracksAndOpen()) {
                     initialized.store(false);
+                    replacementAttached.store(false);
+                    restartInProgress.store(false);
                     continue;
                 }
                 tracksConfigured = true;
