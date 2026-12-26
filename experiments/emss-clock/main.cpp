@@ -324,7 +324,7 @@ public:
 
         if (self->scenarioStartPending.exchange(false)) {
             const int id = self->startedScenarioId.load();
-            const char* jitter = id == 1 ? "0" : (id == 2 ? "2" : "4");
+            const char* jitter = id == 1 ? "0" : (id == 2 ? "8" : (id == 3 ? "16" : "24"));
             self->emit("scenario_start," + std::to_string(id) +
                 ",steps=" + std::to_string(self->startedScenarioSteps.load()) +
                 ",delivery_rate=1x,jitter_pattern=sinusoidal,jitter_amplitude_ms=" + jitter +
@@ -677,7 +677,7 @@ public:
     }
 
     bool buildScenario(int id) {
-        if (id < 1 || id > 3) return false;
+        if (id < 1 || id > 4) return false;
 
         steps.clear();
         size_t videoIndex = 0;
@@ -702,7 +702,7 @@ public:
         // zero-mean sinusoidal phase offset to wall-clock deadlines. Use 40
         // complete cycles across the exact first-to-last packet PTS span, so
         // the offset is zero at both endpoints. Media timestamps are untouched.
-        const int64_t amplitudeUs = id == 1 ? 0 : (id == 2 ? 2000 : 4000);
+        const int64_t amplitudeUs = id == 1 ? 0 : (id == 2 ? 8000 : (id == 3 ? 16000 : 24000));
         constexpr double kPi = 3.14159265358979323846;
         constexpr int kJitterCycles = 40;
         const int64_t timelineDurationUs = steps.back().scheduleUs;
@@ -1087,7 +1087,7 @@ public:
     }
 
     void runScenario(int id) {
-        if (id < 1 || id > 3) {
+        if (id < 1 || id > 4) {
             emit("error,unknown_scenario");
             return;
         }
