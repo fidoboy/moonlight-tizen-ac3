@@ -712,11 +712,11 @@ static int register_streams(local_esplus_test *test)
 
 static void teardown_player(local_esplus_test *test)
 {
-    if (test->feeder_initialized) {
+    if (__atomic_load_n(&test->feeder_initialized, __ATOMIC_ACQUIRE)) {
         (void)ml_local_test_feeder_stop(&test->feeder);
         (void)ml_local_test_feeder_join(&test->feeder);
         ml_local_test_feeder_destroy(&test->feeder);
-        test->feeder_initialized = 0;
+        __atomic_store_n(&test->feeder_initialized, 0, __ATOMIC_RELEASE);
     }
 
     if (test->player) {
@@ -748,6 +748,8 @@ static void *worker_main(void *opaque)
     ml_local_test_feeder_config feeder_config;
     int success = 0;
 
+    if (atomic_load_explicit(&test->stop_requested, memory_order_acquire))
+        goto done;
     memset(&test->api, 0, sizeof(test->api));
     memset(&test->adapter, 0, sizeof(test->adapter));
     memset(report, 0, sizeof(report));
@@ -841,7 +843,7 @@ static void *worker_main(void *opaque)
         set_error(test, "local_feeder_init_failed", -1);
         goto done;
     }
-    test->feeder_initialized = 1;
+    __atomic_store_n(&test->feeder_initialized, 1, __ATOMIC_RELEASE);
     if (ml_local_test_feeder_start(&test->feeder, &feeder_config) != 0) {
         set_error(test, "local_feeder_start_failed", -1);
         goto done;
@@ -885,7 +887,7 @@ static int validate_input(local_esplus_test *test,
                           size_t audio_codec_data_size, int audio_direct)
 {
     size_t i;
-    int64_t origin;
+    int64_t origin, maximum_pts;
     if (!audio_direct) return -2;
     if (audio_codec != 1 && audio_codec != 2) return -3;
     if (audio_channels != 2 && audio_channels != 6 && audio_channels != 8)
@@ -916,12 +918,20 @@ static int validate_input(local_esplus_test *test,
         return -9;
 
     origin = test->video_packets[0].pts_us;
-    for (i = 0; i < test->video_count; ++i)
+    maximum_pts = origin;
+    for (i = 0; i < test->video_count; ++i) {
         if (test->video_packets[i].pts_us < origin)
             origin = test->video_packets[i].pts_us;
-    for (i = 0; i < test->audio_count; ++i)
+        if (test->video_packets[i].pts_us > maximum_pts)
+            maximum_pts = test->video_packets[i].pts_us;
+    }
+    for (i = 0; i < test->audio_count; ++i) {
         if (test->audio_packets[i].pts_us < origin)
             origin = test->audio_packets[i].pts_us;
+        if (test->audio_packets[i].pts_us > maximum_pts)
+            maximum_pts = test->audio_packets[i].pts_us;
+    }
+    if (origin < 0 && maximum_pts > INT64_MAX + origin) return -13;
     test->timestamp_origin_us = origin;
 
     if (audio_codec == 2) {
