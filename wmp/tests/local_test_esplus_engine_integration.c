@@ -286,7 +286,8 @@ int main(int argc, char **argv)
     assert(atomic_load(&mock_video_info_count) == 1);
     assert(atomic_load(&mock_audio_info_count) == 1);
     assert(mock_first_audio_pts_ns == 0);
-    assert(mock_first_audio_duration_ns == 20000000ull);
+    assert(mock_first_audio_duration_ns ==
+           (audio_codec == 2 ? 20000000ull : 32000000ull));
     if (audio_codec == 2) {
         assert(mock_audio_codec_data_size == codec_data_size);
         assert(memcmp(mock_audio_codec_data, codec_data, codec_data_size) == 0);
