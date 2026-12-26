@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Generate the six local A/V test assets consumed by EMSS and ESPlus.
+
+Requires FFmpeg/FFprobe on PATH. The source MP4 is never modified. All
+intermediates live in a temporary directory outside res/ and are removed.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from decimal import Decimal, ROUND_HALF_UP
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_SOURCE = ROOT / "res" / "test_video" / "LFE-SBR.mp4"
+RES_DIR = ROOT / "res"
+
+
+def run(command: list[str], *, capture: bool = False) -> str:
+    if capture:
+        result = subprocess.run(command, check=True, text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
+        return result.stdout
+    subprocess.run(command, check=True)
+    return ""
+
+
+def probe_json(ffprobe: str, *args: str) -> dict[str, Any]:
+    output = run([ffprobe, "-v", "error", *args, "-of", "json"], capture=True)
+    try:
+        return json.loads(output)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"FFprobe devolvió JSON inválido: {exc}") from exc
+
+
+def parse_fraction(value: str | None, label: str) -> Fraction:
+    if not value or value in {"0/0", "N/A"}:
+        raise RuntimeError(f"No se pudo determinar {label} a partir del MP4")
+    try:
+        result = Fraction(value)
+    except (ValueError, ZeroDivisionError) as exc:
+        raise RuntimeError(f"Valor inválido para {label}: {value}") from exc
+    if result <= 0:
+        raise RuntimeError(f"Valor no positivo para {label}: {value}")
+    return result
+
+
+def ticks_to_us(value: Any, time_base: Fraction, label: str) -> int:
+    if value is None or value == "N/A":
+        raise RuntimeError(f"Falta {label} en un paquete de entrada")
+    exact = Fraction(int(value)) * time_base * 1_000_000
+    rounded = (Decimal(exact.numerator) / Decimal(exact.denominator)).to_integral_value(
+        rounding=ROUND_HALF_UP)
+    return int(rounded)
+
+
+def ffprobe_extradata_hex(stream: dict[str, Any]) -> bytes:
+    text = stream.get("extradata")
+    if not text:
+        raise RuntimeError("FFprobe no ha proporcionado extradata para la pista Opus")
+    chunks: list[str] = []
+    for line in text.splitlines():
+        match = re.match(r"^\s*[0-9a-fA-F]+:\s*((?:[0-9a-fA-F]{4}\s*)+)", line)
+        if match:
+            chunks.append(re.sub(r"\s+", "", match.group(1)))
+    if not chunks:
+        raise RuntimeError("No se pudo interpretar la extradata hexadecimal de Opus")
+    data = bytes.fromhex("".join(chunks))
+    if not data.startswith(b"OpusHead"):
+        raise RuntimeError("La extradata de Opus no comienza por OpusHead")
+    return data
+
+
+def packet_side_data(packet: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{str(k): v for k, v in item.items()}
+            for item in packet.get("side_data_list", [])]
+
+
+def extract_copy_stream(ffmpeg: str, source: Path, stream_index: int,
+                        destination: Path) -> None:
+    run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
+         "-map", f"0:{stream_index}", "-c", "copy", "-f", "data", str(destination)])
+
+
+def build_audio_asset(ffmpeg: str, ffprobe: str, source: Path, stream: dict[str, Any],
+                      codec: str, temp_dir: Path, output_name: str) -> tuple[Path, dict[str, Any]]:
+    stream_index = int(stream["index"])
+    time_base = parse_fraction(stream.get("time_base"), f"time_base de {codec}")
+    packet_info = probe_json(ffprobe, "-select_streams", str(stream_index),
+                             "-show_packets", "-show_entries",
+                             "packet=pts,dts,duration,size,flags,side_data_list", str(source))
+    source_packets = packet_info.get("packets", [])
+    if not source_packets:
+        raise RuntimeError(f"La pista {codec} no contiene paquetes")
+
+    payload = temp_dir / output_name
+    extract_copy_stream(ffmpeg, source, stream_index, payload)
+    media_size = payload.stat().st_size
+    expected_size = sum(int(packet["size"]) for packet in source_packets)
+    if media_size != expected_size:
+        raise RuntimeError(
+            f"La extracción {codec} no conserva los paquetes: FFprobe={expected_size} bytes, "
+            f"salida={media_size} bytes")
+
+    entries = []
+    offset = 0
+    for number, packet in enumerate(source_packets):
+        size = int(packet["size"])
+        if size <= 0:
+            raise RuntimeError(f"Paquete {number} de {codec} con tamaño no válido")
+        pts = ticks_to_us(packet.get("pts"), time_base, f"PTS {codec}[{number}]")
+        dts = ticks_to_us(packet.get("dts"), time_base, f"DTS {codec}[{number}]")
+        duration = ticks_to_us(packet.get("duration"), time_base,
+                               f"duración {codec}[{number}]")
+        entry = {"pos": offset, "size": size, "pts_us": pts, "dts_us": dts,
+                 "duration_us": duration, "flags": packet.get("flags", "")}
+        side_data = packet_side_data(packet)
+        if side_data:
+            entry["side_data"] = side_data
+        entries.append(entry)
+        offset += size
+
+    index: dict[str, Any] = {
+        "codec": codec,
+        "time_unit": "microseconds",
+        "media_size": media_size,
+        "packet_count": len(entries),
+        "source_stream_index": stream_index,
+        "source_time_base": str(time_base),
+        "sample_rate": int(stream.get("sample_rate", 0)),
+        "channels": int(stream.get("channels", 0)),
+        "channel_layout": stream.get("channel_layout"),
+        "initial_padding": int(stream.get("initial_padding", 0) or 0),
+        "start_pts": stream.get("start_pts"),
+        "packets": entries,
+    }
+    if codec == "opus":
+        opus_head = ffprobe_extradata_hex(stream)
+        index["codec_data_hex"] = opus_head.hex()
+        index["codec_data_size"] = len(opus_head)
+        if len(opus_head) >= 19:
+            index["opus_head"] = {
+                "version": opus_head[8],
+                "channels": opus_head[9],
+                "pre_skip": int.from_bytes(opus_head[10:12], "little"),
+                "input_sample_rate": int.from_bytes(opus_head[12:16], "little"),
+                "output_gain": int.from_bytes(opus_head[16:18], "little", signed=True),
+                "mapping_family": opus_head[18],
+            }
+            if opus_head[18] != 0 and len(opus_head) >= 21 + opus_head[9]:
+                index["opus_head"].update({
+                    "stream_count": opus_head[19],
+                    "coupled_count": opus_head[20],
+                    "channel_mapping": list(opus_head[21:21 + opus_head[9]]),
+                })
+    return payload, index
+
+
+def build_video_asset(ffmpeg: str, ffprobe: str, source: Path, stream: dict[str, Any],
+                      temp_dir: Path) -> tuple[Path, dict[str, Any]]:
+    stream_index = int(stream["index"])
+    source_frames = probe_json(
+        ffprobe, "-select_streams", str(stream_index), "-show_frames", "-show_entries",
+        "frame=best_effort_timestamp,pkt_duration,key_frame", str(source)).get("frames", [])
+    if not source_frames:
+        raise RuntimeError("FFprobe no ha encontrado frames de vídeo")
+
+    time_base = parse_fraction(stream.get("time_base"), "time_base del vídeo")
+    frame_rate = parse_fraction(stream.get("avg_frame_rate") or stream.get("r_frame_rate"),
+                                "cadencia media del vídeo")
+    frame_rate_int = max(1, int((Decimal(frame_rate.numerator) /
+                                Decimal(frame_rate.denominator)).to_integral_value(
+                                    rounding=ROUND_HALF_UP)))
+    raw_video = temp_dir / "LFE-SBR-video.h264"
+
+    # No B-frames: output access-unit order is also DTS order. passthrough
+    # preserves the source cadence; negate makes the test pattern black/white inverted.
+    run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
+         "-map", f"0:{stream_index}", "-an", "-vf", "negate", "-fps_mode", "passthrough",
+         "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+         "-bf", "0", "-g", str(frame_rate_int), "-keyint_min", str(frame_rate_int),
+         "-sc_threshold", "0", "-x264-params", "repeat-headers=1:annexb=1",
+         "-f", "h264", str(raw_video)])
+
+    output_packets = probe_json(ffprobe, "-f", "h264", "-framerate", str(frame_rate),
+                                "-show_packets", "-show_entries", "packet=size,flags",
+                                str(raw_video)).get("packets", [])
+    if len(output_packets) != len(source_frames):
+        raise RuntimeError(
+            f"El vídeo transformado contiene {len(output_packets)} paquetes, pero el original "
+            f"tiene {len(source_frames)} frames; no se puede establecer una correspondencia 1:1")
+
+    pts_values = [ticks_to_us(frame.get("best_effort_timestamp"), time_base,
+                              f"timestamp del frame {i}")
+                  for i, frame in enumerate(source_frames)]
+    if any(pts_values[i] > pts_values[i + 1] for i in range(len(pts_values) - 1)):
+        raise RuntimeError("La secuencia de frames decodificados no tiene PTS monótonos")
+
+    default_duration = int((Decimal(1_000_000 * frame_rate.denominator) /
+                            Decimal(frame_rate.numerator)).to_integral_value(
+                                rounding=ROUND_HALF_UP))
+    entries = []
+    offset = 0
+    for i, packet in enumerate(output_packets):
+        size = int(packet["size"])
+        if size <= 0:
+            raise RuntimeError(f"Paquete H.264 {i} con tamaño no válido")
+        if i + 1 < len(pts_values):
+            duration = pts_values[i + 1] - pts_values[i]
+        else:
+            raw_duration = source_frames[i].get("pkt_duration")
+            duration = (ticks_to_us(raw_duration, time_base, f"duración del frame {i}")
+                        if raw_duration not in (None, "N/A", 0, "0") else default_duration)
+        if duration <= 0:
+            raise RuntimeError(f"Duración no válida en el frame de vídeo {i}")
+        entries.append({"pos": offset, "size": size, "pts_us": pts_values[i],
+                        "dts_us": pts_values[i], "duration_us": duration,
+                        "flags": packet.get("flags", "")})
+        offset += size
+
+    media_size = raw_video.stat().st_size
+    if offset != media_size:
+        raise RuntimeError(f"Índice H.264 suma {offset} bytes, pero el fichero tiene {media_size}")
+    index = {
+        "codec": "h264", "time_unit": "microseconds", "media_size": media_size,
+        "packet_count": len(entries), "source_stream_index": stream_index,
+        "source_time_base": str(time_base), "width": int(stream["width"]),
+        "height": int(stream["height"]), "frame_rate": str(frame_rate),
+        "packets": entries,
+    }
+    return raw_video, index
+
+
+def write_json(path: Path, value: dict[str, Any]) -> None:
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def validate_audio_stream(stream: dict[str, Any], codec: str) -> None:
+    channels = int(stream.get("channels", 0))
+    sample_rate = int(stream.get("sample_rate", 0))
+    if channels != 6 or sample_rate != 48000:
+        raise RuntimeError(
+            f"La pista {codec} no es 5.1/48 kHz: {channels} canales, {sample_rate} Hz")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, default=DEFAULT_SOURCE,
+                        help="MP4 de origen (por defecto res/test_video/LFE-SBR.mp4)")
+    parser.add_argument("--ffmpeg", default=os.environ.get("FFMPEG", "ffmpeg"))
+    parser.add_argument("--ffprobe", default=os.environ.get("FFPROBE", "ffprobe"))
+    args = parser.parse_args()
+
+    ffmpeg = shutil.which(args.ffmpeg)
+    ffprobe = shutil.which(args.ffprobe)
+    if not ffmpeg or not ffprobe:
+        raise RuntimeError("Se necesitan ffmpeg y ffprobe disponibles en PATH")
+    source = args.source.resolve()
+    if not source.is_file():
+        raise RuntimeError(f"No existe el MP4 de origen: {source}")
+
+    metadata = probe_json(ffprobe, "-show_streams", "-show_format", "-show_data", str(source))
+    streams = metadata.get("streams", [])
+    videos = [s for s in streams if s.get("codec_type") == "video" and s.get("codec_name") == "h264"]
+    ac3s = [s for s in streams if s.get("codec_type") == "audio" and s.get("codec_name") == "ac3"]
+    opuss = [s for s in streams if s.get("codec_type") == "audio" and s.get("codec_name") == "opus"]
+    if len(videos) != 1 or len(ac3s) != 1 or len(opuss) != 1:
+        raise RuntimeError(
+            f"Se esperaba una pista H.264, una AC-3 y una Opus; encontradas: "
+            f"H.264={len(videos)}, AC-3={len(ac3s)}, Opus={len(opuss)}")
+    validate_audio_stream(ac3s[0], "AC-3")
+    validate_audio_stream(opuss[0], "Opus")
+
+    RES_DIR.mkdir(parents=True, exist_ok=True)
+    output_names = {
+        "video": "LFE-SBR-video.h264", "ac3": "LFE-SBR-audio.ac3",
+        "opus": "LFE-SBR-audio.opus", "video_index": "LFE-SBR-video-index.json",
+        "ac3_index": "LFE-SBR-ac3-index.json", "opus_index": "LFE-SBR-opus-index.json",
+    }
+    with tempfile.TemporaryDirectory(prefix="moonlight-local-test-media-") as temp_name:
+        temp_dir = Path(temp_name)
+        video_data, video_index = build_video_asset(ffmpeg, ffprobe, source, videos[0], temp_dir)
+        ac3_data, ac3_index = build_audio_asset(ffmpeg, ffprobe, source, ac3s[0],
+                                                "ac3", temp_dir, output_names["ac3"])
+        opus_data, opus_index = build_audio_asset(ffmpeg, ffprobe, source, opuss[0],
+                                                  "opus", temp_dir, output_names["opus"])
+        write_json(temp_dir / output_names["video_index"], video_index)
+        write_json(temp_dir / output_names["ac3_index"], ac3_index)
+        write_json(temp_dir / output_names["opus_index"], opus_index)
+
+        staged = {
+            "video": video_data, "ac3": ac3_data, "opus": opus_data,
+            "video_index": temp_dir / output_names["video_index"],
+            "ac3_index": temp_dir / output_names["ac3_index"],
+            "opus_index": temp_dir / output_names["opus_index"],
+        }
+        # Publish only after every stream and index has passed validation.
+        for key, name in output_names.items():
+            target = RES_DIR / name
+            shutil.copyfile(staged[key], target)
+            print(f"{target.relative_to(ROOT)}: {target.stat().st_size} bytes")
+
+    print("Generación completada. Los seis recursos finales están en res/.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (RuntimeError, subprocess.CalledProcessError, OSError, KeyError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        raise SystemExit(1)
