@@ -413,12 +413,21 @@ static int copy_indexed_stream(local_esplus_test *test,
 
 static int validate_opus_head(const uint8_t *data, size_t size, int channels)
 {
+    size_t i;
+    unsigned streams, coupled, coded_channels;
     if (!data || size < 19 || memcmp(data, "OpusHead", 8) != 0 ||
         data[8] == 0 || data[9] != channels)
         return 0;
-    if (data[18] == 0) return channels <= 2 && size == 19;
+    if (data[18] == 0) return channels == 2 && size == 19;
     if (data[18] != 1 || size != (size_t)(21 + channels)) return 0;
-    if (data[19] == 0 || data[20] >= data[19]) return 0;
+    streams = data[19];
+    coupled = data[20];
+    coded_channels = streams + coupled;
+    if (streams == 0 || coupled > streams || coded_channels > 255) return 0;
+    for (i = 0; i < (size_t)channels; ++i) {
+        if (data[21 + i] != 255 && data[21 + i] >= coded_channels)
+            return 0;
+    }
     return 1;
 }
 
@@ -1065,6 +1074,7 @@ int ml_local_esplus_test_start(
     }
 
     if (pthread_create(&g_test.worker, NULL, worker_main, &g_test) != 0) {
+        set_error(&g_test, "local_worker_create_failed", -11);
         cleanup_payloads(&g_test);
         atomic_store_explicit(&g_test.state, LOCAL_ESPLUS_FAILED, memory_order_release);
         atomic_store_explicit(&g_test.worker_finished, 1, memory_order_release);
