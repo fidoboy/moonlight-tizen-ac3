@@ -668,28 +668,25 @@ public:
                 }
             }
         } else if (id == 2) {
-            int64_t scheduleUs = 0;
+            // Burst probe: preserve each track's original timestamps, but do not
+            // pace calls between tracks. Only call order differs from scenario C.
             for (size_t i = 0; i < 6; ++i) {
                 const auto& packet = videoPackets[i];
-                steps.push_back({true, i, packet.pts, scheduleUs});
-                scheduleUs += ticksToUs(packet.duration);
+                steps.push_back({true, i, packet.pts, 0});
             }
             for (size_t i = 0; i < 3; ++i) {
                 const int64_t pts = static_cast<int64_t>(i) * kAudioPacketDurationTicks;
-                steps.push_back({false, i, pts, scheduleUs});
-                scheduleUs += kAudioDurationUs;
+                steps.push_back({false, i, pts, 0});
             }
         } else if (id == 3) {
-            int64_t scheduleUs = 0;
+            // Same nine packets as B, with audio/video call order reversed.
             for (size_t i = 0; i < 3; ++i) {
                 const int64_t pts = static_cast<int64_t>(i) * kAudioPacketDurationTicks;
-                steps.push_back({false, i, pts, scheduleUs});
-                scheduleUs += kAudioDurationUs;
+                steps.push_back({false, i, pts, 0});
             }
             for (size_t i = 0; i < 6; ++i) {
                 const auto& packet = videoPackets[i];
-                steps.push_back({true, i, packet.pts, scheduleUs});
-                scheduleUs += ticksToUs(packet.duration);
+                steps.push_back({true, i, packet.pts, 0});
             }
         } else {
             return false;
