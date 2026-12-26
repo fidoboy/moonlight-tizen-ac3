@@ -153,3 +153,29 @@ require("WMP_ESPLUS_SUBMIT_BACKPRESSURE" in esplus and
 require("native_packet.pts_ns" in esplus and
         "native_packet.duration_ns" in esplus,
         "ESPlus must preserve packet PTS and duration in its native packet ABI")
+
+
+# The production EMSS listeners and the mock harness share this event state.
+emss_events = (ROOT / "wasm/local_test_emss_lifecycle.h").read_text()
+emss_harness = (ROOT / "wasm/tests/local_test_emss_lifecycle_test.cpp").read_text()
+require('#include "local_test_emss_lifecycle.h"' in emss and
+        "EmssLifecycleEvents<SessionId> m_events" in emss,
+        "production EMSS callbacks must use the injectable lifecycle event seam")
+for event in ("source_opened", "source_closed", "track_opened",
+              "session_changed", "append_error"):
+    require(event in emss_events and event in emss_harness,
+            f"EMSS mock lifecycle event is not covered: {event}")
+require("test_callbacks_racing_close" in emss_harness and
+        "test_async_append_error_is_first_error_and_sticky" in emss_harness,
+        "EMSS harness must cover callback races and append errors")
+
+# The ESPlus harness includes the production core and drives its real static
+# callback/packet/teardown paths with mocked firmware-facing functions.
+esplus_harness = (ROOT / "wmp/tests/local_test_esplus_core_harness.c").read_text()
+require('#include "../engine/mlclient/local_test_esplus.c"' in esplus_harness,
+        "ESPlus core harness must compile the production implementation")
+for token in ("submit_packet(&g_test, &audio)", "callback_ready(",
+              "callback_prepared(", "callback_error(", "callback_conflict(",
+              "teardown_player(&g_test)", "ml_local_esplus_test_stop()"):
+    require(token in esplus_harness,
+            f"ESPlus production-core lifecycle path is not exercised: {token}")
