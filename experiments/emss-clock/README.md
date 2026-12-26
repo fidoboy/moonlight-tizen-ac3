@@ -31,6 +31,81 @@ change in the observable EMSS media clock. The amplitude values describe the
 deadline phase offset, not the direct difference between adjacent packet intervals.
 The actual interval modulation depends on the sinusoid's slope and the PTS spacing.
 
+## Moonlight comparison — source audit and experimental contract
+
+The comparison must model the implementation in the diagnostic branch's
+`wasm/wasmplayer.cpp` and `wasm/auddec.cpp`; it must not treat the current
+shared-worker schedule as a proxy for Moonlight.
+
+### Video reference policy (EMSS path)
+
+The current Moonlight video path initializes the following state in
+`MoonlightInstance::VidDecSetup`:
+
+- `s_frameDuration = 1 / redrawRate` (the negotiated redraw rate, not the
+  source packet timestamps).
+- `s_pktPts = 0`, `s_lastSec = 0`, and `s_ptsDiff = 0`.
+- `s_hasFirstFrame = false`.
+- `s_FramePacingEnabled = g_Instance->m_FramePacingEnabled`.
+
+For each decode unit, `VidDecSubmitDecodeUnit` establishes
+`s_firstAppend` on the first frame. When frame pacing is enabled, it computes
+`fromStart = now - s_firstAppend` and waits while
+`s_pktPts > fromStart - s_ptsDiff + 0.5 ms`. It sleeps for the remaining
+interval minus 1 ms when that interval exceeds 1 ms, then rechecks the
+monotonic clock. If `fromStart > s_lastSec + 1 s`, it advances
+`s_lastSec` by exactly one second and recalibrates
+`s_ptsDiff = fromStart - s_pktPts`. The video PTS advances by one
+`s_frameDuration` only after synchronous `AppendPacket()` succeeds.
+
+This policy therefore does not pace against the fixture's original PTS. It
+generates a nominal-rate video timeline from zero, waits only when early, and
+recalibrates its offset in one-second windows. The append operation is
+synchronous. The source PTS/DTS/duration remain packet metadata in the current
+WGT, so they must not be silently conflated with Moonlight's generated video
+PTS.
+
+### Audio reference policy (EMSS path)
+
+Moonlight audio has a separate `s_pktPts`, `s_firstAppend`,
+`s_hasFirstFrame`, and `s_estimatedAudioEnd`; its timeline starts at zero
+independently of video. For native AC-3/E-AC-3, packet duration is 32 ms and
+the packet PTS is advanced by 32 ms before the overflow decision. With audio
+sync enabled, a packet is dropped when
+`(now - audioFirstAppend) + 100 ms < estimatedAudioEnd`. Accepted packets
+are submitted with synchronous `AppendPacket()`, after which the estimated
+end becomes `max(estimatedAudioEnd, now - audioFirstAppend) + 32 ms`.
+Thus a dropped native Dolby packet consumes its PTS interval. The Opus paths
+have duration-specific differences; they must not be represented as native
+Dolby behavior without qualification.
+
+### What the comparison can and cannot establish
+
+A source-faithful reference arm must use independent video and audio timing
+origins, the video wait/recalibration policy above, the audio overflow rule,
+and synchronous appends. The shared-scheduler arm must retain the WGT's common
+epoch, merged A/V ordering, and asynchronous append API. These arms compare
+the complete submission policies, not just clock arithmetic: synchronous
+versus asynchronous append is a deliberate factor and must be recorded in the
+results.
+
+The fixture's H.264 packet metadata and synthetic 20 ms PCM packets are held
+constant across arms. The reference arm's generated per-track PTS policy is
+recorded separately from source PTS; the shared arm preserves source PTS.
+Consequently, a result can establish which complete policy behaves better
+with these controlled fixtures on the tested TV. It cannot, by itself, prove
+that a difference was caused only by the scheduler, nor that physical display
+or speaker output is better. The EMSS media clock and submission statistics
+are pipeline observations, not measurements of photons or acoustic output.
+
+The reference arm must not be implemented by simply running the existing
+merged `steps` loop with different deadlines: that would serialize audio
+behind video pacing and would not reproduce Moonlight's independent callback
+paths. It requires independently paced audio and video producers sharing the
+same source, with cancellation and completion coordinated before the next
+scenario. The comparison UI must select the algorithm separately from
+`kLow`/`kUltraLow` and scenario A–D.
+
 ## Video and audio fixtures
 
 The primary video fixture is the 600-access-unit H.264 Annex B stream in
