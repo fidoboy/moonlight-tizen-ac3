@@ -2100,9 +2100,17 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
         color: #ff4545;
     }
 }
+/* Drive the warning pulse by toggling classes in JavaScript. This avoids
+   relying on WebKit animation shorthand support on older Tizen releases. */
 #performance-stats .performance-stats-pill.is-tv-audio-incompatible {
-    -webkit-animation: performance-stats-tv-audio-warning-pulse 0.5s ease-in-out infinite alternate !important;
-    animation: performance-stats-tv-audio-warning-pulse 0.5s ease-in-out infinite alternate !important;
+    border-color: rgba(150, 150, 150, 0.20) !important;
+    background: transparent !important;
+    color: rgba(170, 170, 170, 0.28) !important;
+}
+#performance-stats .performance-stats-pill.is-tv-audio-incompatible.is-tv-audio-incompatible-on {
+    border-color: rgba(255, 65, 65, 0.95) !important;
+    background: rgba(210, 35, 35, 0.20) !important;
+    color: #ff4545 !important;
 }
 #performance-stats .performance-stats-tv-audio-warning {
     display: inline-flex;

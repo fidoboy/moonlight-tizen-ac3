@@ -25,6 +25,9 @@ namespace MoonlightWmpHost
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int GetEarcDriverStateDelegate(int port, out int state);
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int IsArcReceiverConnectedDelegate();
+
         [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
         private delegate int GetCustomBoolDelegate(
             [MarshalAs(UnmanagedType.LPStr)] string key, out byte value);
@@ -34,6 +37,7 @@ namespace MoonlightWmpHost
         private static IntPtr _hdmiControlHandle = IntPtr.Zero;
         private static IntPtr _soundManagerHandle = IntPtr.Zero;
         private static IntPtr _systemInfoHandle = IntPtr.Zero;
+        private static IntPtr _hdmiCecHandle = IntPtr.Zero;
 
         private static IntPtr OpenLibrary(ref IntPtr handle, string path)
         {
@@ -119,6 +123,24 @@ namespace MoonlightWmpHost
             catch { active = -1; return false; }
         }
 
+        private static bool TryGetArcReceiverConnected(out int connected)
+        {
+            connected = -1;
+            IntPtr handle = OpenLibrary(ref _hdmiCecHandle,
+                "/usr/lib/libhdmicec-api.so.0.18.18");
+            IsArcReceiverConnectedDelegate getter =
+                Resolve<IsArcReceiverConnectedDelegate>(handle, "cec_is_receiver_connected_in_arc_port");
+            if (getter == null) return false;
+            try
+            {
+                int result = getter();
+                if (result != 0 && result != 1) return false;
+                connected = result;
+                return true;
+            }
+            catch { connected = -1; return false; }
+        }
+
         private static bool TryGetSpeakerSelection(out int selection)
         {
             selection = -1;
@@ -164,9 +186,9 @@ namespace MoonlightWmpHost
 
         public static string QueryJson(int expectedChannels)
         {
-            int audioFormat, passThroughAvailable, earcEnabled, earcActive, speakerSelection;
+            int audioFormat, passThroughAvailable, earcEnabled, earcActive, arcReceiverConnected, speakerSelection;
             int sidAudioOutOptical, sidOptical, sidAudioOut;
-            bool hasAudioFormat, hasPassThrough = false, hasEarcEnabled, hasEarcActive, hasSpeakerSelection;
+            bool hasAudioFormat, hasPassThrough = false, hasEarcEnabled, hasEarcActive, hasArcReceiverConnected, hasSpeakerSelection;
             bool hasSidAudioOutOptical, hasSidOptical, hasSidAudioOut;
 
             lock (Gate)
@@ -179,11 +201,12 @@ namespace MoonlightWmpHost
                 {
                     hasEarcEnabled = false;
                     hasEarcActive = false;
+                    hasArcReceiverConnected = false;
                     hasSpeakerSelection = false;
                     hasSidAudioOutOptical = false;
                     hasSidOptical = false;
                     hasSidAudioOut = false;
-                    earcEnabled = earcActive = speakerSelection = -1;
+                    earcEnabled = earcActive = arcReceiverConnected = speakerSelection = -1;
                     sidAudioOutOptical = sidOptical = sidAudioOut = -1;
                 }
                 else
@@ -195,17 +218,19 @@ namespace MoonlightWmpHost
                     {
                         hasEarcEnabled = false;
                         hasEarcActive = false;
+                        hasArcReceiverConnected = false;
                         hasSpeakerSelection = false;
                         hasSidAudioOutOptical = false;
                         hasSidOptical = false;
                         hasSidAudioOut = false;
-                        earcEnabled = earcActive = speakerSelection = -1;
+                        earcEnabled = earcActive = arcReceiverConnected = speakerSelection = -1;
                         sidAudioOutOptical = sidOptical = sidAudioOut = -1;
                     }
                     else
                     {
                         hasEarcEnabled = TryGetAvocEarcEnabled(out earcEnabled);
                         hasEarcActive = TryGetEarcLinkState(out earcActive);
+                        hasArcReceiverConnected = TryGetArcReceiverConnected(out arcReceiverConnected);
                         hasSpeakerSelection = TryGetSpeakerSelection(out speakerSelection);
                         hasSidAudioOutOptical = TryGetFmsBool("TV_SID_AUDIO_OUT_OPTICAL", out sidAudioOutOptical);
                         hasSidOptical = TryGetFmsBool("TV_SID_OPTICAL", out sidOptical);
@@ -219,13 +244,14 @@ namespace MoonlightWmpHost
                 + "\"passThroughAvailable\":" + BoolOrNull(hasPassThrough, passThroughAvailable) + ","
                 + "\"avocEarcEnabled\":" + BoolOrNull(hasEarcEnabled, earcEnabled) + ","
                 + "\"earcLinkActive\":" + BoolOrNull(hasEarcActive, earcActive) + ","
+                + "\"arcReceiverConnected\":" + BoolOrNull(hasArcReceiverConnected, arcReceiverConnected) + ","
                 + "\"speakerSelection\":" + NumberOrNull(hasSpeakerSelection, speakerSelection) + ","
                 + "\"tvSidAudioOutOptical\":" + BoolOrNull(hasSidAudioOutOptical, sidAudioOutOptical) + ","
                 + "\"tvSidOptical\":" + BoolOrNull(hasSidOptical, sidOptical) + ","
                 + "\"tvSidAudioOut\":" + BoolOrNull(hasSidAudioOut, sidAudioOut) + ","
-                // The firmware exposes the route enum and FMS keys, but this
-                // build's static evidence does not prove which enum means optical.
-                // Keep the derived flag unknown until that mapping is validated.
+                // SpeakerSelection and optical feature keys are returned raw. The
+                // route enum is model/firmware-specific; do not infer optical selection
+                // until its value mapping is validated on the target TV.
                 + "\"opticalOutputSelected\":null"
                 + "}";
         }
