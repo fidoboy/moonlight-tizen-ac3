@@ -38,6 +38,7 @@
   var applicationBackendStartPromise = null;
   var applicationShutdownPromise = null;
   var localTestLifecycleLease = null;
+  var localTestLifecycleStarting = false;
   var localTestLeaseSequence = 0;
   var nativeHttpQueue = Promise.resolve();
   var nativeHttpIdentity = null;
@@ -2695,9 +2696,10 @@
       return applicationBackendStartPromise;
     },
     beginLocalTest: function() {
-      if (localTestLifecycleLease) {
-        return Promise.reject(makeError('a local-test WMP lifecycle is already active'));
+      if (localTestLifecycleLease || localTestLifecycleStarting) {
+        return Promise.reject(makeError('a local-test WMP lifecycle is already active or starting'));
       }
+      localTestLifecycleStarting = true;
       var applicationScoped;
       try {
         applicationScoped = requiresNativeOnlyApplicationBackend();
@@ -2714,7 +2716,7 @@
         return Promise.reject(makeError('WMP application ownership does not match the platform decision'));
       }
 
-      return global.ESPlusPlayerTransport.prepare().then(function(status) {
+      var startPromise = global.ESPlusPlayerTransport.prepare().then(function(status) {
         if (applicationScoped !== applicationLifetimeActive) {
           throw makeError('WMP ownership changed while preparing the local test');
         }
@@ -2738,6 +2740,13 @@
         }).then(function() {
           throw error;
         });
+      });
+      return startPromise.then(function(result) {
+        localTestLifecycleStarting = false;
+        return result;
+      }, function(error) {
+        localTestLifecycleStarting = false;
+        throw error;
       });
     },
     endLocalTest: function(lease) {
