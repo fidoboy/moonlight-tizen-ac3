@@ -848,11 +848,10 @@ public:
 
         std::thread videoProducer([&]() {
             Clock::time_point firstAppend{};
-            Clock::duration packetPts = Clock::duration::zero();
-            Clock::duration frameDuration =
-                std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / kVideoFps));
-            Clock::duration lastSec = Clock::duration::zero();
-            Clock::duration ptsDiff = Clock::duration::zero();
+            Seconds packetPts{0.0};
+            const Seconds frameDuration{1.0 / kVideoFps};
+            Seconds lastSec{0.0};
+            Seconds ptsDiff{0.0};
             bool hasFirstFrame = false;
             bool hasPreviousDelivery = false;
             Clock::time_point previousDeliveryTime{};
@@ -865,17 +864,18 @@ public:
                     firstAppend = now;
                     hasFirstFrame = true;
                 }
-                auto fromStart = now - firstAppend;
+                Seconds fromStart = std::chrono::duration_cast<Seconds>(now - firstAppend);
                 // Moonlight's 0.5 ms frame margin and final 1 ms spin window.
                 while (packetPts > fromStart - ptsDiff +
                         std::chrono::microseconds(500)) {
                     const auto waitTime = packetPts -
                         (fromStart - ptsDiff + std::chrono::microseconds(500));
                     if (waitTime > std::chrono::milliseconds(1)) {
-                        std::this_thread::sleep_for(waitTime - std::chrono::milliseconds(1));
+                        std::this_thread::sleep_for(std::chrono::duration_cast<std::chrono::microseconds>(
+                            waitTime - std::chrono::milliseconds(1)));
                     }
                     now = Clock::now();
-                    fromStart = now - firstAppend;
+                    fromStart = std::chrono::duration_cast<Seconds>(now - firstAppend);
                     if (isCancelled()) { cancelled.store(true); return; }
                 }
                 if (fromStart > lastSec + std::chrono::seconds(1)) {
@@ -886,7 +886,7 @@ public:
                     std::chrono::duration_cast<std::chrono::microseconds>(
                         now - (availabilityEpoch + std::chrono::microseconds(step.scheduleUs))).count());
                 const VideoPacket& sourcePacket = videoPackets[step.index];
-                const double generatedPts = std::chrono::duration<double>(packetPts).count();
+                const double generatedPts = packetPts.count();
                 samsung::wasm::ElementaryMediaPacket packet{
                     Seconds{generatedPts}, Seconds{generatedPts}, Seconds{1.0 / kVideoFps},
                     sourcePacket.keyframe, sourcePacket.size,
