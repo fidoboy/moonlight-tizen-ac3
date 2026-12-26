@@ -42,6 +42,7 @@ wmp_esplus_probe_result_e wmp_esplus_probe(
 {
     memset(api, 0, sizeof(*api));
     api->library = (void *)(uintptr_t)1;
+    api->destroy = (void *)(uintptr_t)1;
     api->selected_family = WMP_ESPLUS_FAMILY_ADD;
     if (report && capacity) snprintf(report, capacity, "mock ADD firmware");
     return WMP_ESPLUS_PROBE_OK;
