@@ -45,7 +45,7 @@ require("pthread_join(self->m_worker, nullptr)" in emss and
         "EMSS teardown must wait for worker and source-close notification")
 require("m_feeder.result < 0" in emss,
         "EMSS worker must propagate feeder submission failures")
-append_error = body(emss, "void setAppendError(", "void setTrackOpen(")
+append_error = body(emss, "void setAppendError(", "bool waitFor(")
 require("ml_local_test_feeder_stop(&m_feeder)" in append_error,
         "asynchronous EMSS append errors must interrupt pending feeder waits")
 for forbidden in ("StartStream(", "StartSessionV2(", "LiStartConnection("):
