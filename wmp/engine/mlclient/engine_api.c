@@ -828,6 +828,8 @@ void ml_engine_wait(void) {
 }
 
 void ml_engine_stop(void) {
+  /* Never unload the native image while the isolated ESPlus test worker remains alive. */
+  ml_local_esplus_test_stop();
   __atomic_store_n(&g_video_ready_latched, 0, __ATOMIC_RELEASE);
   ml_engine_set_performance_stats_enabled(0);
   MLT("ml_engine_stop phase=begin started=%d reason=host_stop_request", g_started);
