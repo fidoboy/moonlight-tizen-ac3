@@ -118,7 +118,7 @@ else:
 generator = (ROOT / "scripts/generate-local-test-media.py").read_text()
 require('"discard_padding_samples"' in generator and
         '"coded_duration_us": coded_duration' in generator and
-        "valid_duration = coded_duration -" in generator,
+        "valid_duration = coded_duration_us -" in generator,
         "generated packet duration must exclude codec end-trimming without losing coded duration")
 require("packet->stream == ML_LOCAL_TEST_VIDEO ? packet->dts_us : packet->pts_us" in feeder,
         "feeder must schedule video by DTS and audio by PTS")
