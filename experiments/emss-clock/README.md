@@ -3,26 +3,33 @@
 This is an isolated Samsung Tizen WASM Player experiment. It does not link Moonlight,
 ESPlus Player, WMP, network streaming, or Moonlight's pacing/synchronization code.
 
-## Test matrix
+## Test matrix — sensitivity threshold
 
-- A — uniform delivery (1×): the reference schedule, with no intentional timing
-  modulation.
-- B — mild variation: the same 1,100 packets use a sinusoidal wall-clock deadline
-  offset with ±2 ms amplitude and a 250 ms period.
-- C — stronger variation: identical to B except for a ±4 ms amplitude.
+- A — uniform delivery (1×): no intentional timing modulation.
+- B — sinusoidal wall-clock deadline offset, ±8 ms.
+- C — sinusoidal wall-clock deadline offset, ±16 ms.
+- D — sinusoidal wall-clock deadline offset, ±24 ms.
 
-All three scenarios retain a 1× average delivery rate. The sinusoidal offset
+All four scenarios retain a 1× average delivery rate. The sinusoidal offset
 completes 40 cycles across the exact first-to-last packet PTS span (approximately
-249.83 ms per cycle), returning to zero at both endpoints. The selected amplitudes
-change only worker wall-clock deadlines; PTS, DTS, duration, keyframe flags,
+249.83 ms per cycle), returning to zero at both endpoints. The selected amplitude
+changes only worker wall-clock deadlines; PTS, DTS, duration, keyframe flags,
 payloads and packet order remain identical. The implementation rejects a schedule
 if modulation would make deadlines non-monotonic.
 
 Each scenario uses a fresh EMSS source and submits the same 600 video and 500 audio
 packets in the same interleaved PTS order. The nominal deadline for each packet is
-derived from its original PTS relative to scenario start; B and C add a sinusoidal
-phase offset to that deadline. PTS, DTS, duration, keyframe flags and payloads are
-never scaled or rewritten.
+derived from its original PTS relative to scenario start; B, C and D add a
+sinusoidal phase offset to that deadline. PTS, DTS, duration, keyframe flags and
+payloads are never scaled or rewritten.
+
+The purpose is to increase the magnitude of delivery-cadence variation while
+holding the average rate and media timeline constant, then look for a reproducible
+change in the observable EMSS media clock. The amplitude values describe the
+deadline phase offset, not the direct difference between adjacent packet intervals.
+The actual interval modulation depends on the sinusoid's slope and the PTS spacing.
+
+## Video and audio fixtures
 
 The primary video fixture is the 600-access-unit H.264 Annex B stream in
 `media/test-video-1080p-5994.h264`. The accompanying
@@ -32,14 +39,44 @@ The WGT preloads both files into its virtual filesystem. The worker validates pa
 count, contiguous byte ranges, file size and the ten keyframe flags, then generates
 the synthetic PCM fixture. Fixture loading, manifest parsing and PCM generation are
 kept off the main thread.
-The video track is configured as `avc1.64002a`, 1920×1080, 60 fps (the source cadence
-is 60000/1001, approximately 59.94 fps), hardware decoding, layer 1. Packet PTS,
-DTS and duration are passed to EMSS as exact rational-timebase conversions; each
-packet points to its own Annex B access-unit byte range. No MP4 demuxing occurs on
-the TV.
+
+**The TV does not demux or play the MP4 container.** The MP4 was used offline to
+extract the H.264 elementary stream and derive the packet manifest. At runtime the
+worker reads the raw Annex B H.264 file and submits each access unit directly to
+EMSS as an `ElementaryMediaPacket`. The manifest supplies byte offset, byte size,
+PTS, DTS, duration and keyframe status. The packet data pointer is
+`videoSample.data() + offset`, and the packet size is the manifest size. The
+H.264 access units are therefore submitted individually, not as one complete
+bitstream blob and not as MP4 samples with AVCC length prefixes.
+
+The video track is configured as `video/mp4; codecs="avc1.64002a"`,
+hardware decoding, 1920×1080, 60 fps (the source cadence is 60000/1001,
+approximately 59.94 fps), layer 1. The H.264 data itself is Annex B; the MIME
+string identifies the codec/profile for the EMSS track configuration. Packet PTS,
+DTS and duration are converted from the manifest's 1/60000 timebase to seconds
+when each `ElementaryMediaPacket` is constructed. The ten IDR access units are
+marked as keyframes.
 
 Audio remains synthetic stereo S16 PCM generated in memory at 48 kHz, in 20 ms
-packets. AC3 is intentionally not used in this first video-focused phase.
+packets. AC3 is intentionally not used in this experiment.
+
+## Packet submission path
+
+1. On startup, the worker loads `/test-video-1080p-5994.h264` and
+   `/video_manifest.csv` from the WGT virtual filesystem.
+2. It validates all 600 manifest entries and stores the access-unit metadata.
+3. For each video step, it constructs an `ElementaryMediaPacket` with that
+   access unit's payload pointer, size, PTS, DTS, duration, keyframe flag,
+   dimensions, frame rate, layer and current video session ID.
+4. It calls `videoTrack.AppendPacketAsync(packet)` on the worker pthread.
+5. The same worker interleaves audio packet submissions according to PTS order,
+   using `audioTrack.AppendPacketAsync(packet)`.
+
+The 600 video access units and 500 audio packets are interleaved into one ordered
+schedule. The video packets are not decoded by the application; EMSS receives the
+compressed H.264 access units and performs the configured hardware decode and
+media-element rendering pipeline. The application controls when each packet is
+submitted. This is a raw elementary-stream feeding test, not an MP4 playback test.
 
 ## Threading architecture
 
@@ -63,18 +100,17 @@ uses `AppendPacketAsync()` from the worker. The worker does not call JavaScript,
 write stdout, update the DOM, or query `GetCurrentTime()` per packet.
 
 The main thread performs lightweight lifecycle polling every 5 ms and samples
-`GetCurrentTime()` at a 10 ms target interval while playback is initialized. Both
-are timer-driven and therefore best-effort; the CSV timestamps each sample so the
-actual interval can be verified rather than assumed. The faster sampling is intended
-to test whether the media clock exposes timing variation at the 4 Hz modulation
-frequency; it does not presume that the API's returned clock has millisecond
-resolution. The CSV stores every sample. This clock is a pipeline-clock observation, not a measurement of physical
-display or speaker output. Synchronous append acceptance/errors are scenario-specific.
+`GetCurrentTime()` at a 10 ms target interval while playback is initialized.
+Both are timer-driven and therefore best-effort; the CSV timestamps each sample
+so the actual interval can be verified rather than assumed. The CSV stores every
+sample. This clock is a pipeline-clock observation, not a measurement of physical
+display or speaker output.
+
 The worker reports mean and maximum delivery-deadline lateness, plus aggregate
 absolute interval error between actual consecutive packet-submission instants and
 the corresponding consecutive scheduled deadlines. Interval-error mean, RMS,
-maximum, p95 and p99 are reported. These metrics quantify how faithfully the worker
-realized the requested schedule; they do not measure decoder or presentation
+maximum, p95 and p99 are reported. These metrics quantify how faithfully the
+worker realized the requested schedule; they do not measure decoder or presentation
 latency. They also let the results distinguish intentional sinusoidal modulation
 from additional scheduler error. No per-packet log entries are emitted. Track
 `OnAppendError()` callbacks are asynchronous, so the CSV reports their cumulative
@@ -95,20 +131,14 @@ the source. The worker resumes track registration only after the replacement sou
 has been attached and has reached the closed state. Further button presses during
 replacement overwrite the pending scenario; the most recent request runs next.
 
-All three scenarios submit the same ten-second media timeline over approximately
-ten seconds. After the final packet submission, every scenario waits a further five
-seconds without appending packets. During the run and post-submission interval, the
-main thread samples GetCurrentTime() every 50 ms. The CSV marks scenario start,
-jitter amplitude and cycle count, end of packet submission, observation completion,
-deadline-lateness aggregates and append results. This permits comparison of clock
-response against the imposed timing modulation. Do not start another scenario until
-the current scenario reports scenario_end; doing so cancels the current run and its
-observation interval.
-
-The experiment deliberately does not emit one log line per packet, so logging and
-DOM updates are removed from the packet-delivery path. The delivery-rate variants
-change only worker wall-clock deadlines; all packet timestamps and media data remain
-identical.
+All four scenarios submit the same ten-second media timeline over approximately
+ten seconds. After the final packet submission, every scenario waits a further
+five seconds without appending packets. During the run and post-submission interval,
+the main thread samples `GetCurrentTime()` at a 10 ms target interval. The CSV
+marks scenario start, modulation amplitude and cycle count, end of packet
+submission, observation completion, deadline-lateness aggregates and append
+results. Do not start another scenario until the current scenario reports
+`scenario_end`; doing so cancels the current run and its observation interval.
 
 ## Build and TV procedure
 
@@ -117,10 +147,10 @@ The dedicated GitHub Actions workflow uses the existing
 WGT. It does not invoke or modify the Moonlight build/release workflows.
 
 Install the WGT on a Samsung TV with WASM Player support. Launch the app, wait for
-the worker-based setup to complete, run A, B and C separately, then exit with the Exit
-button or remote Back key. The complete log is written automatically to private app
-storage. Record the TV model, Tizen version and WASM Player API version alongside
-the CSV.
+the worker-based setup to complete, run A, B, C and D separately, then exit with
+the Exit button or remote Back key. The complete log is written automatically to
+private app storage. Record the TV model, Tizen version and WASM Player API version
+alongside the CSV.
 
 ## Retrieving diagnostics from the TV
 
