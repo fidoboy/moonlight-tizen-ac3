@@ -276,8 +276,9 @@ int  ml_engine_stun(char **external_ipv4);
 int  ml_engine_wake_on_lan(const char *mac_address);
 int  ml_engine_probe_host_ipv4(const char *address, int port, int timeout_ms);
 
-/* Isolated local A/V test. It is rejected while a Moonlight session is active.
- * Start input buffers and index arrays are copied before the call returns.
+/* Isolated local A/V test. Input buffers and index arrays are copied before
+ * the call returns. -100 means a Moonlight session is active; other negative
+ * results are documented in local_test_esplus.h.
  */
 int ml_engine_local_esplus_test_start(
     const uint8_t *video_data, size_t video_size,
