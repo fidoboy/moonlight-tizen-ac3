@@ -14,7 +14,8 @@ root = pathlib.Path(sys.argv[1])
 output = pathlib.Path(sys.argv[2])
 streams = [
     ("video", "LFE-SBR-video-index.json", "h264", "LFE-SBR-video.h264"),
-    ("audio", "LFE-SBR-ac3-index.json", "ac3", "LFE-SBR-audio.ac3"),
+    ("audio_ac3", "LFE-SBR-ac3-index.json", "ac3", "LFE-SBR-audio.ac3"),
+    ("audio_opus", "LFE-SBR-opus-index.json", "opus", "LFE-SBR-audio.opus"),
 ]
 lines = ['#include "local_test_esplus.h"', '#include <stddef.h>']
 for name, index_name, codec, media_name in streams:
@@ -43,6 +44,23 @@ for name, index_name, codec, media_name in streams:
         raise SystemExit(f"index does not cover media: {index_name}")
     lines.append("};")
     lines.append(f"static const size_t fixture_{name}_count = sizeof(fixture_{name}_index) / sizeof(fixture_{name}_index[0]);")
+opus_index = json.loads((root / "res" / "LFE-SBR-opus-index.json").read_text())
+opus_head = bytes.fromhex(opus_index["codec_data_hex"])
+if not opus_head.startswith(b"OpusHead") or len(opus_head) != opus_index["codec_data_size"]:
+    raise SystemExit("invalid OpusHead fixture")
+if opus_index["opus_head"]["pre_skip"] != int.from_bytes(opus_head[10:12], "little"):
+    raise SystemExit("OpusHead pre-skip metadata mismatch")
+last = opus_index["packets"][-1]
+discard = int(last.get("discard_padding_samples", 0))
+expected_duration = last["coded_duration_us"] - round(
+    discard * 1_000_000 / opus_index["sample_rate"])
+if discard <= 0 or last["duration_us"] != expected_duration:
+    raise SystemExit("Opus final packet duration does not apply discard padding")
+lines.append("static const unsigned char fixture_opus_head[] = {")
+for start in range(0, len(opus_head), 12):
+    lines.append("    " + ", ".join(str(value) for value in opus_head[start:start + 12]) + ",")
+lines.append("};")
+lines.append("static const size_t fixture_opus_head_size = sizeof(fixture_opus_head);")
 output.write_text("\n".join(lines) + "\n")
 PY
 
@@ -66,5 +84,7 @@ cc -std=c11 -Wall -Wextra -Werror -shared -fPIC -DFAKE_ECORE_CORE \
 cc -std=c11 -Wall -Wextra -Werror -shared -fPIC -DFAKE_ECORE_WL2 \
   "$ROOT/wmp/tests/local_test_esplus_fake_ecore.c" -o "$TMP/libecore_wl2.so.1"
 
-LD_LIBRARY_PATH="$TMP${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-  "$TMP/esplus-engine-integration" "$ROOT"
+for codec in ac3 opus; do
+  LD_LIBRARY_PATH="$TMP${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    "$TMP/esplus-engine-integration" "$ROOT" "$codec"
+done
