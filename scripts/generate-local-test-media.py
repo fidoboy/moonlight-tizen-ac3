@@ -84,6 +84,31 @@ def packet_side_data(packet: dict[str, Any]) -> list[dict[str, Any]]:
             for item in packet.get("side_data_list", [])]
 
 
+def packet_valid_duration_us(coded_duration_us: int,
+                             side_data: list[dict[str, Any]],
+                             sample_rate: int, label: str) -> tuple[int, int]:
+    """Return presentation duration and end-trim sample count for one packet."""
+    discard_padding = sum(
+        int(item.get("discard_padding", 0) or 0)
+        for item in side_data
+        if item.get("side_data_type") == "Skip Samples"
+    )
+    if discard_padding == 0:
+        return coded_duration_us, 0
+    if sample_rate <= 0 or coded_duration_us <= 0 or (
+        discard_padding * 1_000_000 >= coded_duration_us * sample_rate
+    ):
+        raise RuntimeError(
+            f"Recorte final no válido en {label}: "
+            f"{discard_padding} muestras para {coded_duration_us} us")
+    valid_duration = coded_duration_us - (
+        discard_padding * 1_000_000 + sample_rate // 2
+    ) // sample_rate
+    if valid_duration <= 0:
+        raise RuntimeError(f"Duración presentada no positiva en {label}")
+    return valid_duration, discard_padding
+
+
 def extract_copy_stream(ffmpeg: str, source: Path, stream_index: int,
                         destination: Path) -> None:
     run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
@@ -139,22 +164,10 @@ def build_audio_asset(ffmpeg: str, ffprobe: str, source: Path, stream: dict[str,
         dts = ticks_to_us(packet.get("dts"), time_base, f"DTS {codec}[{number}]")
         coded_duration = ticks_to_us(packet.get("duration"), time_base,
                                      f"duración {codec}[{number}]")
-        duration = coded_duration
         side_data = packet_side_data(packet)
-        discard_padding = sum(
-            int(item.get("discard_padding", 0) or 0)
-            for item in side_data
-            if item.get("side_data_type") == "Skip Samples"
-        )
         sample_rate = int(stream.get("sample_rate", 0) or 0)
-        if discard_padding:
-            if sample_rate <= 0 or discard_padding * 1000000 >= coded_duration * sample_rate:
-                raise RuntimeError(
-                    f"Recorte final no válido en {codec}[{number}]: "
-                    f"{discard_padding} muestras para {coded_duration} us")
-            duration = coded_duration - (
-                discard_padding * 1000000 + sample_rate // 2
-            ) // sample_rate
+        duration, discard_padding = packet_valid_duration_us(
+            coded_duration, side_data, sample_rate, f"{codec}[{number}]")
         entry = {"pos": offset, "size": size, "pts_us": pts, "dts_us": dts,
                  "duration_us": duration, "coded_duration_us": coded_duration,
                  "flags": packet.get("flags", "")}
