@@ -129,7 +129,7 @@ def transcode_audio_asset(ffmpeg: str, source: Path, stream: dict[str, Any],
     else:
         # Vibeshine does not apply the Dolby high-quality bitrate setting to Opus.
         # Leave bitrate unset so libopus uses its native multistream default.
-        command += ["-mapping_family", "1", "-frame_duration", "20"]
+        command += ["-mapping_family", "1", "-frame_duration", "5"]
     command += ["-f", "matroska", str(destination)]
     run(command)
 
