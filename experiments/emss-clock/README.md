@@ -7,13 +7,17 @@ ESPlus Player, WMP, network streaming, or Moonlight's pacing/synchronization cod
 
 - A — full real-time fixture: all 600 real H.264 access units and 500 synthetic PCM
   packets are interleaved by PTS and scheduled against a monotonic wall-clock timeline.
-- B — burst, video before audio: the first six real video packets are appended
-  consecutively, followed immediately by the first three audio packets.
-- C — burst, audio before video: the same three audio and six video packets are
-  appended consecutively in the reverse track order. B and C preserve all original
-  per-packet timestamps and payloads; neither scenario waits between calls. They
-  isolate API call order from wall-clock pacing and are short ordering probes, not
-  sustained-playback tests.
+- B — video-first startup burst: the first six real video packets are appended
+  consecutively, followed immediately by the first three audio packets. The remaining
+  packets are then sent for the full fixture duration using a shared PTS-ordered schedule.
+- C — audio-first startup burst: the same three audio and six video packets are
+  appended consecutively in the reverse track order. The remaining packets use exactly
+  the same PTS order and pacing as B. Both scenarios send all 600 video access units
+  and all 500 audio packets (1,100 appends total), preserving every packet's original
+  PTS, DTS, duration and payload. Only the order of the first nine API calls differs.
+  The paced tail is rebased to the instant the initial burst finishes, with relative
+  deadlines derived from the first tail packet's PTS; this avoids a catch-up burst
+  after the initial calls.
 
 The primary video fixture is the 600-access-unit H.264 Annex B stream in
 `media/test-video-1080p-5994.h264`. The accompanying
@@ -56,7 +60,11 @@ write stdout, update the DOM, or query `GetCurrentTime()` per packet.
 The main thread performs only lightweight lifecycle polling, samples
 `GetCurrentTime()` once per second while playback is initialized, and reports
 aggregated append results after each scenario. This clock is a pipeline-clock
-observation, not a measurement of physical display or speaker output.
+observation, not a measurement of physical display or speaker output. Synchronous
+append acceptance/errors are scenario-specific. Track `OnAppendError()` callbacks
+are asynchronous, so the CSV reports their cumulative observed count and last
+observed error at summary time; that snapshot is not a guaranteed final count for
+the scenario and must not be attributed to an individual scenario.
 
 Source creation, `SetListener()`, `SetSrc()`, source detachment and replacement
 remain on the main thread. Track registration, `Open()`, `Play()`, packet delivery
@@ -71,11 +79,13 @@ the source. The worker resumes track registration only after the replacement sou
 has been attached and has reached the closed state. Further button presses during
 replacement overwrite the pending scenario; the most recent request runs next.
 
-B and C are deliberately short ordering probes (six video packets and three audio
-packets), not sustained-playback tests. A is the sustained ten-second interleaved
-test. The CSV records scenario lifecycle, once-per-second pipeline-clock samples,
-and aggregate packet-append results. It deliberately does not emit one log line per
-packet, so logging and DOM updates are removed from the packet-delivery path.
+A is the ten-second interleaved reference. B and C are also full-duration
+playback tests: each begins with the same nine-packet burst, differing only in whether
+video or audio calls come first, and then continues with the identical PTS-ordered,
+paced remainder. This makes the initial call order the only designed difference
+between B and C. The CSV records scenario lifecycle, once-per-second pipeline-clock
+samples, and aggregate packet-append results. It deliberately does not emit one log
+line per packet, so logging and DOM updates are removed from the packet-delivery path.
 
 ## Build and TV procedure
 
