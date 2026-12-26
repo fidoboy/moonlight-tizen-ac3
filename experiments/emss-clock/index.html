@@ -101,9 +101,13 @@ function diagLog(line) {
   log.textContent += text + "\n";
   log.scrollTop = log.scrollHeight;
   if (text.indexOf("architecture,") === 0)
-    setStatus("Worker-based EMSS diagnostic ready. Log: " + diagnosticFilePath);
+    setStatus("Worker-based EMSS diagnostic initialized; preparing fixtures and source. Log: " + diagnosticFilePath);
+  else if (text.indexOf("video_fixture,") === 0)
+    setStatus("Fixtures ready; preparing EMSS source. Log: " + diagnosticFilePath);
   else if (text.indexOf("scenario_start,") === 0)
     setStatus("Running scenario " + text.split(",")[1] + " on worker thread.");
+  else if (text.indexOf("worker_error,") === 0)
+    setStatus("Worker error: " + text.substring("worker_error,".length));
 }
 function runScenarioButton(id) {
   var label = id === 1 ? "A" : (id === 2 ? "B" : "C");
