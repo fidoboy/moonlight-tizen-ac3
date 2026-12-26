@@ -840,7 +840,7 @@ static void teardown_player(local_esplus_test *test)
     }
 
     if (test->player) {
-        if (test->started) (void)wmp_esplus_adapter_stop(&test->adapter);
+        (void)wmp_esplus_adapter_stop(&test->adapter);
         (void)wmp_esplus_adapter_close(&test->adapter);
         if (test->api.destroy)
             (void)wmp_esplus_adapter_destroy(&test->adapter);
