@@ -875,7 +875,7 @@ function renderTvAudioCompatibilityPresentation() {
   Array.prototype.forEach.call(pills, function(pill) {
     pill.classList.toggle('is-tv-audio-incompatible', wrong && pill.getAttribute('data-pill') === warningPillName);
   });
-39596  var elements = performanceStatsOverlayElements;
+  var elements = performanceStatsOverlayElements;
   if (elements && elements.tvAudioWarning) {
     var display = wrong ? 'inline-flex' : 'none';
     elements.tvAudioWarning.style.display = display;
