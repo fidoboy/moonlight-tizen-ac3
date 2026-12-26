@@ -26,7 +26,7 @@ extern "C" {
  * accept compressed packets directly; -10 EMSS unavailable; -11 invalid
  * channel layout; -12 selected decoding mode unavailable on this API level;
  * -13 source creation; -14 source listener; -15 media attachment;
- * -16 feeder initialization; -17 worker creation.
+ * -16 feeder initialization; -17 worker creation; -19 incompatible Opus route.
  */
 int ml_local_emss_test_start(
     const uint8_t *video_data, size_t video_size, const char *video_index_json,
