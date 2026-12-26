@@ -38,7 +38,6 @@ constexpr int kAudioFrames = 960;
 constexpr size_t kAudioPacketCount = 500;
 constexpr int64_t kVideoTimeScale = 60000;
 constexpr int64_t kAudioPacketDurationTicks = 1200;
-constexpr int64_t kAudioDurationUs = 20000;
 constexpr int kVideoWidth = 1920;
 constexpr int kVideoHeight = 1080;
 constexpr int kVideoFps = 60;
