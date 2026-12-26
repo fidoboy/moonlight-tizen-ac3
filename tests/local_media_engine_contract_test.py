@@ -45,6 +45,9 @@ require("pthread_join(self->m_worker, nullptr)" in emss and
         "EMSS teardown must wait for worker and source-close notification")
 require("m_feeder.result < 0" in emss,
         "EMSS worker must propagate feeder submission failures")
+append_error = body(emss, "void setAppendError(", "void setTrackOpen(")
+require("ml_local_test_feeder_stop(&m_feeder)" in append_error,
+        "asynchronous EMSS append errors must interrupt pending feeder waits")
 for forbidden in ("StartStream(", "StartSessionV2(", "LiStartConnection("):
     require(forbidden not in emss,
             f"EMSS local test must not call {forbidden}")
@@ -64,6 +67,13 @@ for operation in ("wmp_esplus_adapter_bind(", "wmp_esplus_adapter_open(",
 require("ml_local_test_feeder_stop(&g_test.feeder)" in esplus and
         "pthread_join(g_test.worker, NULL)" in esplus,
         "ESPlus stop must interrupt feeder and join its worker")
+error_handler = body(esplus, "static void set_error(", "static int wait_for(")
+require("ml_local_test_feeder_stop(&test->feeder)" in error_handler,
+        "asynchronous ESPlus errors must interrupt pending feeder waits")
+require("callbacks_inflight" in esplus and
+        "while (atomic_load_explicit(&test->callbacks_inflight" in esplus and
+        "callback_leave(test)" in esplus,
+        "ESPlus teardown must quiesce in-flight callbacks before destroying player state")
 teardown = body(esplus, "static void teardown_player(", "static void *worker_main(")
 ordered = [
     "ml_local_test_feeder_stop(", "ml_local_test_feeder_join(",
