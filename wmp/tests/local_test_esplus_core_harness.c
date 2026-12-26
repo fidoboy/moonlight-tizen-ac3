@@ -133,6 +133,16 @@ static void test_prepare_and_error_callbacks_are_generation_scoped(void)
     assert(strcmp(g_test.error, "esplus_native_error") == 0);
 }
 
+static void test_late_prepare_callback_after_stop_is_ignored(void)
+{
+    reset_test_state();
+    atomic_store(&g_test.stop_requested, 1);
+    callback_prepared(true, (void *)(uintptr_t)42);
+    assert(g_test.prepare_done == 0);
+    assert(g_test.prepare_success == 0);
+    assert(atomic_load(&g_test.callbacks_inflight) == 0);
+}
+
 static void test_conflict_callback_stops_local_test(void)
 {
     reset_test_state();
@@ -187,6 +197,7 @@ int main(void)
 {
     test_audio_preroll_waits_for_video_start();
     test_prepare_and_error_callbacks_are_generation_scoped();
+    test_late_prepare_callback_after_stop_is_ignored();
     test_conflict_callback_stops_local_test();
     test_teardown_waits_for_callback_quiescence();
     test_stop_during_startup_wakes_waiters();
