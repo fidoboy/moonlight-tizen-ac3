@@ -782,7 +782,8 @@ int ml_engine_local_esplus_test_start(
     const ml_local_esplus_packet_index *audio_index, size_t audio_count,
     int audio_codec, int audio_channels, int audio_sample_rate,
     const uint8_t *audio_codec_data, size_t audio_codec_data_size,
-    int audio_direct)
+    int audio_direct, int legacy_mode_enabled, int game_mode_enabled,
+    int audio_sync_enabled, int video_sync_enabled)
 {
   if (__atomic_load_n(&g_running, __ATOMIC_ACQUIRE) ||
       __atomic_load_n(&g_started, __ATOMIC_ACQUIRE))
@@ -791,7 +792,9 @@ int ml_engine_local_esplus_test_start(
       video_data, video_size, video_index, video_count,
       audio_data, audio_size, audio_index, audio_count,
       audio_codec, audio_channels, audio_sample_rate,
-      audio_codec_data, audio_codec_data_size, audio_direct);
+      audio_codec_data, audio_codec_data_size, audio_direct,
+      legacy_mode_enabled, game_mode_enabled,
+      audio_sync_enabled, video_sync_enabled);
 }
 
 void ml_engine_local_esplus_test_stop(void)
