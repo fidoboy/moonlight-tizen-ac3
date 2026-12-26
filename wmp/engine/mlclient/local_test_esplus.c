@@ -77,6 +77,7 @@ typedef struct {
     atomic_int stop_requested;
     atomic_int worker_finished;
     atomic_int error_code;
+    atomic_uint generation;
     int ready_audio;
     int ready_video;
     int prepare_done;
@@ -128,7 +129,8 @@ static local_esplus_test g_test = {
     .state = ATOMIC_VAR_INIT(LOCAL_ESPLUS_IDLE),
     .stop_requested = ATOMIC_VAR_INIT(0),
     .worker_finished = ATOMIC_VAR_INIT(1),
-    .error_code = ATOMIC_VAR_INIT(0)
+    .error_code = ATOMIC_VAR_INIT(0),
+    .generation = ATOMIC_VAR_INIT(0)
 };
 
 static uint64_t monotonic_ns(void)
@@ -193,9 +195,18 @@ static int prepare_predicate(local_esplus_test *test)
     return test->prepare_done;
 }
 
+static local_esplus_test *callback_owner(void *context)
+{
+    unsigned generation = (unsigned)(uintptr_t)context;
+    if (generation == 0 ||
+        generation != atomic_load_explicit(&g_test.generation, memory_order_acquire))
+        return NULL;
+    return &g_test;
+}
+
 static void callback_ready(wmp_esplus_stream_e stream, void *context)
 {
-    local_esplus_test *test = (local_esplus_test *)context;
+    local_esplus_test *test = callback_owner(context);
     if (!test || atomic_load_explicit(&test->stop_requested, memory_order_acquire))
         return;
     pthread_mutex_lock(&test->state_mutex);
@@ -207,7 +218,7 @@ static void callback_ready(wmp_esplus_stream_e stream, void *context)
 
 static void callback_prepared(bool success, void *context)
 {
-    local_esplus_test *test = (local_esplus_test *)context;
+    local_esplus_test *test = callback_owner(context);
     if (!test) return;
     pthread_mutex_lock(&test->state_mutex);
     test->prepare_success = success ? 1 : 0;
@@ -218,7 +229,7 @@ static void callback_prepared(bool success, void *context)
 
 static void callback_error(int error, void *context)
 {
-    local_esplus_test *test = (local_esplus_test *)context;
+    local_esplus_test *test = callback_owner(context);
     if (!test) return;
     set_error(test, "esplus_native_error", error ? error : -1);
 }
@@ -233,7 +244,8 @@ static void callback_buffer(wmp_esplus_stream_e stream,
 
 static void callback_conflict(void *context)
 {
-    set_error((local_esplus_test *)context, "esplus_resource_conflict", -1);
+    local_esplus_test *test = callback_owner(context);
+    if (test) set_error(test, "esplus_resource_conflict", -1);
 }
 
 static void callback_eos(void *context)
@@ -840,7 +852,9 @@ static void *worker_main(void *opaque)
     callbacks.prepare_async_done = callback_prepared;
     test->bound = 1; /* Retain/unbind adapter storage even after a partial SET bind. */
     if (wmp_esplus_adapter_bind(&test->adapter, &test->api, test->player,
-                                &callbacks, test) != 0) {
+                                &callbacks,
+                                (void *)(uintptr_t)atomic_load_explicit(
+                                    &test->generation, memory_order_acquire)) != 0) {
         set_error(test, "esplus_callback_bind_failed", -1);
         goto done;
     }
@@ -1056,6 +1070,12 @@ int ml_local_esplus_test_start(
     g_test.video_sync_enabled = video_sync_enabled != 0;
     pthread_mutex_unlock(&g_test.state_mutex);
     atomic_store_explicit(&g_test.error_code, 0, memory_order_release);
+    {
+        unsigned generation = atomic_fetch_add_explicit(
+            &g_test.generation, 1, memory_order_acq_rel) + 1;
+        if (generation == 0)
+            (void)atomic_fetch_add_explicit(&g_test.generation, 1, memory_order_acq_rel);
+    }
     atomic_store_explicit(&g_test.stop_requested, 0, memory_order_release);
     atomic_store_explicit(&g_test.worker_finished, 0, memory_order_release);
     atomic_store_explicit(&g_test.state, LOCAL_ESPLUS_STARTING, memory_order_release);
