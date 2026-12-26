@@ -2076,6 +2076,42 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     background: rgba(200, 155, 25, 0.15);
     color: #f2cc45;
 }
+@keyframes performance-stats-tv-audio-warning-pulse {
+    from {
+        border-color: rgba(150, 150, 150, 0.20);
+        background: transparent;
+        color: rgba(170, 170, 170, 0.28);
+    }
+    to {
+        border-color: rgba(255, 65, 65, 0.95);
+        background: rgba(210, 35, 35, 0.20);
+        color: #ff4545;
+    }
+}
+#performance-stats .performance-stats-pill.is-tv-audio-incompatible {
+    animation: performance-stats-tv-audio-warning-pulse 1s steps(1, end) infinite alternate;
+}
+#performance-stats .performance-stats-tv-audio-warning {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 7px;
+    padding: 1px 5px;
+    border: 1px solid #d99b32;
+    border-radius: 5px;
+    color: #d99b32;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+#performance-stats .performance-stats-tv-audio-warning-icon {
+    display: inline-block;
+    margin-right: 4px;
+    color: #d99b32;
+    font-size: 13px;
+    line-height: 1;
+}
 
 #performance-stats .performance-stats-text {
     white-space: normal;

@@ -7389,6 +7389,24 @@ function scheduleStreamTransitionHideAfterVideoReady() {
         // It is the single success boundary used to decide whether startup failures
         // may terminate the remote application later in this session.
         window._streamTransitionHiddenForSession = true;
+        try {
+          if (window.MoonlightTvAudioDiagnostics &&
+              typeof window.MoonlightTvAudioDiagnostics.finalize === 'function') {
+            window.MoonlightTvAudioDiagnostics.finalize();
+          }
+        } catch (audioDiagnosticFinalizeError) {}
+        if (window.tvAudioCompatibilityState === 'WRONG' &&
+            window._tvAudioCompatibilitySnackbarShownForSession !== true) {
+          window._tvAudioCompatibilitySnackbarShownForSession = true;
+          try {
+            var audioWarningSnackbar = snackbarLog(
+              "A potential incompatibility with your TV's settings has been detected. Surround sound may not be available during streaming."
+            );
+            if (audioWarningSnackbar && typeof audioWarningSnackbar.catch === 'function') {
+              audioWarningSnackbar.catch(function() {});
+            }
+          } catch (audioWarningSnackbarError) {}
+        }
         var nativeEngineState = typeof window.getStreamingEngineState === 'function'
           ? window.getStreamingEngineState() : null;
         if (nativeEngineState && nativeEngineState.active === 'ESPLUSPLAYER' &&

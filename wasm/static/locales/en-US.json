@@ -804,5 +804,7 @@
   "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignores small movements of the gamepad stick within the selected radius.",
   "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.": "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.",
   "Remaining time: %1$s": "Remaining time: %1$s",
-  "TV Audio output mode: %1$s": "TV Audio output mode: %1$s"
+  "TV Audio output mode: %1$s": "TV Audio output mode: %1$s",
+  "A potential incompatibility with your TV's settings has been detected. Surround sound may not be available during streaming.": "A potential incompatibility with your TV's settings has been detected. Surround sound may not be available during streaming.",
+  "Incompatible TV audio": "Incompatible TV audio"
 }
