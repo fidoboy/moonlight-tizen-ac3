@@ -12,6 +12,8 @@ typedef struct {
     int submitted;
     int video;
     int audio;
+    uint32_t audio_skip_samples;
+    uint32_t audio_discard_padding_samples;
     int wrong_thread;
     int finished;
     int finish_result;
@@ -29,6 +31,11 @@ static int submit_packet(void *opaque, const ml_local_test_packet *packet)
     if (pthread_equal(pthread_self(), state->caller)) state->wrong_thread = 1;
     if (packet->stream == ML_LOCAL_TEST_VIDEO) state->video++;
     if (packet->stream == ML_LOCAL_TEST_AUDIO) state->audio++;
+    if (packet->stream == ML_LOCAL_TEST_AUDIO) {
+        if (packet->skip_samples) state->audio_skip_samples = packet->skip_samples;
+        if (packet->discard_padding_samples)
+            state->audio_discard_padding_samples = packet->discard_padding_samples;
+    }
     state->order[state->submitted - 1] = (int)packet->stream;
     if (state->attempt_self_join) {
         state->attempt_self_join = 0;
@@ -58,8 +65,8 @@ static void test_start_feed_join_and_thread_isolation(void)
         { ML_LOCAL_TEST_VIDEO, v1, sizeof(v1), 40000, 40000, 40000, 0 }
     };
     ml_local_test_packet audio[] = {
-        { ML_LOCAL_TEST_AUDIO, a0, sizeof(a0), 0, 0, 20000, 0 },
-        { ML_LOCAL_TEST_AUDIO, a1, sizeof(a1), 20000, 20000, 20000, 0 }
+        { ML_LOCAL_TEST_AUDIO, a0, sizeof(a0), 0, 0, 20000, 0, 120, 0 },
+        { ML_LOCAL_TEST_AUDIO, a1, sizeof(a1), 20000, 20000, 20000, 0, 0, 172 }
     };
     ml_local_test_feeder feeder;
     test_state state;
@@ -83,6 +90,8 @@ static void test_start_feed_join_and_thread_isolation(void)
     assert(state.submitted == 4 && state.video == 2 && state.audio == 2);
     assert(!state.wrong_thread);
     assert(video[0].keyframe == 1 && video[1].keyframe == 0);
+    assert(state.audio_skip_samples == 120);
+    assert(state.audio_discard_padding_samples == 172);
     assert(state.order[0] == ML_LOCAL_TEST_VIDEO);
     assert(state.order[1] == ML_LOCAL_TEST_AUDIO);
     assert(state.order[2] == ML_LOCAL_TEST_AUDIO);

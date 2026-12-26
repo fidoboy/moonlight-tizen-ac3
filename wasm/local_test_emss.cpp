@@ -65,10 +65,64 @@ static bool readJsonInteger(const emscripten::val& object, const char* key,
     return true;
 }
 
+static bool readOptionalJsonUint32(const emscripten::val& object,
+                                     const char* key, uint32_t& output) {
+    const emscripten::val value = object[key];
+    if (value.isUndefined() || value.isNull()) {
+        output = 0;
+        return true;
+    }
+    if (!value.isNumber()) return false;
+    const double number = value.as<double>();
+    if (!std::isfinite(number) || std::floor(number) != number ||
+        number < 0 || number > static_cast<double>(UINT32_MAX)) return false;
+    output = static_cast<uint32_t>(number);
+    return true;
+}
+
+static bool readJsonHexBytes(const emscripten::val& object, const char* key,
+                             std::vector<uint8_t>& output) {
+    const emscripten::val value = object[key];
+    if (!value.isString()) return false;
+    const std::string hex = value.as<std::string>();
+    if (hex.empty() || (hex.size() & 1u) != 0) return false;
+    output.clear();
+    output.reserve(hex.size() / 2);
+    for (size_t i = 0; i < hex.size(); i += 2) {
+        const auto digit = [](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        };
+        const int high = digit(hex[i]);
+        const int low = digit(hex[i + 1]);
+        if (high < 0 || low < 0) return false;
+        output.push_back(static_cast<uint8_t>((high << 4) | low));
+    }
+    return true;
+}
+
+static bool validateOpusHead(const std::vector<uint8_t>& data,
+                             uint16_t& preSkipSamples) {
+    static const uint8_t expectedMapping[] = {0, 4, 1, 2, 3, 5};
+    if (data.size() != 27 || std::memcmp(data.data(), "OpusHead", 8) != 0 ||
+        data[8] != 1 || data[9] != 6 || data[18] != 1 ||
+        data[19] != 4 || data[20] != 2) return false;
+    for (size_t i = 0; i < sizeof(expectedMapping); ++i) {
+        if (data[21 + i] != expectedMapping[i]) return false;
+    }
+    preSkipSamples = static_cast<uint16_t>(data[10] |
+        (static_cast<uint16_t>(data[11]) << 8));
+    return true;
+}
+
 static bool parseIndex(const char* json, const uint8_t* data, size_t dataSize,
                       const char* expectedCodec, ml_local_test_stream stream,
                       std::vector<uint8_t>& ownedData,
-                      std::vector<ml_local_test_packet>& packets) {
+                      std::vector<ml_local_test_packet>& packets,
+                      std::vector<uint8_t>* codecData = nullptr,
+                      uint16_t* opusPreSkipSamples = nullptr) {
     if (!json || !data || dataSize == 0) return false;
 
     const emscripten::val root =
@@ -90,6 +144,26 @@ static bool parseIndex(const char* json, const uint8_t* data, size_t dataSize,
         mediaSize < 0 || static_cast<uint64_t>(mediaSize) != dataSize ||
         packetCount <= 0 ||
         packetArray["length"].as<int>() != packetCount) return false;
+
+    if (codecData) {
+        codecData->clear();
+        if (std::strcmp(expectedCodec, "opus") == 0) {
+            uint16_t parsedPreSkip = 0;
+            int64_t declaredCodecSize = 0;
+            int64_t declaredPreSkip = 0;
+            const emscripten::val opusHead = root["opus_head"];
+            if (!readJsonHexBytes(root, "codec_data_hex", *codecData) ||
+                !readJsonInteger(root, "codec_data_size", declaredCodecSize) ||
+                !readJsonInteger(opusHead, "pre_skip", declaredPreSkip) ||
+                declaredCodecSize < 0 ||
+                static_cast<uint64_t>(declaredCodecSize) != codecData->size() ||
+                !validateOpusHead(*codecData, parsedPreSkip) ||
+                declaredPreSkip != parsedPreSkip) return false;
+            if (opusPreSkipSamples) *opusPreSkipSamples = parsedPreSkip;
+        } else if (opusPreSkipSamples) {
+            *opusPreSkipSamples = 0;
+        }
+    }
 
     ownedData.assign(data, data + dataSize);
     packets.clear();
@@ -118,6 +192,12 @@ static bool parseIndex(const char* json, const uint8_t* data, size_t dataSize,
             keyframe = !flagText.empty() && flagText[0] == 'K';
         }
 
+        uint32_t skipSamples = 0;
+        uint32_t discardPaddingSamples = 0;
+        if (!readOptionalJsonUint32(entry, "skip_samples", skipSamples) ||
+            !readOptionalJsonUint32(entry, "discard_padding_samples",
+                                    discardPaddingSamples)) return false;
+
         ml_local_test_packet packet{};
         packet.stream = stream;
         packet.data = ownedData.data() + static_cast<size_t>(pos);
@@ -126,6 +206,8 @@ static bool parseIndex(const char* json, const uint8_t* data, size_t dataSize,
         packet.dts_us = dts;
         packet.duration_us = duration;
         packet.keyframe = keyframe;
+        packet.skip_samples = skipSamples;
+        packet.discard_padding_samples = discardPaddingSamples;
         packets.push_back(packet);
         expectedOffset += static_cast<uint64_t>(size);
     }
@@ -314,7 +396,9 @@ public:
         if (!parseIndex(videoIndex, videoData, videoSize, "h264",
                         ML_LOCAL_TEST_VIDEO, m_videoData, m_videoPackets) ||
             !parseIndex(audioIndex, audioData, audioSize, expectedAudioCodec,
-                        ML_LOCAL_TEST_AUDIO, m_audioData, m_audioPackets)) {
+                        ML_LOCAL_TEST_AUDIO, m_audioData, m_audioPackets,
+                        audioCodec == 2 ? &m_audioCodecData : nullptr,
+                        audioCodec == 2 ? &m_opusPreSkipSamples : nullptr)) {
             return -6;
         }
         if (!parseVideoDescription(m_videoData, m_videoPackets, m_videoDescription))
@@ -576,8 +660,9 @@ private:
         const auto sampleFormat = outputAc3
             ? samsung::wasm::SampleFormat::kAc3
             : samsung::wasm::SampleFormat::kPlanarF32;
+        const auto& codecData = outputAc3 ? m_emptyCodecData : m_audioCodecData;
         const samsung::wasm::ElementaryAudioTrackConfig config{
-            mime, {}, m_audioDecodingMode, sampleFormat, m_channelLayout, kSampleRate
+            mime, codecData, m_audioDecodingMode, sampleFormat, m_channelLayout, kSampleRate
         };
 
         if (m_supportsAsyncAddTrack) {
@@ -903,6 +988,9 @@ private:
     int m_audioCodec{0};
     int m_audioChannels{0};
     ml_audio_route_result m_audioRoute{};
+    uint16_t m_opusPreSkipSamples{0};
+    std::vector<uint8_t> m_audioCodecData;
+    const std::vector<uint8_t> m_emptyCodecData;
     samsung::wasm::ChannelLayout m_channelLayout{
         samsung::wasm::ChannelLayout::kStereo};
     samsung::wasm::DecodingMode m_audioDecodingMode{

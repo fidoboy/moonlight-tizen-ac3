@@ -108,6 +108,7 @@ typedef struct {
     int audio_codec;
     int audio_channels;
     ml_audio_route_result audio_route;
+    uint16_t opus_pre_skip_samples;
     int audio_sample_rate;
     int legacy_mode_enabled;
     int game_mode_enabled;
@@ -437,6 +438,8 @@ static int copy_indexed_stream(const uint8_t *source, size_t source_size,
         packets[i].dts_us = entry->dts_us;
         packets[i].duration_us = entry->duration_us;
         packets[i].keyframe = entry->keyframe != 0;
+        packets[i].skip_samples = entry->skip_samples;
+        packets[i].discard_padding_samples = entry->discard_padding_samples;
         expected_offset += entry->size;
     }
 
@@ -1093,6 +1096,10 @@ static int validate_input(local_esplus_test *test,
         (audio_codec_data_size > UINT32_MAX ||
          !validate_opus_head(audio_codec_data, audio_codec_data_size,
                              audio_channels))) return -6;
+    test->opus_pre_skip_samples = audio_codec == 2
+        ? (uint16_t)((uint16_t)audio_codec_data[10] |
+                     ((uint16_t)audio_codec_data[11] << 8))
+        : 0;
 
     if (copy_indexed_stream(video_data, video_size, video_index,
                             video_count, ML_LOCAL_TEST_VIDEO,

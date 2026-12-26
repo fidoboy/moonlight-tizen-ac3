@@ -28,6 +28,13 @@ feeder = (ROOT / "common/local_test_feeder.c").read_text()
 
 route_policy = (ROOT / "common/audio_route_policy.h").read_text()
 route_policy_impl = (ROOT / "common/audio_route_policy.c").read_text()
+require("readJsonHexBytes(root, \"codec_data_hex\", *codecData)" in emss and
+        "validateOpusHead(*codecData, parsedPreSkip)" in emss and
+        "mime, codecData, m_audioDecodingMode" in emss,
+        "EMSS Opus track must register the fixture OpusHead, including its validated pre-skip")
+require("packet.skip_samples = skipSamples" in emss and
+        "packet.discard_padding_samples = discardPaddingSamples" in emss,
+        "EMSS packet parsing must preserve per-packet skip and discard metadata")
 require('#include "audio_route_policy.h"' in emss and
         "ml_audio_resolve_route(&routeRequest, &routeCapabilities, &m_audioRoute)" in emss and
         "m_audioRoute.decoding_mode" in emss and
@@ -83,6 +90,9 @@ require('#include "../../../common/audio_route_policy.h"' in (ROOT / "wmp/engine
         "ml_audio_playback_mode audio_playback_mode" in esplus and
         "test->audio_route.output_format" in esplus,
         "ESPlus local test must execute the shared route resolver and register its selected output format")
+require("packets[i].skip_samples = entry->skip_samples" in esplus and
+        "packets[i].discard_padding_samples = entry->discard_padding_samples" in esplus,
+        "ESPlus index copying must preserve Opus skip/discard metadata for packet conversion")
 require("test->audio_route.processing != ML_AUDIO_PROCESS_NONE" in esplus and
         "return -17;" in esplus and "audio_direct" not in esplus,
         "ESPlus local test must fail closed instead of silently degrading a non-DIRECT route")

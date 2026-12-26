@@ -37,9 +37,11 @@ for name, index_name, codec, media_name in streams:
         expected += size
         keyframe = 1 if packet.get("flags", "").startswith("K") else 0
         lines.append(
-            "    {%d, %d, %dLL, %dLL, %dLL, %d}," % (
+            "    {%d, %d, %dLL, %dLL, %dLL, %d, %d, %d}," % (
                 pos, size, packet["pts_us"], packet["dts_us"],
-                packet["duration_us"], keyframe))
+                packet["duration_us"], keyframe,
+                int(packet.get("skip_samples", 0)),
+                int(packet.get("discard_padding_samples", 0))))
     if expected != media_size:
         raise SystemExit(f"index does not cover media: {index_name}")
     lines.append("};")
