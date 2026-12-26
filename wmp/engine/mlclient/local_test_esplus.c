@@ -735,7 +735,9 @@ static int prime_preroll(local_esplus_test *test,
 
     if (video_prime_count < 3 || !test->video_packets[0].keyframe)
         return -1;
-    video_preroll_end = test->video_packets[video_prime_count - 1].dts_us;
+    video_preroll_end = test->video_count > video_prime_count
+        ? test->video_packets[video_prime_count].dts_us
+        : test->video_packets[video_prime_count - 1].dts_us;
     while (audio_prime_count < test->audio_count &&
            test->audio_packets[audio_prime_count].pts_us <= video_preroll_end)
         ++audio_prime_count;
@@ -917,7 +919,9 @@ static void *worker_main(void *opaque)
         goto done;
     }
     success = !atomic_load_explicit(&test->stop_requested, memory_order_acquire) &&
-              atomic_load_explicit(&test->error_code, memory_order_acquire) == 0;
+              atomic_load_explicit(&test->error_code, memory_order_acquire) == 0 &&
+              test->started &&
+              __atomic_load_n(&test->video_submitted, __ATOMIC_ACQUIRE);
 
 done:
     teardown_player(test);
