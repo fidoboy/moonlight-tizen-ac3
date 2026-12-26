@@ -1,6 +1,7 @@
 #include "local_test_emss.h"
 
 #include "local_test_feeder.h"
+#include "local_test_emss_lifecycle.h"
 
 #include <algorithm>
 #include <atomic>
@@ -273,8 +274,8 @@ public:
 
         m_workerFinished.store(false);
         m_stopRequested.store(false);
-        m_sourceOpen.store(false);
-        m_sourceClosed.store(false);
+        m_events.source_not_open();
+        m_events.source_opened();
         m_audioOpen.store(false);
         m_videoOpen.store(false);
         m_audioSessionReady.store(false);
@@ -285,7 +286,7 @@ public:
         m_playDone = false;
         m_closeDone = false;
         m_openRequested = false;
-        m_appendError.store(0);
+        m_events.clear_append_error();
         m_error.clear();
         m_workerResult = -1;
 
@@ -399,25 +400,25 @@ public:
     }
 
     void OnSourceOpen() override {
-        m_sourceOpen.store(true);
-        m_sourceClosed.store(false);
+        m_events.source_opened();
+        m_events.source_opened();
         m_changed.notify_all();
     }
     void OnSourceOpenPending() override {
-        m_sourceOpen.store(false);
+        m_events.source_not_open();
         m_changed.notify_all();
     }
     void OnSourceClosed() override {
-        m_sourceOpen.store(false);
-        m_sourceClosed.store(true);
+        m_events.source_not_open();
+        m_events.source_closed();
         m_changed.notify_all();
     }
     void OnSourceDetached() override {
-        m_sourceOpen.store(false);
+        m_events.source_not_open();
         m_changed.notify_all();
     }
     void OnSourceEnded() override {
-        m_sourceOpen.store(false);
+        m_events.source_not_open();
         m_changed.notify_all();
     }
 
@@ -436,7 +437,7 @@ private:
         // Never detach or destroy an EMSS source while Close is still pending.
         // A timeout leaves the object alive until OnSourceClosed is observed.
         if (self->m_source && self->m_openRequested &&
-            !self->m_sourceClosed.load()) {
+            !self->m_events.source_is_closed()) {
             self->m_state.store(kStopping);
             if (self->m_polling) emscripten_async_call(poll, self, 20);
             return;
@@ -481,24 +482,24 @@ private:
     }
 
     void setTrackOpen(bool video, bool open) {
-        if (video) m_videoOpen.store(open);
-        else m_audioOpen.store(open);
+        if (video) m_events.track_opened(true, open);
+        else m_events.track_opened(false, open);
         m_changed.notify_all();
     }
 
     void setTrackSession(bool video, SessionId id) {
         if (video) {
-            m_videoSession.store(id);
-            m_videoSessionReady.store(true);
+            m_events.session_changed(true, static_cast<uint64_t>(id));
+            m_events.session_ready(true);
         } else {
-            m_audioSession.store(id);
-            m_audioSessionReady.store(true);
+            m_events.session_changed(false, static_cast<uint64_t>(id));
+            m_events.session_ready(false);
         }
         m_changed.notify_all();
     }
 
     void setAppendError(int result) {
-        m_appendError.store(result);
+        m_events.append_error(result);
         if (m_feederInitialized.load(std::memory_order_acquire))
             (void)ml_local_test_feeder_stop(&m_feeder);
         m_changed.notify_all();
@@ -574,7 +575,7 @@ private:
             return false;
         }
         m_audioSession.store(*session);
-        m_audioSessionReady.store(true);
+        m_events.session_ready(false);
         return true;
     }
 
@@ -639,7 +640,7 @@ private:
             return false;
         }
         m_videoSession.store(*session);
-        m_videoSessionReady.store(true);
+        m_events.session_ready(true);
         return true;
     }
 
@@ -666,8 +667,8 @@ private:
         if (!waitFor([this] {
                 return m_openDone &&
                     (m_openResult != static_cast<int>(OperationResult::kSuccess) ||
-                     (m_sourceOpen.load() && m_audioOpen.load() && m_videoOpen.load() &&
-                      m_audioSessionReady.load() && m_videoSessionReady.load()));
+                     (m_events.source_is_open() && m_events.track_is_open(false) && m_events.track_is_open(true) &&
+                      m_events.session_is_ready(false) && m_events.session_is_ready(true)));
             }, kSetupTimeoutMs)) {
             setError("source_or_track_open_timeout");
             return false;
@@ -720,7 +721,7 @@ private:
                 static_cast<uint32_t>(self->m_videoDescription.width),
                 static_cast<uint32_t>(self->m_videoDescription.height),
                 static_cast<uint32_t>(self->m_videoDescription.fps), 1,
-                self->m_videoSession.load()
+                self->static_cast<SessionId>(m_events.session_id(true))
             };
             auto result = self->m_videoTrack.AppendPacketAsync(emssPacket);
             return result ? 0 : static_cast<int>(result.operation_result);
@@ -732,14 +733,14 @@ private:
             Seconds{static_cast<double>(packet->duration_us) / 1000000.0},
             packet->keyframe != 0, packet->size,
             const_cast<unsigned char*>(packet->data),
-            0, 0, 0, 1, self->m_audioSession.load()
+            0, 0, 0, 1, self->static_cast<SessionId>(m_events.session_id(false))
         };
         auto result = self->m_audioTrack.AppendPacketAsync(emssPacket);
         return result ? 0 : static_cast<int>(result.operation_result);
     }
 
     bool closeSource() {
-        if (!m_source || !m_openRequested || m_sourceClosed.load()) return true;
+        if (!m_source || !m_openRequested || m_events.source_is_closed()) return true;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_closeDone = false;
@@ -754,7 +755,7 @@ private:
             m_changed.notify_all();
         });
         if (!closeRequest) {
-            if (m_sourceClosed.load()) return true;
+            if (m_events.source_is_closed()) return true;
             setError("source_close_request_rejected",
                      static_cast<int>(closeRequest.operation_result));
             return false;
@@ -765,10 +766,10 @@ private:
             lock, std::chrono::milliseconds(kSetupTimeoutMs), [this] {
                 return m_closeDone &&
                     (m_closeResult != static_cast<int>(OperationResult::kSuccess) ||
-                     m_sourceClosed.load());
+                     m_events.source_is_closed());
             });
         if (!closed || m_closeResult != static_cast<int>(OperationResult::kSuccess) ||
-            !m_sourceClosed.load()) {
+            !m_events.source_is_closed()) {
             if (m_error.empty()) {
                 m_error = "source_close_failed";
                 m_workerResult = m_closeResult;
@@ -806,8 +807,8 @@ private:
 
         const bool closed = closeSource();
         if (!closed) ok = false;
-        if (m_appendError.load() != 0 && m_workerResult == -1) {
-            setError("asynchronous_packet_append_failed", m_appendError.load());
+        if (m_events.append_error_code() != 0 && m_workerResult == -1) {
+            setError("asynchronous_packet_append_failed", m_events.append_error_code());
             ok = false;
         }
         if (closed && (ok || m_stopRequested.load())) m_workerResult = 0;
@@ -818,15 +819,7 @@ private:
     std::atomic<int> m_state{kIdle};
     std::atomic<bool> m_stopRequested{false};
     std::atomic<bool> m_workerFinished{false};
-    std::atomic<bool> m_sourceOpen{false};
-    std::atomic<bool> m_sourceClosed{false};
-    std::atomic<bool> m_audioOpen{false};
-    std::atomic<bool> m_videoOpen{false};
-    std::atomic<bool> m_audioSessionReady{false};
-    std::atomic<bool> m_videoSessionReady{false};
-    std::atomic<SessionId> m_audioSession{0};
-    std::atomic<SessionId> m_videoSession{0};
-    std::atomic<int> m_appendError{0};
+    EmssLifecycleEvents<SessionId> m_events;
 
     std::mutex m_mutex;
     std::condition_variable m_changed;
