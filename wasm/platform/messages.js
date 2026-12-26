@@ -867,39 +867,15 @@ function setPerformanceStatsPill(name, active) {
   var pill = document.querySelector('#performance-stats .performance-stats-pill[data-pill="' + name + '"]');
   if (pill && pill.classList.contains('is-active') !== (active === true)) pill.classList.toggle('is-active', active === true);
 }
-var tvAudioWarningPulseTimer = null;
-var tvAudioWarningPulseOn = false;
 function renderTvAudioCompatibilityPresentation() {
   var wrong = window.tvAudioCompatibilityState === 'WRONG';
   var channels = Number(window.tvAudioCompatibilityChannelCount) || 0;
   var warningPillName = channels >= 8 ? '71' : channels >= 6 ? '51' : null;
   var pills = document.querySelectorAll('#performance-stats .performance-stats-pill[data-pill="51"], #performance-stats .performance-stats-pill[data-pill="71"]');
-  var warningPillFound = false;
   Array.prototype.forEach.call(pills, function(pill) {
-    var isWarningPill = wrong && pill.getAttribute('data-pill') === warningPillName;
-    pill.classList.toggle('is-tv-audio-incompatible', isWarningPill);
-    pill.classList.toggle('is-tv-audio-incompatible-on', isWarningPill && tvAudioWarningPulseOn);
-    if (isWarningPill) warningPillFound = true;
+    pill.classList.toggle('is-tv-audio-incompatible', wrong && pill.getAttribute('data-pill') === warningPillName);
   });
-  if (warningPillFound && tvAudioWarningPulseTimer === null) {
-    tvAudioWarningPulseOn = false;
-    tvAudioWarningPulseTimer = window.setInterval(function() {
-      tvAudioWarningPulseOn = !tvAudioWarningPulseOn;
-      var activePill = document.querySelector('#performance-stats .performance-stats-pill.is-tv-audio-incompatible');
-      if (activePill) {
-        activePill.classList.toggle('is-tv-audio-incompatible-on', tvAudioWarningPulseOn);
-      } else {
-        window.clearInterval(tvAudioWarningPulseTimer);
-        tvAudioWarningPulseTimer = null;
-        tvAudioWarningPulseOn = false;
-      }
-    }, 500);
-  } else if (!warningPillFound && tvAudioWarningPulseTimer !== null) {
-    window.clearInterval(tvAudioWarningPulseTimer);
-    tvAudioWarningPulseTimer = null;
-    tvAudioWarningPulseOn = false;
-  }
-  var elements = performanceStatsOverlayElements;
+39596  var elements = performanceStatsOverlayElements;
   if (elements && elements.tvAudioWarning) {
     var display = wrong ? 'inline-flex' : 'none';
     elements.tvAudioWarning.style.display = display;
@@ -913,13 +889,8 @@ function resetPerformanceStatsPills() {
   });
   var pills = document.querySelectorAll('#performance-stats .performance-stats-pill');
   Array.prototype.forEach.call(pills, function(pill) {
-    pill.classList.remove('is-active', 'is-soft-active', 'is-tv-audio-incompatible', 'is-tv-audio-incompatible-on');
+    pill.classList.remove('is-active', 'is-soft-active', 'is-tv-audio-incompatible');
   });
-  if (tvAudioWarningPulseTimer !== null) {
-    window.clearInterval(tvAudioWarningPulseTimer);
-    tvAudioWarningPulseTimer = null;
-  }
-  tvAudioWarningPulseOn = false;
 }
 function updatePerformanceStatsNetworkPills(onComplete) {
   if (performanceStatsNetworkLookupStarted) return;
