@@ -64,6 +64,7 @@
   "A keyframe from %1$s could not be received.": "A keyframe from %1$s could not be received.",
   "A network test is already running.": "A network test is already running.",
   "A pairing request is currently in progress. Please wait for it to timeout or finish before trying again.": "A pairing request is currently in progress. Please wait for it to timeout or finish before trying again.",
+  "A potential incompatibility with your TV's settings has been detected. Surround sound may not be available during streaming.": "A potential incompatibility with your TV's settings has been detected. Surround sound may not be available during streaming.",
   "A stream is already active or starting. Close it before launching another app.": "A stream is already active or starting. Close it before launching another app.",
   "AV1": "AV1",
   "About": "About",
@@ -356,6 +357,7 @@
   "Image set: %1$s MB (%2$s images)": "Image set: %1$s MB (%2$s images)",
   "In order for your changes to take effect, a restart of the application is required.<br><br>Would you like to proceed with the restart?": "In order for your changes to take effect, a restart of the application is required.<br><br>Would you like to proceed with the restart?",
   "Incoming bitrate from network:": "Incoming bitrate from network:",
+  "Incompatible TV audio": "Incompatible TV audio",
   "Input Settings": "Input Settings",
   "Internet access: %1$s": "Internet access: %1$s",
   "Invalid MAC address format": "Invalid MAC address format",
@@ -804,7 +806,5 @@
   "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignores small movements of the gamepad stick within the selected radius.",
   "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.": "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.",
   "Remaining time: %1$s": "Remaining time: %1$s",
-  "TV Audio output mode: %1$s": "TV Audio output mode: %1$s",
-  "A potential incompatibility with your TV's settings has been detected. Surround sound may not be available during streaming.": "A potential incompatibility with your TV's settings has been detected. Surround sound may not be available during streaming.",
-  "Incompatible TV audio": "Incompatible TV audio"
+  "TV Audio output mode: %1$s": "TV Audio output mode: %1$s"
 }

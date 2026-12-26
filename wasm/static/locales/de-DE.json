@@ -64,6 +64,7 @@
   "A keyframe from %1$s could not be received.": "Es konnte kein Schlüsselbild von %1$s empfangen werden.",
   "A network test is already running.": "Ein Netzwerktest läuft bereits.",
   "A pairing request is currently in progress. Please wait for it to timeout or finish before trying again.": "Eine Kopplungsanfrage läuft bereits. Warten Sie, bis sie abgeschlossen ist oder abläuft, und versuchen Sie es dann erneut.",
+  "A potential incompatibility with your TV's settings has been detected. Surround sound may not be available during streaming.": "Eine mögliche Inkompatibilität mit den TV-Einstellungen wurde erkannt. Während des Streamings ist möglicherweise kein Surround-Sound verfügbar.",
   "A stream is already active or starting. Close it before launching another app.": "Es läuft bereits eine Übertragung oder sie wird gerade gestartet. Beende sie, bevor du eine andere App startest.",
   "AV1": "AV1",
   "About": "Über",
@@ -356,6 +357,7 @@
   "Image set: %1$s MB (%2$s images)": "Bildersatz: %1$s MB (%2$s Bilder)",
   "In order for your changes to take effect, a restart of the application is required.<br><br>Would you like to proceed with the restart?": "Damit die Änderungen wirksam werden, muss die App neu gestartet werden.<br><br>Möchten Sie jetzt neu starten?",
   "Incoming bitrate from network:": "Eingehende Netzwerk-Bitrate:",
+  "Incompatible TV audio": "Inkompatibler TV-Ton",
   "Input Settings": "Eingabeeinstellungen",
   "Internet access: %1$s": "Internetzugang: %1$s",
   "Invalid MAC address format": "Ungültiges MAC-Adressformat",
@@ -805,7 +807,5 @@
   "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.": "Aktiviert die vorherige Version des nativen Motors. Die Einstellungen für Spielmodus, Videosynchronisierung und Audiosynchronisierung sind in diesem Modus nicht verfügbar. Dieser Modus kann die Kompatibilität mit älteren Geräten verbessern oder beim Ausprobieren von Einstellungen helfen, die mit der aktuellen Version des nativen Motors nicht funktionieren.",
   "The EMSS streaming engine is recommended and should work on all TVs running TizenOS 6.0 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.": "Die EMSS-Wiedergabe-Engine wird empfohlen und sollte auf allen Fernsehern mit TizenOS 6.0 oder höher funktionieren. Verwenden Sie die native Wiedergabe-Engine, wenn Sie sie auf Ihrem Fernseher ausprobieren und ihre Funktionsweise beurteilen möchten. Ihre Implementierung ist noch experimentell; optimale Ergebnisse können daher nicht auf allen Modellen garantiert werden.",
   "Remaining time: %1$s": "Verbleibende Zeit: %1$s",
-  "TV Audio output mode: %1$s": "TV-Audioausgabemodus: %1$s",
-  "A potential incompatibility with your TV's settings has been detected. Surround sound may not be available during streaming.": "Eine mögliche Inkompatibilität mit den TV-Einstellungen wurde erkannt. Während des Streamings ist möglicherweise kein Surround-Sound verfügbar.",
-  "Incompatible TV audio": "Inkompatibler TV-Ton"
+  "TV Audio output mode: %1$s": "TV-Audioausgabemodus: %1$s"
 }
