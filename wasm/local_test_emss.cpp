@@ -3,6 +3,10 @@
 #include "local_test_feeder.h"
 #include "audio_route_policy.h"
 #include "local_test_emss_lifecycle.h"
+#include "dolby_decoder.hpp"
+#include "opus_dolby_transcoder.hpp"
+#include "../moonlight-common-c/src/Limelight.h"
+#include "../moonlight-common-c/src/FfmpegOpusMapping.h"
 
 #include <algorithm>
 #include <atomic>
@@ -14,6 +18,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -101,6 +106,47 @@ static bool readJsonHexBytes(const emscripten::val& object, const char* key,
         output.push_back(static_cast<uint8_t>((high << 4) | low));
     }
     return true;
+}
+
+static bool buildOpusConfigurationFromHead(
+    const std::vector<uint8_t>& head, int samplesPerFrame,
+    OPUS_MULTISTREAM_CONFIGURATION& config) {
+    uint16_t preSkip = 0;
+    if (!validateOpusHead(head, preSkip) || samplesPerFrame <= 0) return false;
+    std::memset(&config, 0, sizeof(config));
+    config.sampleRate = kSampleRate;
+    config.channelCount = head[9];
+    config.samplesPerFrame = samplesPerFrame;
+    config.streams = head[19];
+    config.coupledStreams = head[20];
+    return MoonlightRestoreFfmpegOpusMapping(
+        head.data() + 21, config.mapping, config.channelCount,
+        config.streams + config.coupledStreams) != 0;
+}
+
+static DolbyOpusOutputLayout toDolbyOpusOutputLayout(
+    samsung::wasm::ChannelLayout layout) {
+    switch (layout) {
+    case samsung::wasm::ChannelLayout::kStereo:
+        return DolbyOpusOutputLayout::Stereo;
+    case samsung::wasm::ChannelLayout::kSurround:
+        return DolbyOpusOutputLayout::Surround;
+    case samsung::wasm::ChannelLayout::k3_1:
+        return DolbyOpusOutputLayout::ThreeOne;
+    case samsung::wasm::ChannelLayout::k5_1:
+        return DolbyOpusOutputLayout::FiveOne;
+    case samsung::wasm::ChannelLayout::k5_1Back:
+        return DolbyOpusOutputLayout::FiveOneBack;
+    case samsung::wasm::ChannelLayout::k7_1:
+        return DolbyOpusOutputLayout::SevenOne;
+    case samsung::wasm::ChannelLayout::kDiscrete:
+        return DolbyOpusOutputLayout::Discrete;
+    }
+    return DolbyOpusOutputLayout::Discrete;
+}
+
+static int64_t samplesToMicroseconds(uint64_t samples) {
+    return static_cast<int64_t>((samples * 1000000ULL + 24000ULL) / 48000ULL);
 }
 
 static bool validateOpusHead(const std::vector<uint8_t>& data,
@@ -407,6 +453,8 @@ public:
         m_events.reset();
         m_audioCodecData.clear();
         m_opusPreSkipSamples = 0;
+        m_convertedAudioData.clear();
+        m_convertedAudioPackets.clear();
         m_audioAddDone = false;
         m_videoAddDone = false;
         m_openDone = false;
@@ -480,6 +528,7 @@ public:
         if (!parseChannelLayout(channelLayoutName, m_channelLayout,
                                 routeChannelLayout)) return -11;
         routeRequest.channel_layout = routeChannelLayout;
+        m_routeChannelLayout = routeChannelLayout;
         routeCapabilities.emss_decoding_mode = version.has_decoding_mode
             ? ML_AUDIO_CAP_AVAILABLE : ML_AUDIO_CAP_UNAVAILABLE;
         routeCapabilities.opus_decoder = ML_AUDIO_CAP_AVAILABLE;
@@ -1020,6 +1069,11 @@ private:
     uint16_t m_opusPreSkipSamples{0};
     std::vector<uint8_t> m_audioCodecData;
     const std::vector<uint8_t> m_emptyCodecData;
+    ml_audio_channel_layout m_routeChannelLayout{ML_AUDIO_LAYOUT_DEFAULT};
+    DolbySoftwareDecoder m_opusPcmDecoder;
+    OpusDolbyTranscoder m_opusDolbyTranscoder;
+    std::vector<uint8_t> m_convertedAudioData;
+    std::vector<ml_local_test_packet> m_convertedAudioPackets;
     samsung::wasm::ChannelLayout m_channelLayout{
         samsung::wasm::ChannelLayout::kStereo};
     samsung::wasm::DecodingMode m_audioDecodingMode{
