@@ -129,12 +129,16 @@ static uint64_t monotonic_ns(void)
     return (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
 }
 
-static struct timespec monotonic_deadline_ms(unsigned timeout_ms)
+static struct timespec realtime_deadline_ms(unsigned timeout_ms)
 {
-    uint64_t ns = monotonic_ns() + (uint64_t)timeout_ms * 1000000ull;
     struct timespec result;
-    result.tv_sec = (time_t)(ns / 1000000000ull);
-    result.tv_nsec = (long)(ns % 1000000000ull);
+    clock_gettime(CLOCK_REALTIME, &result);
+    result.tv_sec += (time_t)(timeout_ms / 1000u);
+    result.tv_nsec += (long)(timeout_ms % 1000u) * 1000000l;
+    if (result.tv_nsec >= 1000000000l) {
+        ++result.tv_sec;
+        result.tv_nsec -= 1000000000l;
+    }
     return result;
 }
 
@@ -153,7 +157,7 @@ static void set_error(local_esplus_test *test, const char *reason, int code)
 static int wait_for(local_esplus_test *test, int (*predicate)(local_esplus_test *),
                     unsigned timeout_ms)
 {
-    struct timespec deadline = monotonic_deadline_ms(timeout_ms);
+    struct timespec deadline = realtime_deadline_ms(timeout_ms);
     int result = 0;
     pthread_mutex_lock(&test->state_mutex);
     while (!atomic_load_explicit(&test->stop_requested, memory_order_acquire) &&
@@ -669,7 +673,7 @@ static void teardown_player(local_esplus_test *test)
     }
 
     if (test->player) {
-        (void)wmp_esplus_adapter_stop(&test->adapter);
+        if (test->started) (void)wmp_esplus_adapter_stop(&test->adapter);
         if (test->opened) (void)wmp_esplus_adapter_close(&test->adapter);
         if (test->api.destroy)
             (void)wmp_esplus_adapter_destroy(&test->adapter);
