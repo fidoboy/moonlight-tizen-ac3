@@ -775,6 +775,40 @@ int ml_engine_get_capture_timing_info(ml_engine_capture_timing_info *out) {
 
 int ml_engine_last_error(char *buf, int len) { return mldiag_last(buf, len); }
 
+int ml_engine_local_esplus_test_start(
+    const uint8_t *video_data, size_t video_size,
+    const ml_local_esplus_packet_index *video_index, size_t video_count,
+    const uint8_t *audio_data, size_t audio_size,
+    const ml_local_esplus_packet_index *audio_index, size_t audio_count,
+    int audio_codec, int audio_channels, int audio_sample_rate,
+    const uint8_t *audio_codec_data, size_t audio_codec_data_size,
+    int audio_direct)
+{
+  if (__atomic_load_n(&g_running, __ATOMIC_ACQUIRE) ||
+      __atomic_load_n(&g_started, __ATOMIC_ACQUIRE))
+    return -100; /* Never compete with a real Moonlight session. */
+  return ml_local_esplus_test_start(
+      video_data, video_size, video_index, video_count,
+      audio_data, audio_size, audio_index, audio_count,
+      audio_codec, audio_channels, audio_sample_rate,
+      audio_codec_data, audio_codec_data_size, audio_direct);
+}
+
+void ml_engine_local_esplus_test_stop(void)
+{
+  ml_local_esplus_test_stop();
+}
+
+int ml_engine_local_esplus_test_state(void)
+{
+  return ml_local_esplus_test_state();
+}
+
+size_t ml_engine_local_esplus_test_get_error(char *buffer, size_t capacity)
+{
+  return ml_local_esplus_test_get_error(buffer, capacity);
+}
+
 int ml_engine_running(void) {   /* polled every 500 ms by the host: trace only changes */
   static int last = -1; int r = __atomic_load_n(&g_running, __ATOMIC_ACQUIRE);
   if (r != last) { MLT("ml_engine_running -> %d", r); last = r; }
