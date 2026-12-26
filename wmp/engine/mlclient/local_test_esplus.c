@@ -69,6 +69,7 @@ typedef struct {
 
 typedef struct {
     pthread_mutex_t control_mutex;
+    pthread_mutex_t feeder_mutex;
     pthread_mutex_t state_mutex;
     pthread_cond_t state_changed;
     pthread_t worker;
@@ -121,6 +122,7 @@ typedef struct {
 
 static local_esplus_test g_test = {
     .control_mutex = PTHREAD_MUTEX_INITIALIZER,
+    .feeder_mutex = PTHREAD_MUTEX_INITIALIZER,
     .state_mutex = PTHREAD_MUTEX_INITIALIZER,
     .state_changed = PTHREAD_COND_INITIALIZER,
     .state = ATOMIC_VAR_INIT(LOCAL_ESPLUS_IDLE),
@@ -832,12 +834,14 @@ static void teardown_player(local_esplus_test *test)
     if (generation == 0)
         (void)atomic_fetch_add_explicit(&test->generation, 1, memory_order_acq_rel);
 
+    pthread_mutex_lock(&test->feeder_mutex);
     if (__atomic_load_n(&test->feeder_initialized, __ATOMIC_ACQUIRE)) {
         (void)ml_local_test_feeder_stop(&test->feeder);
         (void)ml_local_test_feeder_join(&test->feeder);
         ml_local_test_feeder_destroy(&test->feeder);
         __atomic_store_n(&test->feeder_initialized, 0, __ATOMIC_RELEASE);
     }
+    pthread_mutex_unlock(&test->feeder_mutex);
 
     if (test->player) {
         (void)wmp_esplus_adapter_stop(&test->adapter);
@@ -962,15 +966,19 @@ static void *worker_main(void *opaque)
     feeder_config.audio_count = test->audio_count - feeder_audio_start;
     feeder_config.submit = submit_packet;
     feeder_config.userdata = test;
+    pthread_mutex_lock(&test->feeder_mutex);
     if (ml_local_test_feeder_init(&test->feeder) != 0) {
+        pthread_mutex_unlock(&test->feeder_mutex);
         set_error(test, "local_feeder_init_failed", -1);
         goto done;
     }
     __atomic_store_n(&test->feeder_initialized, 1, __ATOMIC_RELEASE);
     if (ml_local_test_feeder_start(&test->feeder, &feeder_config) != 0) {
+        pthread_mutex_unlock(&test->feeder_mutex);
         set_error(test, "local_feeder_start_failed", -1);
         goto done;
     }
+    pthread_mutex_unlock(&test->feeder_mutex);
     {
         int expected_state = LOCAL_ESPLUS_STARTING;
         (void)atomic_compare_exchange_strong_explicit(
@@ -1159,8 +1167,10 @@ void ml_local_esplus_test_stop(void)
         state == LOCAL_ESPLUS_STOPPING) {
         atomic_store_explicit(&g_test.state, LOCAL_ESPLUS_STOPPING, memory_order_release);
         atomic_store_explicit(&g_test.stop_requested, 1, memory_order_release);
+        pthread_mutex_lock(&g_test.feeder_mutex);
         if (__atomic_load_n(&g_test.feeder_initialized, __ATOMIC_ACQUIRE))
             (void)ml_local_test_feeder_stop(&g_test.feeder);
+        pthread_mutex_unlock(&g_test.feeder_mutex);
         pthread_mutex_lock(&g_test.state_mutex);
         pthread_cond_broadcast(&g_test.state_changed);
         pthread_mutex_unlock(&g_test.state_mutex);
