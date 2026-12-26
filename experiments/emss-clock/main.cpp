@@ -322,7 +322,7 @@ public:
             self->emit("scenario_start," + std::to_string(id) +
                 ",steps=" + std::to_string(self->startedScenarioSteps.load()) +
                 ",delivery_rate=1x,jitter_pattern=sinusoidal,jitter_amplitude_ms=" + jitter +
-                ",jitter_period_ms=250,sample_interval_ms=50" +
+                ",jitter_cycles=40,jitter_period_us=249833,sample_interval_ms=50" +
                 ",start_local_us=" + std::to_string(self->startedScenarioStartLocalUs.load()) +
                 ",post_observation_ms=5000");
         }
