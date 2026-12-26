@@ -876,7 +876,7 @@ function renderTvAudioCompatibilityPresentation() {
     var isWarningPill = wrong && pill.getAttribute('data-pill') === warningPillName;
     pill.classList.toggle('is-tv-audio-incompatible', isWarningPill);
     var animation = isWarningPill
-      ? 'performance-stats-tv-audio-warning-pulse 1s steps(1, start) infinite'
+      ? 'performance-stats-tv-audio-warning-pulse 0.5s ease-in-out infinite alternate'
       : '';
     pill.style.webkitAnimation = animation;
     pill.style.animation = animation;

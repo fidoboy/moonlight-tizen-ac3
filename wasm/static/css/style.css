@@ -2077,32 +2077,32 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     color: #f2cc45;
 }
 @-webkit-keyframes performance-stats-tv-audio-warning-pulse {
-    0%, 49% {
+    from {
         border-color: rgba(150, 150, 150, 0.20);
         background: transparent;
         color: rgba(170, 170, 170, 0.28);
     }
-    50%, 100% {
+    to {
         border-color: rgba(255, 65, 65, 0.95);
         background: rgba(210, 35, 35, 0.20);
         color: #ff4545;
     }
 }
 @keyframes performance-stats-tv-audio-warning-pulse {
-    0%, 49% {
+    from {
         border-color: rgba(150, 150, 150, 0.20);
         background: transparent;
         color: rgba(170, 170, 170, 0.28);
     }
-    50%, 100% {
+    to {
         border-color: rgba(255, 65, 65, 0.95);
         background: rgba(210, 35, 35, 0.20);
         color: #ff4545;
     }
 }
 #performance-stats .performance-stats-pill.is-tv-audio-incompatible {
-    -webkit-animation: performance-stats-tv-audio-warning-pulse 1s steps(1, start) infinite;
-    animation: performance-stats-tv-audio-warning-pulse 1s steps(1, start) infinite;
+    -webkit-animation: performance-stats-tv-audio-warning-pulse 0.5s ease-in-out infinite alternate !important;
+    animation: performance-stats-tv-audio-warning-pulse 0.5s ease-in-out infinite alternate !important;
 }
 #performance-stats .performance-stats-tv-audio-warning {
     display: inline-flex;
