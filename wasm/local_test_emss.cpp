@@ -105,12 +105,18 @@ static bool readJsonHexBytes(const emscripten::val& object, const char* key,
 
 static bool validateOpusHead(const std::vector<uint8_t>& data,
                              uint16_t& preSkipSamples) {
-    static const uint8_t expectedMapping[] = {0, 4, 1, 2, 3, 5};
-    if (data.size() != 27 || std::memcmp(data.data(), "OpusHead", 8) != 0 ||
-        data[8] != 1 || data[9] != 6 || data[18] != 1 ||
-        data[19] != 4 || data[20] != 2) return false;
-    for (size_t i = 0; i < sizeof(expectedMapping); ++i) {
-        if (data[21 + i] != expectedMapping[i]) return false;
+    if (data.size() < 19 || std::memcmp(data.data(), "OpusHead", 8) != 0 ||
+        data[8] == 0 || data[9] != 6) return false;
+    if (data[18] == 0) return false; // Family 0 is defined only for mono/stereo.
+    if (data[18] != 1 || data.size() != 21u + data[9]) return false;
+
+    const unsigned streams = data[19];
+    const unsigned coupled = data[20];
+    const unsigned codedChannels = streams + coupled;
+    if (streams == 0 || coupled > streams || codedChannels > 255) return false;
+    for (size_t i = 0; i < data[9]; ++i) {
+        const unsigned mapping = data[21 + i];
+        if (mapping != 255 && mapping >= codedChannels) return false;
     }
     preSkipSamples = static_cast<uint16_t>(data[10] |
         (static_cast<uint16_t>(data[11]) << 8));
