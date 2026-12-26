@@ -17,6 +17,7 @@
 #include <pthread.h>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <memory>
