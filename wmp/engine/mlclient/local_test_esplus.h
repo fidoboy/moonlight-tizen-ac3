@@ -16,6 +16,7 @@ typedef struct {
     int64_t dts_us;
     int64_t duration_us;
     int keyframe;
+    /* Packet side data, preserved for software conversion paths. */
     uint32_t skip_samples;
     uint32_t discard_padding_samples;
 } ml_local_esplus_packet_index;

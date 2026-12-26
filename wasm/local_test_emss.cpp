@@ -382,6 +382,8 @@ public:
         m_workerFinished.store(false);
         m_stopRequested.store(false);
         m_events.reset();
+        m_audioCodecData.clear();
+        m_opusPreSkipSamples = 0;
         m_audioAddDone = false;
         m_videoAddDone = false;
         m_openDone = false;

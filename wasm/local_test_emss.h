@@ -20,13 +20,15 @@ extern "C" {
  */
 /* Negative start results:
  * -1 busy; -2 selected audio backend is not EMSS; -3 unsupported codec;
- * -4 unsupported channel count; -5 missing audio settings; -6 invalid packet
- * index or fixture size; -7 invalid H.264 SPS; -8 Opus with optical output
- * (the selected route requires E-AC-3); -9 Opus software/PCM route cannot
- * accept compressed packets directly; -10 EMSS unavailable; -11 invalid
- * channel layout; -12 selected decoding mode unavailable on this API level;
- * -13 source creation; -14 source listener; -15 media attachment;
- * -16 feeder initialization; -17 worker creation; -19 incompatible Opus route.
+ * -4 the fixture must be 5.1; -5 missing playback/layout settings;
+ * -6 invalid fixture/index or OpusHead; -7 invalid H.264 SPS;
+ * -10 EMSS unavailable; -11 invalid channel layout; -13 source creation;
+ * -14 source listener; -15 media attachment; -16 feeder initialization;
+ * -17 worker creation; -20 empty packet stream; -21 timestamp range overflow;
+ * -22 unknown playback mode; -23 route resolver rejected the combination;
+ * -24 the resolved route requires a converter not yet attached to this worker.
+ * Such routes fail explicitly; the original compressed input is never sent
+ * through a different route as a fallback.
  */
 int ml_local_emss_test_start(
     const uint8_t *video_data, size_t video_size, const char *video_index_json,

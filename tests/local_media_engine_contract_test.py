@@ -28,6 +28,9 @@ feeder = (ROOT / "common/local_test_feeder.c").read_text()
 
 route_policy = (ROOT / "common/audio_route_policy.h").read_text()
 route_policy_impl = (ROOT / "common/audio_route_policy.c").read_text()
+require("m_audioCodecData.clear()" in emss and
+        "m_opusPreSkipSamples = 0" in emss,
+        "EMSS must clear codec-private state between local tests")
 require("readJsonHexBytes(root, \"codec_data_hex\", *codecData)" in emss and
         "validateOpusHead(*codecData, parsedPreSkip)" in emss and
         "mime, codecData, m_audioDecodingMode" in emss,
