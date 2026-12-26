@@ -81536,14 +81536,24 @@
       ]
     }
   ],
-  "codec_data_hex": "4f707573486561640106780080bb000000000104020004010203",
-  "codec_data_size": 26,
+  "codec_data_hex": "4f707573486561640106780080bb00000000010402000401020305",
+  "codec_data_size": 27,
   "opus_head": {
     "version": 1,
     "channels": 6,
     "pre_skip": 120,
     "input_sample_rate": 48000,
     "output_gain": 0,
-    "mapping_family": 1
+    "mapping_family": 1,
+    "stream_count": 4,
+    "coupled_count": 2,
+    "channel_mapping": [
+      0,
+      4,
+      1,
+      2,
+      3,
+      5
+    ]
   }
 }
