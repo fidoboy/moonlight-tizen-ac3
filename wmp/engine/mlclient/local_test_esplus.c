@@ -692,6 +692,50 @@ static int submit_packet(void *opaque, const ml_local_test_packet *packet)
     return submit_native_packet(test, packet);
 }
 
+enum {
+    LOCAL_ESPLUS_LOW_LATENCY_AUDIO = 0x0001,
+    LOCAL_ESPLUS_LOW_LATENCY_VIDEO = 0x0010,
+    LOCAL_ESPLUS_LOW_LATENCY_DISABLE_SYNC = 0x0100,
+    LOCAL_ESPLUS_LOW_LATENCY_DISABLE_PREROLL = 0x0200,
+    LOCAL_ESPLUS_LOW_LATENCY_GAME_MODE = 0x2000
+};
+
+static void configure_player_options(local_esplus_test *test,
+                                     int legacy_mode, int game_mode,
+                                     int audio_sync, int video_sync)
+{
+    int modern_mode;
+    int selected_mode;
+    int raw_status = INT_MIN;
+    wmp_esplus_call_result_t result;
+
+    test->disable_preroll = 0;
+    if (test->api.selected_family != WMP_ESPLUS_FAMILY_SET)
+        return;
+
+    modern_mode = LOCAL_ESPLUS_LOW_LATENCY_VIDEO |
+        LOCAL_ESPLUS_LOW_LATENCY_DISABLE_PREROLL |
+        (game_mode ? LOCAL_ESPLUS_LOW_LATENCY_GAME_MODE : 0) |
+        (audio_sync ? LOCAL_ESPLUS_LOW_LATENCY_AUDIO : 0) |
+        (video_sync ? 0 : LOCAL_ESPLUS_LOW_LATENCY_DISABLE_SYNC);
+    selected_mode = legacy_mode ? 0 : modern_mode;
+
+    result = wmp_esplus_adapter_set_low_latency_mode(
+        &test->adapter, selected_mode, &raw_status);
+    if (result.status != WMP_ESPLUS_CALL_SUCCESS &&
+        result.status != WMP_ESPLUS_CALL_MISSING_FUNCTION &&
+        result.status != WMP_ESPLUS_CALL_NOT_SUPPORTED &&
+        result.status != WMP_ESPLUS_CALL_INVALID_ARGUMENT &&
+        !legacy_mode && game_mode) {
+        selected_mode = modern_mode & ~LOCAL_ESPLUS_LOW_LATENCY_GAME_MODE;
+        result = wmp_esplus_adapter_set_low_latency_mode(
+            &test->adapter, selected_mode, &raw_status);
+    }
+    if (result.status == WMP_ESPLUS_CALL_SUCCESS &&
+        (selected_mode & LOCAL_ESPLUS_LOW_LATENCY_DISABLE_PREROLL))
+        test->disable_preroll = 1;
+}
+
 static int register_streams(local_esplus_test *test)
 {
     wmp_esplus_video_info_t video_info;
