@@ -82,6 +82,7 @@ typedef struct {
     int prepare_done;
     int prepare_success;
     int opened;
+    int open_attempted;
     int started;
     int bound;
     int source_created;
@@ -674,7 +675,7 @@ static void teardown_player(local_esplus_test *test)
 
     if (test->player) {
         if (test->started) (void)wmp_esplus_adapter_stop(&test->adapter);
-        if (test->opened) (void)wmp_esplus_adapter_close(&test->adapter);
+        if (test->open_attempted) (void)wmp_esplus_adapter_close(&test->adapter);
         if (test->api.destroy)
             (void)wmp_esplus_adapter_destroy(&test->adapter);
         test->player = NULL;
@@ -685,6 +686,7 @@ static void teardown_player(local_esplus_test *test)
     }
     if (test->api.library) wmp_esplus_close(&test->api);
     test->opened = 0;
+    test->open_attempted = 0;
     test->started = 0;
     destroy_video_window(test);
     cleanup_payloads(test);
@@ -723,13 +725,14 @@ static void *worker_main(void *opaque)
     callbacks.seek_done = callback_seek;
     callbacks.ready_to_prepare = callback_ready;
     callbacks.prepare_async_done = callback_prepared;
+    test->bound = 1; /* Retain/unbind adapter storage even after a partial SET bind. */
     if (wmp_esplus_adapter_bind(&test->adapter, &test->api, test->player,
                                 &callbacks, test) != 0) {
         set_error(test, "esplus_callback_bind_failed", -1);
         goto done;
     }
-    test->bound = 1;
 
+    test->open_attempted = 1;
     result = wmp_esplus_adapter_open(&test->adapter);
     if (result.status != WMP_ESPLUS_CALL_SUCCESS) {
         set_error(test, "esplus_open_failed", result.raw_status);
@@ -792,7 +795,12 @@ static void *worker_main(void *opaque)
         set_error(test, "local_feeder_start_failed", -1);
         goto done;
     }
-    atomic_store_explicit(&test->state, LOCAL_ESPLUS_RUNNING, memory_order_release);
+    {
+        int expected_state = LOCAL_ESPLUS_STARTING;
+        (void)atomic_compare_exchange_strong_explicit(
+            &test->state, &expected_state, LOCAL_ESPLUS_RUNNING,
+            memory_order_acq_rel, memory_order_acquire);
+    }
     if (ml_local_test_feeder_join(&test->feeder) != 0 ||
         test->feeder.result < 0) {
         if (!atomic_load_explicit(&test->stop_requested, memory_order_acquire))
@@ -833,8 +841,9 @@ static int validate_input(local_esplus_test *test,
         return -4;
     if (audio_sample_rate != 48000) return -5;
     if (audio_codec == 2 &&
-        !validate_opus_head(audio_codec_data, audio_codec_data_size,
-                            audio_channels)) return -6;
+        (audio_codec_data_size > UINT32_MAX ||
+         !validate_opus_head(audio_codec_data, audio_codec_data_size,
+                             audio_channels))) return -6;
 
     if (copy_indexed_stream(test, video_data, video_size, video_index,
                             video_count, ML_LOCAL_TEST_VIDEO,
@@ -902,6 +911,7 @@ int ml_local_esplus_test_start(
     g_test.prepare_done = 0;
     g_test.prepare_success = 0;
     g_test.opened = 0;
+    g_test.open_attempted = 0;
     g_test.started = 0;
     g_test.bound = 0;
     g_test.player = NULL;
