@@ -72,6 +72,19 @@ jobs:
           assert opus["sample_rate"] == 48000 and opus["channels"] == 6
           ac3 = json.loads(Path("res/LFE-SBR-ac3-index.json").read_text(encoding="utf-8"))
           assert ac3["sample_rate"] == 48000 and ac3["channels"] == 6
+          for index in (ac3, opus):
+              for packet in index["packets"]:
+                  assert packet["duration_us"] > 0
+                  discard = int(packet.get("discard_padding_samples", 0))
+                  if discard:
+                      rate = index["sample_rate"]
+                      expected = packet["coded_duration_us"] - (
+                          discard * 1_000_000 + rate // 2
+                      ) // rate
+                      assert packet["duration_us"] == expected, packet
+                  else:
+                      assert packet["duration_us"] == packet.get(
+                          "coded_duration_us", packet["duration_us"])
           PY
 
       - name: Commit only the six WGT resources
