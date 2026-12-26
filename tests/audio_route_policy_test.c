@@ -169,6 +169,29 @@ static void test_capabilities_fail_closed_and_disabled(void)
         ML_AUDIO_ROUTE_INVALID_ARGUMENT);
 }
 
+static void test_emss_explicit_mode_precedence(void)
+{
+    ml_audio_route_capabilities caps = unknown_caps();
+    ml_audio_route_result result;
+    ml_audio_route_request request = request_for(ML_AUDIO_ENGINE_EMSS,
+        ML_AUDIO_SOURCE_OPUS_51, ML_AUDIO_MODE_EMSS_OPUS_SOFTWARE, 1);
+
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_format == ML_AUDIO_OUTPUT_PCM_S16);
+    assert(result.processing == ML_AUDIO_PROCESS_OPUS_TO_PCM);
+
+    request.playback_mode = ML_AUDIO_MODE_EMSS_OPUS_HARDWARE;
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_format == ML_AUDIO_OUTPUT_OPUS);
+    assert(result.processing == ML_AUDIO_PROCESS_NONE);
+
+    request.playback_mode = ML_AUDIO_MODE_EMSS_DOLBY_HARDWARE;
+    request.dolby_passthrough_enabled = 0;
+    assert(ml_audio_resolve_route(&request, &caps, &result) == ML_AUDIO_ROUTE_OK);
+    assert(result.output_format == ML_AUDIO_OUTPUT_EAC3);
+    assert(result.processing == ML_AUDIO_PROCESS_OPUS_TO_EAC3);
+}
+
 static void test_output_channel_resolution(void)
 {
     ml_audio_route_capabilities caps = unknown_caps();
@@ -229,6 +252,7 @@ int main(void)
     test_esplus_routes_and_real_fallback_gate();
     test_capabilities_fail_closed_and_disabled();
     test_output_channel_resolution();
+    test_emss_explicit_mode_precedence();
     puts("Shared audio route policy harness passed.");
     return 0;
 }

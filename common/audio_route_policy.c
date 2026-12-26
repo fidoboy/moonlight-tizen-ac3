@@ -35,6 +35,12 @@ static int is_emss_mode(ml_audio_playback_mode mode)
            mode <= ML_AUDIO_MODE_EMSS_DOLBY_TV;
 }
 
+static int is_emss_dolby_mode(ml_audio_playback_mode mode) {
+    return mode == ML_AUDIO_MODE_EMSS_DOLBY_HARDWARE ||
+           mode == ML_AUDIO_MODE_EMSS_DOLBY_HARDWARE_FALLBACK ||
+           mode == ML_AUDIO_MODE_EMSS_DOLBY_TV;
+}
+
 static int emss_layout_channels(ml_audio_channel_layout layout,
                                   int input_channels) {
     switch (layout) {
@@ -108,7 +114,7 @@ static ml_audio_route_status resolve_emss(
         return ML_AUDIO_ROUTE_OK;
     }
 
-    if (request->dolby_passthrough_enabled) {
+    if (is_emss_dolby_mode(mode)) {
         status = require_capability(caps->eac3_encoder,
             ML_AUDIO_REQUIRE_EAC3_ENCODER, &result->runtime_requirements);
         if (status != ML_AUDIO_ROUTE_OK) return status;
