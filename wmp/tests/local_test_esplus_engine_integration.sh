@@ -47,6 +47,8 @@ for name, index_name, codec, media_name in streams:
 opus_index = json.loads((root / "res" / "LFE-SBR-opus-index.json").read_text())
 if opus_index.get("sample_rate") != 48000 or opus_index.get("channels") != 6:
     raise SystemExit("Opus fixture must be 48 kHz 5.1")
+if opus_index["packets"][0]["duration_us"] != 5000:
+    raise SystemExit("ESPlus Opus fixture must use 5 ms packets")
 if opus_index["packets"][0]["pts_us"] != -7000:
     raise SystemExit("unexpected Opus initial packet timestamp")
 opus_head = bytes.fromhex(opus_index["codec_data_hex"])
