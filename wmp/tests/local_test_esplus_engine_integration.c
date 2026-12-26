@@ -24,6 +24,11 @@ static atomic_int mock_audio_info_count = ATOMIC_VAR_INIT(0);
 static atomic_int mock_stop_count = ATOMIC_VAR_INIT(0);
 static atomic_int mock_close_count = ATOMIC_VAR_INIT(0);
 static atomic_int mock_destroy_count = ATOMIC_VAR_INIT(0);
+static int mock_expected_audio_codec;
+static uint64_t mock_first_audio_pts_ns;
+static uint64_t mock_first_audio_duration_ns;
+static uint8_t mock_audio_codec_data[64];
+static size_t mock_audio_codec_data_size;
 
 static wmp_esplus_call_result_t call_ok(void)
 {
@@ -156,6 +161,19 @@ wmp_esplus_call_result_t wmp_esplus_adapter_set_audio_info(
 {
     (void)a;
     assert(info && info->channels == 6 && info->sample_rate == 48000);
+    if (mock_expected_audio_codec == 2) {
+        assert(info->mime_type == WMP_ESPLUS_AUDIO_MIME_OPUS);
+        assert(info->codec_data && info->codec_data_size >= 19);
+        assert(memcmp(info->codec_data, "OpusHead", 8) == 0);
+        assert(info->codec_data[9] == 6);
+        assert(info->codec_data[18] == 1);
+        assert(info->codec_data_size <= sizeof(mock_audio_codec_data));
+        memcpy(mock_audio_codec_data, info->codec_data, info->codec_data_size);
+        mock_audio_codec_data_size = info->codec_data_size;
+    } else {
+        assert(info->mime_type == WMP_ESPLUS_AUDIO_MIME_AC3);
+        assert(info->codec_data == NULL || info->codec_data_size == 0);
+    }
     atomic_fetch_add(&mock_audio_info_count, 1);
     return call_ok();
 }
@@ -175,6 +193,11 @@ wmp_esplus_submit_result_t wmp_esplus_adapter_submit(
     assert(packet && packet->data && packet->size > 0);
     assert(packet->type == WMP_ESPLUS_STREAM_AUDIO ||
            packet->type == WMP_ESPLUS_STREAM_VIDEO);
+    if (packet->type == WMP_ESPLUS_STREAM_AUDIO &&
+        atomic_load(&mock_submit_count) == 0) {
+        mock_first_audio_pts_ns = packet->pts_ns;
+        mock_first_audio_duration_ns = packet->duration_ns;
+    }
     atomic_fetch_add(&mock_submit_count, 1);
     return submit_ok();
 }
@@ -218,18 +241,30 @@ int main(int argc, char **argv)
     char error[192] = {0};
     int state;
 
-    assert(argc == 2);
+    int audio_codec;
+    const uint8_t *codec_data = NULL;
+    size_t codec_data_size = 0;
+    assert(argc == 3);
+    audio_codec = strcmp(argv[2], "opus") == 0 ? 2 : 1;
+    assert(audio_codec == 1 || strcmp(argv[2], "opus") == 0);
+    mock_expected_audio_codec = audio_codec;
+    if (audio_codec == 2) {
+        codec_data = fixture_opus_head;
+        codec_data_size = fixture_opus_head_size;
+    }
     snprintf(path, sizeof(path), "%s/res/LFE-SBR-video.h264", argv[1]);
     video = read_file(path, &video_size);
     assert(video != NULL);
-    snprintf(path, sizeof(path), "%s/res/LFE-SBR-audio.ac3", argv[1]);
+    snprintf(path, sizeof(path), "%s/res/LFE-SBR-audio.%s", argv[1],
+             audio_codec == 2 ? "opus" : "ac3");
     audio = read_file(path, &audio_size);
     assert(audio != NULL);
 
     assert(ml_local_esplus_test_start(
         video, video_size, fixture_video_index, fixture_video_count,
         audio, audio_size, fixture_audio_index, fixture_audio_count,
-        1, 6, 48000, NULL, 0, 1, 0, 0, 0, 1, 1) == 0);
+        audio_codec, 6, 48000, codec_data, codec_data_size,
+        1, 0, 0, 0, 1, 1) == 0);
 
     while ((state = ml_local_esplus_test_state()) == LOCAL_ESPLUS_STARTING &&
            waited < 10000) {
@@ -247,6 +282,13 @@ int main(int argc, char **argv)
     assert(atomic_load(&mock_open_count) == 1);
     assert(atomic_load(&mock_video_info_count) == 1);
     assert(atomic_load(&mock_audio_info_count) == 1);
+    if (audio_codec == 2) {
+        assert(mock_audio_codec_data_size == codec_data_size);
+        assert(memcmp(mock_audio_codec_data, codec_data, codec_data_size) == 0);
+        assert((unsigned)mock_audio_codec_data[10] |
+               ((unsigned)mock_audio_codec_data[11] << 8) == 312u);
+    }
+    assert(mock_first_audio_duration_ns > 0);
     assert(atomic_load(&mock_prepare_count) == 1);
     assert(atomic_load(&mock_start_count) >= 1);
     assert(atomic_load(&mock_submit_count) >= 4);
