@@ -9,7 +9,7 @@ function create(audioBackend, audioConfig, outputMode, options) {
   options = options || {};
   let publicCalls = 0;
   let nativeCalls = 0;
-  let resolveNative;
+  const nativeResolvers = [];
   const windowObject = {};
   if (!options.missingApi) {
     windowObject.tizen = {tvaudiocontrol: {getOutputMode: function() {
@@ -24,7 +24,7 @@ function create(audioBackend, audioConfig, outputMode, options) {
         nativeCalls++;
         if (options.nativeReject) return Promise.reject(new Error('simulated native failure'));
         if (options.nativePending) {
-          return new Promise(function(resolve) { resolveNative = resolve; });
+          return new Promise(function(resolve) { nativeResolvers.push(resolve); });
         }
         return Promise.resolve({status: 'ok', payload: options.nativePayload || {}});
       }
@@ -41,7 +41,7 @@ function create(audioBackend, audioConfig, outputMode, options) {
     state: state,
     publicCalls: publicCalls,
     nativeCalls: function() { return nativeCalls; },
-    resolveNative: function(value) { if (resolveNative) resolveNative(value); }
+    resolveNativeAt: function(index, value) { if (nativeResolvers[index]) nativeResolvers[index](value); }
   };
 }
 
@@ -110,15 +110,17 @@ function create(audioBackend, audioConfig, outputMode, options) {
   await Promise.resolve();
   assert.strictEqual(result.api.getState(), 'OK', 'late native result cannot alter finalized state');
 
-  result = create('EMSS', 'Stereo', 'PCM', {nativePending:true});
-  result.api.beginSession('EMSS', '51Surround');
+  result = create('EMSS', '51Surround', 'DOLBY', {nativePending:true});
   result.api.finalize();
   result.api.beginSession('EMSS', '51Surround');
-  result.resolveNative({status:'ok',payload:{avocAudioFormat:3}});
+  result.resolveNativeAt(0, {status:'ok',payload:{avocAudioFormat:3}});
   await Promise.resolve();
   await Promise.resolve();
   assert.strictEqual(result.api.getState(), 'OK', 'result from a previous session is ignored');
-  assert.strictEqual(result.api.getState(), 'OK', 'new session resets state to OK');
+  result.resolveNativeAt(1, {status:'ok',payload:{avocAudioFormat:8}});
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.strictEqual(result.api.getState(), 'OK', 'new session remains valid after its own native result');
   console.log('PASS: TV audio diagnostics, native fallbacks and finalization');
 })().catch(function(error) {
   console.error(error);
