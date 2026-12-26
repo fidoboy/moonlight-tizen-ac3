@@ -29,7 +29,7 @@ button:focus,button.active{outline:4px solid #fff;outline-offset:3px;background:
 <pre id="log"></pre>
 </div>
 <script>
-var rows = ["type,sequence,track,local_time_us,pts_us,duration_us,append_result,media_before_s,before_ok,media_after_s,after_ok,local_after_us"];
+var rows = ["type,field1,field2,field3,field4,field5,field6"];
 var lastDisplayedSampleUs = null;
 var diagnosticStream = null;
 var pendingLogLines = [];
@@ -100,8 +100,10 @@ function diagLog(line) {
   var log = document.getElementById("log");
   log.textContent += text + "\n";
   log.scrollTop = log.scrollHeight;
-  if (text.indexOf("event,source_open") === 0)
-    setStatus("EMSS source open. Log: " + diagnosticFilePath);
+  if (text.indexOf("architecture,") === 0)
+    setStatus("Worker-based EMSS diagnostic ready. Log: " + diagnosticFilePath);
+  else if (text.indexOf("scenario_start,") === 0)
+    setStatus("Running scenario " + text.split(",")[1] + " on worker thread.");
 }
 function runScenarioButton(id) {
   var label = id === 1 ? "A" : (id === 2 ? "B" : "C");
