@@ -244,6 +244,7 @@ public:
 
     static void poll(void* context) {
         auto* self = static_cast<Diagnostic*>(context);
+        bool sampleClockNow = false;
 
         if (self->restartNeedsDetach.exchange(false)) {
             auto detachResult = self->media.SetSrc(nullptr);
@@ -325,6 +326,7 @@ public:
         }
 
         if (self->scenarioCompletePending.exchange(false)) {
+            sampleClockNow = true;
             self->emit("scenario_end," +
                 std::to_string(self->completedScenarioId.load()));
             self->emit("append_summary," +
@@ -338,7 +340,7 @@ public:
 
         if (self->initialized.load()) {
             const int64_t nowUs = self->localUs();
-            if (nowUs - self->lastClockSampleUs >= 1000000) {
+            if (sampleClockNow || nowUs - self->lastClockSampleUs >= 1000000) {
                 self->lastClockSampleUs = nowUs;
                 auto result = self->media.GetCurrentTime();
                 const bool ok = static_cast<bool>(result);
