@@ -794,6 +794,7 @@ static void *worker_main(void *opaque)
     wmp_esplus_callbacks_t callbacks;
     wmp_esplus_call_result_t result;
     ml_local_test_feeder_config feeder_config;
+    size_t feeder_video_start = 0, feeder_audio_start = 0;
     int success = 0;
 
     if (atomic_load_explicit(&test->stop_requested, memory_order_acquire))
@@ -847,23 +848,18 @@ static void *worker_main(void *opaque)
     if (register_streams(test) != 0) goto done;
 
     if (!test->disable_preroll) {
-        size_t video_start = 0, audio_start = 0;
         if (!wait_for(test, ready_predicate, LOCAL_ESPLUS_SETUP_TIMEOUT_MS)) {
             if (!atomic_load_explicit(&test->stop_requested, memory_order_acquire) &&
                 atomic_load_explicit(&test->error_code, memory_order_acquire) == 0)
                 set_error(test, "esplus_ready_to_prepare_timeout", -1);
             goto done;
         }
-        if (prime_preroll(test, &video_start, &audio_start) != 0) {
+        if (prime_preroll(test, &feeder_video_start, &feeder_audio_start) != 0) {
             if (atomic_load_explicit(&test->error_code, memory_order_acquire) == 0 &&
                 !atomic_load_explicit(&test->stop_requested, memory_order_acquire))
                 set_error(test, "esplus_preroll_submit_failed", -1);
             goto done;
         }
-        test->video_packets += video_start;
-        test->video_count -= video_start;
-        test->audio_packets += audio_start;
-        test->audio_count -= audio_start;
     }
 
     result = wmp_esplus_adapter_prepare_async(&test->adapter);
@@ -893,10 +889,10 @@ static void *worker_main(void *opaque)
         goto done;
 
     memset(&feeder_config, 0, sizeof(feeder_config));
-    feeder_config.video = test->video_packets;
-    feeder_config.video_count = test->video_count;
-    feeder_config.audio = test->audio_packets;
-    feeder_config.audio_count = test->audio_count;
+    feeder_config.video = test->video_packets + feeder_video_start;
+    feeder_config.video_count = test->video_count - feeder_video_start;
+    feeder_config.audio = test->audio_packets + feeder_audio_start;
+    feeder_config.audio_count = test->audio_count - feeder_audio_start;
     feeder_config.submit = submit_packet;
     feeder_config.userdata = test;
     if (ml_local_test_feeder_init(&test->feeder) != 0) {
