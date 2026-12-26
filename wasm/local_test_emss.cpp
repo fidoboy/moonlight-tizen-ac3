@@ -622,11 +622,15 @@ private:
         }
         if (!waitFor([this] {
                 return m_openDone &&
-                    m_openResult == static_cast<int>(OperationResult::kSuccess) &&
-                    m_sourceOpen.load() && m_audioOpen.load() && m_videoOpen.load() &&
-                    m_audioSessionReady.load() && m_videoSessionReady.load();
+                    (m_openResult != static_cast<int>(OperationResult::kSuccess) ||
+                     (m_sourceOpen.load() && m_audioOpen.load() && m_videoOpen.load() &&
+                      m_audioSessionReady.load() && m_videoSessionReady.load()));
             }, kSetupTimeoutMs)) {
             setError("source_or_track_open_timeout");
+            return false;
+        }
+        if (m_openResult != static_cast<int>(OperationResult::kSuccess)) {
+            setError("source_open_callback_failed", m_openResult);
             return false;
         }
 
@@ -650,12 +654,15 @@ private:
         }
         if (!waitFor([this] {
                 return m_playDone &&
-                    m_playResult == static_cast<int>(OperationResult::kSuccess);
+                    m_playResult != static_cast<int>(OperationResult::kSuccess);
             }, 5000)) {
-            setError("media_play_failed", m_playResult);
+            if (m_playDone &&
+                m_playResult == static_cast<int>(OperationResult::kSuccess)) return true;
+            setError("media_play_timeout");
             return false;
         }
-        return true;
+        setError("media_play_failed", m_playResult);
+        return false;
     }
 
     static int submitPacket(void* opaque, const ml_local_test_packet* packet) {
@@ -715,9 +722,12 @@ private:
         std::unique_lock<std::mutex> lock(m_mutex);
         const bool closed = m_changed.wait_for(
             lock, std::chrono::milliseconds(kSetupTimeoutMs), [this] {
-                return m_sourceClosed.load() && m_closeDone;
+                return m_closeDone &&
+                    (m_closeResult != static_cast<int>(OperationResult::kSuccess) ||
+                     m_sourceClosed.load());
             });
-        if (!closed || m_closeResult != static_cast<int>(OperationResult::kSuccess)) {
+        if (!closed || m_closeResult != static_cast<int>(OperationResult::kSuccess) ||
+            !m_sourceClosed.load()) {
             if (m_error.empty()) {
                 m_error = "source_close_failed";
                 m_workerResult = m_closeResult;
@@ -752,8 +762,13 @@ private:
             }
         }
 
-        if (!closeSource()) ok = false;
-        if (ok || m_stopRequested.load()) m_workerResult = 0;
+        const bool closed = closeSource();
+        if (!closed) ok = false;
+        if (m_appendError.load() != 0 && m_workerResult == -1) {
+            setError("asynchronous_packet_append_failed", m_appendError.load());
+            ok = false;
+        }
+        if (closed && (ok || m_stopRequested.load())) m_workerResult = 0;
         else if (m_workerResult == -1) m_workerResult = -18;
         m_workerFinished.store(true);
     }
