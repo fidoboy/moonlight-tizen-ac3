@@ -737,14 +737,205 @@ private:
         return signaled && !m_stopRequested.load() && condition();
     }
 
+    bool prepareAudioRoute() {
+        if (m_audioRoute.output_format == ML_AUDIO_OUTPUT_NONE) {
+            setError("audio_output_disabled");
+            return false;
+        }
+        if (m_audioRoute.processing == ML_AUDIO_PROCESS_NONE) return true;
+        if (m_audioCodec != 2 || m_audioPackets.empty() ||
+            m_audioCodecData.empty()) {
+            setError("audio_conversion_input_unavailable");
+            return false;
+        }
+
+        const int64_t frameSamplesNumerator =
+            m_audioPackets.front().duration_us * kSampleRate;
+        if (frameSamplesNumerator <= 0 ||
+            frameSamplesNumerator % 1000000 != 0) {
+            setError("opus_frame_duration_invalid");
+            return false;
+        }
+
+        OPUS_MULTISTREAM_CONFIGURATION opusConfig{};
+        const int samplesPerFrame = static_cast<int>(
+            frameSamplesNumerator / 1000000);
+        if (!buildOpusConfigurationFromHead(
+                m_audioCodecData, samplesPerFrame, opusConfig)) {
+            setError("opus_configuration_invalid");
+            return false;
+        }
+
+        struct OutputPacket {
+            size_t offset;
+            size_t size;
+            int64_t ptsUs;
+            int64_t durationUs;
+        };
+        std::vector<OutputPacket> output;
+        m_convertedAudioData.clear();
+        m_convertedAudioPackets.clear();
+
+        const auto appendOutput = [&](const uint8_t* bytes, size_t size,
+                                      int64_t ptsUs, int64_t durationUs) {
+            if (!bytes || size == 0 ||
+                size > std::numeric_limits<size_t>::max() -
+                    m_convertedAudioData.size()) return false;
+            const size_t offset = m_convertedAudioData.size();
+            m_convertedAudioData.insert(m_convertedAudioData.end(),
+                                        bytes, bytes + size);
+            output.push_back({offset, size, ptsUs, durationUs});
+            return true;
+        };
+
+        if (m_audioRoute.processing == ML_AUDIO_PROCESS_OPUS_TO_PCM) {
+            const DolbyOpusOutputLayout layout =
+                toDolbyOpusOutputLayout(m_channelLayout);
+            if (!m_opusPcmDecoder.InitializeOpus(
+                    kSampleRate, opusConfig.channelCount,
+                    m_audioRoute.output_channels, opusConfig.streams,
+                    opusConfig.coupledStreams, opusConfig.mapping,
+                    layout, m_opusPreSkipSamples)) {
+                setError("opus_pcm_decoder_init_failed");
+                return false;
+            }
+            m_opusPcmDecoder.SetUpmixEnabled(m_upmixEnabled);
+
+            for (size_t i = 0; i < m_audioPackets.size(); ++i) {
+                if (m_stopRequested.load()) return false;
+                const auto& input = m_audioPackets[i];
+                if (input.size > static_cast<size_t>(INT_MAX)) {
+                    setError("opus_packet_too_large");
+                    return false;
+                }
+                std::vector<int16_t> pcm;
+                int samplesPerChannel = 0;
+                if (!m_opusPcmDecoder.Decode(
+                        input.data, static_cast<int>(input.size), pcm,
+                        samplesPerChannel, input.skip_samples,
+                        input.discard_padding_samples)) {
+                    setError("opus_pcm_decode_failed",
+                             static_cast<int>(i));
+                    return false;
+                }
+                if (samplesPerChannel <= 0) continue;
+                const size_t expectedSamples =
+                    static_cast<size_t>(samplesPerChannel) *
+                    static_cast<size_t>(m_audioRoute.output_channels);
+                if (pcm.size() != expectedSamples) {
+                    setError("opus_pcm_sample_count_mismatch",
+                             static_cast<int>(i));
+                    return false;
+                }
+                const uint64_t trimSamples =
+                    static_cast<uint64_t>(input.skip_samples) +
+                    (i == 0 ? m_opusPreSkipSamples : 0);
+                const int64_t ptsUs = input.pts_us +
+                    samplesToMicroseconds(trimSamples);
+                const int64_t durationUs =
+                    samplesToMicroseconds(static_cast<uint64_t>(samplesPerChannel));
+                if (!appendOutput(
+                        reinterpret_cast<const uint8_t*>(pcm.data()),
+                        pcm.size() * sizeof(int16_t), ptsUs, durationUs)) {
+                    setError("opus_pcm_output_allocation_failed");
+                    return false;
+                }
+            }
+        } else if (m_audioRoute.processing == ML_AUDIO_PROCESS_OPUS_TO_EAC3) {
+            const bool useBackSurround =
+                m_routeChannelLayout != ML_AUDIO_LAYOUT_NORMAL;
+            if (!m_opusDolbyTranscoder.Initialize(
+                    &opusConfig, m_audioRoute.output_channels,
+                    useBackSurround, true, m_opusPreSkipSamples)) {
+                setError("opus_eac3_transcoder_init_failed");
+                return false;
+            }
+            m_opusDolbyTranscoder.SetUpmixEnabled(m_upmixEnabled);
+            const int frameSamples = m_opusDolbyTranscoder.GetOutputFrameSamples();
+            if (frameSamples <= 0) {
+                setError("eac3_encoder_frame_size_invalid");
+                return false;
+            }
+            const auto& first = m_audioPackets.front();
+            const int64_t firstValidPts = first.pts_us +
+                samplesToMicroseconds(
+                    static_cast<uint64_t>(m_opusPreSkipSamples) +
+                    first.skip_samples);
+            uint64_t outputFrameIndex = 0;
+            for (size_t i = 0; i < m_audioPackets.size(); ++i) {
+                if (m_stopRequested.load()) return false;
+                const auto& input = m_audioPackets[i];
+                if (input.size > static_cast<size_t>(INT_MAX)) {
+                    setError("opus_packet_too_large");
+                    return false;
+                }
+                std::vector<std::vector<uint8_t>> encoded;
+                if (!m_opusDolbyTranscoder.Transcode(
+                        input.data, static_cast<int>(input.size), encoded,
+                        input.skip_samples, input.discard_padding_samples)) {
+                    setError("opus_eac3_transcode_failed",
+                             static_cast<int>(i));
+                    return false;
+                }
+                for (const auto& packet : encoded) {
+                    const int64_t ptsUs = firstValidPts +
+                        samplesToMicroseconds(outputFrameIndex *
+                            static_cast<uint64_t>(frameSamples));
+                    const int64_t durationUs =
+                        samplesToMicroseconds(static_cast<uint64_t>(frameSamples));
+                    if (!appendOutput(packet.data(), packet.size(),
+                                      ptsUs, durationUs)) {
+                        setError("eac3_output_allocation_failed");
+                        return false;
+                    }
+                    ++outputFrameIndex;
+                }
+            }
+        } else {
+            setError("audio_processing_not_supported",
+                     static_cast<int>(m_audioRoute.processing));
+            return false;
+        }
+
+        if (output.empty()) {
+            setError("audio_conversion_produced_no_packets");
+            return false;
+        }
+        m_convertedAudioPackets.reserve(output.size());
+        for (const auto& descriptor : output) {
+            ml_local_test_packet packet{};
+            packet.stream = ML_LOCAL_TEST_AUDIO;
+            packet.data = m_convertedAudioData.data() + descriptor.offset;
+            packet.size = descriptor.size;
+            packet.pts_us = descriptor.ptsUs;
+            packet.dts_us = descriptor.ptsUs;
+            packet.duration_us = descriptor.durationUs;
+            packet.keyframe = 0;
+            m_convertedAudioPackets.push_back(packet);
+        }
+        return true;
+    }
+
     bool addAudioTrack() {
         const bool outputAc3 = m_audioRoute.output_format == ML_AUDIO_OUTPUT_AC3;
-        const char* mime = outputAc3
-            ? "audio/mp4; codecs=\"ac-3\"" : "audio/webm; codecs=\"opus\"";
+        const bool outputEac3 = m_audioRoute.output_format == ML_AUDIO_OUTPUT_EAC3;
+        const bool outputPcm = m_audioRoute.output_format == ML_AUDIO_OUTPUT_PCM_S16;
+        const bool outputOpus = m_audioRoute.output_format == ML_AUDIO_OUTPUT_OPUS;
+        const char* mime = outputAc3 ? "audio/mp4; codecs=\"ac-3\""
+            : outputEac3 ? "audio/mp4; codecs=\"ec-3\""
+            : outputPcm ? "audio/webm; codecs=\"pcm\""
+            : outputOpus ? "audio/webm; codecs=\"opus\"" : nullptr;
+        if (!mime) {
+            setError("audio_output_format_not_supported",
+                     static_cast<int>(m_audioRoute.output_format));
+            return false;
+        }
         const auto sampleFormat = outputAc3
             ? samsung::wasm::SampleFormat::kAc3
+            : outputEac3 ? samsung::wasm::SampleFormat::kEac3
+            : outputPcm ? samsung::wasm::SampleFormat::kS16
             : samsung::wasm::SampleFormat::kPlanarF32;
-        const auto& codecData = outputAc3 ? m_emptyCodecData : m_audioCodecData;
+        const auto& codecData = outputOpus ? m_audioCodecData : m_emptyCodecData;
         const samsung::wasm::ElementaryAudioTrackConfig config{
             mime, codecData, m_audioDecodingMode, sampleFormat, m_channelLayout, kSampleRate
         };
@@ -1006,13 +1197,16 @@ private:
     }
 
     void workerLoop() {
-        bool ok = addAudioTrack() && addVideoTrack() && openAndPlay();
+        bool ok = prepareAudioRoute() && addAudioTrack() &&
+            addVideoTrack() && openAndPlay();
         if (ok && !m_stopRequested.load()) {
             ml_local_test_feeder_config config{};
             config.video = m_videoPackets.data();
             config.video_count = m_videoPackets.size();
-            config.audio = m_audioPackets.data();
-            config.audio_count = m_audioPackets.size();
+            const auto& audioPackets = m_convertedAudioPackets.empty()
+                ? m_audioPackets : m_convertedAudioPackets;
+            config.audio = audioPackets.data();
+            config.audio_count = audioPackets.size();
             config.submit = submitPacket;
             config.userdata = this;
             if (ml_local_test_feeder_start(&m_feeder, &config) != 0) {
@@ -1033,6 +1227,8 @@ private:
 
         const bool closed = closeSource();
         if (!closed) ok = false;
+        m_opusPcmDecoder.Cleanup();
+        m_opusDolbyTranscoder.Cleanup();
         if (m_events.append_error_code() != 0 && m_workerResult == -1) {
             setError("asynchronous_packet_append_failed", m_events.append_error_code());
             ok = false;
