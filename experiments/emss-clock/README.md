@@ -102,7 +102,9 @@ uses `AppendPacketAsync()` from the worker. The worker does not call JavaScript,
 write stdout, update the DOM, or query `GetCurrentTime()` per packet.
 
 The main thread performs lightweight lifecycle polling every 5 ms and samples
-`GetCurrentTime()` at a 10 ms target interval while playback is initialized.
+`GetCurrentTime()` at a 10 ms target interval while playback is initialized. Each
+sample row includes the active latency mode and scenario ID before its local time,
+clock value and success flag.
 Both are timer-driven and therefore best-effort; the CSV timestamps each sample
 so the actual interval can be verified rather than assumed. The CSV stores every
 sample. This clock is a pipeline-clock observation, not a measurement of physical
