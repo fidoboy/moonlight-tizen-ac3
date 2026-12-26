@@ -10,6 +10,7 @@ body{font-size:16px}#diagnostic-ui{position:fixed;top:0;right:0;bottom:0;left:0;
 .mode-group{display:inline-block;vertical-align:top;width:48%;box-sizing:border-box;padding-right:10px}
 button{display:block;width:100%;min-height:42px;font-size:16px;padding:7px 10px;margin:5px 0;background:#2878a8;color:#fff;border:0;border-radius:4px;text-align:left}
 button:focus,button.active{outline:3px solid #fff;outline-offset:1px;background:#d18b00;color:#101820}
+button.algorithm-selected{border:3px solid #78d6a5}
 #status{margin:8px 0;color:#9bd2f2}#input-status,#event-status{font-size:14px;margin:4px 0}#log{height:23vh;overflow:auto;background:#05090d;border:1px solid #53616c;padding:8px;white-space:pre;font:12px monospace}
 #wasm_module{position:fixed;top:8px;right:8px;left:auto;width:240px;height:135px;transform:none;z-index:0;background:#000;object-fit:contain}
 </style>
@@ -19,10 +20,15 @@ button:focus,button.active{outline:3px solid #fff;outline-offset:1px;background:
 <video id="wasm_module" autoplay tabindex="-1"></video>
 <div id="diagnostic-ui">
 <h1>EMSS Low-Latency Clock Diagnostics</h1>
-<p>Independent test application. No Moonlight pacing or A/V synchronization logic is used.</p>
+<p>Independent test application. Compare the shared A/V scheduler against a source-audited Moonlight-reference submission policy.</p>
 <div id="status">Preparing local diagnostic storage…</div>
 <div id="input-status">Button presses — kLow: 0/0/0/0 | kUltraLow: 0/0/0/0</div>
 <div id="event-status">Last input: none</div>
+<div class="mode-group">
+<h2>Submission algorithm</h2>
+<button id="algorithmShared" class="algorithm-selected" type="button">Shared scheduler — common A/V epoch, asynchronous append</button>
+<button id="algorithmMoonlight" type="button">Moonlight reference — independent A/V callbacks, synchronous append</button>
+</div>
 <div class="mode-group">
 <h2>kLow</h2>
 <button id="buttonLowA" type="button">A — uniform delivery (1×)</button>
@@ -47,6 +53,7 @@ var diagnosticStream = null;
 var pendingLogLines = [];
 var diagnosticFilePath = "";
 var buttonPressCounts = {1:0, 2:0, 3:0, 4:0, 5:0, 6:0, 7:0, 8:0};
+var selectedAlgorithm = 0;
 
 function setStatus(message) {
   document.getElementById("status").textContent = message;
@@ -117,9 +124,15 @@ function diagLog(line) {
   else if (text.indexOf("video_fixture,") === 0)
     setStatus("Fixtures ready; preparing EMSS source. Log: " + diagnosticFilePath);
   else if (text.indexOf("scenario_start,") === 0)
-    setStatus("Running scenario " + text.split(",")[1] + " on worker thread.");
+    setStatus("Running " + (selectedAlgorithm === 1 ? "Moonlight reference" : "shared scheduler") + " scenario " + text.split(",")[1] + ".");
   else if (text.indexOf("worker_error,") === 0)
     setStatus("Worker error: " + text.substring("worker_error,".length));
+}
+function selectAlgorithm(algorithm) {
+  selectedAlgorithm = algorithm;
+  document.getElementById("algorithmShared").classList.toggle("algorithm-selected", algorithm === 0);
+  document.getElementById("algorithmMoonlight").classList.toggle("algorithm-selected", algorithm === 1);
+  diagLog("algorithm_selected," + (algorithm === 1 ? "moonlight_reference" : "shared_scheduler"));
 }
 function runScenarioButton(buttonIndex) {
   var mode = buttonIndex > 4 ? 1 : 0;
@@ -137,7 +150,7 @@ function runScenarioButton(buttonIndex) {
       return;
     }
     diagLog("ui_dispatch_begin," + modeName + "," + id);
-    Module.ccall("diagRunScenario", null, ["number", "number"], [mode, id]);
+    Module.ccall("diagRunScenario", null, ["number", "number", "number"], [mode, id, selectedAlgorithm]);
     diagLog("ui_dispatch_returned," + modeName + "," + id);
   } catch (error) {
     diagLog("ui_dispatch_exception," + modeName + "," + id + "," + String(error));
@@ -173,10 +186,14 @@ function setActiveButton(index) {
 for (var buttonIndex = 0; buttonIndex < diagnosticButtons.length; buttonIndex++) {
   (function(index) {
     diagnosticButtons[index].addEventListener("click", function() {
-      if (index === 8)
+      if (index === 0)
+        selectAlgorithm(0);
+      else if (index === 1)
+        selectAlgorithm(1);
+      else if (index === 10)
         exitApp();
       else
-        runScenarioButton(index + 1);
+        runScenarioButton(index - 1);
     }, false);
   })(buttonIndex);
 }
@@ -190,10 +207,14 @@ function handleRemoteKey(event) {
     setActiveButton(activeButtonIndex + 1);
   } else if (key === 13 || key === 32) {
     event.preventDefault();
-    if (activeButtonIndex === 8)
+    if (activeButtonIndex === 10)
       exitApp();
+    else if (activeButtonIndex === 0)
+      selectAlgorithm(0);
+    else if (activeButtonIndex === 1)
+      selectAlgorithm(1);
     else
-      runScenarioButton(activeButtonIndex + 1);
+      runScenarioButton(activeButtonIndex - 1);
   } else if (key === 10009) {
     event.preventDefault();
     exitApp();
@@ -229,7 +250,7 @@ document.addEventListener("keyup", function(event) {
 document.addEventListener("click", function(event) {
   recordInputEvent("click_capture", event);
 }, true);
-setActiveButton(0);
+setActiveButton(2);
 
 window.addEventListener("beforeunload", function() {
   flushPendingLogLines();
