@@ -100,7 +100,7 @@ static bool parseIndex(const char* json, const uint8_t* data, size_t dataSize,
             !readJsonInteger(entry, "pts_us", pts) ||
             !readJsonInteger(entry, "dts_us", dts) ||
             !readJsonInteger(entry, "duration_us", duration) ||
-            pos < 0 || size <= 0 || duration <= 0 ||
+            pos < 0 || size <= 0 || size > UINT32_MAX || duration <= 0 ||
             static_cast<uint64_t>(pos) > dataSize ||
             static_cast<uint64_t>(size) > dataSize - static_cast<size_t>(pos)) {
             return false;
@@ -196,7 +196,7 @@ static bool parseVideoDescription(const std::vector<uint8_t>& data,
                     description.height = codedHeight - cropY;
 
                     char codec[32];
-                    std::snprintf(codec, sizeof(codec), "avc1.%02X%02X%02X",
+                    std::snprintf(codec, sizeof(codec), "avc1.%02x%02x%02x",
                                   sps->profile_idc,
                                   (sps->constraint_set0_flag << 7) |
                                   (sps->constraint_set1_flag << 6) |
@@ -280,6 +280,7 @@ public:
         m_openDone = false;
         m_playDone = false;
         m_closeDone = false;
+        m_openRequested = false;
         m_appendError.store(0);
         m_error.clear();
         m_workerResult = -1;
@@ -620,6 +621,7 @@ private:
                      static_cast<int>(openRequest.operation_result));
             return false;
         }
+        m_openRequested = true;
         if (!waitFor([this] {
                 return m_openDone &&
                     (m_openResult != static_cast<int>(OperationResult::kSuccess) ||
@@ -696,7 +698,7 @@ private:
     }
 
     bool closeSource() {
-        if (!m_source || m_sourceClosed.load()) return true;
+        if (!m_source || !m_openRequested || m_sourceClosed.load()) return true;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_closeDone = false;
@@ -798,6 +800,7 @@ private:
     bool m_openDone{false};
     bool m_playDone{false};
     bool m_closeDone{false};
+    bool m_openRequested{false};
 
     pthread_t m_worker{};
     bool m_workerStarted{false};
