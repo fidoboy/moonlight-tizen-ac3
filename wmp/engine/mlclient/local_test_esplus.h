@@ -26,6 +26,14 @@ typedef struct {
  * audio_direct: must be nonzero; software/transcode routes are not simulated.
  * For Opus, codec_data must contain the OpusHead configuration for this track.
  */
+/* Negative start results:
+ * -1 busy; -2 selected route is not direct; -3 unsupported audio codec;
+ * -4 unsupported channel count; -5 sample rate must be 48 kHz; -6 invalid
+ * OpusHead; -7 invalid video packet index; -8 invalid audio packet index;
+ * -9 H.264 SPS could not provide dimensions; -10 allocation failure;
+ * -11 worker creation failure; -12 AC-3 does not support 8 channels;
+ * -13 PTS range cannot be represented by the ESPlus timestamp API.
+ */
 int ml_local_esplus_test_start(
     const uint8_t *video_data, size_t video_size,
     const ml_local_esplus_packet_index *video_index, size_t video_count,
