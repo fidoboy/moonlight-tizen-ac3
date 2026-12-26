@@ -64,6 +64,10 @@ static void reset_test_state(void)
     memset(&g_test.ecore, 0, sizeof(g_test.ecore));
     g_test.player = NULL;
     g_test.bound = 0;
+    g_test.ready_audio = 0;
+    g_test.ready_video = 0;
+    g_test.prepare_done = 0;
+    g_test.prepare_success = 0;
     g_test.prepared = 1;
     g_test.started = 0;
     g_test.pending_audio_count = 0;
