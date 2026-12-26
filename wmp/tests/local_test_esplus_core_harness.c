@@ -7,6 +7,7 @@
 #include "../engine/mlclient/local_test_esplus.c"
 
 #include <assert.h>
+#include <stdatomic.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -16,7 +17,7 @@ static int mock_submit_calls;
 static int mock_submit_sequence[8];
 static uint64_t mock_pts[8];
 static wmp_esplus_submit_status_e mock_submit_status = WMP_ESPLUS_SUBMIT_SUCCESS;
-static int mock_teardown_done;
+static atomic_int mock_teardown_done = ATOMIC_VAR_INIT(0);
 
 wmp_esplus_call_result_t wmp_esplus_adapter_start(wmp_esplus_adapter_t *adapter)
 {
@@ -144,7 +145,7 @@ static void *teardown_thread(void *unused)
 {
     (void)unused;
     teardown_player(&g_test);
-    mock_teardown_done = 1;
+    atomic_store(&mock_teardown_done, 1);
     return NULL;
 }
 
@@ -155,7 +156,7 @@ static void test_teardown_waits_for_callback_quiescence(void)
     reset_test_state();
     atomic_store(&g_test.callbacks_inflight, 1);
     original_generation = atomic_load(&g_test.generation);
-    mock_teardown_done = 0;
+    atomic_store(&mock_teardown_done, 0);
 
     assert(pthread_create(&thread, NULL, teardown_thread, NULL) == 0);
     while (atomic_load(&g_test.generation) == original_generation) {
@@ -166,10 +167,10 @@ static void test_teardown_waits_for_callback_quiescence(void)
         struct timespec pause = { 0, 10000000 };
         nanosleep(&pause, NULL);
     }
-    assert(mock_teardown_done == 0);
+    assert(atomic_load(&mock_teardown_done) == 0);
     callback_leave(&g_test);
     assert(pthread_join(thread, NULL) == 0);
-    assert(mock_teardown_done == 1);
+    assert(atomic_load(&mock_teardown_done) == 1);
     assert(atomic_load(&g_test.callbacks_inflight) == 0);
 }
 
