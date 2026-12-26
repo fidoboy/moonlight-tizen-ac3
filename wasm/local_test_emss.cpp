@@ -274,12 +274,7 @@ public:
 
         m_workerFinished.store(false);
         m_stopRequested.store(false);
-        m_events.source_not_open();
-        m_events.source_opened();
-        m_audioOpen.store(false);
-        m_videoOpen.store(false);
-        m_audioSessionReady.store(false);
-        m_videoSessionReady.store(false);
+        m_events.reset();
         m_audioAddDone = false;
         m_videoAddDone = false;
         m_openDone = false;
@@ -574,7 +569,7 @@ private:
             setError("audio_session_id_failed", static_cast<int>(session.operation_result));
             return false;
         }
-        m_audioSession.store(*session);
+        m_events.session_changed(false, static_cast<uint64_t>(*session));
         m_events.session_ready(false);
         return true;
     }
@@ -639,7 +634,7 @@ private:
             setError("video_session_id_failed", static_cast<int>(session.operation_result));
             return false;
         }
-        m_videoSession.store(*session);
+        m_events.session_changed(true, static_cast<uint64_t>(*session));
         m_events.session_ready(true);
         return true;
     }
