@@ -214,8 +214,10 @@ int ml_local_test_feeder_join(ml_local_test_feeder *feeder)
     }
     thread = feeder->thread;
     pthread_mutex_unlock(&feeder->mutex);
-    if (!pthread_equal(pthread_self(), thread) && pthread_join(thread, NULL) != 0)
-        return -1;
+    /* Joining from the feeder callback would clear ownership before the
+     * worker has returned. Require the lifecycle owner to join externally. */
+    if (pthread_equal(pthread_self(), thread)) return -1;
+    if (pthread_join(thread, NULL) != 0) return -1;
     pthread_mutex_lock(&feeder->mutex);
     feeder->thread_started = 0;
     pthread_mutex_unlock(&feeder->mutex);
