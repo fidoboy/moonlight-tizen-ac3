@@ -1,6 +1,7 @@
 #include "local_test_emss.h"
 
 #include "local_test_feeder.h"
+#include "audio_route_policy.h"
 #include "local_test_emss_lifecycle.h"
 
 #include <algorithm>
@@ -229,6 +230,27 @@ static bool parseVideoDescription(const std::vector<uint8_t>& data,
     return description.fps > 0;
 }
 
+static bool parseAudioPlaybackMode(const char* value,
+                                  ml_audio_playback_mode& mode) {
+    if (!value) return false;
+    const std::string name(value);
+    if (name == "EMSS_OPUS_HARDWARE") mode = ML_AUDIO_MODE_EMSS_OPUS_HARDWARE;
+    else if (name == "EMSS_OPUS_HARDWARE_FALLBACK") mode = ML_AUDIO_MODE_EMSS_OPUS_HARDWARE_FALLBACK;
+    else if (name == "EMSS_OPUS_TV") mode = ML_AUDIO_MODE_EMSS_OPUS_TV;
+    else if (name == "EMSS_OPUS_SOFTWARE") mode = ML_AUDIO_MODE_EMSS_OPUS_SOFTWARE;
+    else if (name == "EMSS_DOLBY_HARDWARE") mode = ML_AUDIO_MODE_EMSS_DOLBY_HARDWARE;
+    else if (name == "EMSS_DOLBY_HARDWARE_FALLBACK") mode = ML_AUDIO_MODE_EMSS_DOLBY_HARDWARE_FALLBACK;
+    else if (name == "EMSS_DOLBY_TV") mode = ML_AUDIO_MODE_EMSS_DOLBY_TV;
+    else if (name == "EMSS_DOLBY_SOFTWARE") mode = ML_AUDIO_MODE_EMSS_DOLBY_SOFTWARE;
+    else if (name == "WMP_DIRECT") mode = ML_AUDIO_MODE_WMP_DIRECT;
+    else if (name == "WMP_MOONLIGHT_PCM") mode = ML_AUDIO_MODE_WMP_MOONLIGHT_PCM;
+    else if (name == "WMP_PULSEAUDIO") mode = ML_AUDIO_MODE_WMP_PULSEAUDIO;
+    else if (name == "DISABLED") mode = ML_AUDIO_MODE_DISABLED;
+    else if (name == "WEBAUDIO") mode = ML_AUDIO_MODE_WEBAUDIO;
+    else return false;
+    return true;
+}
+
 static bool parseChannelLayout(const char* value,
                                samsung::wasm::ChannelLayout& layout) {
     if (!value) return false;
@@ -269,8 +291,11 @@ public:
             m_state.load() == kStopping) return -1;
         if (audioBackend != 0) return -2;
         if (audioCodec != 1 && audioCodec != 2) return -3;
-        if (audioChannels != 2 && audioChannels != 6 && audioChannels != 8) return -4;
+        if (audioChannels != 6) return -4;
         if (!playbackMode || !channelLayoutName) return -5;
+
+        ml_audio_playback_mode requestedMode;
+        if (!parseAudioPlaybackMode(playbackMode, requestedMode)) return -22;
 
         m_workerFinished.store(false);
         m_stopRequested.store(false);
@@ -329,43 +354,46 @@ public:
             packet.dts_us -= timestampOriginUs;
         }
 
-        if (audioCodec == 2 && opticalOutputEnabled) return -8;
-        std::string mode(playbackMode);
-        // Resolve legacy preferences exactly as the regular EMSS setup does,
-        // without mutating Moonlight's saved settings.
-        if (mode == "WMP_DIRECT") {
-            mode = opticalOutputEnabled ? "EMSS_DOLBY_HARDWARE" : "EMSS_OPUS_HARDWARE";
-        } else if (mode == "WMP_MOONLIGHT_PCM" || mode == "EMSS_DOLBY_SOFTWARE") {
-            mode = opticalOutputEnabled ? "EMSS_DOLBY_HARDWARE" : "EMSS_OPUS_SOFTWARE";
-        }
-        if (audioCodec == 2 && mode == "EMSS_OPUS_SOFTWARE") return -9;
-        if (audioCodec == 2 &&
-            mode != "EMSS_OPUS_HARDWARE" &&
-            mode != "EMSS_OPUS_HARDWARE_FALLBACK" &&
-            mode != "EMSS_OPUS_TV") return -19;
-
         const auto version = samsung::wasm::EmssVersionInfo::Create();
         if (!version.has_emss && !version.has_legacy_emss) return -10;
+
+        ml_audio_route_request routeRequest{};
+        ml_audio_route_capabilities routeCapabilities{};
+        routeRequest.engine = ML_AUDIO_ENGINE_EMSS;
+        routeRequest.source = audioCodec == 1
+            ? ML_AUDIO_SOURCE_AC3_51 : ML_AUDIO_SOURCE_OPUS_51;
+        routeRequest.playback_mode = requestedMode;
+        routeRequest.dolby_passthrough_enabled = opticalOutputEnabled != 0;
+        routeRequest.channels = audioChannels;
+        routeRequest.sample_rate = kSampleRate;
+        routeCapabilities.emss_decoding_mode = version.has_decoding_mode
+            ? ML_AUDIO_CAP_AVAILABLE : ML_AUDIO_CAP_UNAVAILABLE;
+        routeCapabilities.opus_decoder = ML_AUDIO_CAP_AVAILABLE;
+        routeCapabilities.ac3_decoder = ML_AUDIO_CAP_AVAILABLE;
+        routeCapabilities.eac3_encoder = ML_AUDIO_CAP_AVAILABLE;
+        const ml_audio_route_status routeStatus =
+            ml_audio_resolve_route(&routeRequest, &routeCapabilities, &m_audioRoute);
+        if (routeStatus != ML_AUDIO_ROUTE_OK) return -23;
+        if (m_audioRoute.processing != ML_AUDIO_PROCESS_NONE ||
+            (m_audioRoute.output_format != ML_AUDIO_OUTPUT_OPUS &&
+             m_audioRoute.output_format != ML_AUDIO_OUTPUT_AC3)) {
+            // The resolver's decision is authoritative. Until the matching
+            // packet converter is attached to this worker, fail rather than
+            // feeding the original compressed packets into a different route.
+            return -24;
+        }
+
         m_supportsAsyncAddTrack = version.has_decoding_mode;
         m_audioCodec = audioCodec;
         m_audioChannels = audioChannels;
-        if (audioCodec == 1 && m_audioChannels == 8) m_audioChannels = 6;
         if (!parseChannelLayout(channelLayoutName, m_channelLayout)) return -11;
 
-        const bool modeNeedsApi3 =
-            mode == "EMSS_DOLBY_HARDWARE_FALLBACK" ||
-            mode == "EMSS_DOLBY_TV" ||
-            mode == "EMSS_OPUS_HARDWARE_FALLBACK" ||
-            mode == "EMSS_OPUS_TV";
-        if (modeNeedsApi3 && !version.has_decoding_mode) return -12;
-
-        m_audioDecodingMode = samsung::wasm::DecodingMode::kHardware;
-        if (mode == "EMSS_DOLBY_HARDWARE_FALLBACK" ||
-            mode == "EMSS_OPUS_HARDWARE_FALLBACK") {
-            m_audioDecodingMode = samsung::wasm::DecodingMode::kHardwareWithFallback;
-        } else if (mode == "EMSS_DOLBY_TV" || mode == "EMSS_OPUS_TV") {
-            m_audioDecodingMode = samsung::wasm::DecodingMode::kSoftware;
-        }
+        m_audioDecodingMode = m_audioRoute.decoding_mode ==
+            ML_AUDIO_DECODING_HARDWARE_FALLBACK
+            ? samsung::wasm::DecodingMode::kHardwareWithFallback
+            : (m_audioRoute.decoding_mode == ML_AUDIO_DECODING_SOFTWARE
+                ? samsung::wasm::DecodingMode::kSoftware
+                : samsung::wasm::DecodingMode::kHardware);
 
         m_media.reset(new samsung::html::HTMLMediaElement("wasm_module"));
         m_source.reset(new Source(Source::LatencyMode::kLow,
@@ -542,9 +570,10 @@ private:
     }
 
     bool addAudioTrack() {
-        const char* mime = m_audioCodec == 1
+        const bool outputAc3 = m_audioRoute.output_format == ML_AUDIO_OUTPUT_AC3;
+        const char* mime = outputAc3
             ? "audio/mp4; codecs=\"ac-3\"" : "audio/webm; codecs=\"opus\"";
-        const auto sampleFormat = m_audioCodec == 1
+        const auto sampleFormat = outputAc3
             ? samsung::wasm::SampleFormat::kAc3
             : samsung::wasm::SampleFormat::kPlanarF32;
         const samsung::wasm::ElementaryAudioTrackConfig config{
@@ -873,6 +902,7 @@ private:
 
     int m_audioCodec{0};
     int m_audioChannels{0};
+    ml_audio_route_result m_audioRoute{};
     samsung::wasm::ChannelLayout m_channelLayout{
         samsung::wasm::ChannelLayout::kStereo};
     samsung::wasm::DecodingMode m_audioDecodingMode{

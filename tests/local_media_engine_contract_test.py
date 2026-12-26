@@ -26,6 +26,20 @@ opus_renderer = (ROOT / "wmp/engine/mlclient/audio_opus.c").read_text()
 sdp_generator = (ROOT / "moonlight-common-c/src/SdpGenerator.c").read_text()
 feeder = (ROOT / "common/local_test_feeder.c").read_text()
 
+route_policy = (ROOT / "common/audio_route_policy.h").read_text()
+route_policy_impl = (ROOT / "common/audio_route_policy.c").read_text()
+require('#include "audio_route_policy.h"' in emss and
+        "ml_audio_resolve_route(&routeRequest, &routeCapabilities, &m_audioRoute)" in emss and
+        "m_audioRoute.decoding_mode" in emss and
+        "m_audioRoute.output_format" in emss,
+        "EMSS local test must execute the shared route resolver and use its selected output/decoder mode")
+require("m_audioRoute.processing != ML_AUDIO_PROCESS_NONE" in emss and
+        "return -24;" in emss,
+        "EMSS local test must fail closed when the resolved processing route has no matching packet converter")
+require("ml_audio_resolve_route(" in route_policy_impl and
+        "ML_AUDIO_ENGINE_EMSS" in route_policy.read_text(),
+        "the shared deterministic route policy must remain the production resolver contract")
+
 require("pthread_create(&m_worker, nullptr, workerEntry, this)" in emss,
         "EMSS local test must create its own worker")
 require("ml_local_test_feeder_start(&m_feeder, &config)" in emss and
