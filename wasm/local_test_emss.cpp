@@ -92,6 +92,7 @@ static bool parseIndex(const char* json, const uint8_t* data, size_t dataSize,
     ownedData.assign(data, data + dataSize);
     packets.clear();
     packets.reserve(static_cast<size_t>(packetCount));
+    uint64_t expectedOffset = 0;
 
     for (int i = 0; i < packetCount; ++i) {
         const emscripten::val entry = packetArray[i];
@@ -102,6 +103,7 @@ static bool parseIndex(const char* json, const uint8_t* data, size_t dataSize,
             !readJsonInteger(entry, "dts_us", dts) ||
             !readJsonInteger(entry, "duration_us", duration) ||
             pos < 0 || size <= 0 || size > UINT32_MAX || duration <= 0 ||
+            static_cast<uint64_t>(pos) != expectedOffset ||
             static_cast<uint64_t>(pos) > dataSize ||
             static_cast<uint64_t>(size) > dataSize - static_cast<size_t>(pos)) {
             return false;
@@ -123,9 +125,10 @@ static bool parseIndex(const char* json, const uint8_t* data, size_t dataSize,
         packet.duration_us = duration;
         packet.keyframe = keyframe;
         packets.push_back(packet);
+        expectedOffset += static_cast<uint64_t>(size);
     }
 
-    return true;
+    return expectedOffset == dataSize;
 }
 
 static bool findStartCode(const uint8_t* data, size_t size, size_t from,
