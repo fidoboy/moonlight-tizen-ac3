@@ -7,11 +7,13 @@ ESPlus Player, WMP, network streaming, or Moonlight's pacing/synchronization cod
 
 - A — full real-time fixture: all 600 real H.264 access units and 500 synthetic PCM
   packets are interleaved by PTS and scheduled against a monotonic wall-clock timeline.
-- B — video before audio: the first six real video packets are appended before the
-  first three audio packets; each individual track remains monotonic, but the audio
-  PTS values are older than the video timeline at the point they are appended.
-- C — audio before video: the first three audio packets precede the first six real
-  video packets, reversing the initial track-registration append order.
+- B — burst, video before audio: the first six real video packets are appended
+  consecutively, followed immediately by the first three audio packets.
+- C — burst, audio before video: the same three audio and six video packets are
+  appended consecutively in the reverse track order. B and C preserve all original
+  per-packet timestamps and payloads; neither scenario waits between calls. They
+  isolate API call order from wall-clock pacing and are short ordering probes, not
+  sustained-playback tests.
 
 The primary video fixture is the 600-access-unit H.264 Annex B stream in
 `media/test-video-1080p-5994.h264`. The accompanying
