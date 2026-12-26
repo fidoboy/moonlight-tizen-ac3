@@ -88,6 +88,15 @@ for forbidden in ("StartStream(", "StartSessionV2(", "LiStartConnection("):
     require(forbidden not in esplus,
             f"ESPlus local test must not call {forbidden}")
 
+require("timestampOriginUs = std::min(" in emss and
+        "packet.pts_us -= timestampOriginUs" in emss and
+        "packet.dts_us -= timestampOriginUs" in emss,
+        "EMSS must normalize both streams to one non-negative A/V timeline")
+generator = (ROOT / "scripts/generate-local-test-media.py").read_text()
+require('"discard_padding_samples"' in generator and
+        '"coded_duration_us": coded_duration' in generator and
+        "duration = coded_duration -" in generator,
+        "generated packet duration must exclude codec end-trimming without losing coded duration")
 require("packet->stream == ML_LOCAL_TEST_VIDEO ? packet->dts_us : packet->pts_us" in feeder,
         "feeder must schedule video by DTS and audio by PTS")
 require("pthread_create(&feeder->thread, NULL, feeder_thread, feeder)" in feeder,
