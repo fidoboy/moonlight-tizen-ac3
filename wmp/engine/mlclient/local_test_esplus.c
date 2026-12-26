@@ -1078,16 +1078,25 @@ int ml_local_esplus_test_start(
 
 void ml_local_esplus_test_stop(void)
 {
-    int state = atomic_load_explicit(&g_test.state, memory_order_acquire);
-    if (state != LOCAL_ESPLUS_STARTING && state != LOCAL_ESPLUS_RUNNING &&
-        state != LOCAL_ESPLUS_STOPPING) return;
-    atomic_store_explicit(&g_test.state, LOCAL_ESPLUS_STOPPING, memory_order_release);
-    atomic_store_explicit(&g_test.stop_requested, 1, memory_order_release);
-    if (__atomic_load_n(&g_test.feeder_initialized, __ATOMIC_ACQUIRE))
-        (void)ml_local_test_feeder_stop(&g_test.feeder);
-    pthread_mutex_lock(&g_test.state_mutex);
-    pthread_cond_broadcast(&g_test.state_changed);
-    pthread_mutex_unlock(&g_test.state_mutex);
+    int state;
+    pthread_mutex_lock(&g_test.control_mutex);
+    state = atomic_load_explicit(&g_test.state, memory_order_acquire);
+    if (state == LOCAL_ESPLUS_STARTING || state == LOCAL_ESPLUS_RUNNING ||
+        state == LOCAL_ESPLUS_STOPPING) {
+        atomic_store_explicit(&g_test.state, LOCAL_ESPLUS_STOPPING, memory_order_release);
+        atomic_store_explicit(&g_test.stop_requested, 1, memory_order_release);
+        if (__atomic_load_n(&g_test.feeder_initialized, __ATOMIC_ACQUIRE))
+            (void)ml_local_test_feeder_stop(&g_test.feeder);
+        pthread_mutex_lock(&g_test.state_mutex);
+        pthread_cond_broadcast(&g_test.state_changed);
+        pthread_mutex_unlock(&g_test.state_mutex);
+    }
+    if (g_test.worker_started &&
+        !pthread_equal(pthread_self(), g_test.worker)) {
+        pthread_join(g_test.worker, NULL);
+        g_test.worker_started = 0;
+    }
+    pthread_mutex_unlock(&g_test.control_mutex);
 }
 
 int ml_local_esplus_test_state(void)
