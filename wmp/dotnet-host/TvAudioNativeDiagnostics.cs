@@ -188,14 +188,7 @@ namespace MoonlightWmpHost
                 }
                 else
                 {
-                    if (expectedChannels >= 6 && hasAudioFormat && audioFormat == 7)
-                    {
-                        hasPassThrough = TryCheckPassThrough(out passThroughAvailable);
-                    }
-                    else
-                    {
-                        hasPassThrough = TryCheckPassThrough(out passThroughAvailable);
-                    }
+                    hasPassThrough = TryCheckPassThrough(out passThroughAvailable);
 
                     if (expectedChannels >= 6 && hasAudioFormat && audioFormat == 7 &&
                         hasPassThrough && passThroughAvailable == 0)
