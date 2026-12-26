@@ -90,6 +90,22 @@ def extract_copy_stream(ffmpeg: str, source: Path, stream_index: int,
          "-map", f"0:{stream_index}", "-c", "copy", "-f", "data", str(destination)])
 
 
+def transcode_audio_asset(ffmpeg: str, source: Path, stream: dict[str, Any],
+                         codec: str, destination: Path) -> None:
+    """Create the required 48 kHz 5.1 test track from the source AAC track."""
+    stream_index = int(stream["index"])
+    encoder = "ac3" if codec == "ac3" else "libopus"
+    command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
+               "-map", f"0:{stream_index}", "-vn", "-sn", "-dn", "-ar", "48000",
+               "-ac", "6", "-c:a", encoder]
+    if codec == "ac3":
+        command += ["-b:a", "640k"]
+    else:
+        command += ["-b:a", "384k", "-mapping_family", "1", "-frame_duration", "20"]
+    command += ["-f", "matroska", str(destination)]
+    run(command)
+
+
 def build_audio_asset(ffmpeg: str, ffprobe: str, source: Path, stream: dict[str, Any],
                       codec: str, temp_dir: Path, output_name: str) -> tuple[Path, dict[str, Any]]:
     stream_index = int(stream["index"])
@@ -270,21 +286,28 @@ def main() -> int:
     metadata = probe_json(ffprobe, "-show_streams", "-show_format", "-show_data", str(source))
     streams = metadata.get("streams", [])
     videos = [s for s in streams if s.get("codec_type") == "video" and s.get("codec_name") == "h264"]
-    ac3s = [s for s in streams if s.get("codec_type") == "audio" and s.get("codec_name") == "ac3"]
-    opuss = [s for s in streams if s.get("codec_type") == "audio" and s.get("codec_name") == "opus"]
-    if len(videos) != 1 or len(ac3s) != 1 or len(opuss) != 1:
+    aacs = [s for s in streams if s.get("codec_type") == "audio" and s.get("codec_name") == "aac"]
+    if len(videos) != 1 or len(aacs) != 1:
         inventory = [
             {"index": stream.get("index"), "codec_type": stream.get("codec_type"),
              "codec_name": stream.get("codec_name"), "codec_tag_string": stream.get("codec_tag_string"),
-             "sample_rate": stream.get("sample_rate"), "channels": stream.get("channels")}
+             "sample_rate": stream.get("sample_rate"), "channels": stream.get("channels"),
+             "channel_layout": stream.get("channel_layout")}
             for stream in streams
         ]
         raise RuntimeError(
-            f"Se esperaba una pista H.264, una AC-3 y una Opus; encontradas: "
-            f"H.264={len(videos)}, AC-3={len(ac3s)}, Opus={len(opuss)}. "
+            f"Se esperaba una pista H.264 y una AAC de origen; encontradas: "
+            f"H.264={len(videos)}, AAC={len(aacs)}. "
             f"Inventario FFprobe: {json.dumps(inventory, ensure_ascii=False)}")
-    validate_audio_stream(ac3s[0], "AC-3")
-    validate_audio_stream(opuss[0], "Opus")
+    source_audio = aacs[0]
+    if int(source_audio.get("channels", 0)) != 6:
+        raise RuntimeError(
+            f"La pista AAC de origen debe ser 5.1 (6 canales); tiene "
+            f"{source_audio.get('channels')} canales")
+    if source_audio.get("channel_layout") not in {"5.1", "5.1(side)"}:
+        raise RuntimeError(
+            f"No se puede confirmar el orden de canales 5.1 de la pista AAC: "
+            f"{source_audio.get('channel_layout')}")
 
     RES_DIR.mkdir(parents=True, exist_ok=True)
     output_names = {
@@ -295,9 +318,21 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="moonlight-local-test-media-") as temp_name:
         temp_dir = Path(temp_name)
         video_data, video_index = build_video_asset(ffmpeg, ffprobe, source, videos[0], temp_dir)
-        ac3_data, ac3_index = build_audio_asset(ffmpeg, ffprobe, source, ac3s[0],
+        ac3_container = temp_dir / "generated-ac3.mka"
+        opus_container = temp_dir / "generated-opus.mka"
+        transcode_audio_asset(ffmpeg, source, source_audio, "ac3", ac3_container)
+        transcode_audio_asset(ffmpeg, source, source_audio, "opus", opus_container)
+        ac3_streams = probe_json(ffprobe, "-show_streams", "-show_data", str(ac3_container)).get("streams", [])
+        opus_streams = probe_json(ffprobe, "-show_streams", "-show_data", str(opus_container)).get("streams", [])
+        if len(ac3_streams) != 1 or ac3_streams[0].get("codec_name") != "ac3":
+            raise RuntimeError("FFmpeg no ha generado una única pista AC-3 válida")
+        if len(opus_streams) != 1 or opus_streams[0].get("codec_name") != "opus":
+            raise RuntimeError("FFmpeg no ha generado una única pista Opus válida")
+        validate_audio_stream(ac3_streams[0], "AC-3 generado")
+        validate_audio_stream(opus_streams[0], "Opus generado")
+        ac3_data, ac3_index = build_audio_asset(ffmpeg, ffprobe, ac3_container, ac3_streams[0],
                                                 "ac3", temp_dir, output_names["ac3"])
-        opus_data, opus_index = build_audio_asset(ffmpeg, ffprobe, source, opuss[0],
+        opus_data, opus_index = build_audio_asset(ffmpeg, ffprobe, opus_container, opus_streams[0],
                                                   "opus", temp_dir, output_names["opus"])
         write_json(temp_dir / output_names["video_index"], video_index)
         write_json(temp_dir / output_names["ac3_index"], ac3_index)
