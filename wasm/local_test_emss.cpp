@@ -5,6 +5,7 @@
 #include "local_test_emss_lifecycle.h"
 #include "dolby_decoder.hpp"
 #include "opus_dolby_transcoder.hpp"
+#include "moonlight_wasm.hpp"
 #include "../moonlight-common-c/src/Limelight.h"
 #include "../moonlight-common-c/src/FfmpegOpusMapping.h"
 
@@ -107,6 +108,9 @@ static bool readJsonHexBytes(const emscripten::val& object, const char* key,
     }
     return true;
 }
+
+static bool validateOpusHead(const std::vector<uint8_t>& data,
+                             uint16_t& preSkipSamples);
 
 static bool buildOpusConfigurationFromHead(
     const std::vector<uint8_t>& head, int samplesPerFrame,
@@ -454,6 +458,8 @@ public:
         m_audioCodecData.clear();
         m_opusPreSkipSamples = 0;
         m_convertedAudioData.clear();
+        if (g_Instance == nullptr) return -5;
+        m_upmixEnabled = g_Instance->IsSurroundUpmixEnabled();
         m_convertedAudioPackets.clear();
         m_audioAddDone = false;
         m_videoAddDone = false;
@@ -1070,6 +1076,7 @@ private:
     std::vector<uint8_t> m_audioCodecData;
     const std::vector<uint8_t> m_emptyCodecData;
     ml_audio_channel_layout m_routeChannelLayout{ML_AUDIO_LAYOUT_DEFAULT};
+    bool m_upmixEnabled{false};
     DolbySoftwareDecoder m_opusPcmDecoder;
     OpusDolbyTranscoder m_opusDolbyTranscoder;
     std::vector<uint8_t> m_convertedAudioData;
