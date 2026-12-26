@@ -21,6 +21,7 @@ typedef struct {
     int64_t pts_us;
     int64_t dts_us;
     int64_t duration_us;
+    int keyframe;
 } ml_local_test_packet;
 
 typedef struct {
