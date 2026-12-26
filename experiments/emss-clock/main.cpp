@@ -163,8 +163,8 @@ public:
     bool supportsAsyncAddTrack = false;
     bool initStarted = false;
     bool polling = false;
-    bool shutdown = false;
-    bool restartRequested = false;
+    std::atomic<bool> shutdown{false};
+    std::atomic<bool> restartRequested{false};
     int pendingScenario = 0;
     int pendingScenarioAlgorithm = 0;
     bool sourceOpenCallbackDone = false;
@@ -338,8 +338,9 @@ public:
             const int id = self->startedScenarioId.load();
             const char* jitter = id == 1 ? "0" : (id == 2 ? "8" : (id == 3 ? "16" : "24"));
             const char* mode = self->startedScenarioMode.load() == 1 ? "kUltraLow" : "kLow";
+            const char* algorithm = self->startedScenarioAlgorithm.load() == 1 ? "moonlight_reference" : "shared_scheduler";
             self->emit("scenario_start," + std::to_string(id) +
-                ",mode=" + mode + ",steps=" + std::to_string(self->startedScenarioSteps.load()) +
+                ",algorithm=" + algorithm + ",mode=" + mode + ",steps=" + std::to_string(self->startedScenarioSteps.load()) +
                 ",delivery_rate=1x,jitter_pattern=sinusoidal,jitter_amplitude_ms=" + jitter +
                 ",jitter_cycles=40,jitter_period_us=249833,sample_interval_ms=10,poll_interval_ms=5" +
                 ",start_local_us=" + std::to_string(self->startedScenarioStartLocalUs.load()) +
@@ -375,6 +376,8 @@ public:
                 ",max_abs_schedule_interval_error_us=" + std::to_string(self->completedMaxAbsIntervalErrorUs.load()) +
                 ",p95_abs_schedule_interval_error_us=" + std::to_string(self->completedP95AbsIntervalErrorUs.load()) +
                 ",p99_abs_schedule_interval_error_us=" + std::to_string(self->completedP99AbsIntervalErrorUs.load()) +
+                ",audio_overflow_drops=" + std::to_string(self->completedAudioDrops.load()) +
+                ",append_api=" + (self->startedScenarioAlgorithm.load() == 1 ? "sync" : "async") +
                 ",callback_errors_observed_total=" + std::to_string(self->appendCallbackErrors.load()) +
                 ",last_callback_error_observed=" + std::to_string(self->lastAppendCallbackError.load()));
         }
@@ -1157,18 +1160,15 @@ public:
             }
 
             int scenario = 0;
+            int algorithm = 0;
             {
                 std::lock_guard<std::mutex> lock(stateMutex);
                 if (tracksConfigured && initialized.load() && pendingScenario > 0 &&
                     !restartRequested) {
                     scenario = pendingScenario;
+                    algorithm = pendingScenarioAlgorithm;
                     pendingScenario = 0;
                 }
-            }
-            int algorithm = 0;
-            {
-                std::lock_guard<std::mutex> lock(stateMutex);
-                algorithm = pendingScenarioAlgorithm;
             }
             if (scenario > 0) executeScenario(scenario, algorithm);
         }
