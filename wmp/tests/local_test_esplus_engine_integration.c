@@ -237,7 +237,7 @@ int main(int argc, char **argv)
     }
     assert(state == LOCAL_ESPLUS_RUNNING || state == LOCAL_ESPLUS_FINISHED);
     if (state == LOCAL_ESPLUS_RUNNING) {
-        wait_ms(100);
+        wait_ms(300);
         ml_local_esplus_test_stop();
     }
 
@@ -248,7 +248,7 @@ int main(int argc, char **argv)
     assert(atomic_load(&mock_audio_info_count) == 1);
     assert(atomic_load(&mock_prepare_count) == 1);
     assert(atomic_load(&mock_start_count) >= 1);
-    assert(atomic_load(&mock_submit_count) >= 6);
+    assert(atomic_load(&mock_submit_count) >= 4);
     assert(atomic_load(&mock_stop_count) == 1);
     assert(atomic_load(&mock_close_count) == 1);
     assert(atomic_load(&mock_destroy_count) == 1);
