@@ -384,7 +384,7 @@ public:
                 ",audio_overflow_drops=" + std::to_string(self->completedAudioDrops.load()) +
                 ",append_api=" + (self->startedScenarioAlgorithm.load() == 1 ? "sync" : "async") +
                 ",interval_metrics=" + (self->startedScenarioAlgorithm.load() == 1
-                    ? "per_track_not_merged" : "merged") +
+                    ? "not_computed_independent_tracks" : "merged") +
                 ",callback_errors_observed_total=" + std::to_string(self->appendCallbackErrors.load()) +
                 ",last_callback_error_observed=" + std::to_string(self->lastAppendCallbackError.load()));
         }
