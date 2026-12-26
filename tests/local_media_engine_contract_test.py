@@ -99,3 +99,57 @@ require("pthread_equal(pthread_self(), thread)" in feeder,
         "feeder must reject self-join")
 
 print("Local EMSS/ESPlus source-contract checks passed.")
+
+
+# Callback-driven lifecycle and failure-path coverage. These are deliberately
+# source-contract checks: the Samsung EMSS SDK is not part of this repository,
+# so they must not be reported as a runtime EMSS mock test.
+require("void OnSourceOpen() override" in emss and
+        "void OnSourceClosed() override" in emss,
+        "EMSS source open/close notifications must be handled")
+require("void OnTrackOpen() override" in emss and
+        "void OnTrackClosed(Track::CloseReason)" in emss and
+        "void OnSessionIdChanged(SessionId id)" in emss,
+        "EMSS track lifecycle and session callbacks must be handled")
+require("m_audioSessionReady.load() && m_videoSessionReady.load()" in emss,
+        "EMSS setup must wait for both track session IDs")
+require("m_audioTrack.AppendPacketAsync(emssPacket)" in emss and
+        "m_videoTrack.AppendPacketAsync(emssPacket)" in emss,
+        "both EMSS elementary streams must use asynchronous packet submission")
+require("m_videoDescription.width" in emss and
+        "m_videoDescription.height" in emss,
+        "EMSS video packets must carry parsed source dimensions")
+require("m_stopRequested.load() || condition()" in emss,
+        "EMSS setup waits must be interruptible by stop")
+require("!self->m_sourceClosed.load()" in emss and
+        "pthread_join(self->m_worker, nullptr)" in emss,
+        "EMSS objects must outlive asynchronous source close and worker completion")
+emss_poll = body(emss, "static void poll(void* context)", "void resetObjectsOnMainThread()")
+require(emss_poll.find("!self->m_sourceClosed.load()") <
+        emss_poll.find("pthread_join(self->m_worker, nullptr)") <
+        emss_poll.find("self->resetObjectsOnMainThread()"),
+        "EMSS teardown must wait for source close, join worker, then release objects")
+require("ml_local_test_feeder_stop(&m_feeder)" in
+        body(emss, "void setAppendError(", "bool waitFor("),
+        "EMSS asynchronous append failure must stop the feeder")
+
+# ESPlus callback generation, in-flight callback barrier and failure handling.
+for token in ("callback_owner(context)", "callback_leave(test)",
+              "atomic_load_explicit(&test->stop_requested",
+              "set_error(test, \"esplus_native_error\"",
+              "set_error(test, \"esplus_resource_conflict\""):
+    require(token in esplus, f"ESPlus callback lifecycle missing: {token}")
+require("atomic_fetch_add_explicit(&g_test.callbacks_inflight" in esplus and
+        "while (atomic_load_explicit(&test->callbacks_inflight" in esplus,
+        "ESPlus teardown must quiesce callbacks already in flight")
+require("generation != atomic_load_explicit(&g_test.generation" in esplus,
+        "ESPlus must reject callbacks from previous test generations")
+require("if (atomic_load_explicit(&test->stop_requested" in esplus and
+        "return -1;" in body(esplus, "static int submit_packet(", "static void teardown_player("),
+        "ESPlus packet submission must abort after stop/error")
+require("WMP_ESPLUS_SUBMIT_BACKPRESSURE" in esplus and
+        "LOCAL_ESPLUS_BACKPRESSURE_TIMEOUT_MS" in esplus,
+        "ESPlus feeder must handle bounded native backpressure")
+require("native_packet.pts_ns" in esplus and
+        "native_packet.duration_ns" in esplus,
+        "ESPlus must preserve packet PTS and duration in its native packet ABI")
