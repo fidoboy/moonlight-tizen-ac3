@@ -291,6 +291,8 @@ struct QueueResult {
   int resets = 0;
   int maxQueue = 0;
   int64_t maxDeliveryAgeUs = 0;
+  int64_t recoveryAfterOverloadUs = -1;
+  int recoveryStreak = 0;
 };
 
 QueueResult RunOverloadPolicy(
@@ -341,6 +343,12 @@ QueueResult RunOverloadPolicy(
     workerAvailableUs = std::max(workerAvailableUs, arrivalUs) + elapsedUs + injectedUs;
     const int64_t age = std::max<int64_t>(0, workerAvailableUs - arrivalUs);
     result.maxDeliveryAgeUs = std::max(result.maxDeliveryAgeUs, age);
+    const int64_t overloadEndUs = static_cast<int64_t>(overloadEnd) * kPacketPeriodUs;
+    if (workerAvailableUs >= overloadEndUs) {
+      recoveryStreak = age <= 40000 ? recoveryStreak + 1 : 0;
+      if (recoveryStreak >= 5 && result.recoveryAfterOverloadUs < 0)
+        result.recoveryAfterOverloadUs = workerAvailableUs - overloadEndUs;
+    }
   };
 
   for (int i = 0; i < static_cast<int>(fixture.packets.size()); ++i) {
