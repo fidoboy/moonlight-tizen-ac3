@@ -193,6 +193,190 @@ static Result runPassthrough(const Config& c) {
     return r;
 }
 
+
+#include <deque>
+
+enum class SaturationPolicy {
+    RejectNewest,
+    DropOldestQueued,
+    FlushQueued,
+    DropOldestWithPlcModel
+};
+
+struct PolicyResult {
+    std::string name;
+    int accepted = 0;
+    int dropped = 0;
+    int concealed_packets = 0;
+    int64_t concealed_us = 0;
+    int64_t max_pending_us = 0;
+    int64_t max_delivery_age_us = 0;
+    int64_t missing_pts_us = 0;
+    int64_t recovery_after_overload_us = -1;
+    std::vector<int64_t> delivered_pts;
+    std::vector<int64_t> delivered_age_us;
+};
+
+struct PolicyPacket {
+    int64_t pts_us;
+    int64_t arrival_us;
+    int64_t service_us;
+};
+
+static PolicyResult runSaturationPolicy(const std::string& name,
+                                        SaturationPolicy policy,
+                                        int packet_count,
+                                        int64_t overload_until_us) {
+    constexpr int64_t period_us = 20000;
+    constexpr int64_t duration_us = 20000;
+    constexpr int64_t budget_us = 100000;
+    constexpr int64_t overload_service_us = 25000;
+    constexpr int64_t recovery_service_us = 5000;
+    constexpr int recovery_streak = 5;
+
+    PolicyResult result;
+    result.name = name;
+    std::deque<PolicyPacket> queued;
+    PolicyPacket active{};
+    bool has_active = false;
+    int64_t active_finish_us = 0;
+    int64_t pending_us = 0;
+    int recovery_streak_count = 0;
+
+    auto startNext = [&](int64_t start_us) {
+        if (!has_active && !queued.empty()) {
+            active = queued.front();
+            queued.pop_front();
+            has_active = true;
+            active_finish_us = start_us + active.service_us;
+        }
+    };
+
+    auto advance = [&](int64_t until_us) {
+        while (has_active && active_finish_us <= until_us) {
+            const int64_t completed_at_us = active_finish_us;
+            const int64_t age_us = completed_at_us - active.pts_us;
+            result.delivered_pts.push_back(active.pts_us);
+            result.delivered_age_us.push_back(age_us);
+            result.max_delivery_age_us =
+                std::max(result.max_delivery_age_us, age_us);
+            pending_us -= duration_us;
+            has_active = false;
+            startNext(completed_at_us);
+        }
+    };
+
+    for (int i = 0; i < packet_count; ++i) {
+        const int64_t arrival_us = static_cast<int64_t>(i) * period_us;
+        advance(arrival_us);
+
+        const int64_t queued_capacity_us =
+            pending_us + duration_us > budget_us
+                ? pending_us + duration_us - budget_us
+                : 0;
+        (void)queued_capacity_us;
+
+        if (pending_us + duration_us > budget_us) {
+            switch (policy) {
+            case SaturationPolicy::RejectNewest:
+                ++result.dropped;
+                continue;
+            case SaturationPolicy::DropOldestQueued:
+            case SaturationPolicy::DropOldestWithPlcModel:
+                if (!queued.empty()) {
+                    queued.pop_front();
+                    pending_us -= duration_us;
+                    ++result.dropped;
+                    if (policy == SaturationPolicy::DropOldestWithPlcModel) {
+                        ++result.concealed_packets;
+                        result.concealed_us += duration_us;
+                    }
+                } else {
+                    ++result.dropped;
+                    if (policy == SaturationPolicy::DropOldestWithPlcModel) {
+                        ++result.concealed_packets;
+                        result.concealed_us += duration_us;
+                    }
+                    continue;
+                }
+                break;
+            case SaturationPolicy::FlushQueued:
+                result.dropped += static_cast<int>(queued.size());
+                pending_us -= static_cast<int64_t>(queued.size()) * duration_us;
+                queued.clear();
+                break;
+            }
+        }
+
+        if (pending_us + duration_us > budget_us) {
+            ++result.dropped;
+            continue;
+        }
+
+        const int64_t service_us =
+            arrival_us < overload_until_us ? overload_service_us
+                                           : recovery_service_us;
+        const PolicyPacket packet{arrival_us, arrival_us, service_us};
+        ++result.accepted;
+        pending_us += duration_us;
+        result.max_pending_us = std::max(result.max_pending_us, pending_us);
+        if (!has_active) {
+            active = packet;
+            has_active = true;
+            active_finish_us = arrival_us + service_us;
+        } else {
+            queued.push_back(packet);
+        }
+    }
+
+    while (has_active) {
+        advance(active_finish_us);
+    }
+
+    for (size_t i = 1; i < result.delivered_pts.size(); ++i) {
+        const int64_t delta = result.delivered_pts[i] - result.delivered_pts[i - 1];
+        if (delta > duration_us)
+            result.missing_pts_us += delta - duration_us;
+    }
+
+    for (size_t i = 0; i < result.delivered_pts.size(); ++i) {
+        if (result.delivered_pts[i] < overload_until_us)
+            continue;
+        if (result.delivered_age_us[i] <= 40000) {
+            ++recovery_streak_count;
+            if (recovery_streak_count == recovery_streak) {
+                result.recovery_after_overload_us =
+                    result.delivered_pts[i] - overload_until_us;
+                break;
+            }
+        } else {
+            recovery_streak_count = 0;
+        }
+    }
+
+    require(pending_us == 0, name + " left pending audio after drain");
+    require(result.max_pending_us <= budget_us, name + " exceeded 100 ms budget");
+    require(std::is_sorted(result.delivered_pts.begin(), result.delivered_pts.end()),
+            name + " reordered delivered PTS");
+    return result;
+}
+
+static void reportPolicy(const PolicyResult& r) {
+    const auto ms = [](int64_t us) { return static_cast<double>(us) / 1000.0; };
+    std::cout << "policy=" << r.name
+              << ",accepted=" << r.accepted
+              << ",dropped=" << r.dropped
+              << ",concealed_packets_modelled=" << r.concealed_packets
+              << ",concealed_ms_modelled=" << ms(r.concealed_us)
+              << ",max_pending_ms=" << ms(r.max_pending_us)
+              << ",max_delivery_age_ms=" << ms(r.max_delivery_age_us)
+              << ",missing_pts_ms=" << ms(r.missing_pts_us)
+              << ",recovery_after_overload_ms="
+              << (r.recovery_after_overload_us < 0
+                      ? -1.0 : ms(r.recovery_after_overload_us))
+              << '\n';
+}
+
 int main() {
     Config passthroughConfig;
     const Result passthrough = runPassthrough(passthroughConfig);
@@ -314,6 +498,38 @@ int main() {
         require(result->max_callback_cost_us == base.callback_cost_us,
                 result->name + " changed bounded callback cost under downstream pressure");
     }
+
+
+    // Sustained overload followed by recovery. These are queue-policy models;
+    // PLC is counted as a concealment request, not executed by a real decoder.
+    const PolicyResult reject_newest = runSaturationPolicy(
+        "reject_newest", SaturationPolicy::RejectNewest, 1000, 600000);
+    const PolicyResult drop_oldest = runSaturationPolicy(
+        "drop_oldest_queued", SaturationPolicy::DropOldestQueued, 1000, 600000);
+    const PolicyResult flush_stale = runSaturationPolicy(
+        "flush_stale_and_resume", SaturationPolicy::FlushQueued, 1000, 600000);
+    const PolicyResult plc_model = runSaturationPolicy(
+        "drop_oldest_with_plc_model", SaturationPolicy::DropOldestWithPlcModel,
+        1000, 600000);
+    for (const PolicyResult* policy_result :
+         {&reject_newest, &drop_oldest, &flush_stale, &plc_model}) {
+        reportPolicy(*policy_result);
+        require(policy_result->max_pending_us <= 100000,
+                policy_result->name + " exceeded pending budget");
+        require(policy_result->dropped > 0,
+                policy_result->name + " did not exercise saturation");
+        require(policy_result->missing_pts_us > 0,
+                policy_result->name + " failed to report discontinuity");
+    }
+    require(drop_oldest.max_delivery_age_us < reject_newest.max_delivery_age_us,
+            "drop-oldest did not reduce stale-audio age vs reject-newest");
+    require(flush_stale.max_delivery_age_us < reject_newest.max_delivery_age_us,
+            "flush-stale did not reduce stale-audio age vs reject-newest");
+    require(plc_model.concealed_us > 0,
+            "PLC model did not account for concealed audio duration");
+    require(drop_oldest.recovery_after_overload_us >= 0 &&
+            flush_stale.recovery_after_overload_us >= 0,
+            "recent-audio policies failed to recover stable delivery");
 
     std::cout << "PASS: three-stage decoupling, fixed/variable latency, bounded shared "
                  "budget, immediate admission, FIFO output, passthrough bypass and video isolation\n";
