@@ -290,6 +290,7 @@ Scenarios exercise:
 - bounded variation in both processing latency and worker service time;
 - an isolated 140 ms processing stall;
 - sustained FFmpeg service overload;
+- transient variation in EMSS append service time;
 - sustained EMSS append backpressure.
 
 The report includes accepted/dropped packets, maximum total pending audio, maximum input-worker queue, maximum output-stage pending audio, maximum FFmpeg and EMSS waiting times, first/last delivery offsets and modeled callback cost. Assertions verify bounded occupancy, exact fixed-latency offsets, FIFO PTS order, immediate admission semantics, explicit overload behavior, passthrough bypass and unchanged independent video timing.
