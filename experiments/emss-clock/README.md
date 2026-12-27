@@ -340,3 +340,57 @@ committed harness source, not FFmpeg/EMSS runtime behavior on a TV.
 ### Synchronous EMSS append-call timing
 
 The Moonlight-reference arm also measures the wall-clock duration of every synchronous audio `AppendPacket()` call. Its `append_summary` row reports call count, mean, maximum, p95 and p99 in microseconds (`audio_append_call_*`). This is the actual duration of the Samsung API call on the TV, not the simulated FFmpeg latency. It lets the TV run establish whether the output-consumer stage needs its own worker and how much service-time variation EMSS contributes. The measurement is made only in the diagnostic WGT; it does not change the Moonlight streaming path.
+
+### Real-codec Opus transcoder stress test
+
+The `scripts/test-surround-upmix.sh` suite also builds and runs
+`tests/emss_opus_transcoder_stress_test.cpp` against the production
+`wasm/opus_dolby_transcoder.cpp`, vendored FFmpeg 9.0.2 and vendored libopus.
+It generates real 5.1 Opus multistream packets with libopus and feeds them to
+the production `OpusDolbyTranscoder`.
+
+The test covers:
+
+- Real-time packet sequences interrupted by 40, 100 and 200 ms pauses.
+- Bursts of ten Opus packets followed by 100 ms pauses.
+- Per-call wall-clock timing of `Transcode()`, reporting count, mean, p95,
+  p99 and maximum in microseconds.
+- A bounded five-packet (100 ms) pending queue under transient and sustained
+  injected worker-service overload.
+- Comparison of drop-oldest, flush-pending and reset-on-discontinuity policies.
+  Reset recreates the production decoder, encoder, resampler and FIFO before
+  the next admitted packet after a queue discontinuity.
+- Decoding every produced E-AC-3 access unit again, checking the 5.1 frame
+  shape, decoded sample duration and prolonged silent-frame runs.
+- A separate direct libopus multistream decoder test that requests five 20 ms
+  PLC frames with a null/zero-length packet and verifies that decoding resumes
+  on subsequent valid packets.
+
+The injected 25 ms worker-service penalty is deliberately separate from the
+measured `Transcode()` wall time. It creates repeatable transient and sustained
+queue overload so the policy comparison does not depend on host CPU speed. It
+must not be interpreted as measured FFmpeg processing cost. The real cost of
+each production `Transcode()` invocation is reported independently.
+
+The PLC subtest calls libopus directly. It demonstrates the behavior of the
+underlying multistream decoder, but it does not mean that
+`OpusDolbyTranscoder::Transcode()` currently supports PLC: that method rejects
+zero-length input packets, and FFmpeg's `avcodec_send_packet()` flush semantics
+must not be confused with libopus's null-packet PLC API.
+
+The E-AC-3 check validates that emitted access units decode, have the expected
+5.1 layout, and do not contain a prolonged run of silent frames. Since
+`Transcode()` returns encoded payloads without their internal encoder PTS,
+this harness does not claim to verify presentation-timestamp continuity or
+EMSS append timing. The production transcoder also retains a partial encoder
+FIFO frame at end-of-input; the test does not add a production flush operation.
+
+This is a host integration/stress test, not a TV performance benchmark. It
+exercises the real codec/transcoder code and real packets, but its overload
+scheduler is deterministic test code. It does not modify the live Moonlight
+RTP/FEC path, add a worker to production, or change the streaming pipeline.
+Run it as part of the existing suite with:
+
+```sh
+JOBS=2 bash scripts/test-surround-upmix.sh
+```
