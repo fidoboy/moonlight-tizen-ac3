@@ -282,6 +282,25 @@ c++ -std=c++17 -O2 -Wall -Wextra \
 
 "$EMSS_TEST_BINARY"
 
+# Stress the production EMSS transcoder with real Opus packets. This measures
+# each Transcode() call, injects packet pauses/bursts and controlled worker
+# service overload, compares queue-discontinuity policies, verifies decoded
+# E-AC-3 continuity, and tests libopus PLC independently.
+EMSS_STRESS_TEST_BINARY="$WORK_DIR/emss_opus_transcoder_stress_test"
+c++ -std=c++17 -O2 -Wall -Wextra \
+    -I"$ROOT/wasm" \
+    -I"$ROOT/moonlight-common-c/src" \
+    -I"$OPUS_PREFIX/include" \
+    -I"$PREFIX/include" \
+    "$ROOT/tests/emss_opus_transcoder_stress_test.cpp" \
+    "$ROOT/wasm/opus_dolby_transcoder.cpp" \
+    -o "$EMSS_STRESS_TEST_BINARY" \
+    $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
+    $(pkg-config --static --cflags --libs opus) \
+    -lm -pthread
+
+"$EMSS_STRESS_TEST_BINARY"
+
 # Byte-compare the disabled EMSS Opus->E-AC-3 path against the immutable baseline.
 BASELINE_SHA="29e3f23d62ed679a5c75cddb8047060485f7837a"
 if ! git cat-file -e "${BASELINE_SHA}^{commit}" 2>/dev/null; then
