@@ -1,12 +1,13 @@
-// Host-side deterministic model for the FFmpeg-only EMSS audio decoupling design.
-// It models pipeline latency separately from service throughput. It does not execute FFmpeg
-// or Samsung EMSS; it verifies queue-budget, ordering, no-prebuffer and isolation invariants.
+// Deterministic three-stage model for FFmpeg-only EMSS audio decoupling.
+// Models non-blocking RTP/FEC admission, a serialized FFmpeg worker, and a
+// separate serialized EMSS append consumer. It does not execute FFmpeg/EMSS.
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct Config {
@@ -18,7 +19,9 @@ struct Config {
     int64_t append_service_us = 0;
     int64_t callback_cost_us = 50;
     int packet_count = 500;
-    std::vector<int64_t> latency_us;
+    std::vector<int64_t> pipeline_latency_us;
+    std::vector<int64_t> ffmpeg_service_pattern_us;
+    std::vector<int64_t> append_service_pattern_us;
 };
 
 struct Result {
@@ -26,6 +29,10 @@ struct Result {
     int accepted = 0;
     int dropped = 0;
     int64_t max_pending_us = 0;
+    int64_t max_input_queue_us = 0;
+    int64_t max_emss_queue_us = 0;
+    int64_t max_ffmpeg_wait_us = 0;
+    int64_t max_emss_wait_us = 0;
     int64_t first_delivery_offset_us = -1;
     int64_t last_delivery_offset_us = 0;
     int64_t max_callback_cost_us = 0;
@@ -34,58 +41,98 @@ struct Result {
     std::vector<int64_t> video_submit_us;
 };
 
+static int64_t patternValue(const std::vector<int64_t>& pattern,
+                            size_t index, int64_t fallback) {
+    return pattern.empty() ? fallback : pattern[index % pattern.size()];
+}
+
 static Result run(const Config& c) {
     Result r;
     r.name = c.name;
+
+    // Each accepted packet remains charged against the single audio-work budget
+    // until its AppendPacket-equivalent operation completes.
     int64_t pending_us = 0;
     int64_t ffmpeg_available_us = 0;
+    int64_t ffmpeg_fifo_output_available_us = 0;
     int64_t emss_available_us = 0;
     std::vector<std::pair<int64_t, int64_t>> completions;
+    std::vector<int64_t> ffmpeg_start_times;
+    std::vector<int64_t> emss_start_times;
     completions.reserve(static_cast<size_t>(c.packet_count));
+    ffmpeg_start_times.reserve(static_cast<size_t>(c.packet_count));
+    emss_start_times.reserve(static_cast<size_t>(c.packet_count));
 
     for (int i = 0; i < c.packet_count; ++i) {
+        const size_t index = static_cast<size_t>(i);
         const int64_t arrival_us = static_cast<int64_t>(i) * c.packet_period_us;
         const int64_t pts_us = static_cast<int64_t>(i) * c.packet_duration_us;
-
-        // Video is deliberately independent: its submission timeline is unchanged.
         r.video_submit_us.push_back(arrival_us);
 
-        // Retire audio packets already accepted by EMSS before admitting this one.
-        std::sort(completions.begin(), completions.end());
-        auto it = completions.begin();
-        while (it != completions.end() && it->first <= arrival_us) {
-            pending_us -= it->second;
-            it = completions.erase(it);
+        // Retire completed output before admitting the next RTP packet.
+        auto completion = completions.begin();
+        while (completion != completions.end() && completion->first <= arrival_us) {
+            pending_us -= completion->second;
+            completion = completions.erase(completion);
         }
 
-        // This is the RTP/FEC callback's only bounded work: copy/enqueue or drop.
+        // This is the entire receive/FEC callback contract: bounded copy/enqueue
+        // or reject-newest. No waiting for either downstream worker.
         r.max_callback_cost_us = std::max(r.max_callback_cost_us, c.callback_cost_us);
         if (pending_us + c.packet_duration_us > c.budget_us) {
-            ++r.dropped; // Reject newest without waiting; never block the receive/FEC thread.
+            ++r.dropped;
             continue;
         }
+
+        // Queue occupancy at admission is measured in audio duration, not items.
+        int64_t input_queue_us = 0;
+        for (const int64_t start : ffmpeg_start_times) {
+            if (start > arrival_us) input_queue_us += c.packet_duration_us;
+        }
+        int64_t emss_queue_us = 0;
+        for (const int64_t start : emss_start_times) {
+            if (start > arrival_us) emss_queue_us += c.packet_duration_us;
+        }
+        r.max_input_queue_us = std::max(r.max_input_queue_us, input_queue_us);
+        r.max_emss_queue_us = std::max(r.max_emss_queue_us, emss_queue_us);
+
         pending_us += c.packet_duration_us;
         r.max_pending_us = std::max(r.max_pending_us, pending_us);
         ++r.accepted;
 
-        const int64_t latency = c.latency_us.empty()
-            ? 0
-            : c.latency_us[static_cast<size_t>(i) % c.latency_us.size()];
-        assert(latency >= 0);
+        // Stage 1: the FFmpeg worker consumes input FIFO. Service time controls
+        // throughput; pipeline latency models buffering/algorithmic delay and
+        // can vary independently without pretending that CPU work took longer.
+        const int64_t ffmpeg_start_us = std::max(arrival_us, ffmpeg_available_us);
+        const int64_t ffmpeg_wait_us = ffmpeg_start_us - arrival_us;
+        const int64_t service_us = patternValue(
+            c.ffmpeg_service_pattern_us, index, c.ffmpeg_service_us);
+        const int64_t latency_us = patternValue(
+            c.pipeline_latency_us, index, 0);
+        assert(service_us >= 0 && latency_us >= 0);
+        const int64_t service_done_us = ffmpeg_start_us + service_us;
+        ffmpeg_available_us = service_done_us;
+        const int64_t processing_ready_us =
+            std::max(service_done_us, arrival_us + latency_us);
+        // FFmpeg output is an ordered stream. A slow earlier frame cannot be
+        // overtaken by a later frame even when its simulated latency is shorter.
+        const int64_t ffmpeg_done_us =
+            std::max(processing_ready_us, ffmpeg_fifo_output_available_us);
+        ffmpeg_fifo_output_available_us = ffmpeg_done_us;
+        r.max_ffmpeg_wait_us = std::max(r.max_ffmpeg_wait_us, ffmpeg_wait_us);
+        ffmpeg_start_times.push_back(ffmpeg_start_us);
 
-        // FFmpeg's output latency and its sustainable service interval are distinct.
-        // The worker preserves FIFO order and can accept a new packet every service interval.
-        const int64_t ffmpeg_service_done_us =
-            std::max(arrival_us, ffmpeg_available_us) + c.ffmpeg_service_us;
-        ffmpeg_available_us = ffmpeg_service_done_us;
-        const int64_t ffmpeg_done_us = std::max(
-            arrival_us + latency, ffmpeg_service_done_us);
-
-        // AppendPacket may itself be slow. Its independent consumer cannot block RTP/FEC
-        // or the FFmpeg worker; its backlog is included in the same pending-audio budget.
-        const int64_t append_done_us =
-            std::max(ffmpeg_done_us, emss_available_us) + c.append_service_us;
+        // Stage 2: independent EMSS consumer. A slow AppendPacket-equivalent
+        // call creates output backlog but cannot block RTP admission or FFmpeg.
+        const int64_t emss_start_us = std::max(ffmpeg_done_us, emss_available_us);
+        const int64_t emss_wait_us = emss_start_us - ffmpeg_done_us;
+        const int64_t append_service_us = patternValue(
+            c.append_service_pattern_us, index, c.append_service_us);
+        assert(append_service_us >= 0);
+        const int64_t append_done_us = emss_start_us + append_service_us;
         emss_available_us = append_done_us;
+        r.max_emss_wait_us = std::max(r.max_emss_wait_us, emss_wait_us);
+        emss_start_times.push_back(emss_start_us);
         completions.emplace_back(append_done_us, c.packet_duration_us);
 
         const int64_t offset_us = append_done_us - arrival_us;
@@ -95,8 +142,7 @@ static Result run(const Config& c) {
         r.delivered_pts_us.push_back(pts_us);
     }
 
-    std::sort(completions.begin(), completions.end());
-    for (const auto& completion : completions) pending_us -= completion.second;
+    for (const auto& item : completions) pending_us -= item.second;
     assert(pending_us == 0);
     return r;
 }
@@ -109,17 +155,22 @@ static void require(bool condition, const std::string& message) {
 }
 
 static void report(const Result& r) {
+    const auto ms = [](int64_t us) { return static_cast<double>(us) / 1000.0; };
     std::cout << "scenario=" << r.name
               << ",accepted=" << r.accepted
               << ",dropped=" << r.dropped
-              << ",max_pending_ms=" << (r.max_pending_us / 1000.0)
-              << ",first_delivery_offset_ms=" << (r.first_delivery_offset_us / 1000.0)
-              << ",last_delivery_offset_ms=" << (r.last_delivery_offset_us / 1000.0)
+              << ",max_pending_ms=" << ms(r.max_pending_us)
+              << ",max_input_queue_ms=" << ms(r.max_input_queue_us)
+              << ",max_emss_queue_ms=" << ms(r.max_emss_queue_us)
+              << ",max_ffmpeg_wait_ms=" << ms(r.max_ffmpeg_wait_us)
+              << ",max_emss_wait_ms=" << ms(r.max_emss_wait_us)
+              << ",first_delivery_offset_ms=" << ms(r.first_delivery_offset_us)
+              << ",last_delivery_offset_ms=" << ms(r.last_delivery_offset_us)
               << ",callback_cost_us=" << r.max_callback_cost_us << '\n';
 }
 
-// Model the existing no-FFmpeg passthrough as a direct path: no new queue,
-// worker, prebuffer or scheduler delay is introduced by this experiment.
+// Non-FFmpeg passthrough is deliberately outside this pipeline: no extra queue,
+// worker, prebuffer, or scheduler delay is introduced.
 static Result runPassthrough(const Config& c) {
     Result r;
     r.name = "no_ffmpeg_passthrough_bypass";
@@ -137,91 +188,94 @@ static Result runPassthrough(const Config& c) {
 
 int main() {
     Config passthroughConfig;
-    passthroughConfig.packet_count = 500;
     const Result passthrough = runPassthrough(passthroughConfig);
     report(passthrough);
-    require(passthrough.dropped == 0, "no-FFmpeg path unexpectedly dropped audio");
-    require(passthrough.max_pending_us == 0, "no-FFmpeg path used the FFmpeg queue budget");
+    require(passthrough.dropped == 0, "passthrough unexpectedly dropped audio");
+    require(passthrough.max_pending_us == 0, "passthrough used FFmpeg queue budget");
     require(passthrough.first_delivery_offset_us == 0,
-            "no-FFmpeg path acquired an artificial queue delay");
+            "passthrough acquired artificial queue delay");
 
     Config base;
     base.name = "fixed_5ms";
-    base.packet_count = 500;
-    base.latency_us = {5000};
+    base.pipeline_latency_us = {5000};
     const Result five_ms = run(base);
     report(five_ms);
 
     Config twelve = base;
     twelve.name = "fixed_12ms";
-    twelve.latency_us = {12000};
+    twelve.pipeline_latency_us = {12000};
     const Result twelve_ms = run(twelve);
     report(twelve_ms);
 
     Config thirty_five = base;
     thirty_five.name = "fixed_35ms";
-    thirty_five.latency_us = {35000};
+    thirty_five.pipeline_latency_us = {35000};
     const Result thirty_five_ms = run(thirty_five);
     report(thirty_five_ms);
 
-    for (const Result* r : {&five_ms, &twelve_ms, &thirty_five_ms}) {
-        require(r->dropped == 0, r->name + " unexpectedly dropped audio");
-        require(r->max_pending_us <= 100000, r->name + " exceeded 100 ms budget");
-        require(r->accepted == base.packet_count, r->name + " lost accepted packets");
-        require(r->delivered_pts_us.size() == r->delivered_at_us.size(),
-                r->name + " PTS/delivery count mismatch");
-        require(std::is_sorted(r->delivered_pts_us.begin(), r->delivered_pts_us.end()),
-                r->name + " changed audio packet order");
+    for (const Result* result : {&five_ms, &twelve_ms, &thirty_five_ms}) {
+        require(result->dropped == 0, result->name + " unexpectedly dropped audio");
+        require(result->max_pending_us <= 100000, result->name + " exceeded budget");
+        require(result->accepted == base.packet_count, result->name + " lost packets");
+        require(std::is_sorted(result->delivered_pts_us.begin(),
+                               result->delivered_pts_us.end()),
+                result->name + " changed FIFO PTS order");
     }
     require(five_ms.first_delivery_offset_us == 5000,
-            "5 ms fixed processing latency was not reflected in delivery offset");
+            "5 ms latency did not produce exactly 5 ms offset");
     require(twelve_ms.first_delivery_offset_us == 12000,
-            "12 ms fixed processing latency was not reflected in delivery offset");
+            "12 ms latency did not produce exactly 12 ms offset");
     require(thirty_five_ms.first_delivery_offset_us == 35000,
-            "35 ms fixed processing latency was not reflected in delivery offset");
+            "35 ms latency did not produce exactly 35 ms offset");
 
     Config jitter = base;
-    jitter.name = "variable_latency_under_budget";
-    jitter.latency_us = {12000, 18000, 27000, 42000, 16000, 9000, 33000, 14000};
+    jitter.name = "variable_pipeline_latency_and_service";
+    jitter.pipeline_latency_us = {12000, 18000, 27000, 42000, 16000, 9000, 33000, 14000};
+    jitter.ffmpeg_service_pattern_us = {1000, 3000, 6000, 2000, 8000, 4000, 1500, 5000};
     const Result jittered = run(jitter);
     report(jittered);
-    require(jittered.dropped == 0, "bounded latency variation unexpectedly dropped audio");
-    require(jittered.max_pending_us <= 100000, "jitter scenario exceeded budget");
+    require(jittered.dropped == 0, "bounded FFmpeg jitter unexpectedly dropped audio");
+    require(jittered.max_pending_us <= 100000, "bounded jitter exceeded budget");
 
     Config spike = base;
-    spike.name = "single_140ms_spike";
-    spike.latency_us = std::vector<int64_t>(spike.packet_count, 12000);
-    spike.latency_us[100] = 140000;
+    spike.name = "single_140ms_processing_spike";
+    spike.pipeline_latency_us = std::vector<int64_t>(spike.packet_count, 12000);
+    spike.pipeline_latency_us[100] = 140000;
     const Result spiked = run(spike);
     report(spiked);
-    require(spiked.max_pending_us <= 100000, "spike scenario exceeded budget");
-    require(spiked.dropped > 0, "over-budget spike did not exercise bounded drop policy");
+    require(spiked.max_pending_us <= 100000, "processing spike exceeded budget");
+    require(spiked.dropped > 0, "over-budget spike did not exercise admission limit");
 
     Config slow_ffmpeg = base;
-    slow_ffmpeg.name = "sustained_ffmpeg_overload";
-    slow_ffmpeg.latency_us = {5000};
-    slow_ffmpeg.ffmpeg_service_us = 25000; // slower than 20 ms packet cadence
+    slow_ffmpeg.name = "sustained_ffmpeg_service_overload";
+    slow_ffmpeg.pipeline_latency_us = {5000};
+    slow_ffmpeg.ffmpeg_service_us = 25000;
     const Result overloaded = run(slow_ffmpeg);
     report(overloaded);
     require(overloaded.max_pending_us <= 100000, "FFmpeg overload exceeded budget");
-    require(overloaded.dropped > 0, "sustained FFmpeg overload did not apply bounded admission");
+    require(overloaded.dropped > 0, "FFmpeg overload did not apply bounded admission");
+    require(overloaded.max_ffmpeg_wait_us > 0,
+            "FFmpeg overload did not create an input-worker queue");
 
     Config slow_emss = base;
     slow_emss.name = "sustained_emss_append_backpressure";
-    slow_emss.latency_us = {5000};
+    slow_emss.pipeline_latency_us = {5000};
     slow_emss.append_service_us = 25000;
     const Result append_overloaded = run(slow_emss);
     report(append_overloaded);
     require(append_overloaded.max_pending_us <= 100000, "EMSS backlog exceeded budget");
-    require(append_overloaded.dropped > 0, "slow EMSS append did not exercise bounded output queue");
+    require(append_overloaded.dropped > 0, "EMSS overload did not apply bounded admission");
+    require(append_overloaded.max_emss_wait_us > 0,
+            "EMSS overload did not create an output-worker queue");
 
-    // Audio stalls/backpressure must not alter the independent video submission timeline.
-    for (const Result* r : {&passthrough, &twelve_ms, &jittered, &spiked, &overloaded, &append_overloaded}) {
-        require(r->video_submit_us == five_ms.video_submit_us,
-                r->name + " altered video submission timing");
+    // Audio processing/append pressure must not alter independent video timing.
+    for (const Result* result : {&passthrough, &five_ms, &twelve_ms, &thirty_five_ms,
+                                 &jittered, &spiked, &overloaded, &append_overloaded}) {
+        require(result->video_submit_us == five_ms.video_submit_us,
+                result->name + " altered video submission timing");
     }
 
-    std::cout << "PASS: fixed latency, variable latency, bounded queues, no prebuffer, "
-                 "non-blocking admission model, FIFO PTS order and video isolation\n";
+    std::cout << "PASS: three-stage decoupling, fixed/variable latency, bounded shared "
+                 "budget, immediate admission, FIFO output, passthrough bypass and video isolation\n";
     return 0;
 }
