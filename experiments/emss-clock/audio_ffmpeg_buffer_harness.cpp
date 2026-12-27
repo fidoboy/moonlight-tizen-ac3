@@ -173,11 +173,11 @@ int main() {
         require(std::is_sorted(r->delivered_pts_us.begin(), r->delivered_pts_us.end()),
                 r->name + " changed audio packet order");
     }
-    require(twelve_ms.first_delivery_offset_us >= 12000 &&
-            twelve_ms.first_delivery_offset_us == 12000,
+    require(five_ms.first_delivery_offset_us == 5000,
+            "5 ms fixed processing latency was not reflected in delivery offset");
+    require(twelve_ms.first_delivery_offset_us == 12000,
             "12 ms fixed processing latency was not reflected in delivery offset");
-    require(thirty_five_ms.first_delivery_offset_us >= 35000 &&
-            thirty_five_ms.first_delivery_offset_us == 35000,
+    require(thirty_five_ms.first_delivery_offset_us == 35000,
             "35 ms fixed processing latency was not reflected in delivery offset");
 
     Config jitter = base;
