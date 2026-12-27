@@ -465,39 +465,159 @@ void RunOverloadTests(const Fixture& fixture) {
     QueuePolicy::ResetOnDiscontinuity, 0, count, 25);
 }
 
-void RunLibopusPlcTest(const Fixture& fixture) {
-  int error = OPUS_OK;
-  OpusMSDecoder* decoder = opus_multistream_decoder_create(
-    kRate, kChannels, fixture.config.streams, fixture.config.coupledStreams,
-    fixture.config.mapping, &error);
-  Check(decoder != nullptr && error == OPUS_OK, "create libopus PLC decoder");
+void RunLibopusStateRecoveryTests(const Fixture& fixture) {
+  auto createDecoder = [&]() -> OpusMSDecoder* {
+    int error = OPUS_OK;
+    OpusMSDecoder* decoder = opus_multistream_decoder_create(
+      kRate, kChannels, fixture.config.streams, fixture.config.coupledStreams,
+      fixture.config.mapping, &error);
+    Check(decoder != nullptr && error == OPUS_OK,
+      "create libopus multistream decoder for state-recovery test");
+    return decoder;
+  };
 
+  std::vector<std::vector<float>> reference(fixture.packets.size());
+  OpusMSDecoder* referenceDecoder = createDecoder();
   std::vector<float> pcm(static_cast<size_t>(kPacketSamples) * kChannels);
-  double plcRmsSum = 0.0;
-  int plcCalls = 0;
   for (size_t i = 0; i < fixture.packets.size(); ++i) {
-    if (i >= 100 && i < 105) {
-      const int samples = opus_multistream_decode_float(
-        decoder, nullptr, 0, pcm.data(), kPacketSamples, 0);
-      Check(samples == kPacketSamples, "libopus PLC returns one missing 20 ms frame");
-      long double energy = 0.0;
-      for (float value : pcm) energy += static_cast<long double>(value) * value;
-      plcRmsSum += std::sqrt(static_cast<double>(energy / pcm.size()));
-      ++plcCalls;
-      continue;
-    }
     const auto& packet = fixture.packets[i];
     const int samples = opus_multistream_decode_float(
-      decoder, packet.data(), static_cast<opus_int32>(packet.size()),
+      referenceDecoder, packet.data(), static_cast<opus_int32>(packet.size()),
       pcm.data(), kPacketSamples, 0);
-    Check(samples == kPacketSamples, "libopus decodes packet after PLC interval");
+    Check(samples == kPacketSamples, "decode reference Opus packet");
+    reference[i].assign(pcm.begin(), pcm.end());
   }
-  opus_multistream_decoder_destroy(decoder);
-  const double meanPlcRms = plcCalls == 0 ? 0.0 : plcRmsSum / plcCalls;
-  std::printf("libopus_plc,calls=%d,mean_rms=%.8f\n", plcCalls, meanPlcRms);
-  Check(plcCalls == 5 && meanPlcRms > 0.00001,
-    "libopus PLC produced non-silent concealment after valid audio");
+  opus_multistream_decoder_destroy(referenceDecoder);
+
+  struct RecoveryMetrics {
+    double firstPostLossError = 0.0;
+    double meanFirstFiveError = 0.0;
+    double maxFirstTenError = 0.0;
+    int recoveryPacketOffset = -1;
+    int concealedFrames = 0;
+  };
+
+  auto runPolicy = [&](const char* name, int mode) {
+    // mode 0: omit lost packets; mode 1: request real libopus PLC for each
+    // lost frame; mode 2: recreate the decoder at the next valid packet.
+    OpusMSDecoder* decoder = createDecoder();
+    RecoveryMetrics metrics;
+    std::vector<double> errors;
+    bool pendingReset = false;
+    const int lossRanges[][2] = {{100, 105}, {200, 203}};
+
+    for (size_t i = 0; i < fixture.packets.size(); ++i) {
+      bool lost = false;
+      for (const auto& range : lossRanges) {
+        if (static_cast<int>(i) >= range[0] &&
+            static_cast<int>(i) < range[1]) {
+          lost = true;
+          break;
+        }
+      }
+
+      if (lost) {
+        if (mode == 0) {
+          pendingReset = false;
+        } else if (mode == 1) {
+          const int samples = opus_multistream_decode_float(
+            decoder, nullptr, 0, pcm.data(), kPacketSamples, 0);
+          Check(samples == kPacketSamples, "libopus PLC returns a missing 20 ms frame");
+          long double energy = 0.0;
+          for (float value : pcm) {
+            Check(std::isfinite(value), "libopus PLC output is finite");
+            energy += static_cast<long double>(value) * value;
+          }
+          Check(energy > 0.0, "libopus PLC output contains non-zero concealment");
+          ++metrics.concealedFrames;
+        } else {
+          pendingReset = true;
+        }
+        continue;
+      }
+
+      if (mode == 2 && pendingReset) {
+        opus_multistream_decoder_destroy(decoder);
+        decoder = createDecoder();
+        pendingReset = false;
+      }
+
+      const auto& packet = fixture.packets[i];
+      const int samples = opus_multistream_decode_float(
+        decoder, packet.data(), static_cast<opus_int32>(packet.size()),
+        pcm.data(), kPacketSamples, 0);
+      Check(samples == kPacketSamples, "decode valid Opus packet after discontinuity");
+
+      bool postLoss = false;
+      for (const auto& range : lossRanges) {
+        if (static_cast<int>(i) >= range[1] &&
+            static_cast<int>(i) < range[1] + 20) {
+          postLoss = true;
+          break;
+        }
+      }
+      if (!postLoss) continue;
+
+      long double errorEnergy = 0.0;
+      long double referenceEnergy = 0.0;
+      for (size_t sample = 0; sample < pcm.size(); ++sample) {
+        const double actual = pcm[sample];
+        const double expected = reference[i][sample];
+        const double difference = actual - expected;
+        errorEnergy += difference * difference;
+        referenceEnergy += expected * expected;
+      }
+      const double normalizedError = referenceEnergy > 1e-12
+        ? std::sqrt(static_cast<double>(errorEnergy / referenceEnergy)) : 0.0;
+      Check(std::isfinite(normalizedError), "post-loss Opus state error is finite");
+      errors.push_back(normalizedError);
+    }
+    opus_multistream_decoder_destroy(decoder);
+
+    if (!errors.empty()) {
+      metrics.firstPostLossError = errors.front();
+      const size_t firstFive = std::min<size_t>(5, errors.size());
+      double sum = 0.0;
+      for (size_t i = 0; i < firstFive; ++i) sum += errors[i];
+      metrics.meanFirstFiveError = sum / firstFive;
+      const size_t firstTen = std::min<size_t>(10, errors.size());
+      metrics.maxFirstTenError = *std::max_element(
+        errors.begin(), errors.begin() + static_cast<std::ptrdiff_t>(firstTen));
+
+      // Recovery is observational, not a pass/fail quality threshold: three
+      // consecutive frames within 15% normalized error against the no-loss
+      // reference identify when the decoded state has converged sufficiently.
+      int streak = 0;
+      for (size_t i = 0; i < errors.size(); ++i) {
+        streak = errors[i] <= 0.15 ? streak + 1 : 0;
+        if (streak == 3) {
+          metrics.recoveryPacketOffset = static_cast<int>(i) - 2;
+          break;
+        }
+      }
+    }
+
+    std::printf(
+      "opus_state_recovery,policy=%s,first_post_loss_nrmse=%.6f,mean_first5_nrmse=%.6f,max_first10_nrmse=%.6f,recovery_offset_packets=%d,plc_frames=%d\\n",
+      name, metrics.firstPostLossError, metrics.meanFirstFiveError,
+      metrics.maxFirstTenError, metrics.recoveryPacketOffset,
+      metrics.concealedFrames);
+    Check(!errors.empty(), "state-recovery policy produced post-loss measurements");
+    return metrics;
+  };
+
+  const RecoveryMetrics skip = runPolicy("skip_without_plc", 0);
+  const RecoveryMetrics plc = runPolicy("libopus_plc", 1);
+  const RecoveryMetrics reset = runPolicy("decoder_reset", 2);
+  Check(plc.concealedFrames == 8,
+    "PLC policy concealed all eight deliberately lost Opus frames");
+  // Keep the measurements comparative. The codec is not required to converge
+  // to the exact no-loss waveform after a discontinuity, so no policy is
+  // declared superior by an arbitrary waveform-error threshold.
+  (void)skip;
+  (void)reset;
 }
+
 
 } // namespace
 
@@ -507,8 +627,8 @@ int main() {
 
   RunPauseAndBurstTests(fixture);
   RunOverloadTests(fixture);
-  RunLibopusPlcTest(fixture);
+  RunLibopusStateRecoveryTests(fixture);
 
-  std::puts("PASS: real EMSS OpusDolbyTranscoder pause/burst, overload policies, E-AC-3 decode continuity and libopus PLC recovery");
+  std::puts("PASS: real EMSS OpusDolbyTranscoder strict age deadline, overload policies, E-AC-3 decode and libopus state-recovery comparison");
   return 0;
 }
