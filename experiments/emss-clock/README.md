@@ -293,7 +293,7 @@ Scenarios exercise:
 - transient variation in EMSS append service time;
 - sustained EMSS append backpressure.
 
-The report includes accepted/dropped packets, maximum total pending audio, maximum input-worker queue, maximum output-stage pending audio, maximum FFmpeg and EMSS waiting times, first/last delivery offsets and modeled callback cost. Assertions verify bounded occupancy, exact fixed-latency offsets, FIFO PTS order, immediate admission semantics, explicit overload behavior, passthrough bypass and unchanged independent video timing.
+The report includes accepted/dropped packets, maximum total pending audio, maximum input-worker queue, maximum output-stage pending audio, maximum FFmpeg input wait, FIFO output hold and EMSS wait, first/last delivery offsets and modeled callback cost. Assertions verify bounded occupancy, exact fixed-latency offsets, FIFO PTS order, immediate admission semantics, explicit overload behavior, passthrough bypass and unchanged independent video timing.
 
 **What this harness establishes:** whether the proposed queueing policy and its limits behave correctly under controlled timing patterns, including the case where FFmpeg or EMSS cannot sustain real time. It can expose design errors such as hidden prebuffering, unbounded backlog, output reordering, or downstream backpressure reaching the receive callback.
 
