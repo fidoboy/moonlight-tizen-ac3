@@ -305,7 +305,8 @@ QueueResult RunOverloadPolicy(
     "initialize production transcoder for overload policy");
 
   QueueResult result;
-  std::deque<int> pending;
+  struct PendingPacket { int index; int64_t arrivalUs; };
+  std::deque<PendingPacket> pending;
   int64_t workerAvailableUs = 0;
   bool discontinuity = false;
 
@@ -342,7 +343,7 @@ QueueResult RunOverloadPolicy(
 
   for (int i = 0; i < static_cast<int>(fixture.packets.size()); ++i) {
     const int64_t arrivalUs = static_cast<int64_t>(i) * kPacketPeriodUs;
-    pending.push_back(i);
+    pending.push_back(PendingPacket{i, arrivalUs});
     ++result.accepted;
 
     if (pending.size() > kQueueLimit) {
@@ -364,16 +365,16 @@ QueueResult RunOverloadPolicy(
     result.maxQueue = std::max(result.maxQueue, static_cast<int>(pending.size()));
 
     if (!pending.empty() && workerAvailableUs <= arrivalUs) {
-      const int next = pending.front();
+      const PendingPacket next = pending.front();
       pending.pop_front();
-      process(next, arrivalUs);
+      process(next.index, next.arrivalUs);
     }
   }
 
   while (!pending.empty()) {
-    const int next = pending.front();
+    const PendingPacket next = pending.front();
     pending.pop_front();
-    process(next, workerAvailableUs);
+    process(next.index, next.arrivalUs);
   }
 
   PrintTiming(name, result.output.timing);
