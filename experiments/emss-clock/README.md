@@ -351,15 +351,16 @@ the production `OpusDolbyTranscoder`.
 
 The test covers:
 
-- Real-time packet sequences interrupted by 40, 100 and 200 ms pauses.
+- 20 ms packet cadence interrupted by 40, 100 and 200 ms pauses.
 - Bursts of ten Opus packets followed by 100 ms pauses.
 - Per-call wall-clock timing of `Transcode()`, reporting count, mean, p95,
   p99 and maximum in microseconds.
 - A bounded five-packet (100 ms) pending queue under transient and sustained
   injected worker-service overload.
 - Comparison of drop-oldest, flush-pending and reset-on-discontinuity policies.
-  Reset recreates the production decoder, encoder, resampler and FIFO before
-  the next admitted packet after a queue discontinuity.
+  The overload-policy runs enable the production 5.1 upmix path. Reset recreates
+  the production decoder, encoder, resampler and FIFO before the next admitted
+  packet after a queue discontinuity.
 - Decoding every produced E-AC-3 access unit again, checking the 5.1 frame
   shape, decoded sample duration and prolonged silent-frame runs.
 - A separate direct libopus multistream decoder test that requests five 20 ms
