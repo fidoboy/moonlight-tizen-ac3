@@ -969,7 +969,8 @@ public:
                     0, 0, 0, 1, audioSession.load()
                 };
                 const auto appendCallStart = Clock::now();
-                const bool appendSucceeded = audioTrack.AppendPacket(packet);
+                const auto appendResult = audioTrack.AppendPacket(packet);
+                const bool appendSucceeded = static_cast<bool>(appendResult);
                 const int64_t appendCallDurationUs = std::chrono::duration_cast<std::chrono::microseconds>(
                     Clock::now() - appendCallStart).count();
                 audioAppendCallDurationsUs.push_back(appendCallDurationUs);
