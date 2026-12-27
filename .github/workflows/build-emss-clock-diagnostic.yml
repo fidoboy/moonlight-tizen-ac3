@@ -128,6 +128,23 @@ jobs:
               sha256sum --check /workspace/dist/SHA256SUMS
             '
 
+      - name: Compile and run the exact FFmpeg audio buffer harness
+        run: |
+          set -euo pipefail
+          source=experiments/emss-clock/audio_ffmpeg_buffer_harness.cpp
+          test -s "$source"
+          mkdir -p "$RUNNER_TEMP/audio-harness"
+          for compiler in g++ clang++; do
+            command -v "$compiler"
+            "$compiler" --version | head -n 1
+            "$compiler" -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \\
+              "$source" -o "$RUNNER_TEMP/audio-harness/audio-harness-$compiler"
+            "$RUNNER_TEMP/audio-harness/audio-harness-$compiler" | tee "$RUNNER_TEMP/audio-harness/$compiler.log"
+          done
+          clang++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pedantic \\
+            -fsanitize=address,undefined -fno-omit-frame-pointer \\
+            "$source" -o "$RUNNER_TEMP/audio-harness/audio-harness-sanitized"
+          "$RUNNER_TEMP/audio-harness/audio-harness-sanitized" | tee "$RUNNER_TEMP/audio-harness/sanitized.log"
       - name: Upload diagnostic WGT
         uses: actions/upload-artifact@v7
         with:
