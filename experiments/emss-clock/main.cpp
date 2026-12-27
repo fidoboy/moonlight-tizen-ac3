@@ -145,6 +145,11 @@ public:
     std::atomic<int> completedFirstAppendError{0};
     std::atomic<int64_t> completedMeanLatenessUs{0};
     std::atomic<int64_t> completedMaxLatenessUs{0};
+    std::atomic<int> completedAudioAppendCallCount{0};
+    std::atomic<int64_t> completedAudioAppendCallMeanUs{0};
+    std::atomic<int64_t> completedAudioAppendCallMaxUs{0};
+    std::atomic<int64_t> completedAudioAppendCallP95Us{0};
+    std::atomic<int64_t> completedAudioAppendCallP99Us{0};
     std::atomic<int64_t> completedMeanAbsIntervalErrorUs{0};
     std::atomic<int64_t> completedRmsIntervalErrorUs{0};
     std::atomic<int64_t> completedMaxAbsIntervalErrorUs{0};
@@ -382,6 +387,11 @@ public:
                 ",p95_abs_schedule_interval_error_us=" + std::to_string(self->completedP95AbsIntervalErrorUs.load()) +
                 ",p99_abs_schedule_interval_error_us=" + std::to_string(self->completedP99AbsIntervalErrorUs.load()) +
                 ",audio_overflow_drops=" + std::to_string(self->completedAudioDrops.load()) +
+                ",audio_append_call_count=" + std::to_string(self->completedAudioAppendCallCount.load()) +
+                ",audio_append_call_mean_us=" + std::to_string(self->completedAudioAppendCallMeanUs.load()) +
+                ",audio_append_call_max_us=" + std::to_string(self->completedAudioAppendCallMaxUs.load()) +
+                ",audio_append_call_p95_us=" + std::to_string(self->completedAudioAppendCallP95Us.load()) +
+                ",audio_append_call_p99_us=" + std::to_string(self->completedAudioAppendCallP99Us.load()) +
                 ",append_api=" + (self->startedScenarioAlgorithm.load() == 1 ? "sync" : "async") +
                 ",interval_metrics=" + (self->startedScenarioAlgorithm.load() == 1
                     ? "per_track_absolute_interval_error_distribution" : "merged") +
@@ -808,6 +818,8 @@ public:
         int64_t maxLatenessUs = 0;
         int latenessSamples = 0;
         std::vector<int64_t> absoluteIntervalErrorsUs;
+        std::vector<int64_t> audioAppendCallDurationsUs;
+        audioAppendCallDurationsUs.reserve(kAudioPacketCount);
         std::mutex statsMutex;
         std::atomic<bool> cancelled{false};
         const Clock::time_point availabilityEpoch = Clock::now();
@@ -956,7 +968,12 @@ public:
                         step.index * kAudioFrames * 2),
                     0, 0, 0, 1, audioSession.load()
                 };
-                if (audioTrack.AppendPacket(packet)) {
+                const auto appendCallStart = Clock::now();
+                const bool appendSucceeded = audioTrack.AppendPacket(packet);
+                const int64_t appendCallDurationUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                    Clock::now() - appendCallStart).count();
+                audioAppendCallDurationsUs.push_back(appendCallDurationUs);
+                if (appendSucceeded) {
                     {
                         std::lock_guard<std::mutex> lock(statsMutex);
                         ++accepted;
@@ -988,8 +1005,26 @@ public:
 
         videoProducer.join();
         audioProducer.join();
+        std::sort(audioAppendCallDurationsUs.begin(), audioAppendCallDurationsUs.end());
+        int64_t audioAppendCallSumUs = 0;
+        for (const int64_t durationUs : audioAppendCallDurationsUs)
+            audioAppendCallSumUs += durationUs;
+        const size_t audioAppendCallCount = audioAppendCallDurationsUs.size();
+        const auto audioAppendPercentile = [&audioAppendCallDurationsUs, audioAppendCallCount](double p) -> int64_t {
+            if (audioAppendCallCount == 0) return 0;
+            const size_t index = static_cast<size_t>(
+                std::ceil(p * static_cast<double>(audioAppendCallCount))) - 1;
+            return audioAppendCallDurationsUs[std::min(index, audioAppendCallCount - 1)];
+        };
         {
             std::lock_guard<std::mutex> lock(statsMutex);
+            completedAudioAppendCallCount.store(static_cast<int>(audioAppendCallCount));
+            completedAudioAppendCallMeanUs.store(audioAppendCallCount
+                ? audioAppendCallSumUs / static_cast<int64_t>(audioAppendCallCount) : 0);
+            completedAudioAppendCallMaxUs.store(audioAppendCallCount
+                ? audioAppendCallDurationsUs.back() : 0);
+            completedAudioAppendCallP95Us.store(audioAppendPercentile(0.95));
+            completedAudioAppendCallP99Us.store(audioAppendPercentile(0.99));
             completedScenarioId.store(id);
             completedAppendCount.store(accepted);
             completedAppendErrors.store(errors);
