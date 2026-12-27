@@ -276,3 +276,8 @@ The pending-audio budget is shared across input, FFmpeg-in-flight and output/EMS
 Scenarios cover the no-FFmpeg direct bypass, fixed 5/12/35 ms latency, variable latency below the budget, a single 140 ms spike, sustained FFmpeg service overload, and sustained EMSS append backpressure. Assertions verify that the no-FFmpeg path adds no queue or artificial delay, pending audio remains bounded, PTS order is FIFO, fixed processing latency appears as an output offset, and the video submission timeline is unchanged.
 
 **Scope limitation:** this is a deterministic queue/timing model, not a real-time thread stress test and not an execution of FFmpeg or Samsung EMSS. The callback cost is a modeled bounded enqueue cost, not a measured runtime duration. Passing this harness validates the model's invariants only. TV testing is still needed to measure real `AppendPacket()` behavior, thread scheduling, and media continuity; the real Moonlight streaming path remains untouched by this experiment.
+
+
+### Synchronous EMSS append-call timing
+
+The Moonlight-reference arm also measures the wall-clock duration of every synchronous audio `AppendPacket()` call. Its `append_summary` row reports call count, mean, maximum, p95 and p99 in microseconds (`audio_append_call_*`). This is the actual duration of the Samsung API call on the TV, not the simulated FFmpeg latency. It lets the TV run establish whether the output-consumer stage needs its own worker and how much service-time variation EMSS contributes. The measurement is made only in the diagnostic WGT; it does not change the Moonlight streaming path.
