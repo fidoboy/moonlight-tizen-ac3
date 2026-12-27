@@ -276,7 +276,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic experiments/emss-clock/audio_
 
 The model now represents the complete three-stage pipeline rather than treating audio as one calculated delay:
 
-1. **RTP/FEC admission:** packets arrive at a fixed 20 ms cadence. Admission performs only a bounded enqueue operation or rejects the newest packet. It never waits for a worker.
+1. **RTP/FEC admission:** packets arrive at a fixed 20 ms cadence. Admission performs only a bounded enqueue operation or applies the selected saturation policy. It never waits for a worker. The original three-stage scenarios retain reject-newest as their baseline; a separate policy model compares recovery strategies.
 2. **FFmpeg worker:** one serialized worker consumes packets in FIFO order. Per-packet service time controls throughput. A separate pipeline-latency value represents buffering/algorithmic delay and may vary independently of service time.
 3. **EMSS output worker:** a second serialized consumer receives processed packets in FIFO order and models the time spent in the synchronous append operation. Its backlog cannot block either RTP admission or FFmpeg processing.
 
@@ -291,13 +291,51 @@ Scenarios exercise:
 - an isolated 140 ms processing stall;
 - sustained FFmpeg service overload;
 - transient variation in EMSS append service time;
-- sustained EMSS append backpressure.
+- sustained EMSS append backpressure;
+- sustained overload followed by recovery, comparing reject-newest, drop-oldest-queued, flush-stale-and-resume, and drop-oldest with a modeled concealment request.
 
-The report includes accepted/dropped packets, maximum total pending audio, maximum input-worker queue, maximum output-stage pending audio, maximum FFmpeg input wait, FIFO output hold and EMSS wait, first/last delivery offsets and modeled callback cost. Assertions verify bounded occupancy, exact fixed-latency offsets, FIFO PTS order, immediate admission semantics, explicit overload behavior, passthrough bypass and unchanged independent video timing.
+The three-stage report includes accepted/dropped packets, maximum total pending audio, maximum input-worker queue, maximum output-stage pending audio, maximum FFmpeg input wait, FIFO output hold and EMSS wait, first/last delivery offsets and modeled callback cost. The saturation-policy report additionally records concealed duration requested by the PLC model, maximum delivered-audio age, missing PTS duration and time to recover a stable delivery-age streak after overload. Assertions verify bounded occupancy, exact fixed-latency offsets, FIFO PTS order, immediate admission semantics, explicit overload behavior, passthrough bypass and unchanged independent video timing.
 
 **What this harness establishes:** whether the proposed queueing policy and its limits behave correctly under controlled timing patterns, including the case where FFmpeg or EMSS cannot sustain real time. It can expose design errors such as hidden prebuffering, unbounded backlog, output reordering, or downstream backpressure reaching the receive callback.
 
 **What it does not establish:** it does not execute FFmpeg, decode Opus, perform the upmix, call Samsung EMSS, or create real OS threads. The callback cost is a modeled bounded enqueue cost. Therefore, a passing result validates the model's invariants, not the real-time performance of the TV pipeline. The existing diagnostic WGT remains useful for measuring actual synchronous `AppendPacket()` call durations on the TV; those measurements are not simulated FFmpeg latency. The production Moonlight streaming path remains untouched.
+
+
+### Saturation policy and discontinuity-recovery model
+
+The policy comparison is a separate single-worker queue model with a 100 ms
+pending-audio budget. It applies a 25 ms service time while overload is active
+and a 5 ms service time after overload ends. Service time is selected when a
+packet actually starts processing, so queued packets can benefit from recovered
+worker capacity.
+
+- **reject-newest** preserves old queued audio and rejects new arrivals.
+- **drop-oldest-queued** removes the oldest packet that has not started processing,
+  then admits the newest packet. An in-flight packet is never cancelled.
+- **flush-stale-and-resume** removes all queued, not-yet-processing packets and
+  resumes with recent input, while allowing the in-flight operation to complete.
+- **drop-oldest-with-PLC-model** behaves like drop-oldest and records the duration
+  for which concealment would be requested. It does not invoke Opus PLC or
+  FFmpeg; the count is a model marker, not evidence of audible concealment.
+
+For each policy, the report includes accepted and dropped packets, modeled
+concealment duration, peak pending audio, maximum age of delivered audio,
+missing duration inferred from PTS gaps, and recovery time. Recovery is defined
+as the point after overload ends at which five consecutive delivered packets
+have no more than 40 ms of delivery age. A value of -1 means that this recovery
+criterion was not reached during the scenario.
+
+These tests compare queue policies; they do not prove that dropping encoded
+Opus packets is safe for the real decoder, that PLC is configured correctly,
+or that an E-AC-3 encoder can resume seamlessly after a discontinuity. Those
+questions require a separate test using the actual FFmpeg decoder, resampler,
+upmixer and encoder state. No RTP/FEC code or production streaming path is
+changed by this harness.
+
+The diagnostic workflow compiles and executes this exact source file on the
+host runner with GCC and Clang under strict warnings, then runs the same harness
+under AddressSanitizer and UndefinedBehaviorSanitizer. This validates the
+committed harness source, not FFmpeg/EMSS runtime behavior on a TV.
 
 ### Synchronous EMSS append-call timing
 
