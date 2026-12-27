@@ -476,6 +476,15 @@ QueueResult RunOverloadPolicy(
   for (int i = 0; i < static_cast<int>(fixture.packets.size()); ++i) {
     const int64_t arrivalUs = static_cast<int64_t>(i) * kPacketPeriodUs;
 
+    // First service everything whose worker completion precedes this arrival.
+    // Queue overflow must not discard a packet when the consumer is already
+    // available to drain the existing backlog.
+    while (!pending.empty() && workerAvailableUs <= arrivalUs) {
+      const PendingPacket next = pending.front();
+      pending.pop_front();
+      process(next.index, next.arrivalUs, next.resetBefore);
+    }
+
     PendingPacket incoming{i, arrivalUs, false};
     if (pending.size() >= kQueueLimit) {
       if (policy == QueuePolicy::RejectNewest) {
