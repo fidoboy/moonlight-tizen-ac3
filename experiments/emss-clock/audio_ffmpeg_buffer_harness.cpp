@@ -214,7 +214,7 @@ int main() {
     require(append_overloaded.dropped > 0, "slow EMSS append did not exercise bounded output queue");
 
     // Audio stalls/backpressure must not alter the independent video submission timeline.
-    for (const Result* r : {&twelve_ms, &jittered, &spiked, &overloaded, &append_overloaded}) {
+    for (const Result* r : {&passthrough, &twelve_ms, &jittered, &spiked, &overloaded, &append_overloaded}) {
         require(r->video_submit_us == five_ms.video_submit_us,
                 r->name + " altered video submission timing");
     }
