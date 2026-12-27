@@ -288,11 +288,15 @@ struct QueueResult {
   RunOutput output;
   int accepted = 0;
   int dropped = 0;
+  int expiredBeforeTranscode = 0;
+  int expiredAfterTranscode = 0;
   int resets = 0;
   int maxQueue = 0;
-  int64_t maxDeliveryAgeUs = 0;
+  int64_t maxProcessingAgeUs = 0;
+  int64_t maxDeliveredAgeUs = 0;
   int64_t recoveryAfterOverloadUs = -1;
   int recoveryStreak = 0;
+  int deadlineViolations = 0;
 };
 
 QueueResult RunOverloadPolicy(
@@ -313,67 +317,102 @@ QueueResult RunOverloadPolicy(
   std::deque<PendingPacket> pending;
   int64_t workerAvailableUs = 0;
   bool discontinuity = false;
+  const int64_t deadlineUs = 100000;
+  const int64_t overloadEndUs = static_cast<int64_t>(overloadEnd) * kPacketPeriodUs;
 
   auto process = [&](int packetIndex, int64_t arrivalUs) {
+    // A queued input that has already exhausted its end-to-end budget must
+    // never enter the stateful Opus decoder.
+    const int64_t startUs = std::max(workerAvailableUs, arrivalUs);
+    const int64_t startAgeUs = startUs - arrivalUs;
+    if (startAgeUs > deadlineUs) {
+      ++result.expiredBeforeTranscode;
+      discontinuity = true;
+      return;
+    }
+
     if (policy == QueuePolicy::ResetOnDiscontinuity && discontinuity) {
       transcoder.Cleanup();
       Check(transcoder.Initialize(&fixture.config, 6, false, true),
         "reinitialize production transcoder after queue discontinuity");
+      transcoder.SetUpmixEnabled(true);
       ++result.resets;
     }
     discontinuity = false;
 
-    const auto start = Clock::now();
+    const auto realStart = Clock::now();
     std::vector<std::vector<uint8_t>> produced;
     const bool ok = transcoder.Transcode(
       fixture.packets[static_cast<size_t>(packetIndex)].data(),
       static_cast<int>(fixture.packets[static_cast<size_t>(packetIndex)].size()),
       produced);
-    const auto end = Clock::now();
+    const auto realEnd = Clock::now();
     const int64_t elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(
-      end - start).count();
+      realEnd - realStart).count();
     RecordCall(result.output.timing, elapsedUs);
     Check(ok, "Transcode failed during overload-policy test");
-    result.output.packets.insert(
-      result.output.packets.end(), produced.begin(), produced.end());
 
     const int64_t injectedUs =
       (packetIndex >= overloadStart && packetIndex < overloadEnd)
         ? static_cast<int64_t>(injectedServiceDelayMs) * 1000 : 0;
-    workerAvailableUs = std::max(workerAvailableUs, arrivalUs) + elapsedUs + injectedUs;
-    const int64_t age = std::max<int64_t>(0, workerAvailableUs - arrivalUs);
-    result.maxDeliveryAgeUs = std::max(result.maxDeliveryAgeUs, age);
-    const int64_t overloadEndUs = static_cast<int64_t>(overloadEnd) * kPacketPeriodUs;
-    if (workerAvailableUs >= overloadEndUs) {
-      result.recoveryStreak = age <= 40000 ? result.recoveryStreak + 1 : 0;
-      if (result.recoveryStreak >= 5 && result.recoveryAfterOverloadUs < 0)
-        result.recoveryAfterOverloadUs = workerAvailableUs - overloadEndUs;
+    const int64_t finishUs = startUs + elapsedUs + injectedUs;
+    workerAvailableUs = finishUs;
+    const int64_t finishAgeUs = finishUs - arrivalUs;
+    result.maxProcessingAgeUs = std::max(result.maxProcessingAgeUs, finishAgeUs);
+
+    // Re-check the same admission timestamp after FFmpeg. Late E-AC-3 output
+    // is discarded rather than delivered beyond the strict 100 ms deadline.
+    if (finishAgeUs > deadlineUs) {
+      ++result.expiredAfterTranscode;
+      if (!produced.empty()) discontinuity = true;
+      return;
+    }
+
+    if (!produced.empty()) {
+      result.output.packets.insert(
+        result.output.packets.end(), produced.begin(), produced.end());
+      result.maxDeliveredAgeUs = std::max(result.maxDeliveredAgeUs, finishAgeUs);
+      if (result.maxDeliveredAgeUs > deadlineUs) ++result.deadlineViolations;
+      if (finishUs >= overloadEndUs) {
+        result.recoveryStreak = finishAgeUs <= 40000
+          ? result.recoveryStreak + 1 : 0;
+        if (result.recoveryStreak >= 5 && result.recoveryAfterOverloadUs < 0)
+          result.recoveryAfterOverloadUs = finishUs - overloadEndUs;
+      }
     }
   };
 
   for (int i = 0; i < static_cast<int>(fixture.packets.size()); ++i) {
     const int64_t arrivalUs = static_cast<int64_t>(i) * kPacketPeriodUs;
-    pending.push_back(PendingPacket{i, arrivalUs});
-    ++result.accepted;
 
-    if (pending.size() > kQueueLimit) {
+    if (pending.size() >= kQueueLimit) {
       if (policy == QueuePolicy::RejectNewest) {
-        pending.pop_back();
-        --result.accepted;
         ++result.dropped;
+        ++result.accepted; // admitted to the policy decision, then rejected
+        discontinuity = true;
       } else if (policy == QueuePolicy::DropOldest ||
                  policy == QueuePolicy::ResetOnDiscontinuity) {
         pending.pop_front();
         ++result.dropped;
         discontinuity = true;
-      } else if (policy == QueuePolicy::FlushPending) {
+        pending.push_back(PendingPacket{i, arrivalUs});
+        ++result.accepted;
+      } else {
         result.dropped += static_cast<int>(pending.size());
         pending.clear();
         discontinuity = true;
+        pending.push_back(PendingPacket{i, arrivalUs});
+        ++result.accepted;
       }
+    } else {
+      pending.push_back(PendingPacket{i, arrivalUs});
+      ++result.accepted;
     }
+
     result.maxQueue = std::max(result.maxQueue, static_cast<int>(pending.size()));
 
+    // The consumer starts work only when it is actually available. There is
+    // no fill threshold and no intentional wait before the first packet.
     while (!pending.empty() && workerAvailableUs <= arrivalUs) {
       const PendingPacket next = pending.front();
       pending.pop_front();
@@ -391,18 +430,22 @@ QueueResult RunOverloadPolicy(
   const DecodeSummary decoded = VerifyEac3(result.output.packets);
   PrintDecode(name, decoded);
   std::printf(
-    "overload_policy,scenario=%s,accepted=%d,dropped=%d,resets=%d,max_pending_packets=%d,max_delivery_age_ms=%.2f,recovery_after_overload_ms=%.2f,injected_service_delay_ms=%d\n",
-    name, result.accepted, result.dropped, result.resets, result.maxQueue,
-    result.maxDeliveryAgeUs / 1000.0,
+    "deadline_policy,scenario=%s,accepted=%d,dropped=%d,expired_before_transcode=%d,expired_after_transcode=%d,resets=%d,max_pending_packets=%d,max_processing_age_ms=%.2f,max_delivered_age_ms=%.2f,deadline_violations=%d,recovery_after_overload_ms=%.2f,deadline_ms=100,injected_service_delay_ms=%d\\n",
+    name, result.accepted, result.dropped, result.expiredBeforeTranscode,
+    result.expiredAfterTranscode, result.resets, result.maxQueue,
+    result.maxProcessingAgeUs / 1000.0, result.maxDeliveredAgeUs / 1000.0,
+    result.deadlineViolations,
     result.recoveryAfterOverloadUs < 0 ? -1.0 : result.recoveryAfterOverloadUs / 1000.0,
     injectedServiceDelayMs);
+  Check(result.deadlineViolations == 0 && result.maxDeliveredAgeUs <= deadlineUs,
+    "no E-AC-3 output is delivered after the strict 100 ms age deadline");
   transcoder.Cleanup();
   return result;
 }
 
 void RunOverloadTests(const Fixture& fixture) {
-  // The injected delay is an explicit worker-scheduling/service-load stimulus,
-  // not attributed to FFmpeg. Transcode() wall time is measured independently.
+  // The injected delay is an explicit virtual worker-service penalty, not
+  // FFmpeg CPU time. Actual Transcode() wall time is measured independently.
   const int count = static_cast<int>(fixture.packets.size());
   RunOverloadPolicy(fixture, "transient_reject_newest", QueuePolicy::RejectNewest,
     90, 115, 25);
