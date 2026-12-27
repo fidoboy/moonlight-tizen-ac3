@@ -13,6 +13,7 @@ extern "C" {
 
 #include <algorithm>
 #include <chrono>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -610,8 +611,9 @@ public:
         "allocate FFmpeg Opus packet payload");
       std::memcpy(packet->data, data, static_cast<size_t>(size));
     } else {
-      // A non-null, zero-sized AVPacket is deliberately different from
-      // avcodec_send_packet(ctx, nullptr), which drains the decoder.
+      // An allocated AVPacket with null data and zero size is FFmpeg's drain
+      // signal, like avcodec_send_packet(ctx, nullptr); it is not forwarded
+      // to libopusdec as a lost Opus frame.
       packet->data = nullptr;
       packet->size = 0;
     }
@@ -649,6 +651,16 @@ public:
       result.samples += m_Frame->nb_samples;
       av_frame_unref(m_Frame);
     }
+    return result;
+  }
+
+  int SendZeroSizeWithData() {
+    AVPacket* packet = av_packet_alloc();
+    Check(packet != nullptr && av_new_packet(packet, 1) >= 0,
+      "allocate non-null zero-size Opus probe packet");
+    packet->size = 0;
+    const int result = avcodec_send_packet(m_Context, packet);
+    av_packet_free(&packet);
     return result;
   }
 
@@ -842,6 +854,7 @@ void RunFfmpegOpusStateRecoveryTests(const Fixture& fixture) {
         "prime FFmpeg decoder before empty-packet API probe");
     }
 
+    const int nonNullZeroSize = decoder.SendZeroSizeWithData();
     const auto empty = decoder.Decode(nullptr, 0);
     const auto afterDrain = decoder.Decode(
       fixture.packets[100].data(),
@@ -852,15 +865,17 @@ void RunFfmpegOpusStateRecoveryTests(const Fixture& fixture) {
       static_cast<int>(fixture.packets[100].size()));
 
     std::printf(
-      "ffmpeg_opus_empty_packet_probe,send_result=%d,receive_eof=%d,"
-      "decoded_samples=%d,next_packet_send_result=%d,reopened_samples=%d,"
-      "behavior=%s\n",
-      empty.sendResult, empty.receiveEof ? 1 : 0, empty.samples,
-      afterDrain.sendResult, afterReopen.samples,
+      "ffmpeg_opus_empty_packet_probe,nonnull_zero_size_result=%d,"
+      "send_result=%d,receive_eof=%d,decoded_samples=%d,"
+      "next_packet_send_result=%d,reopened_samples=%d,behavior=%s\n",
+      nonNullZeroSize, empty.sendResult, empty.receiveEof ? 1 : 0,
+      empty.samples, afterDrain.sendResult, afterReopen.samples,
       empty.sendResult >= 0 && empty.samples == 0 &&
         (empty.receiveEof || afterDrain.sendResult == AVERROR_EOF) &&
         afterReopen.samples == kPacketSamples
           ? "empty_packet_is_drain_not_plc" : "unexpected_api_behavior");
+    Check(nonNullZeroSize == AVERROR(EINVAL),
+      "FFmpeg rejects a non-null zero-sized AVPacket");
     Check(empty.sendResult >= 0 && empty.samples == 0 &&
         (empty.receiveEof || afterDrain.sendResult == AVERROR_EOF),
       "FFmpeg treats a zero-data AVPacket as decoder drain, not PLC");
