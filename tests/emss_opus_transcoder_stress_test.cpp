@@ -388,7 +388,6 @@ QueueResult RunOverloadPolicy(
     if (pending.size() >= kQueueLimit) {
       if (policy == QueuePolicy::RejectNewest) {
         ++result.dropped;
-        ++result.accepted; // admitted to the policy decision, then rejected
         discontinuity = true;
       } else if (policy == QueuePolicy::DropOldest ||
                  policy == QueuePolicy::ResetOnDiscontinuity) {
