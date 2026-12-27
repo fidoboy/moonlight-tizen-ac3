@@ -296,9 +296,9 @@ Scenarios exercise:
 
 The three-stage report includes accepted/dropped packets, maximum total pending audio, maximum input-worker queue, maximum output-stage pending audio, maximum FFmpeg input wait, FIFO output hold and EMSS wait, first/last delivery offsets and modeled callback cost. The saturation-policy report additionally records concealed duration requested by the PLC model, maximum delivered-audio age, missing PTS duration and time to recover a stable delivery-age streak after overload. Assertions verify bounded occupancy, exact fixed-latency offsets, FIFO PTS order, immediate admission semantics, explicit overload behavior, passthrough bypass and unchanged independent video timing.
 
-**What this harness establishes:** whether the proposed queueing policy and its limits behave correctly under controlled timing patterns, including the case where FFmpeg or EMSS cannot sustain real time. It can expose design errors such as hidden prebuffering, unbounded backlog, output reordering, or downstream backpressure reaching the receive callback.
+**What the three-stage queue model establishes:** whether the proposed queueing policy and its limits behave correctly under controlled timing patterns, including the case where FFmpeg or EMSS cannot sustain real time. It can expose hidden prebuffering, unbounded backlog, output reordering, or downstream backpressure reaching the receive callback.
 
-**What it does not establish:** it does not execute FFmpeg, decode Opus, perform the upmix, call Samsung EMSS, or create real OS threads. The callback cost is a modeled bounded enqueue cost. Therefore, a passing result validates the model's invariants, not the real-time performance of the TV pipeline. The existing diagnostic WGT remains useful for measuring actual synchronous `AppendPacket()` call durations on the TV; those measurements are not simulated FFmpeg latency. The production Moonlight streaming path remains untouched.
+**What that model does not establish:** it does not execute FFmpeg, decode Opus, perform the upmix, call Samsung EMSS, or create real OS threads. The callback cost is a modeled bounded enqueue cost. A passing result validates the model's invariants, not the real-time performance of the TV pipeline. Separate codec tests below execute the production FFmpeg transcoder and decoder against real Opus packets. The diagnostic WGT remains useful for measuring actual synchronous `AppendPacket()` call durations on the TV; those measurements are not simulated FFmpeg latency. The production Moonlight streaming path remains untouched.
 
 
 ### Saturation policy and discontinuity-recovery model
@@ -325,12 +325,13 @@ as the point after overload ends at which five consecutive delivered packets
 have no more than 40 ms of delivery age. A value of -1 means that this recovery
 criterion was not reached during the scenario.
 
-These tests compare queue policies; they do not prove that dropping encoded
-Opus packets is safe for the real decoder, that PLC is configured correctly,
-or that an E-AC-3 encoder can resume seamlessly after a discontinuity. Those
-questions require a separate test using the actual FFmpeg decoder, resampler,
-upmixer and encoder state. No RTP/FEC code or production streaming path is
-changed by this harness.
+These tests compare queue policies; they do not by themselves prove that dropping
+encoded Opus packets is safe for the real decoder or that an E-AC-3 encoder can
+resume seamlessly after a discontinuity. The separate codec test below now probes
+the actual FFmpeg `libopusdec` decoder's behavior for omitted packets, empty
+packets, malformed packets, `avcodec_flush_buffers()` and context recreation.
+It does not add a PLC API to Moonlight or validate Samsung EMSS output continuity.
+No RTP/FEC code or production streaming path is changed by this harness.
 
 The diagnostic workflow compiles and executes this exact source file on the
 host runner with GCC and Clang under strict warnings, then runs the same harness
@@ -378,13 +379,16 @@ The test covers:
   discarded by that reset.
 - Decoding every produced E-AC-3 access unit again, checking the 5.1 frame
   shape, decoded sample duration and prolonged silent-frame runs.
-- A separate libopus state-recovery comparison using the same real multistream
-  packets and a no-loss decode as reference. It compares three treatments of
-  deliberate loss intervals: skipping lost packets without PLC, requesting
-  real libopus PLC for each missing frame, and recreating the decoder before
-  the next valid packet. It reports normalized PCM error after loss and the
-  first run of three consecutive frames within the observational 15% error
-  band. The band is a diagnostic marker, not a pass/fail quality threshold.
+- A separate FFmpeg `libopusdec` state-recovery comparison using the same real
+  multistream packet sequence and a no-loss FFmpeg decode as reference. It
+  compares omitted packets, non-null zero-length `AVPacket` submissions,
+  `avcodec_flush_buffers()` and full context recreation after two loss intervals.
+  The zero-length packet is a probe of the decoder's actual behavior, not an
+  assumption that FFmpeg exposes a separate PLC API.
+- A malformed Opus packet is injected between valid runs. The test records
+  whether FFmpeg rejects it at send or receive time and compares continued
+  decoding, decoder flush and context recreation. It reports normalized PCM
+  error and recovered-frame counts after corruption.
 
 The injected 25 ms worker-service penalty is deliberately separate from the
 measured `Transcode()` wall time. It creates repeatable transient and sustained
@@ -404,10 +408,15 @@ The queue and worker schedule remain deterministic test code, not real OS
 threads. The 25 ms service penalty is injected; it does not simulate FFmpeg
 CPU execution or Samsung `AppendPacket()`. The sample ledger assumes each
 fixture Opus packet contributes 960 decoded samples at 48 kHz, as generated by
-this test. The state-recovery comparison calls libopus directly: it does not
-add PLC support to `OpusDolbyTranscoder`, and does not prove that the current
-FFmpeg decoder path automatically performs PLC when the application drops an
-Opus packet.
+this test. The separate state-recovery probe constructs the same FFmpeg
+`AVCodecContext` and `OpusHead` multistream configuration used by
+`DolbySoftwareDecoder::InitializeOpus()` (including Moonlight's compensated
+channel mapping and one decoder thread). It exercises FFmpeg's external
+`libopusdec` wrapper. A non-null empty packet may reach libopus as a zero-length
+packet; passing a null packet pointer to `avcodec_send_packet()` instead drains
+the decoder and is not PLC. The test measures what the bundled FFmpeg version
+actually returns, rather than assuming either behavior. It does not modify the
+production decoder or establish continuity through the full transcoder/EMSS path.
 
 The E-AC-3 check validates decodability, 5.1 layout, decoded duration and
 prolonged silence. Source-gap metrics describe discontinuities in the known
