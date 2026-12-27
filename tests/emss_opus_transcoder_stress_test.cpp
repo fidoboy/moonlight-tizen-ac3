@@ -344,7 +344,6 @@ QueueResult RunOverloadPolicy(
   int64_t lastEncodedSourceEndUs = -1;
   int64_t lastDeliveredSourceEndUs = -1;
   int64_t workerAvailableUs = 0;
-  bool discontinuity = false;
   const int64_t deadlineUs = 100000;
   const int64_t overloadEndUs = static_cast<int64_t>(overloadEnd) * kPacketPeriodUs;
 
