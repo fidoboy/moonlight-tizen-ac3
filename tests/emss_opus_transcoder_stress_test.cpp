@@ -315,6 +315,10 @@ QueueResult RunOverloadPolicy(
   QueueResult result;
   struct PendingPacket { int index; int64_t arrivalUs; };
   std::deque<PendingPacket> pending;
+  struct BufferedAudio { int samples; int64_t arrivalUs; };
+  std::deque<BufferedAudio> transcoderFifoTimeline;
+  const int encoderFrameSamples = transcoder.GetOutputFrameSamples();
+  Check(encoderFrameSamples > 0, "read production E-AC-3 encoder frame size");
   int64_t workerAvailableUs = 0;
   bool discontinuity = false;
   const int64_t deadlineUs = 100000;
@@ -336,6 +340,7 @@ QueueResult RunOverloadPolicy(
       Check(transcoder.Initialize(&fixture.config, 6, false, true),
         "reinitialize production transcoder after queue discontinuity");
       transcoder.SetUpmixEnabled(true);
+      transcoderFifoTimeline.clear();
       ++result.resets;
     }
     discontinuity = false;
@@ -357,24 +362,44 @@ QueueResult RunOverloadPolicy(
         ? static_cast<int64_t>(injectedServiceDelayMs) * 1000 : 0;
     const int64_t finishUs = startUs + elapsedUs + injectedUs;
     workerAvailableUs = finishUs;
-    const int64_t finishAgeUs = finishUs - arrivalUs;
-    result.maxProcessingAgeUs = std::max(result.maxProcessingAgeUs, finishAgeUs);
+    const int64_t processingAgeUs = finishUs - arrivalUs;
+    result.maxProcessingAgeUs = std::max(result.maxProcessingAgeUs, processingAgeUs);
 
-    // Re-check the same admission timestamp after FFmpeg. Late E-AC-3 output
-    // is discarded rather than delivered beyond the strict 100 ms deadline.
-    if (finishAgeUs > deadlineUs) {
-      ++result.expiredAfterTranscode;
-      if (!produced.empty()) discontinuity = true;
-      return;
-    }
+    // Track the source age of samples retained inside the production encoder
+    // FIFO. An E-AC-3 access unit represents encoderFrameSamples, not merely
+    // the most recently submitted Opus packet.
+    transcoderFifoTimeline.push_back(BufferedAudio{kPacketSamples, arrivalUs});
+    auto consumeEncodedFrame = [&]() -> int64_t {
+      int remaining = encoderFrameSamples;
+      int64_t oldestArrivalUs = -1;
+      while (remaining > 0) {
+        Check(!transcoderFifoTimeline.empty(),
+          "encoder output is backed by tracked input audio samples");
+        BufferedAudio& front = transcoderFifoTimeline.front();
+        if (oldestArrivalUs < 0) oldestArrivalUs = front.arrivalUs;
+        const int consumed = std::min(remaining, front.samples);
+        front.samples -= consumed;
+        remaining -= consumed;
+        if (front.samples == 0) transcoderFifoTimeline.pop_front();
+      }
+      return oldestArrivalUs;
+    };
 
-    if (!produced.empty()) {
-      result.output.packets.insert(
-        result.output.packets.end(), produced.begin(), produced.end());
-      result.maxDeliveredAgeUs = std::max(result.maxDeliveredAgeUs, finishAgeUs);
+    for (const auto& encoded : produced) {
+      (void)encoded;
+      const int64_t oldestArrivalUs = consumeEncodedFrame();
+      const int64_t deliveredAgeUs = finishUs - oldestArrivalUs;
+      if (deliveredAgeUs > deadlineUs) {
+        ++result.expiredAfterTranscode;
+        discontinuity = true;
+        continue;
+      }
+
+      result.output.packets.push_back(encoded);
+      result.maxDeliveredAgeUs = std::max(result.maxDeliveredAgeUs, deliveredAgeUs);
       if (result.maxDeliveredAgeUs > deadlineUs) ++result.deadlineViolations;
       if (finishUs >= overloadEndUs) {
-        result.recoveryStreak = finishAgeUs <= 40000
+        result.recoveryStreak = deliveredAgeUs <= 40000
           ? result.recoveryStreak + 1 : 0;
         if (result.recoveryStreak >= 5 && result.recoveryAfterOverloadUs < 0)
           result.recoveryAfterOverloadUs = finishUs - overloadEndUs;
