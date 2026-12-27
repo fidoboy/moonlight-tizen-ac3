@@ -1,5 +1,6 @@
 #include "Limelight.h"
 #include "opus_dolby_transcoder.hpp"
+#include "FfmpegOpusMapping.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -578,38 +579,180 @@ void RunOverloadTests(const Fixture& fixture) {
     QueuePolicy::ResetOnDiscontinuity, 0, count, 25);
 }
 
-void RunLibopusStateRecoveryTests(const Fixture& fixture) {
-  auto createDecoder = [&]() -> OpusMSDecoder* {
-    int error = OPUS_OK;
-    OpusMSDecoder* decoder = opus_multistream_decoder_create(
-      kRate, kChannels, fixture.config.streams, fixture.config.coupledStreams,
-      fixture.config.mapping, &error);
-    Check(decoder != nullptr && error == OPUS_OK,
-      "create libopus multistream decoder for state-recovery test");
-    return decoder;
+class FfmpegOpusDecoder {
+public:
+  struct Result {
+    int sendResult = 0;
+    int receiveError = 0;
+    int samples = 0;
+    std::vector<float> pcm;
+    bool HasFrame() const { return samples > 0; }
   };
 
-  std::vector<std::vector<float>> reference(fixture.packets.size());
-  OpusMSDecoder* referenceDecoder = createDecoder();
-  std::vector<float> pcm(static_cast<size_t>(kPacketSamples) * kChannels);
-  for (size_t i = 0; i < fixture.packets.size(); ++i) {
-    const auto& packet = fixture.packets[i];
-    const int samples = opus_multistream_decode_float(
-      referenceDecoder, packet.data(), static_cast<opus_int32>(packet.size()),
-      pcm.data(), kPacketSamples, 0);
-    Check(samples == kPacketSamples, "decode reference Opus packet");
-    reference[i].assign(pcm.begin(), pcm.end());
+  explicit FfmpegOpusDecoder(const Fixture& fixture) : m_Fixture(fixture) {
+    Open();
   }
-  opus_multistream_decoder_destroy(referenceDecoder);
 
-  auto runPolicy = [&](const char* name, int mode) {
-    // mode 0: omit lost packets; mode 1: request real libopus PLC for each
-    // lost frame; mode 2: recreate the decoder at the next valid packet.
-    OpusMSDecoder* decoder = createDecoder();
+  ~FfmpegOpusDecoder() {
+    Close();
+  }
+
+  FfmpegOpusDecoder(const FfmpegOpusDecoder&) = delete;
+  FfmpegOpusDecoder& operator=(const FfmpegOpusDecoder&) = delete;
+
+  Result Decode(const uint8_t* data, int size) {
+    Result result;
+    AVPacket* packet = av_packet_alloc();
+    Check(packet != nullptr, "allocate FFmpeg Opus input packet");
+    if (size > 0) {
+      Check(data != nullptr && av_new_packet(packet, size) >= 0,
+        "allocate FFmpeg Opus packet payload");
+      std::memcpy(packet->data, data, static_cast<size_t>(size));
+    } else {
+      // A non-null, zero-sized AVPacket is deliberately different from
+      // avcodec_send_packet(ctx, nullptr), which drains the decoder.
+      packet->data = nullptr;
+      packet->size = 0;
+    }
+
+    result.sendResult = avcodec_send_packet(m_Context, packet);
+    av_packet_free(&packet);
+    if (result.sendResult < 0) return result;
+
+    while (true) {
+      const int receive = avcodec_receive_frame(m_Context, m_Frame);
+      if (receive == AVERROR(EAGAIN) || receive == AVERROR_EOF) break;
+      if (receive < 0) {
+        result.receiveError = receive;
+        av_frame_unref(m_Frame);
+        break;
+      }
+
+      Check(m_Frame->format == AV_SAMPLE_FMT_S16,
+        "FFmpeg libopusdec uses Moonlight's default S16 output format");
+      Check(m_Frame->ch_layout.nb_channels == kChannels,
+        "FFmpeg libopusdec preserves the negotiated multistream channel count");
+      Check(m_Frame->nb_samples > 0, "FFmpeg libopusdec returns non-empty frames");
+      const auto* samples = reinterpret_cast<const int16_t*>(m_Frame->extended_data[0]);
+      const size_t valueCount =
+        static_cast<size_t>(m_Frame->nb_samples) * kChannels;
+      const size_t oldSize = result.pcm.size();
+      result.pcm.resize(oldSize + valueCount);
+      for (size_t i = 0; i < valueCount; ++i) {
+        result.pcm[oldSize + i] = static_cast<float>(samples[i]) / 32768.0f;
+      }
+      result.samples += m_Frame->nb_samples;
+      av_frame_unref(m_Frame);
+    }
+    return result;
+  }
+
+  void Flush() {
+    avcodec_flush_buffers(m_Context);
+  }
+
+  void Reopen() {
+    Close();
+    Open();
+  }
+
+private:
+  void Open() {
+    const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_OPUS);
+    Check(codec != nullptr, "find FFmpeg Opus decoder");
+    Check(std::strcmp(codec->name, "libopus") == 0,
+      "recovery test must use FFmpeg's external libopusdec wrapper");
+
+    m_Context = avcodec_alloc_context3(codec);
+    m_Frame = av_frame_alloc();
+    Check(m_Context != nullptr && m_Frame != nullptr,
+      "allocate FFmpeg multistream Opus decoder context and frame");
+
+    // Reproduce DolbySoftwareDecoder::InitializeOpus()'s OpusHead byte-for-byte:
+    // mapping family 255, negotiated stream counts, compensated channel mapping,
+    // 48 kHz, zero output gain, and no requested sample-format override.
+    const int extraSize = kChannels == 2 ? 19 : 21 + kChannels;
+    m_Context->extradata = static_cast<uint8_t*>(
+      av_mallocz(static_cast<size_t>(extraSize) + AV_INPUT_BUFFER_PADDING_SIZE));
+    Check(m_Context->extradata != nullptr, "allocate FFmpeg OpusHead extradata");
+    m_Context->extradata_size = extraSize;
+    uint8_t* head = m_Context->extradata;
+    std::memcpy(head, "OpusHead", 8);
+    head[8] = 1;
+    head[9] = static_cast<uint8_t>(kChannels);
+    head[10] = 0;
+    head[11] = 0;
+    head[12] = static_cast<uint8_t>(kRate & 0xff);
+    head[13] = static_cast<uint8_t>((kRate >> 8) & 0xff);
+    head[14] = static_cast<uint8_t>((kRate >> 16) & 0xff);
+    head[15] = static_cast<uint8_t>((kRate >> 24) & 0xff);
+    head[16] = 0;
+    head[17] = 0;
+    head[18] = 255;
+
+    uint8_t compensatedMapping[8] = {};
+    Check(MoonlightCompensateFfmpegOpusMapping(
+        m_Fixture.config.mapping, compensatedMapping, kChannels,
+        m_Fixture.config.streams + m_Fixture.config.coupledStreams) != 0,
+      "compensate the negotiated Moonlight Opus channel mapping");
+    head[19] = static_cast<uint8_t>(m_Fixture.config.streams);
+    head[20] = static_cast<uint8_t>(m_Fixture.config.coupledStreams);
+    for (int channel = 0; channel < kChannels; ++channel)
+      head[21 + channel] = compensatedMapping[channel];
+
+    m_Context->thread_count = 1;
+    m_Context->sample_rate = kRate;
+    Check(avcodec_open2(m_Context, codec, nullptr) >= 0,
+      "open FFmpeg libopusdec with Moonlight multistream OpusHead");
+  }
+
+  void Close() {
+    av_frame_free(&m_Frame);
+    avcodec_free_context(&m_Context);
+  }
+
+  const Fixture& m_Fixture;
+  AVCodecContext* m_Context = nullptr;
+  AVFrame* m_Frame = nullptr;
+};
+
+double FrameNrmse(const std::vector<float>& actual,
+                  const std::vector<float>& reference) {
+  if (actual.size() != reference.size() || reference.empty()) return -1.0;
+  long double errorEnergy = 0.0;
+  long double referenceEnergy = 0.0;
+  for (size_t i = 0; i < actual.size(); ++i) {
+    const double difference = static_cast<double>(actual[i]) - reference[i];
+    errorEnergy += difference * difference;
+    referenceEnergy += static_cast<long double>(reference[i]) * reference[i];
+  }
+  return referenceEnergy > 1e-12
+    ? std::sqrt(static_cast<double>(errorEnergy / referenceEnergy)) : 0.0;
+}
+
+void RunFfmpegOpusStateRecoveryTests(const Fixture& fixture) {
+  std::vector<std::vector<float>> reference(fixture.packets.size());
+  {
+    FfmpegOpusDecoder decoder(fixture);
+    for (size_t i = 0; i < fixture.packets.size(); ++i) {
+      const auto& packet = fixture.packets[i];
+      const auto decoded = decoder.Decode(packet.data(), static_cast<int>(packet.size()));
+      Check(decoded.sendResult >= 0 && decoded.receiveError >= 0 &&
+          decoded.samples == kPacketSamples,
+        "decode reference packet through FFmpeg libopusdec");
+      reference[i] = decoded.pcm;
+    }
+  }
+
+  const int lossRanges[][2] = {{100, 105}, {200, 203}};
+  auto runLossPolicy = [&](const char* name, int mode) {
+    // mode 0: omit lost packets; mode 1: submit a non-null empty AVPacket;
+    // mode 2: avcodec_flush_buffers(); mode 3: destroy and reopen the context.
+    FfmpegOpusDecoder decoder(fixture);
     std::vector<double> errorsByLoss[2];
     bool pendingReset = false;
-    int concealedFrames = 0;
-    const int lossRanges[][2] = {{100, 105}, {200, 203}};
+    int emptyPacketFrames = 0;
+    double emptyPacketRms = 0.0;
 
     for (size_t i = 0; i < fixture.packets.size(); ++i) {
       int lossEvent = -1;
@@ -623,63 +766,59 @@ void RunLibopusStateRecoveryTests(const Fixture& fixture) {
 
       if (lossEvent >= 0) {
         if (mode == 1) {
-          const int samples = opus_multistream_decode_float(
-            decoder, nullptr, 0, pcm.data(), kPacketSamples, 0);
-          Check(samples == kPacketSamples, "libopus PLC returns a missing 20 ms frame");
-          long double energy = 0.0;
-          for (float value : pcm) {
-            Check(std::isfinite(value), "libopus PLC output is finite");
-            energy += static_cast<long double>(value) * value;
+          const auto concealed = decoder.Decode(nullptr, 0);
+          if (concealed.sendResult >= 0 && concealed.receiveError >= 0 &&
+              concealed.samples == kPacketSamples) {
+            ++emptyPacketFrames;
+            long double energy = 0.0;
+            for (float value : concealed.pcm) {
+              Check(std::isfinite(value), "empty-packet concealment is finite");
+              energy += static_cast<long double>(value) * value;
+            }
+            emptyPacketRms += std::sqrt(static_cast<double>(
+              energy / std::max<size_t>(1, concealed.pcm.size())));
           }
-          Check(energy > 0.0, "libopus PLC output contains non-zero concealment");
-          ++concealedFrames;
-        } else if (mode == 2) {
+        } else if (mode >= 2) {
           pendingReset = true;
         }
         continue;
       }
 
-      if (mode == 2 && pendingReset) {
-        opus_multistream_decoder_destroy(decoder);
-        decoder = createDecoder();
+      if (pendingReset) {
+        if (mode == 2) decoder.Flush();
+        else decoder.Reopen();
         pendingReset = false;
       }
 
       const auto& packet = fixture.packets[i];
-      const int samples = opus_multistream_decode_float(
-        decoder, packet.data(), static_cast<opus_int32>(packet.size()),
-        pcm.data(), kPacketSamples, 0);
-      Check(samples == kPacketSamples, "decode valid Opus packet after discontinuity");
+      const auto decoded = decoder.Decode(packet.data(), static_cast<int>(packet.size()));
+      Check(decoded.sendResult >= 0 && decoded.receiveError >= 0 &&
+          decoded.samples == kPacketSamples,
+        "FFmpeg libopusdec accepts valid Opus after a packet gap");
 
-      int postLossEvent = -1;
       for (int event = 0; event < 2; ++event) {
         if (static_cast<int>(i) >= lossRanges[event][1] &&
             static_cast<int>(i) < lossRanges[event][1] + 20) {
-          postLossEvent = event;
-          break;
+          const double error = FrameNrmse(decoded.pcm, reference[i]);
+          Check(error >= 0.0 && std::isfinite(error),
+            "FFmpeg post-loss state comparison is finite");
+          errorsByLoss[event].push_back(error);
         }
       }
-      if (postLossEvent < 0) continue;
-
-      long double errorEnergy = 0.0;
-      long double referenceEnergy = 0.0;
-      for (size_t sample = 0; sample < pcm.size(); ++sample) {
-        const double difference = static_cast<double>(pcm[sample]) -
-          reference[i][sample];
-        errorEnergy += difference * difference;
-        referenceEnergy += static_cast<long double>(reference[i][sample]) *
-          reference[i][sample];
-      }
-      const double normalizedError = referenceEnergy > 1e-12
-        ? std::sqrt(static_cast<double>(errorEnergy / referenceEnergy)) : 0.0;
-      Check(std::isfinite(normalizedError), "post-loss Opus state error is finite");
-      errorsByLoss[postLossEvent].push_back(normalizedError);
     }
-    opus_multistream_decoder_destroy(decoder);
+
+    if (mode == 1) {
+      std::printf(
+        "ffmpeg_opus_empty_packet,frames=%d,expected_frames=8,mean_rms=%.6f,behavior=%s\n",
+        emptyPacketFrames, emptyPacketFrames > 0
+          ? emptyPacketRms / emptyPacketFrames : 0.0,
+        emptyPacketFrames == 8 ? "concealment_frame_per_empty_packet" :
+        (emptyPacketFrames == 0 ? "no_frame_returned" : "partial_frame_return"));
+    }
 
     for (int event = 0; event < 2; ++event) {
       const auto& errors = errorsByLoss[event];
-      Check(!errors.empty(), "state-recovery policy produced post-loss measurements");
+      Check(!errors.empty(), "FFmpeg recovery policy produced post-loss measurements");
       const size_t firstFive = std::min<size_t>(5, errors.size());
       const size_t firstTen = std::min<size_t>(10, errors.size());
       double firstFiveSum = 0.0;
@@ -688,8 +827,6 @@ void RunLibopusStateRecoveryTests(const Fixture& fixture) {
       const double firstTenMax = *std::max_element(
         errors.begin(), errors.begin() + static_cast<std::ptrdiff_t>(firstTen));
 
-      // Recovery is observational, not a pass/fail quality threshold: three
-      // consecutive frames within 15% normalized error identify convergence.
       int recoveryOffset = -1;
       int streak = 0;
       for (size_t i = 0; i < errors.size(); ++i) {
@@ -700,23 +837,75 @@ void RunLibopusStateRecoveryTests(const Fixture& fixture) {
         }
       }
       std::printf(
-        "opus_state_recovery,policy=%s,loss_event=%d,loss_frames=%d,first_post_loss_nrmse=%.6f,mean_first5_nrmse=%.6f,max_first10_nrmse=%.6f,recovery_offset_packets=%d,plc_frames=%d\\n",
+        "ffmpeg_opus_state_recovery,policy=%s,loss_event=%d,loss_frames=%d,"
+        "first_post_loss_nrmse=%.6f,mean_first5_nrmse=%.6f,"
+        "max_first10_nrmse=%.6f,recovery_offset_packets=%d,empty_packet_frames=%d\n",
         name, event + 1, lossRanges[event][1] - lossRanges[event][0],
         errors.front(), firstFiveMean, firstTenMax, recoveryOffset,
-        concealedFrames);
+        emptyPacketFrames);
     }
-    return concealedFrames;
   };
 
-  runPolicy("skip_without_plc", 0);
-  const int plcFrames = runPolicy("libopus_plc", 1);
-  runPolicy("decoder_reset", 2);
-  Check(plcFrames == 8,
-    "PLC policy concealed all eight deliberately lost Opus frames");
-  // These metrics compare the three decoder-state strategies; they do not
-  // assert that one is universally superior for every loss pattern.
-}
+  runLossPolicy("skip_without_plc", 0);
+  runLossPolicy("empty_avpacket_probe", 1);
+  runLossPolicy("avcodec_flush_buffers", 2);
+  runLossPolicy("recreate_avcodec_context", 3);
 
+  // A malformed packet is submitted between two valid runs. FFmpeg's send/receive
+  // errors and the ability to continue without reset, flush, or context recreation
+  // are measured independently; the test does not assume that decoder recovery
+  // is automatic or that a flush is equivalent to reopening.
+  const uint8_t corruptPacket[] = {0xff};
+  for (int mode = 0; mode < 3; ++mode) {
+    FfmpegOpusDecoder decoder(fixture);
+    for (int i = 0; i < 150; ++i) {
+      const auto& packet = fixture.packets[static_cast<size_t>(i)];
+      const auto decoded = decoder.Decode(packet.data(), static_cast<int>(packet.size()));
+      Check(decoded.sendResult >= 0 && decoded.receiveError >= 0 &&
+          decoded.samples == kPacketSamples,
+        "decode valid packets before corrupt-packet probe");
+    }
+
+    const auto corrupt = decoder.Decode(corruptPacket, sizeof(corruptPacket));
+    const bool rejected = corrupt.sendResult < 0 || corrupt.receiveError < 0;
+    Check(rejected, "FFmpeg libopusdec rejects malformed Opus packet");
+    if (mode == 1) decoder.Flush();
+    else if (mode == 2) decoder.Reopen();
+
+    int recoveredFrames = 0;
+    int failedFrames = 0;
+    double errorSum = 0.0;
+    int measuredFrames = 0;
+    for (int i = 151; i < 171; ++i) {
+      const auto& packet = fixture.packets[static_cast<size_t>(i)];
+      const auto decoded = decoder.Decode(packet.data(), static_cast<int>(packet.size()));
+      if (decoded.sendResult < 0 || decoded.receiveError < 0 ||
+          decoded.samples != kPacketSamples) {
+        ++failedFrames;
+        continue;
+      }
+      ++recoveredFrames;
+      const double error = FrameNrmse(
+        decoded.pcm, reference[static_cast<size_t>(i)]);
+      if (error >= 0.0 && std::isfinite(error)) {
+        errorSum += error;
+        ++measuredFrames;
+      }
+    }
+
+    const char* name = mode == 0 ? "continue_without_reset" :
+      (mode == 1 ? "avcodec_flush_buffers" : "recreate_avcodec_context");
+    std::printf(
+      "ffmpeg_opus_corrupt_recovery,policy=%s,send_error=%d,receive_error=%d,"
+      "recovered_frames=%d,failed_frames=%d,mean_nrmse=%.6f\n",
+      name, corrupt.sendResult, corrupt.receiveError, recoveredFrames,
+      failedFrames, measuredFrames > 0 ? errorSum / measuredFrames : -1.0);
+    if (mode != 0) {
+      Check(recoveredFrames == 20 && failedFrames == 0,
+        "FFmpeg reset/reopened decoder accepts all valid packets after corruption");
+    }
+  }
+}
 
 } // namespace
 
@@ -726,8 +915,8 @@ int main() {
 
   RunPauseAndBurstTests(fixture);
   RunOverloadTests(fixture);
-  RunLibopusStateRecoveryTests(fixture);
+  RunFfmpegOpusStateRecoveryTests(fixture);
 
-  std::puts("PASS: real EMSS OpusDolbyTranscoder strict age deadline, overload policies, E-AC-3 decode and libopus state-recovery comparison");
+  std::puts("PASS: real EMSS OpusDolbyTranscoder strict age deadline, overload policies, E-AC-3 decode and FFmpeg libopusdec state-recovery comparison");
   return 0;
 }
