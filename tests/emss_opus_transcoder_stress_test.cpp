@@ -345,8 +345,8 @@ QueueResult RunOverloadPolicy(
     result.maxDeliveryAgeUs = std::max(result.maxDeliveryAgeUs, age);
     const int64_t overloadEndUs = static_cast<int64_t>(overloadEnd) * kPacketPeriodUs;
     if (workerAvailableUs >= overloadEndUs) {
-      recoveryStreak = age <= 40000 ? recoveryStreak + 1 : 0;
-      if (recoveryStreak >= 5 && result.recoveryAfterOverloadUs < 0)
+      result.recoveryStreak = age <= 40000 ? result.recoveryStreak + 1 : 0;
+      if (result.recoveryStreak >= 5 && result.recoveryAfterOverloadUs < 0)
         result.recoveryAfterOverloadUs = workerAvailableUs - overloadEndUs;
     }
   };
