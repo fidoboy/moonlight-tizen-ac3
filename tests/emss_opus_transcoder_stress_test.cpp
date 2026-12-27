@@ -1,0 +1,451 @@
+#include "Limelight.h"
+#include "opus_dolby_transcoder.hpp"
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/samplefmt.h>
+#include <opus_multistream.h>
+}
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <limits>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+constexpr int kRate = 48000;
+constexpr int kChannels = 6;
+constexpr int kPacketSamples = 960;
+constexpr int64_t kPacketPeriodUs = 20000;
+constexpr size_t kQueueLimit = 5; // 100 ms at 20 ms per input packet.
+constexpr double kSilenceRms = 0.00005;
+
+using Clock = std::chrono::steady_clock;
+
+void Check(bool ok, const char* message) {
+  if (!ok) {
+    std::fprintf(stderr, "FAIL: %s\n", message);
+    std::exit(1);
+  }
+}
+
+struct Fixture {
+  OPUS_MULTISTREAM_CONFIGURATION config{};
+  std::vector<std::vector<uint8_t>> packets;
+};
+
+Fixture MakeFixture(int count) {
+  Fixture fixture;
+  fixture.config.sampleRate = kRate;
+  fixture.config.channelCount = kChannels;
+  fixture.config.streams = 4;
+  fixture.config.coupledStreams = 2;
+  fixture.config.samplesPerFrame = kPacketSamples;
+  for (int i = 0; i < kChannels; ++i)
+    fixture.config.mapping[i] = static_cast<unsigned char>(i);
+
+  int error = OPUS_OK;
+  OpusMSEncoder* encoder = opus_multistream_encoder_create(
+    kRate, kChannels, fixture.config.streams, fixture.config.coupledStreams,
+    fixture.config.mapping, OPUS_APPLICATION_AUDIO, &error);
+  Check(encoder != nullptr && error == OPUS_OK, "create Opus multistream encoder");
+
+  std::vector<float> pcm(static_cast<size_t>(kPacketSamples) * kChannels);
+  std::vector<unsigned char> encoded(8192);
+  fixture.packets.reserve(static_cast<size_t>(count));
+  constexpr double pi = 3.14159265358979323846;
+  for (int packet = 0; packet < count; ++packet) {
+    for (int sample = 0; sample < kPacketSamples; ++sample) {
+      const int64_t position = static_cast<int64_t>(packet) * kPacketSamples + sample;
+      for (int channel = 0; channel < kChannels; ++channel) {
+        const double frequency = 190.0 + channel * 67.0;
+        const double phase = 2.0 * pi * frequency * position / kRate;
+        pcm[static_cast<size_t>(sample) * kChannels + channel] =
+          static_cast<float>(0.16 * std::sin(phase));
+      }
+    }
+    const int bytes = opus_multistream_encode_float(
+      encoder, pcm.data(), kPacketSamples, encoded.data(),
+      static_cast<opus_int32>(encoded.size()));
+    Check(bytes > 0, "encode Opus stress fixture packet");
+    fixture.packets.emplace_back(encoded.begin(), encoded.begin() + bytes);
+  }
+  opus_multistream_encoder_destroy(encoder);
+  return fixture;
+}
+
+struct Timing {
+  std::vector<int64_t> callsUs;
+  int64_t totalUs = 0;
+  int64_t maxUs = 0;
+};
+
+void RecordCall(Timing& timing, int64_t elapsedUs) {
+  timing.callsUs.push_back(elapsedUs);
+  timing.totalUs += elapsedUs;
+  timing.maxUs = std::max(timing.maxUs, elapsedUs);
+}
+
+int64_t Percentile(std::vector<int64_t> values, double percentile) {
+  if (values.empty()) return 0;
+  std::sort(values.begin(), values.end());
+  const size_t index = static_cast<size_t>(
+    std::ceil(percentile * static_cast<double>(values.size()))) - 1;
+  return values[std::min(index, values.size() - 1)];
+}
+
+struct DecodeSummary {
+  int packets = 0;
+  int frames = 0;
+  int64_t samples = 0;
+  int maxSilentFrameRun = 0;
+  int currentSilentFrameRun = 0;
+};
+
+double FrameRms(const AVFrame* frame) {
+  const auto format = static_cast<AVSampleFormat>(frame->format);
+  const bool planar = av_sample_fmt_is_planar(format) != 0;
+  const AVSampleFormat packed = av_get_packed_sample_fmt(format);
+  const int bytes = av_get_bytes_per_sample(format);
+  if (bytes <= 0 || frame->nb_samples <= 0 || frame->ch_layout.nb_channels <= 0)
+    return 0.0;
+
+  long double sum = 0.0;
+  uint64_t count = 0;
+  for (int channel = 0; channel < frame->ch_layout.nb_channels; ++channel) {
+    const uint8_t* plane = frame->extended_data[planar ? channel : 0];
+    for (int sample = 0; sample < frame->nb_samples; ++sample) {
+      const int index = planar ? sample : sample * frame->ch_layout.nb_channels + channel;
+      const uint8_t* value = plane + static_cast<size_t>(index) * bytes;
+      double normalized = 0.0;
+      if (packed == AV_SAMPLE_FMT_FLT) {
+        float v = 0.0f;
+        std::memcpy(&v, value, sizeof(v));
+        normalized = v;
+      } else if (packed == AV_SAMPLE_FMT_DBL) {
+        double v = 0.0;
+        std::memcpy(&v, value, sizeof(v));
+        normalized = v;
+      } else if (packed == AV_SAMPLE_FMT_S16) {
+        int16_t v = 0;
+        std::memcpy(&v, value, sizeof(v));
+        normalized = static_cast<double>(v) / 32768.0;
+      } else if (packed == AV_SAMPLE_FMT_S32) {
+        int32_t v = 0;
+        std::memcpy(&v, value, sizeof(v));
+        normalized = static_cast<double>(v) / 2147483648.0;
+      } else {
+        return 0.0;
+      }
+      sum += normalized * normalized;
+      ++count;
+    }
+  }
+  return count == 0 ? 0.0 : std::sqrt(static_cast<double>(sum / count));
+}
+
+DecodeSummary VerifyEac3(const std::vector<std::vector<uint8_t>>& packets) {
+  DecodeSummary summary;
+  const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_EAC3);
+  Check(codec != nullptr, "find E-AC-3 verification decoder");
+  AVCodecContext* decoder = avcodec_alloc_context3(codec);
+  AVFrame* frame = av_frame_alloc();
+  Check(decoder != nullptr && frame != nullptr, "allocate E-AC-3 verification decoder");
+  Check(avcodec_open2(decoder, codec, nullptr) >= 0, "open E-AC-3 verification decoder");
+
+  for (const auto& bytes : packets) {
+    AVPacket* packet = av_packet_alloc();
+    Check(packet != nullptr && av_new_packet(packet, static_cast<int>(bytes.size())) >= 0,
+      "allocate E-AC-3 verification packet");
+    std::memcpy(packet->data, bytes.data(), bytes.size());
+    const int sent = avcodec_send_packet(decoder, packet);
+    av_packet_free(&packet);
+    Check(sent >= 0, "submit E-AC-3 packet to verification decoder");
+    ++summary.packets;
+
+    while (true) {
+      const int result = avcodec_receive_frame(decoder, frame);
+      if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) break;
+      Check(result >= 0, "decode E-AC-3 access unit");
+      Check(frame->nb_samples > 0 && frame->ch_layout.nb_channels == kChannels,
+        "E-AC-3 frame has expected 5.1 shape");
+      ++summary.frames;
+      summary.samples += frame->nb_samples;
+      if (FrameRms(frame) <= kSilenceRms) {
+        ++summary.currentSilentFrameRun;
+        summary.maxSilentFrameRun = std::max(
+          summary.maxSilentFrameRun, summary.currentSilentFrameRun);
+      } else {
+        summary.currentSilentFrameRun = 0;
+      }
+      av_frame_unref(frame);
+    }
+  }
+
+  av_frame_free(&frame);
+  avcodec_free_context(&decoder);
+  return summary;
+}
+
+void PrintTiming(const std::string& name, const Timing& timing) {
+  const double mean = timing.callsUs.empty() ? 0.0 :
+    static_cast<double>(timing.totalUs) / timing.callsUs.size();
+  std::printf(
+    "transcode_timing,scenario=%s,calls=%zu,mean_us=%.1f,p95_us=%lld,p99_us=%lld,max_us=%lld\n",
+    name.c_str(), timing.callsUs.size(), mean,
+    static_cast<long long>(Percentile(timing.callsUs, 0.95)),
+    static_cast<long long>(Percentile(timing.callsUs, 0.99)),
+    static_cast<long long>(timing.maxUs));
+}
+
+void PrintDecode(const std::string& name, const DecodeSummary& decoded) {
+  std::printf(
+    "eac3_output,scenario=%s,packets=%d,frames=%d,samples=%lld,duration_ms=%.2f,max_silent_frames=%d\n",
+    name.c_str(), decoded.packets, decoded.frames,
+    static_cast<long long>(decoded.samples),
+    1000.0 * static_cast<double>(decoded.samples) / kRate,
+    decoded.maxSilentFrameRun);
+  Check(decoded.frames > 0 && decoded.samples > 0,
+    "scenario produced decodable E-AC-3 frames");
+  Check(decoded.maxSilentFrameRun < 3,
+    "E-AC-3 output contains no prolonged silent frame run");
+}
+
+struct RunOutput {
+  Timing timing;
+  std::vector<std::vector<uint8_t>> packets;
+};
+
+void TranscodeOne(
+  OpusDolbyTranscoder& transcoder,
+  const std::vector<uint8_t>& input,
+  RunOutput& output
+) {
+  std::vector<std::vector<uint8_t>> produced;
+  const auto start = Clock::now();
+  const bool ok = transcoder.Transcode(
+    input.data(), static_cast<int>(input.size()), produced);
+  const auto end = Clock::now();
+  const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+    end - start).count();
+  RecordCall(output.timing, elapsed);
+  Check(ok, "production OpusDolbyTranscoder::Transcode returned failure");
+  output.packets.insert(output.packets.end(), produced.begin(), produced.end());
+}
+
+void RunPauseAndBurstTests(const Fixture& fixture) {
+  const struct PauseCase { const char* name; int pauseAfter; int pauseMs; } cases[] = {
+    {"pause_40ms", 60, 40},
+    {"pause_100ms", 120, 100},
+    {"pause_200ms", 180, 200}
+  };
+  for (const auto& test : cases) {
+    OpusDolbyTranscoder transcoder;
+    Check(transcoder.Initialize(&fixture.config, 6, false, true),
+      "initialize production transcoder for pause test");
+    RunOutput output;
+    for (size_t i = 0; i < fixture.packets.size(); ++i) {
+      if (static_cast<int>(i) == test.pauseAfter)
+        std::this_thread::sleep_for(std::chrono::milliseconds(test.pauseMs));
+      TranscodeOne(transcoder, fixture.packets[i], output);
+    }
+    PrintTiming(test.name, output.timing);
+    PrintDecode(test.name, VerifyEac3(output.packets));
+    transcoder.Cleanup();
+  }
+
+  {
+    OpusDolbyTranscoder transcoder;
+    Check(transcoder.Initialize(&fixture.config, 6, false, true),
+      "initialize production transcoder for burst test");
+    RunOutput output;
+    for (size_t i = 0; i < fixture.packets.size(); ++i) {
+      TranscodeOne(transcoder, fixture.packets[i], output);
+      if ((i + 1) % 10 == 0)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    PrintTiming("bursts_10_packets_then_100ms_pause", output.timing);
+    PrintDecode("bursts_10_packets_then_100ms_pause", VerifyEac3(output.packets));
+    transcoder.Cleanup();
+  }
+}
+
+enum class QueuePolicy { RejectNewest, DropOldest, FlushPending, ResetOnDiscontinuity };
+
+struct QueueResult {
+  RunOutput output;
+  int accepted = 0;
+  int dropped = 0;
+  int resets = 0;
+  int maxQueue = 0;
+  int64_t maxDeliveryAgeUs = 0;
+};
+
+QueueResult RunOverloadPolicy(
+  const Fixture& fixture,
+  const char* name,
+  QueuePolicy policy,
+  int overloadStart,
+  int overloadEnd,
+  int injectedServiceDelayMs
+) {
+  OpusDolbyTranscoder transcoder;
+  Check(transcoder.Initialize(&fixture.config, 6, false, true),
+    "initialize production transcoder for overload policy");
+
+  QueueResult result;
+  std::deque<int> pending;
+  int64_t workerAvailableUs = 0;
+  bool discontinuity = false;
+
+  auto process = [&](int packetIndex, int64_t arrivalUs) {
+    if (policy == QueuePolicy::ResetOnDiscontinuity && discontinuity) {
+      transcoder.Cleanup();
+      Check(transcoder.Initialize(&fixture.config, 6, false, true),
+        "reinitialize production transcoder after queue discontinuity");
+      ++result.resets;
+    }
+    discontinuity = false;
+
+    const auto start = Clock::now();
+    std::vector<std::vector<uint8_t>> produced;
+    const bool ok = transcoder.Transcode(
+      fixture.packets[static_cast<size_t>(packetIndex)].data(),
+      static_cast<int>(fixture.packets[static_cast<size_t>(packetIndex)].size()),
+      produced);
+    const auto end = Clock::now();
+    const int64_t elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(
+      end - start).count();
+    RecordCall(result.output.timing, elapsedUs);
+    Check(ok, "Transcode failed during overload-policy test");
+    result.output.packets.insert(
+      result.output.packets.end(), produced.begin(), produced.end());
+
+    const int64_t injectedUs =
+      (packetIndex >= overloadStart && packetIndex < overloadEnd)
+        ? static_cast<int64_t>(injectedServiceDelayMs) * 1000 : 0;
+    workerAvailableUs = std::max(workerAvailableUs, arrivalUs) + elapsedUs + injectedUs;
+    const int64_t age = std::max<int64_t>(0, workerAvailableUs - arrivalUs);
+    result.maxDeliveryAgeUs = std::max(result.maxDeliveryAgeUs, age);
+  };
+
+  for (int i = 0; i < static_cast<int>(fixture.packets.size()); ++i) {
+    const int64_t arrivalUs = static_cast<int64_t>(i) * kPacketPeriodUs;
+    pending.push_back(i);
+    ++result.accepted;
+
+    if (pending.size() > kQueueLimit) {
+      if (policy == QueuePolicy::RejectNewest) {
+        pending.pop_back();
+        --result.accepted;
+        ++result.dropped;
+      } else if (policy == QueuePolicy::DropOldest ||
+                 policy == QueuePolicy::ResetOnDiscontinuity) {
+        pending.pop_front();
+        ++result.dropped;
+        discontinuity = true;
+      } else if (policy == QueuePolicy::FlushPending) {
+        result.dropped += static_cast<int>(pending.size());
+        pending.clear();
+        discontinuity = true;
+      }
+    }
+    result.maxQueue = std::max(result.maxQueue, static_cast<int>(pending.size()));
+
+    if (!pending.empty() && workerAvailableUs <= arrivalUs) {
+      const int next = pending.front();
+      pending.pop_front();
+      process(next, arrivalUs);
+    }
+  }
+
+  while (!pending.empty()) {
+    const int next = pending.front();
+    pending.pop_front();
+    process(next, workerAvailableUs);
+  }
+
+  PrintTiming(name, result.output.timing);
+  const DecodeSummary decoded = VerifyEac3(result.output.packets);
+  PrintDecode(name, decoded);
+  std::printf(
+    "overload_policy,scenario=%s,accepted=%d,dropped=%d,resets=%d,max_pending_packets=%d,max_delivery_age_ms=%.2f,injected_service_delay_ms=%d\n",
+    name, result.accepted, result.dropped, result.resets, result.maxQueue,
+    result.maxDeliveryAgeUs / 1000.0, injectedServiceDelayMs);
+  transcoder.Cleanup();
+  return result;
+}
+
+void RunOverloadTests(const Fixture& fixture) {
+  // The injected delay is an explicit worker-scheduling/service-load stimulus,
+  // not attributed to FFmpeg. Transcode() wall time is measured independently.
+  const int count = static_cast<int>(fixture.packets.size());
+  RunOverloadPolicy(fixture, "transient_drop_oldest", QueuePolicy::DropOldest,
+    90, 115, 25);
+  RunOverloadPolicy(fixture, "transient_flush_pending", QueuePolicy::FlushPending,
+    90, 115, 25);
+  RunOverloadPolicy(fixture, "transient_reset_on_discontinuity",
+    QueuePolicy::ResetOnDiscontinuity, 90, 115, 25);
+  RunOverloadPolicy(fixture, "sustained_drop_oldest", QueuePolicy::DropOldest,
+    0, count, 25);
+  RunOverloadPolicy(fixture, "sustained_flush_pending", QueuePolicy::FlushPending,
+    0, count, 25);
+  RunOverloadPolicy(fixture, "sustained_reset_on_discontinuity",
+    QueuePolicy::ResetOnDiscontinuity, 0, count, 25);
+}
+
+void RunLibopusPlcTest(const Fixture& fixture) {
+  int error = OPUS_OK;
+  OpusMSDecoder* decoder = opus_multistream_decoder_create(
+    kRate, kChannels, fixture.config.streams, fixture.config.coupledStreams,
+    fixture.config.mapping, &error);
+  Check(decoder != nullptr && error == OPUS_OK, "create libopus PLC decoder");
+
+  std::vector<float> pcm(static_cast<size_t>(kPacketSamples) * kChannels);
+  double plcRmsSum = 0.0;
+  int plcCalls = 0;
+  for (size_t i = 0; i < fixture.packets.size(); ++i) {
+    if (i >= 100 && i < 105) {
+      const int samples = opus_multistream_decode_float(
+        decoder, nullptr, 0, pcm.data(), kPacketSamples, 0);
+      Check(samples == kPacketSamples, "libopus PLC returns one missing 20 ms frame");
+      long double energy = 0.0;
+      for (float value : pcm) energy += static_cast<long double>(value) * value;
+      plcRmsSum += std::sqrt(static_cast<double>(energy / pcm.size()));
+      ++plcCalls;
+      continue;
+    }
+    const auto& packet = fixture.packets[i];
+    const int samples = opus_multistream_decode_float(
+      decoder, packet.data(), static_cast<opus_int32>(packet.size()),
+      pcm.data(), kPacketSamples, 0);
+    Check(samples == kPacketSamples, "libopus decodes packet after PLC interval");
+  }
+  opus_multistream_decoder_destroy(decoder);
+  const double meanPlcRms = plcCalls == 0 ? 0.0 : plcRmsSum / plcCalls;
+  std::printf("libopus_plc,calls=%d,mean_rms=%.8f\n", plcCalls, meanPlcRms);
+  Check(plcCalls == 5 && meanPlcRms > 0.00001,
+    "libopus PLC produced non-silent concealment after valid audio");
+}
+
+} // namespace
+
+int main() {
+  av_log_set_level(AV_LOG_ERROR);
+  const Fixture fixture = MakeFixture(300);
+
+  RunPauseAndBurstTests(fixture);
+  RunOverloadTests(fixture);
+  RunLibopusPlcTest(fixture);
+
+  std::puts("PASS: real EMSS OpusDolbyTranscoder pause/burst, overload policies, E-AC-3 decode continuity and libopus PLC recovery");
+  return 0;
+}
