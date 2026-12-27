@@ -229,6 +229,11 @@ int main() {
             "12 ms latency did not produce exactly 12 ms offset");
     require(thirty_five_ms.first_delivery_offset_us == 35000,
             "35 ms latency did not produce exactly 35 ms offset");
+    require(five_ms.max_ffmpeg_wait_us == 0 && five_ms.max_emss_wait_us == 0 &&
+            twelve_ms.max_ffmpeg_wait_us == 0 && twelve_ms.max_emss_wait_us == 0 &&
+            thirty_five_ms.max_ffmpeg_wait_us == 0 &&
+            thirty_five_ms.max_emss_wait_us == 0,
+            "fixed pipeline latency introduced service backlog or prebuffering");
 
     Config jitter = base;
     jitter.name = "variable_pipeline_latency_and_service";
@@ -275,6 +280,19 @@ int main() {
                                  &jittered, &spiked, &overloaded, &append_overloaded}) {
         require(result->video_submit_us == five_ms.video_submit_us,
                 result->name + " altered video submission timing");
+        require(std::is_sorted(result->delivered_pts_us.begin(),
+                               result->delivered_pts_us.end()),
+                result->name + " delivered audio out of PTS order");
+        require(std::is_sorted(result->delivered_at_us.begin(),
+                               result->delivered_at_us.end()),
+                result->name + " delivered audio out of FIFO completion order");
+        require(result->max_pending_us <= 100000,
+                result->name + " exceeded the shared pending-audio budget");
+    }
+    for (const Result* result : {&five_ms, &twelve_ms, &thirty_five_ms,
+                                 &jittered, &spiked, &overloaded, &append_overloaded}) {
+        require(result->max_callback_cost_us == base.callback_cost_us,
+                result->name + " changed bounded callback cost under downstream pressure");
     }
 
     std::cout << "PASS: three-stage decoupling, fixed/variable latency, bounded shared "
