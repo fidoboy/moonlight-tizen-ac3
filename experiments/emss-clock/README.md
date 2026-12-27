@@ -379,12 +379,14 @@ The test covers:
   discarded by that reset.
 - Decoding every produced E-AC-3 access unit again, checking the 5.1 frame
   shape, decoded sample duration and prolonged silent-frame runs.
-- A separate FFmpeg `libopusdec` state-recovery comparison using the same real
+- A separate FFmpeg `libopusdec` state-recovery comparison uses the same real
   multistream packet sequence and a no-loss FFmpeg decode as reference. It
-  compares omitted packets, non-null zero-length `AVPacket` submissions,
-  `avcodec_flush_buffers()` and full context recreation after two loss intervals.
-  The zero-length packet is a probe of the decoder's actual behavior, not an
-  assumption that FFmpeg exposes a separate PLC API.
+  compares omitted packets, `avcodec_flush_buffers()` and full context
+  recreation after two loss intervals.
+- An explicit empty-`AVPacket` probe verifies the send/receive API contract:
+  FFmpeg treats a packet with null data and zero size as a drain request, not
+  as a lost Opus packet. The decoder stops accepting input until flushed or
+  reopened; the test asserts this rather than counting a fabricated PLC frame.
 - A malformed Opus packet is injected between valid runs. The test records
   whether FFmpeg rejects it at send or receive time and compares continued
   decoding, decoder flush and context recreation. It reports normalized PCM
@@ -412,10 +414,12 @@ this test. The separate state-recovery probe constructs the same FFmpeg
 `AVCodecContext` and `OpusHead` multistream configuration used by
 `DolbySoftwareDecoder::InitializeOpus()` (including Moonlight's compensated
 channel mapping and one decoder thread). It exercises FFmpeg's external
-`libopusdec` wrapper. A non-null empty packet may reach libopus as a zero-length
-packet; passing a null packet pointer to `avcodec_send_packet()` instead drains
-the decoder and is not PLC. The test measures what the bundled FFmpeg version
-actually returns, rather than assuming either behavior. It does not modify the
+`libopusdec` wrapper. In FFmpeg 9.0.2, `avcodec_send_packet()` interprets an
+`AVPacket` with null data and zero size as a drain request; it does not forward
+that packet to `libopusdec` as a missing Opus frame. A packet with non-null data
+and zero size is rejected. Consequently, this send/receive API does not expose
+an empty-packet PLC operation. The test checks the drain state and verifies
+recovery by flushing or reopening the context. It does not modify the
 production decoder or establish continuity through the full transcoder/EMSS path.
 
 The E-AC-3 check validates decodability, 5.1 layout, decoded duration and
