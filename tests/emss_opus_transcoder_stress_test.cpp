@@ -391,9 +391,11 @@ QueueResult RunOverloadPolicy(
   const DecodeSummary decoded = VerifyEac3(result.output.packets);
   PrintDecode(name, decoded);
   std::printf(
-    "overload_policy,scenario=%s,accepted=%d,dropped=%d,resets=%d,max_pending_packets=%d,max_delivery_age_ms=%.2f,injected_service_delay_ms=%d\n",
+    "overload_policy,scenario=%s,accepted=%d,dropped=%d,resets=%d,max_pending_packets=%d,max_delivery_age_ms=%.2f,recovery_after_overload_ms=%.2f,injected_service_delay_ms=%d\n",
     name, result.accepted, result.dropped, result.resets, result.maxQueue,
-    result.maxDeliveryAgeUs / 1000.0, injectedServiceDelayMs);
+    result.maxDeliveryAgeUs / 1000.0,
+    result.recoveryAfterOverloadUs < 0 ? -1.0 : result.recoveryAfterOverloadUs / 1000.0,
+    injectedServiceDelayMs);
   transcoder.Cleanup();
   return result;
 }
