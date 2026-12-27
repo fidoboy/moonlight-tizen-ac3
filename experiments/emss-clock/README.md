@@ -267,7 +267,7 @@ the path on the TV before relying on the example SDB path.
 
 ## FFmpeg audio decoupling model harness
 
-`audio_ffmpeg_buffer_harness.cpp` is a host-side deterministic model for the proposed FFmpeg-only audio path. The branch-specific WGT build workflow compiles it with GCC warnings treated as errors and runs it before packaging the diagnostic WGT.
+`audio_ffmpeg_buffer_harness.cpp` is a host-side deterministic model for the proposed FFmpeg-only audio path. Run it on a host with GCC using `g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic experiments/emss-clock/audio_ffmpeg_buffer_harness.cpp -o /tmp/audio_ffmpeg_buffer_harness && /tmp/audio_ffmpeg_buffer_harness`.
 
 The model deliberately distinguishes **pipeline latency** from **service interval**. A fixed 5, 12 or 35 ms latency is reflected in the first EMSS acceptance time; it does not by itself reduce throughput or cause packet loss. The FFmpeg worker's service interval separately determines whether it can sustain the incoming packet rate. The model also represents a separate serialized EMSS append consumer.
 
