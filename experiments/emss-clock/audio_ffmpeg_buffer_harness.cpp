@@ -275,9 +275,22 @@ int main() {
     require(append_overloaded.max_emss_wait_us > 0,
             "EMSS overload did not create an output-worker queue");
 
+    Config variable_emss = base;
+    variable_emss.name = "variable_emss_append_service";
+    variable_emss.pipeline_latency_us = {12000};
+    variable_emss.append_service_pattern_us = {1000, 26000, 4000, 3000, 1000, 2000};
+    const Result append_jittered = run(variable_emss);
+    report(append_jittered);
+    require(append_jittered.dropped == 0,
+            "transient EMSS append variation unexpectedly dropped audio");
+    require(append_jittered.max_pending_us <= 100000,
+            "transient EMSS append variation exceeded budget");
+    require(append_jittered.max_emss_wait_us > 0,
+            "transient EMSS append variation did not exercise output queue wait");
+
     // Audio processing/append pressure must not alter independent video timing.
     for (const Result* result : {&passthrough, &five_ms, &twelve_ms, &thirty_five_ms,
-                                 &jittered, &spiked, &overloaded, &append_overloaded}) {
+                                 &jittered, &spiked, &overloaded, &append_overloaded, &append_jittered}) {
         require(result->video_submit_us == five_ms.video_submit_us,
                 result->name + " altered video submission timing");
         require(std::is_sorted(result->delivered_pts_us.begin(),
@@ -290,7 +303,7 @@ int main() {
                 result->name + " exceeded the shared pending-audio budget");
     }
     for (const Result* result : {&five_ms, &twelve_ms, &thirty_five_ms,
-                                 &jittered, &spiked, &overloaded, &append_overloaded}) {
+                                 &jittered, &spiked, &overloaded, &append_overloaded, &append_jittered}) {
         require(result->max_callback_cost_us == base.callback_cost_us,
                 result->name + " changed bounded callback cost under downstream pressure");
     }
