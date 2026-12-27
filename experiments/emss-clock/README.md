@@ -357,8 +357,10 @@ The test covers:
   p99 and maximum in microseconds.
 - A bounded five-packet (100 ms) pending queue under transient and sustained
   injected worker-service overload.
-- Comparison of drop-oldest, flush-pending and reset-on-discontinuity policies.
-  The overload-policy runs enable the production 5.1 upmix path. Reset recreates
+- Comparison of reject-newest, drop-oldest, flush-pending and
+  reset-on-discontinuity policies. Reports include maximum delivery age and
+  recovery time (five consecutive deliveries at no more than 40 ms age). The
+  overload-policy runs enable the production 5.1 upmix path. Reset recreates
   the production decoder, encoder, resampler and FIFO before the next admitted
   packet after a queue discontinuity.
 - Decoding every produced E-AC-3 access unit again, checking the 5.1 frame
