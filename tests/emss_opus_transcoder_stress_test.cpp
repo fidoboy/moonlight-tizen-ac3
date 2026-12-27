@@ -366,7 +366,7 @@ QueueResult RunOverloadPolicy(
     }
     result.maxQueue = std::max(result.maxQueue, static_cast<int>(pending.size()));
 
-    if (!pending.empty() && workerAvailableUs <= arrivalUs) {
+    while (!pending.empty() && workerAvailableUs <= arrivalUs) {
       const PendingPacket next = pending.front();
       pending.pop_front();
       process(next.index, next.arrivalUs);
