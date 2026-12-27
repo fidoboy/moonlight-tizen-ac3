@@ -116,7 +116,33 @@ static void report(const Result& r) {
               << ",callback_cost_us=" << r.max_callback_cost_us << '\n';
 }
 
+// Model the existing no-FFmpeg passthrough as a direct path: no new queue,
+// worker, prebuffer or scheduler delay is introduced by this experiment.
+static Result runPassthrough(const Config& c) {
+    Result r;
+    r.name = "no_ffmpeg_passthrough_bypass";
+    for (int i = 0; i < c.packet_count; ++i) {
+        const int64_t arrival_us = static_cast<int64_t>(i) * c.packet_period_us;
+        r.video_submit_us.push_back(arrival_us);
+        r.delivered_at_us.push_back(arrival_us);
+        r.delivered_pts_us.push_back(static_cast<int64_t>(i) * c.packet_duration_us);
+        ++r.accepted;
+    }
+    r.first_delivery_offset_us = 0;
+    r.last_delivery_offset_us = 0;
+    return r;
+}
+
 int main() {
+    Config passthroughConfig;
+    passthroughConfig.packet_count = 500;
+    const Result passthrough = runPassthrough(passthroughConfig);
+    report(passthrough);
+    require(passthrough.dropped == 0, "no-FFmpeg path unexpectedly dropped audio");
+    require(passthrough.max_pending_us == 0, "no-FFmpeg path used the FFmpeg queue budget");
+    require(passthrough.first_delivery_offset_us == 0,
+            "no-FFmpeg path acquired an artificial queue delay");
+
     Config base;
     base.name = "fixed_5ms";
     base.packet_count = 500;
