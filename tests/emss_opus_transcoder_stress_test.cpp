@@ -584,6 +584,7 @@ public:
   struct Result {
     int sendResult = 0;
     int receiveError = 0;
+    bool receiveEof = false;
     int samples = 0;
     std::vector<float> pcm;
     bool HasFrame() const { return samples > 0; }
@@ -621,7 +622,11 @@ public:
 
     while (true) {
       const int receive = avcodec_receive_frame(m_Context, m_Frame);
-      if (receive == AVERROR(EAGAIN) || receive == AVERROR_EOF) break;
+      if (receive == AVERROR(EAGAIN)) break;
+      if (receive == AVERROR_EOF) {
+        result.receiveEof = true;
+        break;
+      }
       if (receive < 0) {
         result.receiveError = receive;
         av_frame_unref(m_Frame);
@@ -746,13 +751,11 @@ void RunFfmpegOpusStateRecoveryTests(const Fixture& fixture) {
 
   const int lossRanges[][2] = {{100, 105}, {200, 203}};
   auto runLossPolicy = [&](const char* name, int mode) {
-    // mode 0: omit lost packets; mode 1: submit a non-null empty AVPacket;
-    // mode 2: avcodec_flush_buffers(); mode 3: destroy and reopen the context.
+    // mode 0: omit lost packets; mode 1: avcodec_flush_buffers();
+    // mode 2: destroy and reopen the context before the first post-gap packet.
     FfmpegOpusDecoder decoder(fixture);
     std::vector<double> errorsByLoss[2];
     bool pendingReset = false;
-    int emptyPacketFrames = 0;
-    double emptyPacketRms = 0.0;
 
     for (size_t i = 0; i < fixture.packets.size(); ++i) {
       int lossEvent = -1;
@@ -765,27 +768,12 @@ void RunFfmpegOpusStateRecoveryTests(const Fixture& fixture) {
       }
 
       if (lossEvent >= 0) {
-        if (mode == 1) {
-          const auto concealed = decoder.Decode(nullptr, 0);
-          if (concealed.sendResult >= 0 && concealed.receiveError >= 0 &&
-              concealed.samples == kPacketSamples) {
-            ++emptyPacketFrames;
-            long double energy = 0.0;
-            for (float value : concealed.pcm) {
-              Check(std::isfinite(value), "empty-packet concealment is finite");
-              energy += static_cast<long double>(value) * value;
-            }
-            emptyPacketRms += std::sqrt(static_cast<double>(
-              energy / std::max<size_t>(1, concealed.pcm.size())));
-          }
-        } else if (mode >= 2) {
-          pendingReset = true;
-        }
+        if (mode >= 1) pendingReset = true;
         continue;
       }
 
       if (pendingReset) {
-        if (mode == 2) decoder.Flush();
+        if (mode == 1) decoder.Flush();
         else decoder.Reopen();
         pendingReset = false;
       }
@@ -805,15 +793,6 @@ void RunFfmpegOpusStateRecoveryTests(const Fixture& fixture) {
           errorsByLoss[event].push_back(error);
         }
       }
-    }
-
-    if (mode == 1) {
-      std::printf(
-        "ffmpeg_opus_empty_packet,frames=%d,expected_frames=8,mean_rms=%.6f,behavior=%s\n",
-        emptyPacketFrames, emptyPacketFrames > 0
-          ? emptyPacketRms / emptyPacketFrames : 0.0,
-        emptyPacketFrames == 8 ? "concealment_frame_per_empty_packet" :
-        (emptyPacketFrames == 0 ? "no_frame_returned" : "partial_frame_return"));
     }
 
     for (int event = 0; event < 2; ++event) {
@@ -839,18 +818,58 @@ void RunFfmpegOpusStateRecoveryTests(const Fixture& fixture) {
       std::printf(
         "ffmpeg_opus_state_recovery,policy=%s,loss_event=%d,loss_frames=%d,"
         "first_post_loss_nrmse=%.6f,mean_first5_nrmse=%.6f,"
-        "max_first10_nrmse=%.6f,recovery_offset_packets=%d,empty_packet_frames=%d\n",
+        "max_first10_nrmse=%.6f,recovery_offset_packets=%d\n",
         name, event + 1, lossRanges[event][1] - lossRanges[event][0],
-        errors.front(), firstFiveMean, firstTenMax, recoveryOffset,
-        emptyPacketFrames);
+        errors.front(), firstFiveMean, firstTenMax, recoveryOffset);
     }
   };
 
   runLossPolicy("skip_without_plc", 0);
-  runLossPolicy("empty_avpacket_probe", 1);
-  runLossPolicy("avcodec_flush_buffers", 2);
-  runLossPolicy("recreate_avcodec_context", 3);
+  runLossPolicy("avcodec_flush_buffers", 1);
+  runLossPolicy("recreate_avcodec_context", 2);
 
+  // FFmpeg 9.0.2's public send/receive API treats an AVPacket with
+  // data==nullptr and size==0 as a drain request. It does not forward it to
+  // libopusdec as a lost Opus packet, so it cannot request PLC through this API.
+  // Verify that the context stops accepting packets until flushed or reopened.
+  {
+    FfmpegOpusDecoder decoder(fixture);
+    for (int i = 0; i < 100; ++i) {
+      const auto& packet = fixture.packets[static_cast<size_t>(i)];
+      const auto decoded = decoder.Decode(packet.data(), static_cast<int>(packet.size()));
+      Check(decoded.sendResult >= 0 && decoded.receiveError >= 0 &&
+          decoded.samples == kPacketSamples,
+        "prime FFmpeg decoder before empty-packet API probe");
+    }
+
+    const auto empty = decoder.Decode(nullptr, 0);
+    const auto afterDrain = decoder.Decode(
+      fixture.packets[100].data(),
+      static_cast<int>(fixture.packets[100].size()));
+    decoder.Reopen();
+    const auto afterReopen = decoder.Decode(
+      fixture.packets[100].data(),
+      static_cast<int>(fixture.packets[100].size()));
+
+    std::printf(
+      "ffmpeg_opus_empty_packet_probe,send_result=%d,receive_eof=%d,"
+      "decoded_samples=%d,next_packet_send_result=%d,reopened_samples=%d,"
+      "behavior=%s\n",
+      empty.sendResult, empty.receiveEof ? 1 : 0, empty.samples,
+      afterDrain.sendResult, afterReopen.samples,
+      empty.sendResult >= 0 && empty.samples == 0 &&
+        (empty.receiveEof || afterDrain.sendResult == AVERROR_EOF) &&
+        afterReopen.samples == kPacketSamples
+          ? "empty_packet_is_drain_not_plc" : "unexpected_api_behavior");
+    Check(empty.sendResult >= 0 && empty.samples == 0 &&
+        (empty.receiveEof || afterDrain.sendResult == AVERROR_EOF),
+      "FFmpeg treats a zero-data AVPacket as decoder drain, not PLC");
+    Check(afterDrain.sendResult == AVERROR_EOF,
+      "FFmpeg rejects further packets after the empty-packet drain request");
+    Check(afterReopen.sendResult >= 0 && afterReopen.receiveError >= 0 &&
+        afterReopen.samples == kPacketSamples,
+      "reopening FFmpeg context restores packet decoding after drain");
+  }
   // A malformed packet is submitted between two valid runs. FFmpeg's send/receive
   // errors and the ability to continue without reset, flush, or context recreation
   // are measured independently; the test does not assume that decoder recovery
