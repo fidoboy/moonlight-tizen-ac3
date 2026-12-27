@@ -220,7 +220,6 @@ struct PolicyResult {
 struct PolicyPacket {
     int64_t pts_us;
     int64_t arrival_us;
-    int64_t service_us;
 };
 
 static PolicyResult runSaturationPolicy(const std::string& name,
@@ -248,7 +247,9 @@ static PolicyResult runSaturationPolicy(const std::string& name,
             active = queued.front();
             queued.pop_front();
             has_active = true;
-            active_finish_us = start_us + active.service_us;
+            const int64_t service_us = start_us < overload_until_us
+                ? overload_service_us : recovery_service_us;
+            active_finish_us = start_us + service_us;
         }
     };
 
@@ -269,12 +270,6 @@ static PolicyResult runSaturationPolicy(const std::string& name,
     for (int i = 0; i < packet_count; ++i) {
         const int64_t arrival_us = static_cast<int64_t>(i) * period_us;
         advance(arrival_us);
-
-        const int64_t queued_capacity_us =
-            pending_us + duration_us > budget_us
-                ? pending_us + duration_us - budget_us
-                : 0;
-        (void)queued_capacity_us;
 
         if (pending_us + duration_us > budget_us) {
             switch (policy) {
@@ -313,16 +308,15 @@ static PolicyResult runSaturationPolicy(const std::string& name,
             continue;
         }
 
-        const int64_t service_us =
-            arrival_us < overload_until_us ? overload_service_us
-                                           : recovery_service_us;
-        const PolicyPacket packet{arrival_us, arrival_us, service_us};
+        const PolicyPacket packet{arrival_us, arrival_us};
         ++result.accepted;
         pending_us += duration_us;
         result.max_pending_us = std::max(result.max_pending_us, pending_us);
         if (!has_active) {
             active = packet;
             has_active = true;
+            const int64_t service_us = arrival_us < overload_until_us
+                ? overload_service_us : recovery_service_us;
             active_finish_us = arrival_us + service_us;
         } else {
             queued.push_back(packet);
