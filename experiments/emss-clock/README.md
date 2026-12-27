@@ -263,3 +263,16 @@ The app ID is `EmssDiag01.EmssClock`; the package ID used for the SDB directory 
 `EmssDiag01`. The exact resolved path is also displayed in the app status line.
 The filesystem API's `wgt-private` root maps to the app's private data area; confirm
 the path on the TV before relying on the example SDB path.
+
+
+## FFmpeg audio decoupling model harness
+
+`audio_ffmpeg_buffer_harness.cpp` is a host-side deterministic model for the proposed FFmpeg-only audio path. The branch-specific WGT build workflow compiles it with GCC warnings treated as errors and runs it before packaging the diagnostic WGT.
+
+The model deliberately distinguishes **pipeline latency** from **service interval**. A fixed 5, 12 or 35 ms latency is reflected in the first EMSS acceptance time; it does not by itself reduce throughput or cause packet loss. The FFmpeg worker's service interval separately determines whether it can sustain the incoming packet rate. The model also represents a separate serialized EMSS append consumer.
+
+The pending-audio budget is shared across input, FFmpeg-in-flight and output/EMSS work. It is measured in packet-duration microseconds, not packet count. Admission is immediate and non-waiting; if admitting a packet would exceed the configured 100 ms budget, the newest packet is rejected rather than blocking the simulated RTP/FEC callback. There is no prebuffer threshold: each packet is scheduled for processing as soon as it arrives, and the first output appears after its modeled pipeline latency and service/append cost.
+
+Scenarios cover fixed 5/12/35 ms latency, variable latency below the budget, a single 140 ms spike, sustained FFmpeg service overload, and sustained EMSS append backpressure. Assertions verify bounded pending audio, FIFO PTS order, expected latency offset, and an unchanged video submission timeline.
+
+**Scope limitation:** this is a deterministic queue/timing model, not a real-time thread stress test and not an execution of FFmpeg or Samsung EMSS. The callback cost is a modeled bounded enqueue cost, not a measured runtime duration. Passing this harness validates the model's invariants only. TV testing is still needed to measure real `AppendPacket()` behavior, thread scheduling, and media continuity; the real Moonlight streaming path remains untouched by this experiment.
