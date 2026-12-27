@@ -256,6 +256,7 @@ void RunPauseAndBurstTests(const Fixture& fixture) {
       "initialize production transcoder for pause test");
     RunOutput output;
     for (size_t i = 0; i < fixture.packets.size(); ++i) {
+      std::this_thread::sleep_for(std::chrono::microseconds(kPacketPeriodUs));
       if (static_cast<int>(i) == test.pauseAfter)
         std::this_thread::sleep_for(std::chrono::milliseconds(test.pauseMs));
       TranscodeOne(transcoder, fixture.packets[i], output);
@@ -303,6 +304,7 @@ QueueResult RunOverloadPolicy(
   OpusDolbyTranscoder transcoder;
   Check(transcoder.Initialize(&fixture.config, 6, false, true),
     "initialize production transcoder for overload policy");
+  transcoder.SetUpmixEnabled(true);
 
   QueueResult result;
   struct PendingPacket { int index; int64_t arrivalUs; };
@@ -392,12 +394,16 @@ void RunOverloadTests(const Fixture& fixture) {
   // The injected delay is an explicit worker-scheduling/service-load stimulus,
   // not attributed to FFmpeg. Transcode() wall time is measured independently.
   const int count = static_cast<int>(fixture.packets.size());
+  RunOverloadPolicy(fixture, "transient_reject_newest", QueuePolicy::RejectNewest,
+    90, 115, 25);
   RunOverloadPolicy(fixture, "transient_drop_oldest", QueuePolicy::DropOldest,
     90, 115, 25);
   RunOverloadPolicy(fixture, "transient_flush_pending", QueuePolicy::FlushPending,
     90, 115, 25);
   RunOverloadPolicy(fixture, "transient_reset_on_discontinuity",
     QueuePolicy::ResetOnDiscontinuity, 90, 115, 25);
+  RunOverloadPolicy(fixture, "sustained_reject_newest", QueuePolicy::RejectNewest,
+    0, count, 25);
   RunOverloadPolicy(fixture, "sustained_drop_oldest", QueuePolicy::DropOldest,
     0, count, 25);
   RunOverloadPolicy(fixture, "sustained_flush_pending", QueuePolicy::FlushPending,
