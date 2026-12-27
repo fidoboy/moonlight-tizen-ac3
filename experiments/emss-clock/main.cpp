@@ -1078,6 +1078,11 @@ public:
             setWorkerError("unknown_scenario_" + std::to_string(id));
             return;
         }
+        completedAudioAppendCallCount.store(0);
+        completedAudioAppendCallMeanUs.store(0);
+        completedAudioAppendCallMaxUs.store(0);
+        completedAudioAppendCallP95Us.store(0);
+        completedAudioAppendCallP99Us.store(0);
         if (algorithm == 1) {
             executeMoonlightScenario(id);
             return;
