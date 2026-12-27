@@ -15,7 +15,7 @@ struct Config {
     int64_t packet_duration_us = 20000;
     int64_t budget_us = 100000;
     int64_t ffmpeg_service_us = 1000;
-    int64_t append_service_us = 500;
+    int64_t append_service_us = 0;
     int64_t callback_cost_us = 50;
     int packet_count = 500;
     std::vector<int64_t> latency_us;
@@ -75,9 +75,11 @@ static Result run(const Config& c) {
 
         // FFmpeg's output latency and its sustainable service interval are distinct.
         // The worker preserves FIFO order and can accept a new packet every service interval.
-        const int64_t ffmpeg_done_us =
-            std::max(arrival_us + latency, ffmpeg_available_us) + c.ffmpeg_service_us;
-        ffmpeg_available_us = ffmpeg_done_us;
+        const int64_t ffmpeg_service_done_us =
+            std::max(arrival_us, ffmpeg_available_us) + c.ffmpeg_service_us;
+        ffmpeg_available_us = ffmpeg_service_done_us;
+        const int64_t ffmpeg_done_us = std::max(
+            arrival_us + latency, ffmpeg_service_done_us);
 
         // AppendPacket may itself be slow. Its independent consumer cannot block RTP/FEC
         // or the FFmpeg worker; its backlog is included in the same pending-audio budget.
@@ -172,10 +174,10 @@ int main() {
                 r->name + " changed audio packet order");
     }
     require(twelve_ms.first_delivery_offset_us >= 12000 &&
-            twelve_ms.first_delivery_offset_us < 14000,
+            twelve_ms.first_delivery_offset_us == 12000,
             "12 ms fixed processing latency was not reflected in delivery offset");
     require(thirty_five_ms.first_delivery_offset_us >= 35000 &&
-            thirty_five_ms.first_delivery_offset_us < 37000,
+            thirty_five_ms.first_delivery_offset_us == 35000,
             "35 ms fixed processing latency was not reflected in delivery offset");
 
     Config jitter = base;
