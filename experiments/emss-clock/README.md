@@ -343,7 +343,7 @@ The Moonlight-reference arm also measures the wall-clock duration of every synch
 
 ### Real-codec Opus transcoder stress test
 
-The `scripts/test-surround-upmix.sh` suite also builds and runs
+The `scripts/test-surround-upmix.sh` suite builds and runs
 `tests/emss_opus_transcoder_stress_test.cpp` against the production
 `wasm/opus_dolby_transcoder.cpp`, vendored FFmpeg 9.0.2 and vendored libopus.
 It generates real 5.1 Opus multistream packets with libopus and feeds them to
@@ -355,43 +355,67 @@ The test covers:
 - Bursts of ten Opus packets followed by 100 ms pauses.
 - Per-call wall-clock timing of `Transcode()`, reporting count, mean, p95,
   p99 and maximum in microseconds.
-- A bounded five-packet (100 ms) pending queue under transient and sustained
-  injected worker-service overload.
+- A five-packet queue capacity as a secondary bound, plus a **strict 100 ms
+  age deadline**. Queue admission remains immediate; the test does not wait
+  for a target occupancy.
+- Expired input is rejected before entering the stateful transcoder. After
+  transcoding, each emitted E-AC-3 access unit is checked against the age of
+  its oldest represented PCM sample, not merely the arrival time of the
+  latest Opus packet.
+- The sample-age ledger models the production encoder FIFO using the actual
+  `GetOutputFrameSamples()` value. It tracks source-sample timestamps across
+  packet and E-AC-3 frame boundaries, including partial frames retained in
+  the FIFO.
 - Comparison of reject-newest, drop-oldest, flush-pending and
-  reset-on-discontinuity policies. Reports include maximum delivery age and
-  recovery time (five consecutive deliveries at no more than 40 ms age). The
-  overload-policy runs enable the production 5.1 upmix path. Reset recreates
-  the production decoder, encoder, resampler and FIFO before the next admitted
-  packet after a queue discontinuity.
+  reset-on-discontinuity under transient and sustained injected worker-service
+  overload. Reports include expired inputs/outputs, maximum processing and
+  delivered age, missing source duration, maximum source gap, E-AC-3 frames
+  containing source gaps, delivered timeline gaps, discarded FIFO duration,
+  decoder/encoder resets and recovery time.
+- The reset policy calls the real production `Cleanup()` and
+  `Initialize()`, thereby recreating decoder, encoder, resampler and FIFO
+  state after a modeled discontinuity. The test records the buffered audio
+  discarded by that reset.
 - Decoding every produced E-AC-3 access unit again, checking the 5.1 frame
   shape, decoded sample duration and prolonged silent-frame runs.
-- A separate direct libopus multistream decoder test that requests five 20 ms
-  PLC frames with a null/zero-length packet and verifies that decoding resumes
-  on subsequent valid packets.
+- A separate libopus state-recovery comparison using the same real multistream
+  packets and a no-loss decode as reference. It compares three treatments of
+  deliberate loss intervals: skipping lost packets without PLC, requesting
+  real libopus PLC for each missing frame, and recreating the decoder before
+  the next valid packet. It reports normalized PCM error after loss and the
+  first run of three consecutive frames within the observational 15% error
+  band. The band is a diagnostic marker, not a pass/fail quality threshold.
 
 The injected 25 ms worker-service penalty is deliberately separate from the
 measured `Transcode()` wall time. It creates repeatable transient and sustained
-queue overload so the policy comparison does not depend on host CPU speed. It
-must not be interpreted as measured FFmpeg processing cost. The real cost of
-each production `Transcode()` invocation is reported independently.
+queue overload so the policy comparison does not depend on host CPU speed.
+It must not be interpreted as measured FFmpeg processing cost. The real cost
+of each production `Transcode()` invocation is reported independently.
 
-The PLC subtest calls libopus directly. It demonstrates the behavior of the
-underlying multistream decoder, but it does not mean that
-`OpusDolbyTranscoder::Transcode()` currently supports PLC: that method rejects
-zero-length input packets, and FFmpeg's `avcodec_send_packet()` flush semantics
-must not be confused with libopus's null-packet PLC API.
+The age deadline is enforced in the model at two points: before processing an
+input packet and immediately before delivering each E-AC-3 access unit. The
+latter uses the oldest PCM sample represented by that access unit, including
+samples retained across calls in the production encoder FIFO. The report
+separately identifies input packets that expired before transcoding and
+encoded access units that expired after transcoding. A passing assertion
+requires that no delivered access unit exceeds 100 ms of source-sample age.
 
-The E-AC-3 check validates that emitted access units decode, have the expected
-5.1 layout, and do not contain a prolonged run of silent frames. Since
-`Transcode()` returns encoded payloads without their internal encoder PTS,
-this harness does not claim to verify presentation-timestamp continuity or
-EMSS append timing. The production transcoder also retains a partial encoder
-FIFO frame at end-of-input; the test does not add a production flush operation.
+The queue and worker schedule remain deterministic test code, not real OS
+threads. The 25 ms service penalty is injected; it does not simulate FFmpeg
+CPU execution or Samsung `AppendPacket()`. The sample ledger assumes each
+fixture Opus packet contributes 960 decoded samples at 48 kHz, as generated by
+this test. The state-recovery comparison calls libopus directly: it does not
+add PLC support to `OpusDolbyTranscoder`, and does not prove that the current
+FFmpeg decoder path automatically performs PLC when the application drops an
+Opus packet.
 
-This is a host integration/stress test, not a TV performance benchmark. It
-exercises the real codec/transcoder code and real packets, but its overload
-scheduler is deterministic test code. It does not modify the live Moonlight
+The E-AC-3 check validates decodability, 5.1 layout, decoded duration and
+prolonged silence. Source-gap metrics describe discontinuities in the known
+fixture timeline; they are not encoder PTS or Samsung presentation-clock
+measurements. The harness does not verify physical speaker continuity,
+EMSS append timing, or TV performance. It does not modify the live Moonlight
 RTP/FEC path, add a worker to production, or change the streaming pipeline.
+
 Run it as part of the existing suite with:
 
 ```sh
