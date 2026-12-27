@@ -118,6 +118,7 @@ static void report(const Result& r) {
 
 int main() {
     Config base;
+    base.name = "fixed_5ms";
     base.packet_count = 500;
     base.latency_us = {5000};
     const Result five_ms = run(base);
