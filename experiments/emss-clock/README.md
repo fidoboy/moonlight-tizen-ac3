@@ -265,18 +265,38 @@ The filesystem API's `wgt-private` root maps to the app's private data area; con
 the path on the TV before relying on the example SDB path.
 
 
-## FFmpeg audio decoupling model harness
+## FFmpeg audio decoupling pipeline harness
 
-`audio_ffmpeg_buffer_harness.cpp` is a host-side deterministic model for the proposed FFmpeg-only audio path. Run it on a host with GCC using `g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic experiments/emss-clock/audio_ffmpeg_buffer_harness.cpp -o /tmp/audio_ffmpeg_buffer_harness && /tmp/audio_ffmpeg_buffer_harness`.
+`audio_ffmpeg_buffer_harness.cpp` is a host-side deterministic queueing model for the proposed FFmpeg-only audio path. Run it with GCC:
 
-The model deliberately distinguishes **pipeline latency** from **service interval**. A fixed 5, 12 or 35 ms latency is reflected in the first EMSS acceptance time; it does not by itself reduce throughput or cause packet loss. The FFmpeg worker's service interval separately determines whether it can sustain the incoming packet rate. The model also represents a separate serialized EMSS append consumer.
+```sh
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic experiments/emss-clock/audio_ffmpeg_buffer_harness.cpp -o /tmp/audio_ffmpeg_buffer_harness
+/tmp/audio_ffmpeg_buffer_harness
+```
 
-The pending-audio budget is shared across input, FFmpeg-in-flight and output/EMSS work. It is measured in packet-duration microseconds, not packet count. Admission is immediate and non-waiting; if admitting a packet would exceed the configured 100 ms budget, the newest packet is rejected rather than blocking the simulated RTP/FEC callback. There is no prebuffer threshold: each packet is scheduled for processing as soon as it arrives. When service throughput is sufficient, the first output appears at exactly the configured pipeline latency; service time only delays output when the worker cannot keep pace, and EMSS append time is added only when the append stage itself takes time.
+The model now represents the complete three-stage pipeline rather than treating audio as one calculated delay:
 
-Scenarios cover the no-FFmpeg direct bypass, fixed 5/12/35 ms latency, variable latency below the budget, a single 140 ms spike, sustained FFmpeg service overload, and sustained EMSS append backpressure. Assertions verify that the no-FFmpeg path adds no queue or artificial delay, pending audio remains bounded, PTS order is FIFO, fixed processing latency appears as an output offset, and the video submission timeline is unchanged.
+1. **RTP/FEC admission:** packets arrive at a fixed 20 ms cadence. Admission performs only a bounded enqueue operation or rejects the newest packet. It never waits for a worker.
+2. **FFmpeg worker:** one serialized worker consumes packets in FIFO order. Per-packet service time controls throughput. A separate pipeline-latency value represents buffering/algorithmic delay and may vary independently of service time.
+3. **EMSS output worker:** a second serialized consumer receives processed packets in FIFO order and models the time spent in the synchronous append operation. Its backlog cannot block either RTP admission or FFmpeg processing.
 
-**Scope limitation:** this is a deterministic queue/timing model, not a real-time thread stress test and not an execution of FFmpeg or Samsung EMSS. The callback cost is a modeled bounded enqueue cost, not a measured runtime duration. Passing this harness validates the model's invariants only. TV testing is still needed to measure real `AppendPacket()` behavior, thread scheduling, and media continuity; the real Moonlight streaming path remains untouched by this experiment.
+The single 100 ms pending-audio budget is charged from admission until the corresponding append operation completes. It includes packets waiting for FFmpeg, being processed, waiting for EMSS, or inside the append operation. Occupancy is measured in packet-duration microseconds, not packet count. Admission is immediate; there is no prebuffer threshold and no wait for the queue to fill. The no-FFmpeg passthrough path bypasses all three stages and must retain zero additional delay.
 
+The distinction between latency and service is essential. For example, a fixed 50 ms pipeline latency with a 1 ms service time and 20 ms packet cadence produces a stable 50 ms offset without reducing throughput. Conversely, a 25 ms service time cannot sustain a 20 ms arrival cadence; its input queue grows until the 100 ms budget rejects new packets. Variable latency is constrained to FIFO output order, so a delayed earlier packet cannot be overtaken by later audio.
+
+Scenarios exercise:
+- direct no-FFmpeg passthrough;
+- fixed 5, 12 and 35 ms processing latency;
+- bounded variation in both processing latency and worker service time;
+- an isolated 140 ms processing stall;
+- sustained FFmpeg service overload;
+- sustained EMSS append backpressure.
+
+The report includes accepted/dropped packets, maximum total pending audio, maximum input-worker queue, maximum output-stage pending audio, maximum FFmpeg and EMSS waiting times, first/last delivery offsets and modeled callback cost. Assertions verify bounded occupancy, exact fixed-latency offsets, FIFO PTS order, immediate admission semantics, explicit overload behavior, passthrough bypass and unchanged independent video timing.
+
+**What this harness establishes:** whether the proposed queueing policy and its limits behave correctly under controlled timing patterns, including the case where FFmpeg or EMSS cannot sustain real time. It can expose design errors such as hidden prebuffering, unbounded backlog, output reordering, or downstream backpressure reaching the receive callback.
+
+**What it does not establish:** it does not execute FFmpeg, decode Opus, perform the upmix, call Samsung EMSS, or create real OS threads. The callback cost is a modeled bounded enqueue cost. Therefore, a passing result validates the model's invariants, not the real-time performance of the TV pipeline. The existing diagnostic WGT remains useful for measuring actual synchronous `AppendPacket()` call durations on the TV; those measurements are not simulated FFmpeg latency. The production Moonlight streaming path remains untouched.
 
 ### Synchronous EMSS append-call timing
 
