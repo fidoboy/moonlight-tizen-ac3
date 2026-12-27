@@ -58,10 +58,10 @@ static Result run(const Config& c) {
     int64_t emss_available_us = 0;
     std::vector<std::pair<int64_t, int64_t>> completions;
     std::vector<int64_t> ffmpeg_start_times;
-    std::vector<int64_t> emss_start_times;
+    std::vector<std::pair<int64_t, int64_t>> emss_wait_intervals;
     completions.reserve(static_cast<size_t>(c.packet_count));
     ffmpeg_start_times.reserve(static_cast<size_t>(c.packet_count));
-    emss_start_times.reserve(static_cast<size_t>(c.packet_count));
+    emss_wait_intervals.reserve(static_cast<size_t>(c.packet_count));
 
     for (int i = 0; i < c.packet_count; ++i) {
         const size_t index = static_cast<size_t>(i);
@@ -90,8 +90,9 @@ static Result run(const Config& c) {
             if (start > arrival_us) input_queue_us += c.packet_duration_us;
         }
         int64_t output_stage_pending_us = 0;
-        for (const int64_t start : emss_start_times) {
-            if (start > arrival_us) output_stage_pending_us += c.packet_duration_us;
+        for (const auto& interval : emss_wait_intervals) {
+            if (interval.first <= arrival_us && interval.second > arrival_us)
+                output_stage_pending_us += c.packet_duration_us;
         }
         r.max_input_queue_us = std::max(r.max_input_queue_us, input_queue_us);
         r.max_output_stage_pending_us = std::max(r.max_output_stage_pending_us, output_stage_pending_us);
@@ -132,7 +133,8 @@ static Result run(const Config& c) {
         const int64_t append_done_us = emss_start_us + append_service_us;
         emss_available_us = append_done_us;
         r.max_emss_wait_us = std::max(r.max_emss_wait_us, emss_wait_us);
-        emss_start_times.push_back(emss_start_us);
+        if (emss_start_us > ffmpeg_done_us)
+            emss_wait_intervals.emplace_back(ffmpeg_done_us, emss_start_us);
         completions.emplace_back(append_done_us, c.packet_duration_us);
 
         const int64_t offset_us = append_done_us - arrival_us;
