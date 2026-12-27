@@ -32,6 +32,7 @@ struct Result {
     int64_t max_input_queue_us = 0;
     int64_t max_output_stage_pending_us = 0;
     int64_t max_ffmpeg_wait_us = 0;
+    int64_t max_ffmpeg_output_hold_us = 0;
     int64_t max_emss_wait_us = 0;
     int64_t first_delivery_offset_us = -1;
     int64_t last_delivery_offset_us = 0;
@@ -113,6 +114,8 @@ static Result run(const Config& c) {
         // overtaken by a later frame even when its simulated latency is shorter.
         const int64_t ffmpeg_done_us =
             std::max(processing_ready_us, ffmpeg_fifo_output_available_us);
+        r.max_ffmpeg_output_hold_us = std::max(
+            r.max_ffmpeg_output_hold_us, ffmpeg_done_us - processing_ready_us);
         ffmpeg_fifo_output_available_us = ffmpeg_done_us;
         r.max_ffmpeg_wait_us = std::max(r.max_ffmpeg_wait_us, ffmpeg_wait_us);
         ffmpeg_start_times.push_back(ffmpeg_start_us);
@@ -166,6 +169,7 @@ static void report(const Result& r) {
               << ",max_input_queue_ms=" << ms(r.max_input_queue_us)
               << ",max_output_stage_pending_ms=" << ms(r.max_output_stage_pending_us)
               << ",max_ffmpeg_wait_ms=" << ms(r.max_ffmpeg_wait_us)
+              << ",max_ffmpeg_output_hold_ms=" << ms(r.max_ffmpeg_output_hold_us)
               << ",max_emss_wait_ms=" << ms(r.max_emss_wait_us)
               << ",first_delivery_offset_ms=" << ms(r.first_delivery_offset_us)
               << ",last_delivery_offset_ms=" << ms(r.last_delivery_offset_us)
@@ -253,6 +257,8 @@ int main() {
     report(spiked);
     require(spiked.max_pending_us <= 100000, "processing spike exceeded budget");
     require(spiked.dropped > 0, "over-budget spike did not exercise admission limit");
+    require(spiked.max_ffmpeg_output_hold_us > 0,
+            "processing spike did not exercise FIFO output hold");
 
     Config slow_ffmpeg = base;
     slow_ffmpeg.name = "sustained_ffmpeg_service_overload";
