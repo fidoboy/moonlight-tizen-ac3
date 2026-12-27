@@ -30,7 +30,7 @@ struct Result {
     int dropped = 0;
     int64_t max_pending_us = 0;
     int64_t max_input_queue_us = 0;
-    int64_t max_emss_queue_us = 0;
+    int64_t max_output_stage_pending_us = 0;
     int64_t max_ffmpeg_wait_us = 0;
     int64_t max_emss_wait_us = 0;
     int64_t first_delivery_offset_us = -1;
@@ -89,12 +89,12 @@ static Result run(const Config& c) {
         for (const int64_t start : ffmpeg_start_times) {
             if (start > arrival_us) input_queue_us += c.packet_duration_us;
         }
-        int64_t emss_queue_us = 0;
+        int64_t output_stage_pending_us = 0;
         for (const int64_t start : emss_start_times) {
-            if (start > arrival_us) emss_queue_us += c.packet_duration_us;
+            if (start > arrival_us) output_stage_pending_us += c.packet_duration_us;
         }
         r.max_input_queue_us = std::max(r.max_input_queue_us, input_queue_us);
-        r.max_emss_queue_us = std::max(r.max_emss_queue_us, emss_queue_us);
+        r.max_output_stage_pending_us = std::max(r.max_output_stage_pending_us, output_stage_pending_us);
 
         pending_us += c.packet_duration_us;
         r.max_pending_us = std::max(r.max_pending_us, pending_us);
@@ -161,7 +161,7 @@ static void report(const Result& r) {
               << ",dropped=" << r.dropped
               << ",max_pending_ms=" << ms(r.max_pending_us)
               << ",max_input_queue_ms=" << ms(r.max_input_queue_us)
-              << ",max_emss_queue_ms=" << ms(r.max_emss_queue_us)
+              << ",max_output_stage_pending_ms=" << ms(r.max_output_stage_pending_us)
               << ",max_ffmpeg_wait_ms=" << ms(r.max_ffmpeg_wait_us)
               << ",max_emss_wait_ms=" << ms(r.max_emss_wait_us)
               << ",first_delivery_offset_ms=" << ms(r.first_delivery_offset_us)
