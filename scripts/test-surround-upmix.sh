@@ -283,9 +283,9 @@ c++ -std=c++17 -O2 -Wall -Wextra \
 "$EMSS_TEST_BINARY"
 
 # Stress the production EMSS transcoder with real Opus packets. This measures
-# each Transcode() call, injects packet pauses/bursts and controlled worker
-# service overload, compares queue-discontinuity policies, verifies decoded
-# E-AC-3 continuity, and tests libopus PLC independently.
+# each Transcode() call, enforces a strict 100 ms admission-to-delivery age
+# deadline in the queue model, compares overload/discontinuity policies, verifies
+# decoded E-AC-3 output, and compares libopus skip/PLC/reset state recovery.
 EMSS_STRESS_TEST_BINARY="$WORK_DIR/emss_opus_transcoder_stress_test"
 c++ -std=c++17 -O2 -Wall -Wextra \
     -I"$ROOT/wasm" \
