@@ -319,8 +319,13 @@ QueueResult RunOverloadPolicy(
   transcoder.SetUpmixEnabled(true);
 
   QueueResult result;
-  struct PendingPacket { int index; int64_t arrivalUs; };
+  struct PendingPacket {
+    int index;
+    int64_t arrivalUs;
+    bool resetBefore = false;
+  };
   std::deque<PendingPacket> pending;
+  bool resetNextAdmission = false;
   struct BufferedAudio {
     int samplesRemaining;
     int samplesConsumed;
@@ -343,18 +348,23 @@ QueueResult RunOverloadPolicy(
   const int64_t deadlineUs = 100000;
   const int64_t overloadEndUs = static_cast<int64_t>(overloadEnd) * kPacketPeriodUs;
 
-  auto process = [&](int packetIndex, int64_t arrivalUs) {
+  auto process = [&](int packetIndex, int64_t arrivalUs, bool resetBefore) {
+    auto markNextDiscontinuity = [&]() {
+      if (!pending.empty()) pending.front().resetBefore = true;
+      else resetNextAdmission = true;
+    };
+
     // A queued input that has already exhausted its end-to-end budget must
     // never enter the stateful Opus decoder.
     const int64_t startUs = std::max(workerAvailableUs, arrivalUs);
     const int64_t startAgeUs = startUs - arrivalUs;
     if (startAgeUs > deadlineUs) {
       ++result.expiredBeforeTranscode;
-      discontinuity = true;
+      markNextDiscontinuity();
       return;
     }
 
-    if (policy == QueuePolicy::ResetOnDiscontinuity && discontinuity) {
+    if (policy == QueuePolicy::ResetOnDiscontinuity && resetBefore) {
       transcoder.Cleanup();
       Check(transcoder.Initialize(&fixture.config, 6, false, true),
         "reinitialize production transcoder after queue discontinuity");
@@ -373,7 +383,6 @@ QueueResult RunOverloadPolicy(
       transcoderFifoTimeline.clear();
       ++result.resets;
     }
-    discontinuity = false;
 
     const auto realStart = Clock::now();
     std::vector<std::vector<uint8_t>> produced;
@@ -441,7 +450,7 @@ QueueResult RunOverloadPolicy(
       if (timeline.totalGapUs > 0) ++result.framesContainingSourceGap;
       if (deliveredAgeUs > deadlineUs) {
         ++result.expiredAfterTranscode;
-        discontinuity = true;
+        markNextDiscontinuity();
         continue;
       }
 
@@ -468,26 +477,37 @@ QueueResult RunOverloadPolicy(
   for (int i = 0; i < static_cast<int>(fixture.packets.size()); ++i) {
     const int64_t arrivalUs = static_cast<int64_t>(i) * kPacketPeriodUs;
 
+    PendingPacket incoming{i, arrivalUs, false};
     if (pending.size() >= kQueueLimit) {
       if (policy == QueuePolicy::RejectNewest) {
         ++result.dropped;
-        discontinuity = true;
+        resetNextAdmission = true;
       } else if (policy == QueuePolicy::DropOldest ||
                  policy == QueuePolicy::ResetOnDiscontinuity) {
         pending.pop_front();
         ++result.dropped;
-        discontinuity = true;
-        pending.push_back(PendingPacket{i, arrivalUs});
+        if (!pending.empty()) pending.front().resetBefore = true;
+        else incoming.resetBefore = true;
+        if (resetNextAdmission) {
+          incoming.resetBefore = true;
+          resetNextAdmission = false;
+        }
+        pending.push_back(incoming);
         ++result.accepted;
       } else {
         result.dropped += static_cast<int>(pending.size());
         pending.clear();
-        discontinuity = true;
-        pending.push_back(PendingPacket{i, arrivalUs});
+        incoming.resetBefore = true;
+        resetNextAdmission = false;
+        pending.push_back(incoming);
         ++result.accepted;
       }
     } else {
-      pending.push_back(PendingPacket{i, arrivalUs});
+      if (resetNextAdmission) {
+        incoming.resetBefore = true;
+        resetNextAdmission = false;
+      }
+      pending.push_back(incoming);
       ++result.accepted;
     }
 
@@ -498,14 +518,14 @@ QueueResult RunOverloadPolicy(
     while (!pending.empty() && workerAvailableUs <= arrivalUs) {
       const PendingPacket next = pending.front();
       pending.pop_front();
-      process(next.index, next.arrivalUs);
+      process(next.index, next.arrivalUs, next.resetBefore);
     }
   }
 
   while (!pending.empty()) {
     const PendingPacket next = pending.front();
     pending.pop_front();
-    process(next.index, next.arrivalUs);
+    process(next.index, next.arrivalUs, next.resetBefore);
   }
 
   PrintTiming(name, result.output.timing);
