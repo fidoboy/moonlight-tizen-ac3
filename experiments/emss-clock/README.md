@@ -434,3 +434,41 @@ Run it as part of the existing suite with:
 ```sh
 JOBS=2 bash scripts/test-surround-upmix.sh
 ```
+
+
+### Separated Opus-input and produced-output ownership harness
+
+`audio_pipeline_ownership_harness.cpp` adds a second deterministic model focused on
+the distinction between work that has **not** entered FFmpeg and audio that FFmpeg
+has **already produced**. It models three owners:
+
+1. The receive-side admission path timestamps and enqueues Opus packets. Its
+   pending-input age/capacity limits can reject a queued packet before FFmpeg
+   sees it. The active FFmpeg call is never cancelled.
+2. One serialized FFmpeg worker owns the codec-state sequence. Only accepted
+   Opus packets advance that sequence. Dropping queued input does not flush,
+   recreate, or otherwise mutate codec state.
+3. A separate EMSS consumer drains produced output. Its queue has an independent
+   duration budget. If that budget is exhausted, a produced frame is explicitly
+   counted as output loss; it is not reclassified as a dropped Opus packet and
+   does not roll back or reset FFmpeg state.
+
+The report keeps separate counters and duration totals for input-age rejection,
+input-capacity rejection, produced-output capacity loss, and produced-output
+age loss. Assertions check that an input-only overload cannot create output
+queue loss, that EMSS-only overload cannot reject input, that FFmpeg processes
+exactly the admitted input set, and that neither class of discard implicitly
+resets codec state. Output PTS and delivery order remain monotonic.
+
+This is an architectural scheduling model, not an implementation of OS threads
+or a real-time queue. It deliberately does not claim that dropping already
+encoded E-AC-3 is perceptually harmless: such a drop is an irreversible output
+discontinuity and is measured separately. It also does not claim that arbitrary
+Opus packet omission is harmless to the decoder; the existing real-codec state
+recovery tests remain necessary to decide how the decoder behaves after input
+loss. The model's purpose is to prevent those two fundamentally different
+operations from being conflated while evaluating queue policies.
+
+The diagnostic workflow compiles this harness with strict C++17 warnings and
+runs it alongside the original three-stage model. No production streaming source,
+`build-hybrid-wgt.yml`, or `release-stable.yml` is changed.
