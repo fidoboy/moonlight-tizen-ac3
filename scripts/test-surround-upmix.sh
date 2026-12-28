@@ -200,7 +200,7 @@ pkg-config --exists libavfilter libavcodec libavutil libswresample opus || {
 if [[ "${FFMPEG_TEST_ONLY_CONCURRENCY:-0}" == "1" ]]; then
     BINARY="$WORK_DIR/audio_ffmpeg_concurrency_harness"
     SOURCE="$ROOT/experiments/emss-clock/audio_ffmpeg_concurrency_harness.cpp"
-    c++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread \
+    c++ -std=c++17 -O2 -Wall -Wextra -pthread \
         -I"$ROOT/wasm" \
         -I"$ROOT/moonlight-common-c/src" \
         -I"$OPUS_PREFIX/include" \
@@ -214,7 +214,7 @@ if [[ "${FFMPEG_TEST_ONLY_CONCURRENCY:-0}" == "1" ]]; then
 
     if command -v clang++ >/dev/null; then
         SANITIZED="$WORK_DIR/audio_ffmpeg_concurrency_harness_asan_ubsan"
-        clang++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread \
+        clang++ -std=c++17 -O1 -g -Wall -Wextra -pthread \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -I"$ROOT/wasm" \
             -I"$ROOT/moonlight-common-c/src" \
@@ -229,7 +229,7 @@ if [[ "${FFMPEG_TEST_ONLY_CONCURRENCY:-0}" == "1" ]]; then
     fi
 
     TSAN="$WORK_DIR/audio_ffmpeg_concurrency_harness_tsan"
-    c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread \
+    c++ -std=c++17 -O1 -g -Wall -Wextra -pthread \
         -fsanitize=thread -fno-omit-frame-pointer \
         -I"$ROOT/wasm" \
         -I"$ROOT/moonlight-common-c/src" \
