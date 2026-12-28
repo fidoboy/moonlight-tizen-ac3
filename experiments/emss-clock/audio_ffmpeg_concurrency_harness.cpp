@@ -137,7 +137,7 @@ struct Metrics {
   std::atomic<int64_t> total_transcode_us{0};
   std::atomic<int64_t> max_transcode_us{0};
   std::atomic<int64_t> lost_output_us{0};
-  std::atomic<int64_t> internal_pcm_tail_us{0};
+  std::atomic<int64_t> unemitted_source_tail_us{0};
   std::atomic<int64_t> max_input_age_us{0};
   std::atomic<int64_t> max_output_age_us{0};
   std::atomic<int64_t> source_gap_us{0};
@@ -291,15 +291,14 @@ std::vector<std::vector<uint8_t>> RunScenario(
       }
     }
 
-    // The production transcoder has no public drain API. Account for the
-    // decoded PCM still waiting in its encoder FIFO instead of misclassifying
-    // that tail as an E-AC-3 output packet or silently losing its duration.
+    // The production transcoder has no public drain API. Account for source
+    // samples not yet represented by emitted E-AC-3 access units. This includes
+    // PCM retained in the encoder FIFO and any encoder-internal delayed frame;
+    // it is not misclassified as an already-produced E-AC-3 output loss.
     int64_t tail_samples = 0;
     for (const auto& span : source_ledger)
       tail_samples += span.samples_remaining;
-    Check(tail_samples < output_samples,
-      "unencoded PCM tail is smaller than one E-AC-3 encoder frame");
-    metrics.internal_pcm_tail_us.store(
+    metrics.unemitted_source_tail_us.store(
       tail_samples * 1000000 / kRate, std::memory_order_relaxed);
 
     // No cross-thread flush/reset. The worker alone performs final cleanup.
@@ -483,7 +482,7 @@ std::vector<std::vector<uint8_t>> RunScenario(
     metrics.output_dropped_age.load(), metrics.output_delivered.load(),
     decodedFrames, metrics.recovery_frames.load(), metrics.lost_input_us.load() / 1000.0,
     metrics.lost_output_us.load() / 1000.0,
-    metrics.internal_pcm_tail_us.load() / 1000.0,
+    metrics.unemitted_source_tail_us.load() / 1000.0,
     metrics.ffmpeg_calls.load() > 0
       ? static_cast<double>(metrics.total_transcode_us.load()) /
           metrics.ffmpeg_calls.load() : 0.0,
