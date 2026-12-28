@@ -195,6 +195,55 @@ pkg-config --exists libavfilter libavcodec libavutil libswresample opus || {
     exit 1
 }
 
+# The diagnostic workflow can reuse this exact pinned FFmpeg/libopus build
+# without running the unrelated surround regression matrix.
+if [[ "${FFMPEG_TEST_ONLY_CONCURRENCY:-0}" == "1" ]]; then
+    BINARY="$WORK_DIR/audio_ffmpeg_concurrency_harness"
+    SOURCE="$ROOT/experiments/emss-clock/audio_ffmpeg_concurrency_harness.cpp"
+    c++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread \
+        -I"$ROOT/wasm" \
+        -I"$ROOT/moonlight-common-c/src" \
+        -I"$OPUS_PREFIX/include" \
+        -I"$PREFIX/include" \
+        "$SOURCE" "$ROOT/wasm/opus_dolby_transcoder.cpp" \
+        -o "$BINARY" \
+        $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
+        $(pkg-config --static --cflags --libs opus) \
+        -lm -pthread
+    "$BINARY"
+
+    if command -v clang++ >/dev/null; then
+        SANITIZED="$WORK_DIR/audio_ffmpeg_concurrency_harness_asan_ubsan"
+        clang++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -I"$ROOT/wasm" \
+            -I"$ROOT/moonlight-common-c/src" \
+            -I"$OPUS_PREFIX/include" \
+            -I"$PREFIX/include" \
+            "$SOURCE" "$ROOT/wasm/opus_dolby_transcoder.cpp" \
+            -o "$SANITIZED" \
+            $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
+            $(pkg-config --static --cflags --libs opus) \
+            -lm -pthread
+        "$SANITIZED"
+    fi
+
+    TSAN="$WORK_DIR/audio_ffmpeg_concurrency_harness_tsan"
+    c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread \
+        -fsanitize=thread -fno-omit-frame-pointer \
+        -I"$ROOT/wasm" \
+        -I"$ROOT/moonlight-common-c/src" \
+        -I"$OPUS_PREFIX/include" \
+        -I"$PREFIX/include" \
+        "$SOURCE" "$ROOT/wasm/opus_dolby_transcoder.cpp" \
+        -o "$TSAN" \
+        $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
+        $(pkg-config --static --cflags --libs opus) \
+        -lm -pthread
+    TSAN_OPTIONS="halt_on_error=1" "$TSAN"
+    exit 0
+fi
+
 
 # Phase 1: a fully autonomous reference machine. It generates Sunshine-shaped
 # 5.1 Opus multistream packets with libopus, decodes them with libopus, encodes
