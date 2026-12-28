@@ -436,6 +436,79 @@ JOBS=2 bash scripts/test-surround-upmix.sh
 ```
 
 
+### Real-thread FFmpeg Opus -> E-AC-3 ownership harness
+
+`audio_ffmpeg_concurrency_harness.cpp` advances the ownership model to real OS
+threads and the production `OpusDolbyTranscoder`. It generates a six-channel
+multistream Opus fixture with libopus, sends it through the actual FFmpeg
+Opus decoder and E-AC-3 encoder, and decodes the E-AC-3 packets delivered by
+the consumer to verify that the output is valid 5.1 audio.
+
+The three threads have separate responsibilities:
+
+1. The producer emits one valid 20 ms Opus packet every 20 ms and only accesses
+   the bounded input queue.
+2. The FFmpeg worker constructs, initializes, calls, and cleans up the
+   `OpusDolbyTranscoder`. Both codec contexts and the transcoder's internal
+   FIFO/filter state are owned exclusively by this thread.
+3. The consumer removes already-produced E-AC-3 packets from an independent
+   output queue. Its controlled service delay models a slow synchronous EMSS
+   append; it does not call Samsung APIs.
+
+The input queue is limited to five pending packets (100 ms). On capacity
+pressure it drops the oldest packet that has not entered FFmpeg. The worker
+also rejects an input packet if its monotonic arrival age has exceeded 100 ms
+before processing. Neither operation cancels an in-flight transcode or resets
+the decoder/encoder.
+
+The output queue has a separate 100 ms duration budget, using 32 ms per
+E-AC-3 access unit (1536 samples at 48 kHz). When full, it discards the oldest
+already-produced E-AC-3 frame to preserve fresher output. The consumer checks
+source-sample age immediately before its simulated append begins. An append
+already in flight is not cancelled. Input loss is charged in 20 ms Opus
+durations; produced-output loss is charged separately in 32 ms E-AC-3
+durations.
+
+A source-sample ledger maps each encoded access unit back to the oldest and
+newest Opus source samples represented by its 1536 samples. This lets the
+harness measure output age from the monotonic arrival time of the oldest
+represented sample, while PTS gaps are measured separately in the media
+timeline. The two clocks are never compared directly.
+
+The four real-thread scenarios are:
+
+- `real_threads_normal`: no intentional worker or consumer delay; neither
+  queue may discard data.
+- `worker_overload_drops_pending_opus`: a 35 ms post-transcode service delay
+  creates input pressure; only pending Opus may be discarded.
+- `consumer_overload_drops_produced_eac3`: a 55 ms consumer service delay
+  creates output pressure; input admission must remain lossless while
+  already-produced E-AC-3 is discarded.
+- `transient_worker_overload_then_recovery`: the worker is slowed for the
+  initial source interval and then returns to normal service. The test
+  requires input loss during overload and a streak of at least five recent,
+  low-age output frames after recovery.
+
+The injected delays are scheduling pressure applied around real codec work;
+they are not claimed to be measured FFmpeg processing times or real EMSS
+latencies. The harness verifies actual thread synchronization, real codec
+state ownership, real Opus decoding, real E-AC-3 encoding/decoding, independent
+queue bounds, and separate loss accounting. It does not link the network/RTP/FEC
+path or Samsung EMSS, and cannot establish physical speaker continuity.
+
+The diagnostic workflow reuses the pinned FFmpeg 9.0.2/libopus host build from
+`scripts/test-surround-upmix.sh` in a dedicated mode:
+
+```sh
+FFMPEG_TEST_ONLY_CONCURRENCY=1 JOBS=2 bash scripts/test-surround-upmix.sh
+```
+
+That mode compiles and runs the threaded harness normally, under
+AddressSanitizer/UndefinedBehaviorSanitizer, and under ThreadSanitizer. A
+ThreadSanitizer runtime failure is a test failure rather than a passing
+concurrency result. The ordinary deterministic harnesses remain in the
+diagnostic workflow as separate architectural checks.
+
 ### Separated Opus-input and produced-output ownership harness
 
 `audio_pipeline_ownership_harness.cpp` adds a second deterministic model focused on
