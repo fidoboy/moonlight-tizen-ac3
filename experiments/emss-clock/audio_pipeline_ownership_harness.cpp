@@ -164,7 +164,7 @@ static void report(const Metrics& m) {
 
 static void require(bool condition, const std::string& message) {
     if (!condition) {
-        std::cerr << "FAIL: " << message << '\\n';
+        std::cerr << "FAIL: " << message << '\n';
         std::exit(1);
     }
 }
@@ -225,6 +225,6 @@ int main() {
     require(recovered.ffmpeg_state_resets == 0,
             "transient input loss caused an implicit codec reset");
 
-    std::cout << "PASS: distinct Opus-input and produced-output budgets; single FFmpeg state owner; independent EMSS consumer; no implicit codec resets\\n";
+    std::cout << "PASS: distinct Opus-input and produced-output budgets; single FFmpeg state owner; independent EMSS consumer; no implicit codec resets\n";
     return 0;
 }
