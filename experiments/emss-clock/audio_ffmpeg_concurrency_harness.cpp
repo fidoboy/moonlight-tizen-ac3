@@ -372,8 +372,12 @@ std::vector<std::vector<uint8_t>> RunScenario(
     "the worker alone initialized and released the FFmpeg state");
   Check(metrics.ffmpeg_calls.load() == metrics.input_accepted.load(),
     "only admitted Opus packets reached FFmpeg");
-  Check(metrics.output_produced.load() >= metrics.output_delivered.load(),
-    "delivered output cannot exceed real FFmpeg output");
+  Check(metrics.input_accepted.load() + metrics.input_dropped_capacity.load() +
+        metrics.input_dropped_age.load() == static_cast<int>(fixture.packets.size()),
+    "every source Opus packet is accounted as accepted or dropped before FFmpeg");
+  Check(metrics.output_produced.load() == metrics.output_delivered.load() +
+        metrics.output_dropped_capacity.load() + metrics.output_dropped_age.load(),
+    "every produced E-AC-3 access unit is accounted as delivered or discarded");
   Check(!delivered.empty(), "real FFmpeg pipeline delivered E-AC-3 packets");
 
   const bool input_loss = metrics.input_dropped_capacity.load() > 0 ||
@@ -384,14 +388,20 @@ std::vector<std::vector<uint8_t>> RunScenario(
   if (scenario_name == "real_threads_normal") {
     Check(!input_loss && !output_loss,
       "normal-load scenario must not discard input or produced output");
+    Check(metrics.source_gap_us.load() == 0,
+      "normal-load source timeline must remain continuous");
   } else if (scenario_name == "worker_overload_drops_pending_opus") {
     Check(input_loss, "worker overload must discard pending Opus input");
     Check(!output_loss,
       "input-only overload must not discard already-produced E-AC-3");
+    Check(metrics.source_gap_us.load() > 0,
+      "input loss must be visible as a source-timeline discontinuity");
   } else if (scenario_name == "transient_worker_overload_then_recovery") {
     Check(input_loss, "transient worker overload must discard pending Opus input");
     Check(!output_loss,
       "transient input-only overload must not discard already-produced E-AC-3");
+    Check(metrics.source_gap_us.load() > 0,
+      "transient input loss must be visible as a source-timeline discontinuity");
     Check(metrics.recovery_frames.load() >= 5,
       "worker did not restore a stable low-age output streak after transient overload");
   } else if (scenario_name == "consumer_overload_drops_produced_eac3") {
@@ -399,6 +409,8 @@ std::vector<std::vector<uint8_t>> RunScenario(
       "consumer-only overload must not discard pending Opus input");
     Check(output_loss,
       "consumer overload must discard already-produced E-AC-3");
+    Check(metrics.source_gap_us.load() == 0,
+      "output-only loss must not create an input-source gap");
   }
 
   const AVCodec* decoderCodec = avcodec_find_decoder(AV_CODEC_ID_EAC3);
