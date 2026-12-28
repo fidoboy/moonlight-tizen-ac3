@@ -134,6 +134,8 @@ struct Metrics {
   std::atomic<int> codec_initializations{0};
   std::atomic<int> codec_cleanups{0};
   std::atomic<int64_t> lost_input_us{0};
+  std::atomic<int64_t> total_transcode_us{0};
+  std::atomic<int64_t> max_transcode_us{0};
   std::atomic<int64_t> lost_output_us{0};
   std::atomic<int64_t> max_input_age_us{0};
   std::atomic<int64_t> max_output_age_us{0};
@@ -239,8 +241,14 @@ std::vector<std::vector<uint8_t>> RunScenario(
       }
 
       std::vector<std::vector<uint8_t>> encoded;
+      const auto transcode_start = Clock::now();
       const bool ok = transcoder.Transcode(
         packet.bytes.data(), static_cast<int>(packet.bytes.size()), encoded);
+      const int64_t transcode_us =
+        std::chrono::duration_cast<std::chrono::microseconds>(
+          Clock::now() - transcode_start).count();
+      metrics.total_transcode_us.fetch_add(transcode_us, std::memory_order_relaxed);
+      UpdateMax(metrics.max_transcode_us, transcode_us);
       metrics.ffmpeg_calls.fetch_add(1, std::memory_order_relaxed);
       Check(ok, "production OpusDolbyTranscoder::Transcode succeeded on worker");
       metrics.input_accepted.fetch_add(1, std::memory_order_relaxed);
@@ -452,6 +460,7 @@ std::vector<std::vector<uint8_t>> RunScenario(
     "input_drop_age=%d,ffmpeg_calls=%d,output_produced=%d,"
     "output_drop_capacity=%d,output_drop_age=%d,output_delivered=%d,"
     "decoded_eac3_frames=%d,recovery_frames=%d,lost_input_ms=%.2f,lost_output_ms=%.2f,"
+    "mean_transcode_us=%.1f,max_transcode_us=%lld,"
     "max_input_age_ms=%.2f,max_output_age_ms=%.2f,source_gap_ms=%.2f,"
     "max_input_queue_packets=%lld,max_output_queue_ms=%.2f\n",
     scenario.name,
@@ -461,6 +470,10 @@ std::vector<std::vector<uint8_t>> RunScenario(
     metrics.output_dropped_age.load(), metrics.output_delivered.load(),
     decodedFrames, metrics.recovery_frames.load(), metrics.lost_input_us.load() / 1000.0,
     metrics.lost_output_us.load() / 1000.0,
+    metrics.ffmpeg_calls.load() > 0
+      ? static_cast<double>(metrics.total_transcode_us.load()) /
+          metrics.ffmpeg_calls.load() : 0.0,
+    static_cast<long long>(metrics.max_transcode_us.load()),
     metrics.max_input_age_us.load() / 1000.0,
     metrics.max_output_age_us.load() / 1000.0,
     metrics.source_gap_us.load() / 1000.0,
