@@ -116,22 +116,24 @@ static Metrics run(const Scenario& s) {
         }
 
         const int64_t emss_start_us = std::max(produced_us, emss_available_us);
+        const int64_t output_age_us = emss_start_us - packet.pts_us;
+        m.max_output_age_us = std::max(m.max_output_age_us, output_age_us);
+        if (output_age_us > s.output_max_age_us) {
+            // Stale output is discarded before AppendPacket starts. Once an
+            // append call begins, it is in-flight and cannot be rolled back.
+            ++m.output_dropped_age;
+            m.lost_output_duration_us += s.duration_us;
+            continue;
+        }
+
         const int64_t emss_done_us =
             emss_start_us + pattern(s.emss_service_us, i);
         output_completions.push_back(emss_done_us);
         m.max_output_queue_us = std::max(m.max_output_queue_us, output_queued_us + s.duration_us);
         emss_available_us = emss_done_us;
-
-        const int64_t output_age_us = emss_done_us - packet.pts_us;
-        m.max_output_age_us = std::max(m.max_output_age_us, output_age_us);
-        if (output_age_us > s.output_max_age_us) {
-            ++m.output_dropped_age;
-            m.lost_output_duration_us += s.duration_us;
-            continue;
-        }
         ++m.emss_delivered;
         m.delivered_pts.push_back(packet.pts_us);
-        m.delivered_at.push_back(emss_done_us);
+        m.delivered_at.push_back(emss_start_us);
     }
 
     assert(codec_state_sequence == m.ffmpeg_calls);
