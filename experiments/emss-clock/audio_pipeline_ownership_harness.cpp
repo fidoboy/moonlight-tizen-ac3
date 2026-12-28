@@ -119,6 +119,7 @@ static Metrics run(const Scenario& s) {
         const int64_t emss_done_us =
             emss_start_us + pattern(s.emss_service_us, i);
         output_completions.push_back(emss_done_us);
+        m.max_output_queue_us = std::max(m.max_output_queue_us, output_queued_us + s.duration_us);
         emss_available_us = emss_done_us;
 
         const int64_t output_age_us = emss_done_us - packet.pts_us;
