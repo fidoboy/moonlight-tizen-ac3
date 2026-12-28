@@ -45,11 +45,6 @@ void Check(bool ok, const char* message) {
   }
 }
 
-int64_t SinceEpochUs(Clock::time_point value) {
-  return std::chrono::duration_cast<std::chrono::microseconds>(
-    value.time_since_epoch()).count();
-}
-
 struct Fixture {
   OPUS_MULTISTREAM_CONFIGURATION config{};
   std::vector<std::vector<uint8_t>> packets;
@@ -111,6 +106,7 @@ struct InputQueue {
 struct OutputPacket {
   int64_t oldest_source_us = 0;
   int64_t newest_source_end_us = 0;
+  Clock::time_point oldest_source_arrival;
   Clock::time_point produced;
   std::vector<uint8_t> bytes;
 };
@@ -151,6 +147,7 @@ void UpdateMax(std::atomic<int64_t>& target, int64_t value) {
 
 struct SourceSpan {
   int64_t start_us;
+  Clock::time_point arrival;
   int samples_remaining;
   int samples_consumed = 0;
 };
@@ -171,7 +168,6 @@ std::vector<std::vector<uint8_t>> RunScenario(
   std::mutex delivered_mutex;
   std::atomic<bool> worker_ready{false};
   std::atomic<bool> worker_failed{false};
-  std::atomic<int> input_queue_peak{0};
 
   std::thread worker([&]() {
     // The FFmpeg object is constructed, initialized, used and destroyed only
@@ -203,7 +199,10 @@ std::vector<std::vector<uint8_t>> RunScenario(
         const int consumed = std::min(remaining, span.samples_remaining);
         const int64_t chunk_end = span.start_us +
           static_cast<int64_t>(span.samples_consumed + consumed) * 1000000 / kRate;
-        if (item.oldest_source_us < 0) item.oldest_source_us = chunk_start;
+        if (item.oldest_source_us < 0) {
+          item.oldest_source_us = chunk_start;
+          item.oldest_source_arrival = span.arrival;
+        }
         if (last_source_end_us >= 0 && chunk_start > last_source_end_us)
           metrics.source_gap_us.fetch_add(chunk_start - last_source_end_us,
             std::memory_order_relaxed);
@@ -244,7 +243,7 @@ std::vector<std::vector<uint8_t>> RunScenario(
       metrics.input_accepted.fetch_add(1, std::memory_order_relaxed);
       source_ledger.push_back(SourceSpan{
         static_cast<int64_t>(packet.sequence) * kInputPacketUs,
-        kPacketSamples, 0});
+        packet.arrival, kPacketSamples, 0});
 
       for (const auto& bytes : encoded) {
         Check(!bytes.empty(), "FFmpeg produced a non-empty E-AC-3 access unit");
@@ -308,7 +307,7 @@ std::vector<std::vector<uint8_t>> RunScenario(
       }
 
       const int64_t age = std::chrono::duration_cast<std::chrono::microseconds>(
-        Clock::now() - Clock::time_point(std::chrono::microseconds(item.oldest_source_us))).count();
+        Clock::now() - item.oldest_source_arrival).count();
       UpdateMax(metrics.max_output_age_us, age);
       if (age > kMaxAgeUs) {
         metrics.output_dropped_age.fetch_add(1, std::memory_order_relaxed);
@@ -370,6 +369,26 @@ std::vector<std::vector<uint8_t>> RunScenario(
     "delivered output cannot exceed real FFmpeg output");
   Check(!delivered.empty(), "real FFmpeg pipeline delivered E-AC-3 packets");
 
+  const bool input_loss = metrics.input_dropped_capacity.load() > 0 ||
+    metrics.input_dropped_age.load() > 0;
+  const bool output_loss = metrics.output_dropped_capacity.load() > 0 ||
+    metrics.output_dropped_age.load() > 0;
+  const std::string scenario_name(scenario.name);
+  if (scenario_name == "real_threads_normal") {
+    Check(!input_loss && !output_loss,
+      "normal-load scenario must not discard input or produced output");
+  } else if (scenario_name == "worker_overload_drops_pending_opus" ||
+             scenario_name == "transient_worker_overload_then_recovery") {
+    Check(input_loss, "worker overload must discard pending Opus input");
+    Check(!output_loss,
+      "input-only overload must not discard already-produced E-AC-3");
+  } else if (scenario_name == "consumer_overload_drops_produced_eac3") {
+    Check(!input_loss,
+      "consumer-only overload must not discard pending Opus input");
+    Check(output_loss,
+      "consumer overload must discard already-produced E-AC-3");
+  }
+
   const AVCodec* decoderCodec = avcodec_find_decoder(AV_CODEC_ID_EAC3);
   Check(decoderCodec != nullptr, "find E-AC-3 verification decoder");
   AVCodecContext* decoder = avcodec_alloc_context3(decoderCodec);
@@ -429,27 +448,15 @@ std::vector<std::vector<uint8_t>> RunScenario(
   return delivered;
 }
 
-void Run(const Fixture& fixture, const Scenario& scenario, bool expectInputLoss,
-         bool expectOutputLoss) {
-  const auto delivered = RunScenario(fixture, scenario);
-  (void)delivered;
-  // Scenario-specific loss expectations are checked in the caller's metrics
-  // report; queue-level assertions above are invariant in every run.
-  (void)expectInputLoss;
-  (void)expectOutputLoss;
-}
 } // namespace
 
 int main() {
   av_log_set_level(AV_LOG_ERROR);
   const Fixture fixture = MakeFixture(kPacketCount);
-  Run(fixture, Scenario{"real_threads_normal", 0, 0, 0}, false, false);
-  Run(fixture, Scenario{"worker_overload_drops_pending_opus", kPacketCount, 35, 0},
-      true, false);
-  Run(fixture, Scenario{"consumer_overload_drops_produced_eac3", 0, 0, 55},
-      false, true);
-  Run(fixture, Scenario{"transient_worker_overload_then_recovery", 30, 35, 0},
-      true, false);
+  RunScenario(fixture, Scenario{"real_threads_normal", 0, 0, 0});
+  RunScenario(fixture, Scenario{"worker_overload_drops_pending_opus", kPacketCount, 35, 0});
+  RunScenario(fixture, Scenario{"consumer_overload_drops_produced_eac3", 0, 0, 55});
+  RunScenario(fixture, Scenario{"transient_worker_overload_then_recovery", 30, 35, 0});
   std::puts("PASS: real producer/FFmpeg-worker/consumer threads, production Opus->E-AC-3 codecs, independent input/output discard budgets and worker-only codec ownership");
   return 0;
 }
