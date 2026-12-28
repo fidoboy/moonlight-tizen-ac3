@@ -137,16 +137,16 @@ jobs:
           for compiler in g++ clang++; do
             command -v "$compiler"
             "$compiler" --version | head -n 1
-            "$compiler" -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \\
+            "$compiler" -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
               "$source" -o "$RUNNER_TEMP/audio-harness/audio-harness-$compiler"
             "$RUNNER_TEMP/audio-harness/audio-harness-$compiler" | tee "$RUNNER_TEMP/audio-harness/$compiler.log"
           done
-          clang++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pedantic \\
-            -fsanitize=address,undefined -fno-omit-frame-pointer \\
+          clang++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pedantic \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
             "$source" -o "$RUNNER_TEMP/audio-harness/audio-harness-sanitized"
           "$RUNNER_TEMP/audio-harness/audio-harness-sanitized" | tee "$RUNNER_TEMP/audio-harness/sanitized.log"
-          "${CXX:-g++}" -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \\
-            experiments/emss-clock/audio_pipeline_ownership_harness.cpp \\
+          "${CXX:-g++}" -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            experiments/emss-clock/audio_pipeline_ownership_harness.cpp \
             -o "$RUNNER_TEMP/audio-harness/audio-pipeline-ownership"
           "$RUNNER_TEMP/audio-harness/audio-pipeline-ownership" | tee "$RUNNER_TEMP/audio-harness/ownership.log"
       - name: Upload diagnostic WGT
