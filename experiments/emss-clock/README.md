@@ -453,7 +453,7 @@ has **already produced**. It models three owners:
    counted as output loss; it is not reclassified as a dropped Opus packet and
    does not roll back or reset FFmpeg state.
 
-The report keeps separate counters and duration totals for input-age rejection,
+Output age is checked immediately before the EMSS append begins: a stale frame that has not yet been submitted can be discarded, but an append already in flight is not treated as cancellable. The modeled delivery timestamp is the append submission time; the completion time only releases output-queue capacity.\n\nThe report keeps separate counters and duration totals for input-age rejection,
 input-capacity rejection, produced-output capacity loss, and produced-output
 age loss. Assertions check that an input-only overload cannot create output
 queue loss, that EMSS-only overload cannot reject input, that FFmpeg processes
