@@ -480,10 +480,14 @@ The four real-thread scenarios are:
 - `real_threads_normal`: no intentional worker or consumer delay; neither
   queue may discard data.
 - `worker_overload_drops_pending_opus`: a 35 ms post-transcode service delay
-  creates input pressure; only pending Opus may be discarded.
+  creates input pressure; pending Opus is discarded at input capacity. The
+  independent E-AC-3 queue must not overflow, although its separate source-age
+  guard may still reject an already-produced frame if the input backlog made it
+  stale by the time encoding completed.
 - `consumer_overload_drops_produced_eac3`: a 55 ms consumer service delay
   creates output pressure; input admission must remain lossless while
-  already-produced E-AC-3 is discarded.
+  already-produced E-AC-3 is discarded by the independent output-capacity
+  policy or by the source-age guard.
 - `transient_worker_overload_then_recovery`: the worker is slowed for the
   initial source interval and then returns to normal service. The test
   requires input loss during overload and a streak of at least five recent,
