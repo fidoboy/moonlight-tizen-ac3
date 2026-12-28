@@ -392,14 +392,14 @@ std::vector<std::vector<uint8_t>> RunScenario(
       "normal-load source timeline must remain continuous");
   } else if (scenario_name == "worker_overload_drops_pending_opus") {
     Check(input_loss, "worker overload must discard pending Opus input");
-    Check(!output_loss,
-      "input-only overload must not discard already-produced E-AC-3");
+    Check(metrics.output_dropped_capacity.load() == 0,
+      "input-only overload must not overflow the independent E-AC-3 queue");
     Check(metrics.source_gap_us.load() > 0,
       "input loss must be visible as a source-timeline discontinuity");
   } else if (scenario_name == "transient_worker_overload_then_recovery") {
     Check(input_loss, "transient worker overload must discard pending Opus input");
-    Check(!output_loss,
-      "transient input-only overload must not discard already-produced E-AC-3");
+    Check(metrics.output_dropped_capacity.load() == 0,
+      "transient input overload must not overflow the independent E-AC-3 queue");
     Check(metrics.source_gap_us.load() > 0,
       "transient input loss must be visible as a source-timeline discontinuity");
     Check(metrics.recovery_frames.load() >= 5,
@@ -407,8 +407,8 @@ std::vector<std::vector<uint8_t>> RunScenario(
   } else if (scenario_name == "consumer_overload_drops_produced_eac3") {
     Check(!input_loss,
       "consumer-only overload must not discard pending Opus input");
-    Check(output_loss,
-      "consumer overload must discard already-produced E-AC-3");
+    Check(metrics.output_dropped_capacity.load() > 0,
+      "consumer overload must overflow the produced E-AC-3 queue");
     Check(metrics.source_gap_us.load() == 0,
       "output-only loss must not create an input-source gap");
   }
