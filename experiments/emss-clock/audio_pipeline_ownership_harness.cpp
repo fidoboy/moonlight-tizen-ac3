@@ -161,7 +161,7 @@ static void report(const Metrics& m) {
               << ",max_output_age_ms=" << ms(m.max_output_age_us)
               << ",lost_input_ms=" << ms(m.lost_input_duration_us)
               << ",lost_produced_output_ms=" << ms(m.lost_output_duration_us)
-              << '\\n';
+              << '\n';
 }
 
 static void require(bool condition, const std::string& message) {
