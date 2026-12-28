@@ -219,13 +219,19 @@ int main() {
 
     Scenario transient = normal;
     transient.name = "transient_worker_overload_then_recovery";
-    transient.worker_service_us = {25000,25000,25000,25000,25000,5000,5000,5000,5000,5000};
+    // Eight slow services create a temporary backlog beyond the 100 ms
+    // admission-age limit; the following 5 ms services drain it completely.
+    transient.worker_service_us = {35000,35000,35000,35000,35000,35000,35000,35000,5000,5000};
     const Metrics recovered = run(transient);
     report(recovered);
     require(recovered.input_dropped_age + recovered.input_dropped_capacity > 0,
             "transient overload did not exercise input admission");
     require(recovered.ffmpeg_state_resets == 0,
             "transient input loss caused an implicit codec reset");
+    require(recovered.emss_delivered > 0 &&
+                recovered.delivered_pts.back() ==
+                    static_cast<int64_t>(transient.packets - 1) * transient.duration_us,
+            "worker did not recover and deliver the final post-overload packet");
 
     std::cout << "PASS: distinct Opus-input and produced-output budgets; single FFmpeg state owner; independent EMSS consumer; no implicit codec resets\n";
     return 0;
