@@ -128,6 +128,7 @@ struct Metrics {
   std::atomic<int> output_dropped_capacity{0};
   std::atomic<int> output_dropped_age{0};
   std::atomic<int> output_delivered{0};
+  std::atomic<int> recovery_frames{0};
   std::atomic<int> codec_initializations{0};
   std::atomic<int> codec_cleanups{0};
   std::atomic<int64_t> lost_input_us{0};
@@ -314,6 +315,12 @@ std::vector<std::vector<uint8_t>> RunScenario(
         metrics.lost_output_us.fetch_add(kOutputFrameUs, std::memory_order_relaxed);
         continue;
       }
+      if (std::string(scenario.name) == "transient_worker_overload_then_recovery" &&
+          item.newest_source_end_us >=
+            static_cast<int64_t>(scenario.worker_slow_packets) * kInputPacketUs &&
+          age <= 40000) {
+        metrics.recovery_frames.fetch_add(1, std::memory_order_relaxed);
+      }
 
       if (scenario.consumer_delay_ms > 0)
         std::this_thread::sleep_for(std::chrono::milliseconds(scenario.consumer_delay_ms));
@@ -377,11 +384,16 @@ std::vector<std::vector<uint8_t>> RunScenario(
   if (scenario_name == "real_threads_normal") {
     Check(!input_loss && !output_loss,
       "normal-load scenario must not discard input or produced output");
-  } else if (scenario_name == "worker_overload_drops_pending_opus" ||
-             scenario_name == "transient_worker_overload_then_recovery") {
+  } else if (scenario_name == "worker_overload_drops_pending_opus") {
     Check(input_loss, "worker overload must discard pending Opus input");
     Check(!output_loss,
       "input-only overload must not discard already-produced E-AC-3");
+  } else if (scenario_name == "transient_worker_overload_then_recovery") {
+    Check(input_loss, "transient worker overload must discard pending Opus input");
+    Check(!output_loss,
+      "transient input-only overload must not discard already-produced E-AC-3");
+    Check(metrics.recovery_frames.load() >= 5,
+      "worker did not restore a stable low-age output streak after transient overload");
   } else if (scenario_name == "consumer_overload_drops_produced_eac3") {
     Check(!input_loss,
       "consumer-only overload must not discard pending Opus input");
@@ -425,7 +437,7 @@ std::vector<std::vector<uint8_t>> RunScenario(
     "threaded_ffmpeg_scenario=%s,input_accepted=%d,input_drop_capacity=%d,"
     "input_drop_age=%d,ffmpeg_calls=%d,output_produced=%d,"
     "output_drop_capacity=%d,output_drop_age=%d,output_delivered=%d,"
-    "decoded_eac3_frames=%d,lost_input_ms=%.2f,lost_output_ms=%.2f,"
+    "decoded_eac3_frames=%d,recovery_frames=%d,lost_input_ms=%.2f,lost_output_ms=%.2f,"
     "max_input_age_ms=%.2f,max_output_age_ms=%.2f,source_gap_ms=%.2f,"
     "max_input_queue_packets=%lld,max_output_queue_ms=%.2f\n",
     scenario.name,
@@ -433,7 +445,7 @@ std::vector<std::vector<uint8_t>> RunScenario(
     metrics.input_dropped_age.load(), metrics.ffmpeg_calls.load(),
     metrics.output_produced.load(), metrics.output_dropped_capacity.load(),
     metrics.output_dropped_age.load(), metrics.output_delivered.load(),
-    decodedFrames, metrics.lost_input_us.load() / 1000.0,
+    decodedFrames, metrics.recovery_frames.load(), metrics.lost_input_us.load() / 1000.0,
     metrics.lost_output_us.load() / 1000.0,
     metrics.max_input_age_us.load() / 1000.0,
     metrics.max_output_age_us.load() / 1000.0,
