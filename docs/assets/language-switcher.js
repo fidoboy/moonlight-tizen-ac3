@@ -74,6 +74,14 @@
     "macOS Intel":["macOS Intel","macOS Intel","macOS Intel","macOS Intel","macOS Intel","macOS Intel","macOS Intel"],
     "macOS Apple silicon":["macOS Apple silicon","macOS Apple Silicon","macOS Apple Silicon","macOS Apple silicon","macOS Apple silicon","macOS Apple silicon","macOS Apple silicon"],
     "EXE":["EXE","EXE","EXE","EXE","EXE","EXE","EXE"]
+,
+    "Screenshots":["Screenshots","Capturas de pantalla","Screenshots","Captures d’écran","Schermate","Скриншоты","Capturas de tela"],
+    "Moonlight on your Samsung TV.":["Moonlight on your Samsung TV.","Moonlight en tu televisor Samsung.","Moonlight auf Ihrem Samsung-Fernseher.","Moonlight sur votre téléviseur Samsung.","Moonlight sul tuo TV Samsung.","Moonlight на телевизоре Samsung.","Moonlight na sua TV Samsung."],
+    "Explore the interface and see the streaming experience in action.":["Explore the interface and see the streaming experience in action.","Explora la interfaz y descubre la experiencia de streaming en acción.","Entdecken Sie die Benutzeroberfläche und erleben Sie das Streaming in Aktion.","Découvrez l’interface et l’expérience de streaming en action.","Esplora l’interfaccia e scopri lo streaming in azione.","Изучите интерфейс и посмотрите, как работает потоковая передача.","Explore a interface e veja a experiência de streaming em ação."],
+    "Previous screenshot":["Previous screenshot","Captura anterior","Vorheriger Screenshot","Capture précédente","Schermata precedente","Предыдущий скриншот","Captura anterior"],
+    "Next screenshot":["Next screenshot","Captura siguiente","Nächster Screenshot","Capture suivante","Schermata successiva","Следующий скриншот","Próxima captura"],
+    "Choose a screenshot":["Choose a screenshot","Elegir una captura","Screenshot auswählen","Choisir une capture","Scegli una schermata","Выбрать скриншот","Escolher uma captura"],
+    "Gamepad and Samsung TV remote resting in front of the television":["Gamepad and Samsung TV remote resting in front of the television","Mando y gamepad apoyados delante del televisor Samsung","Gamepad und Samsung-TV-Fernbedienung liegen vor dem Fernseher","Manette et télécommande Samsung posées devant le téléviseur","Gamepad e telecomando Samsung appoggiati davanti al televisore","Геймпад и пульт Samsung лежат перед телевизором","Gamepad e controle remoto Samsung apoiados diante da TV"]
   };
   const indexFor = code => {
     const value = String(code || "").toLowerCase().replace("_", "-");
