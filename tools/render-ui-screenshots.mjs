@@ -1764,6 +1764,7 @@ try {
           (activeButton ? 'shown' : 'missing') + '; diagonal left-stick indicator ' +
           (stickMoved ? 'shown' : 'missing') + '; Hosts header buttons Settings/Rescan/Gamepad Test/Local Sound Test/Support ' +
           (visibleButtonsValid ? 'visible' : 'incorrect') +
+          '; Go Back ' + (goBackHidden ? 'hidden' : 'incorrect') +
           '; Regenerate Images/Restore Defaults ' + (hiddenButtonsValid ? 'hidden' : 'incorrect') +
           summaryDetail };
       }
