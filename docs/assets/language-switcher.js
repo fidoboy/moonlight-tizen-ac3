@@ -75,6 +75,16 @@
     "macOS Apple silicon":["macOS Apple silicon","macOS Apple Silicon","macOS Apple Silicon","macOS Apple silicon","macOS Apple silicon","macOS Apple silicon","macOS Apple silicon"],
     "EXE":["EXE","EXE","EXE","EXE","EXE","EXE","EXE"]
 ,
+    "Screenshot":["Screenshot","Captura","Screenshot","Capture d’écran","Schermata","Скриншот","Captura"],
+    "Moonlight screenshot on a Samsung TV":["Moonlight screenshot on a Samsung TV","Captura de Moonlight en un televisor Samsung","Moonlight-Screenshot auf einem Samsung-Fernseher","Capture d’écran de Moonlight sur un téléviseur Samsung","Schermata di Moonlight su un TV Samsung","Скриншот Moonlight на телевизоре Samsung","Captura do Moonlight em uma TV Samsung"],
+    "Apps":["Apps","Aplicaciones","Apps","Applications","App","Приложения","Aplicativos"],
+    "Audio settings":["Audio settings","Ajustes de audio","Audioeinstellungen","Paramètres audio","Impostazioni audio","Настройки звука","Configurações de áudio"],
+    "Gamepad settings":["Gamepad settings","Ajustes del gamepad","Gamepad-Einstellungen","Paramètres de la manette","Impostazioni del gamepad","Настройки геймпада","Configurações do gamepad"],
+    "Host list":["Host list","Lista de anfitriones","Host-Liste","Liste des hôtes","Elenco host","Список хостов","Lista de hosts"],
+    "Settings":["Settings","Ajustes","Einstellungen","Paramètres","Impostazioni","Настройки","Configurações"],
+    "In-stream menu":["In-stream menu","Menú durante la transmisión","Menü während des Streams","Menu en cours de streaming","Menu durante lo streaming","Меню во время трансляции","Menu durante a transmissão"],
+    "Stream transition":["Stream transition","Transición de la transmisión","Streamübergang","Transition du flux","Transizione dello streaming","Переход к трансляции","Transição da transmissão"],
+    "Streaming":["Streaming","Transmisión","Streaming","Streaming","Streaming","Трансляция","Streaming"],
     "Screenshots":["Screenshots","Capturas de pantalla","Screenshots","Captures d’écran","Schermate","Скриншоты","Capturas de tela"],
     "Moonlight on your Samsung TV.":["Moonlight on your Samsung TV.","Moonlight en tu televisor Samsung.","Moonlight auf Ihrem Samsung-Fernseher.","Moonlight sur votre téléviseur Samsung.","Moonlight sul tuo TV Samsung.","Moonlight на телевизоре Samsung.","Moonlight na sua TV Samsung."],
     "Explore the interface and see the streaming experience in action.":["Explore the interface and see the streaming experience in action.","Explora la interfaz y descubre la experiencia de streaming en acción.","Entdecken Sie die Benutzeroberfläche und erleben Sie das Streaming in Aktion.","Découvrez l’interface et l’expérience de streaming en action.","Esplora l’interfaccia e scopri lo streaming in azione.","Изучите интерфейс и посмотрите, как работает потоковая передача.","Explore a interface e veja a experiência de streaming em ação."],
@@ -359,6 +369,8 @@
     translateText(document.body, code);
     translateAttributes(document, code);
     syncPicker(code);
+    window.moonlightTranslate = source => translated(source, code);
+    window.dispatchEvent(new CustomEvent("moonlight-language-changed", {detail:{language:code}}));
   }
   function applyDocChrome(code) {
     document.documentElement.lang = code === "pt-br" ? "pt-BR" : code;
