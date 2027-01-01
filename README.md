@@ -20,6 +20,8 @@ Moonlight Tizen with AC-3 support is a port of [Moonlight ChromeOS](https://gith
   <br><br>
 </p>
 
+---
+
 This repository is an **independently maintained project derived from** [Brightcraft's Moonlight Tizen](https://github.com/brightcraft/moonlight-tizen). It builds on Brightcraft's extensive maintenance and development, as well as the earlier work of [OneLiberty](https://github.com/OneLiberty/moonlight-chrome-tizen) and the other contributors acknowledged below. It follows its own release series and development roadmap. In short, this client is a more advanced version of the original **Moonlight for Tizen**, previously maintained by Brightcraft, with additional features and improvements.
 
 > [!IMPORTANT]
@@ -84,8 +86,6 @@ Before proceeding with the installation, please take a moment to ensure that you
 - **Network:** Mid-range or high-end wireless router with a stable wireless connection (Wi-Fi 5/6) for the TV and a wired gigabit Ethernet connection (CAT5e or better) for the host PC are strongly recommended.
 - **Input:** [Supported gamepad](https://github.com/fidoboy/moonlight-tizen-ac3/blob/master/docs/Frequently-Asked-Questions.md#which-controllers-can-i-use) connected to your TV or directly connected to a nearby PC is highly recommended for the best streaming experience.
 
----
-
 ### 📺 Supported TVs
 
 Moonlight for Tizen (AC-3) is designed for Smart TVs running **Tizen OS 5.0 or later**.
@@ -97,8 +97,6 @@ Although Tizen is primarily associated with Samsung TVs, Samsung also licenses i
 
 **Compatibility note:** Moonlight for Tizen (AC-3) has been tested on Samsung Smart TVs. Compatibility with Tizen-powered TVs from other manufacturers has not been verified and may vary by model, firmware, and available platform features.
 
----
-
 ## 📦 Installation
 
 ![Moonlight Tizen installer](res/moonlight_installer.png)
@@ -107,8 +105,6 @@ The best option—since it’s the simplest—is to install Moonlight using the 
 
 You can also download `Moonlight.wgt` (or `Moonlight-ForceGM.wgt` if your TV model requires it to allow enabling game mode) from the [latest stable release](https://github.com/fidoboy/moonlight-tizen-ac3/releases/latest) and install it via [Apps2Samsung](https://apps2samsung.com/#download), using the “Browse” button to select a custom WGT file, or through Tizen Studio. All of these methods require enabling developer mode on your TV. See the [Installation Guide](https://fidoboy.github.io/moonlight-tizen-ac3/Installation-Guide.html) for step-by-step instructions.
 
-
----
 
 
 ## 📚 Documentation
@@ -124,7 +120,6 @@ The guides are maintained in this repository and describe this project's current
 - [Troubleshooting Guide](https://fidoboy.github.io/moonlight-tizen-ac3/Troubleshooting-Guide.html)
 - [Development Guide](https://fidoboy.github.io/moonlight-tizen-ac3/Development-Guide.html)
 
----
 
 
 ## 📖 Project history and independent development
@@ -138,21 +133,16 @@ The project was then made into a more readily installable Tizen application by [
 The fidoboy/moonlight-tizen-ac3 project is maintained independently. Its primary focus is optional Dolby Digital / Dolby Digital Plus passthrough for compatible optical audio setups, while preserving the normal Opus streaming path for hosts that do not support Dolby. The additional features listed above are maintained alongside that core objective. This project preserves attribution to the earlier projects and contributors whose work it builds upon.
 
 
----
 
 ## 📝 Changelogs
 
 See the project's [CHANGELOG](https://github.com/fidoboy/moonlight-tizen-ac3/blob/master/CHANGELOG.md) for this release series. Earlier history remains represented in the repository and in the upstream projects acknowledged below.
 
 
----
-
 ## 🛠️ Contributing and reporting issues
 
 This project is developed and maintained independently. Please report reproducible bugs or request features through [GitHub Issues](https://github.com/fidoboy/moonlight-tizen-ac3/issues/new/choose). Before reporting a problem, consult the [Troubleshooting Guide](https://fidoboy.github.io/moonlight-tizen-ac3/Troubleshooting-Guide.html) and [Known Issues and Limitations](https://fidoboy.github.io/moonlight-tizen-ac3/Known-Issues-and-Limitations.html). Do not include pairing PINs, passwords, private keys, or other secrets in reports. For code contributions, open a pull request against `master` with a focused description and test results where possible. Consult the local [Development Guide](https://fidoboy.github.io/moonlight-tizen-ac3/Development-Guide.html) for build and release procedures.
 
-
----
 
 
 ## ⚠️ Disclaimer
@@ -164,8 +154,6 @@ The application has been tested across a wide range of devices and with many dif
 Users are responsible for carrying out the installation appropriately and configuring the available settings correctly for their own setup. Because the number of possible combinations is too large to predict or validate exhaustively, the project cannot guarantee the same results in every case. By choosing to install and use this software, users are expected to have the knowledge required to operate it, to understand that their particular setup may not behave as expected, and to take responsibility for evaluating alternative solutions if a feature or the application does not work as they intended.
 
 If you have questions or encounter a problem, you can use the project's [GitHub Issues](https://github.com/fidoboy/moonlight-tizen-ac3/issues/new/choose) to ask questions or report issues. Please consult the [Troubleshooting Guide](https://fidoboy.github.io/moonlight-tizen-ac3/Troubleshooting-Guide.html) and [Known Issues and Limitations](https://fidoboy.github.io/moonlight-tizen-ac3/Known-Issues-and-Limitations.html) before submitting a report.
-
----
 
 ## ⚖️ License
 
