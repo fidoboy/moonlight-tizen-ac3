@@ -12,7 +12,9 @@
     <linearGradient id="padBlack" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#3b414b"/><stop offset=".5" stop-color="#111720"/><stop offset="1" stop-color="#05080d"/></linearGradient>
     <linearGradient id="padWhite" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".6" stop-color="#c9d1db"/><stop offset="1" stop-color="#737e8b"/></linearGradient>
     <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%"><feGaussianBlur stdDeviation="22"/></filter>
+    <mask id="screenCut"><rect width="1536" height="1024" fill="white"/><rect x="128" y="91" width="1280" height="720" fill="black"/></mask>
   </defs>
+  <g mask="url(#screenCut)">
   <rect width="1536" height="1024" fill="url(#backdrop)"/>
   <ellipse cx="768" cy="480" rx="760" ry="520" fill="url(#halo)"/>
   <ellipse cx="768" cy="890" rx="680" ry="60" fill="#000" opacity=".48" filter="url(#shadow)"/>
@@ -26,6 +28,7 @@
   <!-- TV feet -->
   <path d="M310 862h125l-86 73h-57zM1101 862h125l18 73h-57z" fill="url(#metal)" stroke="#687586" stroke-width="3"/>
   <path d="M250 936h174M1111 936h174" stroke="#aab5c2" stroke-opacity=".55" stroke-width="5" stroke-linecap="round"/>
+  </g>
   <!-- Left controller -->
   <g transform="translate(165 825) rotate(-8 225 145)">
     <path d="M72 48c20-27 56-37 100-37h101c45 0 82 12 103 39l55 81c22 34 31 88 17 128-10 29-34 40-68 30l-91-28c-27-8-56-8-83 0l-91 28c-34 10-58-1-68-30-14-40-5-94 17-128z" fill="url(#padWhite)" stroke="#d7e0e9" stroke-width="5"/>
