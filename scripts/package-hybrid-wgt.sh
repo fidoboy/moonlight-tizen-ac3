@@ -20,6 +20,54 @@ verify_tizen_api5_restore() {
   echo "$project_label: verified Tizen.NET 6.0.0.14995 with Tizen.NET.API5 5.0.0.14638."
 }
 
+build_unsigned_tpk() {
+  local project="$1" project_file="$2" label="$3"
+  local output_dir="$project/bin/$DOTNET_BUILD_CONFIGURATION/tizen50"
+  local package_root="$output_dir/tpkroot"
+  local output="$output_dir/$label-unsigned.tpk"
+
+  # Tizen.NET.Sdk normally runs _TizenTpkSign after Build. The project-level
+  # TizenCreateTpkOnBuild=false prevents that automatic path. Invoke only the
+  # SDK's package-staging target here, then archive its tpkroot without signing.
+  rm -rf "$package_root" "$output"
+  run_tz "stage-unsigned-tpk-$label" dotnet msbuild "$project/$project_file" \
+    -t:_TizenPrepareTpkPackage \
+    -p:TizenCreateTpkOnBuild=true \
+    -p:Configuration="$DOTNET_BUILD_CONFIGURATION"
+  test -d "$package_root"
+  test -s "$package_root/tizen-manifest.xml"
+  (cd "$package_root" && zip -qr -X "$output" .)
+  test -s "$output"
+  unzip -tq "$output"
+  unzip -Z1 "$output" | grep -Fxq 'tizen-manifest.xml'
+  if unzip -Z1 "$output" | grep -Eq '(^|/)(author-signature|signature1|signature2)[.]xml$'; then
+    echo "::error::Unsigned $label TPK unexpectedly contains Tizen signature files."
+    exit 1
+  fi
+  echo "Unsigned $label service TPK: $output"
+}
+
+capture_tizen_diagnostics() {
+  local destination="$RUNNER_TEMP/tizen-diagnostics.log"
+  {
+    echo "===== TIZEN FAILURE CONTEXT ====="
+    id
+    printf 'HOME=%s\n' "$HOME"
+    command -v tizen || true
+    tizen --version 2>&1 || true
+    for path in /home/tizen /home/tizen/tizen-studio /home/tizen/tizen-studio-data /root/.tizen /root/.metadata; do
+      if [[ -e "$path" ]]; then stat -c '%A %U:%G %n' "$path"; fi
+    done
+    echo "===== RECENT TIZEN INTERNAL LOGS (passwords redacted) ====="
+    find /home/tizen/.metadata /home/tizen/tizen-studio-data /home/tizen/tizen-studio /root/.tizen /root/.metadata /tmp \
+      -type f \( -name '*.log' -o -name '*.trace' \) -mmin -20 -size -5M -print0 2>/dev/null |
+      while IFS= read -r -d '' log; do
+        echo "--- $log (last 200 lines) ---"
+        tail -n 200 "$log"
+      done
+  } 2>&1 | tee "$destination"
+}
+
 run_tz() {
   local label="$1"
   shift
@@ -32,7 +80,8 @@ run_tz() {
   set -e
   echo "::endgroup::"
   if (( command_status != 0 )); then
-    echo "::error::Tizen Core command failed with exit code $command_status: $*"
+    capture_tizen_diagnostics
+    echo "::error::Tizen Core command failed in step '$label' with exit code $command_status."
     return "$command_status"
   fi
 }
@@ -44,41 +93,12 @@ case "$DOTNET_BUILD_CONFIGURATION" in
   Debug|Release) ;;
   *) echo "::error::Unsupported .NET build configuration: $DOTNET_BUILD_CONFIGURATION"; exit 1 ;;
 esac
-export TIZEN_STUDIO_DATA_PATH="/home/tizen/tizen-studio-data"
-mkdir -p "$TIZEN_STUDIO_DATA_PATH"
-        
-cat > "$RUNNER_TEMP/tizen-package-expect.exp" <<'EXPECT'
-set timeout -1
-log_user 1
-spawn {*}$argv
-expect {
-  -re {Author password:} { send -- "123456\r"; exp_continue }
-  "Yes: (Y), No: (N) ?" { send -- "N\r"; exp_continue }
-  eof
-}
-set status [wait]
-exit [lindex $status 3]
-EXPECT
-chmod 600 "$RUNNER_TEMP/tizen-package-expect.exp"
-        
-run_tz "create-signing-certificate" tizen certificate -a Moonlight -f Moonlight -p 123456
-author_key="$TIZEN_STUDIO_DATA_PATH/keystore/author/Moonlight.p12"
-openssl pkcs12 -legacy -in "$author_key" -passin pass:123456 -noout
-run_tz "register-signing-profile" tizen security-profiles add -n Moonlight -a "$author_key" -p 123456 -- "$TIZEN_STUDIO_DATA_PATH/profile"
-profiles="$TIZEN_STUDIO_DATA_PATH/profile/profiles.xml"
-test -s "$profiles"
-author_encrypted='HeifNwdU+kk='
-distributor_encrypted='Vy63flx5JBMc5GA4iEf8oFy+8aKE7FX/+arrDcO4I5k='
-sed -i -E '/distributor="0"/ s|password="[^"]*"|password="'$author_encrypted'"|' "$profiles"
-sed -i -E '/distributor="1"/ s|password="[^"]*"|password="'$distributor_encrypted'"|' "$profiles"
-grep -Fq 'name="Moonlight"' "$profiles"
-grep -Fq "$author_key" "$profiles"
-awk -v expected="$author_encrypted" '/distributor="0"/ && index($0, "password=\"" expected "\"") { found=1 } END { exit !found }' "$profiles"
-awk -v expected="$distributor_encrypted" '/distributor="1"/ && index($0, "password=\"" expected "\"") { found=1 } END { exit !found }' "$profiles"
-! grep -Fq '.pwd' "$profiles"
-run_tz "select-signing-profile" tizen cli-config "profiles.path=$profiles"
-run_tz "list-signing-profile" tizen security-profiles list -n Moonlight
-        
+# The hybrid package and its service dependencies are deliberately unsigned.
+# Tizen.NET.Sdk automatic TPK signing is disabled in each service project;
+# the package roots are assembled into unsigned TPK containers below.
+
+
+
 workspace="$RUNNER_TEMP/tz-production-workspace"
 web_project="$workspace/MoonlightWeb"
 service_project="$workspace/AmbilightService/AmbilightService"
@@ -103,15 +123,10 @@ package_base_web() {
   cp -a "$web/." "$base_project/"
   rm -f "$base_project/tizen_web_project.yaml" "$base_project/css/style.css" "$base_project/main.js"
   rmdir "$base_project/css" 2>/dev/null || true
-  run_tz "sign-base-web-wgt-$name" expect "$RUNNER_TEMP/tizen-package-expect.exp" tizen package -t wgt -- "$base_project"
-  mapfile -t generated_wgts < <(find "$base_project" -maxdepth 1 -type f -name '*.wgt' -print | sort)
-  if (( ${#generated_wgts[@]} != 1 )); then
-    echo "::error::Expected exactly one base Web WGT in $base_project; found ${#generated_wgts[@]}."
-    printf '%s\\n' "${generated_wgts[@]}"
-    exit 1
-  fi
-  test -s "${generated_wgts[0]}"
-  cp "${generated_wgts[0]}" "$base_wgt"
+  # The base Web package is only an input to Tizen Core's hybrid packer.
+  # Create it as an unsigned ZIP; no WGT in this pipeline needs Tizen signatures.
+  (cd "$base_project" && zip -qr -X "$base_wgt" . -x '.*')
+  test -s "$base_wgt"
   unzip -tq "$base_wgt"
   if unzip -Z1 "$base_wgt" | grep -Fxq 'tizen_web_project.yaml' ||
      unzip -Z1 "$base_wgt" | grep -Fxq 'css/style.css' ||
@@ -142,7 +157,6 @@ csproj_file: AmbilightService.csproj
 profile: tv-samsung
 api_version: "5.0"
 build_type: $DOTNET_BUILD_CONFIGURATION
-signing_profile: Moonlight
 files:
   - AmbilightService.csproj
   - Program.cs
@@ -285,7 +299,6 @@ csproj_file: WmpService.csproj
 profile: tv-samsung
 api_version: "5.0"
 build_type: $DOTNET_BUILD_CONFIGURATION
-signing_profile: Moonlight
 files:
   - WmpService.csproj
   - Program.cs
@@ -317,7 +330,6 @@ csproj_file: TvAudioDiagnostics.csproj
 profile: tv-samsung
 api_version: "5.0"
 build_type: $DOTNET_BUILD_CONFIGURATION
-signing_profile: Moonlight
 files:
   - TvAudioDiagnostics.csproj
   - Program.cs
@@ -328,7 +340,7 @@ files:
 deps: []
 YAML
 
-run_tz "build-web-standalone" "$TIZEN_CORE_CLI" build -w "$web_project" -s Moonlight -b Release
+run_tz "build-web-standalone" "$TIZEN_CORE_CLI" build -w "$web_project" -b Release
 ambilight_dependency="$(realpath --relative-to="$web_project" "$service_project")"
 wmp_dependency="$(realpath --relative-to="$web_project" "$wmp_service_project")"
 diagnostics_dependency="$(realpath --relative-to="$web_project" "$diagnostics_service_project")"
@@ -378,31 +390,30 @@ echo "::endgroup::"
 # Build Ambilight first, explicitly, so the Tizen.NET workload is initialized before
 # the WMP project is evaluated. The dependency graph may otherwise schedule WMP
 # first; on a cold build that can make MSBuild fail to resolve Tizen.NET.Sdk/1.1.6.
-run_tz "build-ambilight-sdk-bootstrap" "$TIZEN_CORE_CLI" build -w "$service_project" -s Moonlight -b "$DOTNET_BUILD_CONFIGURATION"
+run_tz "build-ambilight-sdk-bootstrap" "$TIZEN_CORE_CLI" build -w "$service_project" -b "$DOTNET_BUILD_CONFIGURATION"
 verify_tizen_api5_restore "$service_project" "Ambilight service"
+build_unsigned_tpk "$service_project" "AmbilightService.csproj" "ambilight"
+service_tpk="$service_project/bin/$DOTNET_BUILD_CONFIGURATION/tizen50/ambilight-unsigned.tpk"
 
 run_tz "add-service-dependencies" "$TIZEN_CORE_CLI" add-deps "$web_project" -d "$ambilight_dependency,$wmp_dependency,$diagnostics_dependency"
-run_tz "build-hybrid" "$TIZEN_CORE_CLI" build -w "$web_project" -s Moonlight -b Release
+run_tz "build-hybrid" "$TIZEN_CORE_CLI" build -w "$web_project" -b Release
 
 # The hybrid Web build uses Release for its own configuration. Tizen Core may
 # consequently build WMP and diagnostics in Release despite their build_type.
 # Build the standalone TV diagnostics service independently of the WMP project.
-run_tz "build-tv-audio-diagnostics-service" "$TIZEN_CORE_CLI" build -w "$diagnostics_service_project" -s Moonlight -b "$DOTNET_BUILD_CONFIGURATION"
+run_tz "build-tv-audio-diagnostics-service" "$TIZEN_CORE_CLI" build -w "$diagnostics_service_project" -b "$DOTNET_BUILD_CONFIGURATION"
 verify_tizen_api5_restore "$diagnostics_service_project" "TV audio diagnostics service"
+build_unsigned_tpk "$diagnostics_service_project" "TvAudioDiagnostics.csproj" "diagnostics"
+diagnostics_tpk="$diagnostics_service_project/bin/$DOTNET_BUILD_CONFIGURATION/tizen50/diagnostics-unsigned.tpk"
 
 # Build WMP explicitly afterwards in the requested .NET configuration so the
 # TPK collected below always matches DOTNET_BUILD_CONFIGURATION.
-run_tz "build-wmp-service" "$TIZEN_CORE_CLI" build -w "$wmp_service_project" -s Moonlight -b "$DOTNET_BUILD_CONFIGURATION"
+run_tz "build-wmp-service" "$TIZEN_CORE_CLI" build -w "$wmp_service_project" -b "$DOTNET_BUILD_CONFIGURATION"
 verify_tizen_api5_restore "$wmp_service_project" "WMP service"
+build_unsigned_tpk "$wmp_service_project" "WmpService.csproj" "wmp"
+wmp_tpk="$wmp_service_project/bin/$DOTNET_BUILD_CONFIGURATION/tizen50/wmp-unsigned.tpk"
 
-# Collect the signed TPKs for the final hybrid pack from the selected .NET configuration.
-mapfile -t service_pkgs < <(find "$service_project/bin/$DOTNET_BUILD_CONFIGURATION/tizen50" -type f -name '*.tpk' -not -path '*/obj/*' | sort)
-if (( ${#service_pkgs[@]} != 1 )); then
-  echo "::error::Expected exactly one Ambilight Tizen 5.0 / API 5 service TPK; found ${#service_pkgs[@]}."
-  printf '%s\\n' "${service_pkgs[@]}"
-  exit 1
-fi
-service_tpk="${service_pkgs[0]}"
+# Collect the TPK dependencies for the final hybrid pack from the selected .NET configuration.
 test -s "$service_tpk"
 echo "Ambilight service TPK: $service_tpk"
 unzip -tq "$service_tpk"
@@ -414,13 +425,6 @@ if [[ "$stub_sha" != "f064b7f6eaa3affbc229433179889228cd205fb53226cbf104f8012c3e
 fi
 echo "Verified upstream libtzcapturec.so in Ambilight TPK: $stub_sha"
 
-mapfile -t wmp_pkgs < <(find "$wmp_service_project/bin/$DOTNET_BUILD_CONFIGURATION/tizen50" -type f -name '*.tpk' -not -path '*/obj/*' | sort)
-if (( ${#wmp_pkgs[@]} != 1 )); then
-  echo "::error::Expected exactly one WMP Tizen 5.0 / API 5 service TPK; found ${#wmp_pkgs[@]}."
-  printf '%s\\n' "${wmp_pkgs[@]}"
-  exit 1
-fi
-wmp_tpk="${wmp_pkgs[0]}"
 test -s "$wmp_tpk"
 unzip -tq "$wmp_tpk"
 python3 - "$wmp_tpk" "$DOTNET_BUILD_CONFIGURATION" <<'PY'
@@ -462,13 +466,6 @@ print("WMP Tizen Core dependency TPK payload and manifest verified.")
 PY
 echo "WMP service TPK: $wmp_tpk"
 
-mapfile -t diagnostics_pkgs < <(find "$diagnostics_service_project/bin/$DOTNET_BUILD_CONFIGURATION/tizen50" -type f -name '*.tpk' -not -path '*/obj/*' | sort)
-if (( ${#diagnostics_pkgs[@]} != 1 )); then
-  echo "::error::Expected exactly one TV diagnostics Tizen 5.0 / API 5 service TPK; found ${#diagnostics_pkgs[@]}."
-  printf '%s\\n' "${diagnostics_pkgs[@]}"
-  exit 1
-fi
-diagnostics_tpk="${diagnostics_pkgs[0]}"
 test -s "$diagnostics_tpk"
 unzip -tq "$diagnostics_tpk"
 python3 - "$diagnostics_tpk" "$DOTNET_BUILD_CONFIGURATION" <<'PY'
@@ -530,21 +527,25 @@ package_hybrid() {
   test -s "$draft"
   unzip -tq "$draft"
 
-  # 2. Expand the assembled package so the standard Tizen CLI can sign
-  #    the complete hybrid payload, including the embedded service TPK.
+  # 2. Expand the assembled package for final manifest normalization and audit.
   rm -rf "$project"
   mkdir -p "$project"
   unzip -q "$draft" -d "$project"
 
+  # Tizen Core signs the draft WGT with its default certificates even when
+  # the final package is intended to be unsigned. Remove those package-level
+  # signatures before any manifest normalization or final ZIP assembly.
+  rm -f "$project/author-signature.xml" "$project/signature1.xml" "$project/signature2.xml"
+
   # ForceGM is the sole variant-specific payload change. Apply its metadata
-  # after assembling the common hybrid package and before final WGT signing.
+  # after assembling the common hybrid package and before creating the final WGT.
   if [[ "$name" == *ForceGM* ]]; then
     add_forcegm_metadata "$project/res/wgt/config.xml"
   fi
 
   # Tizen Core's hybrid packer currently rewrites the Samsung-specific
   # web.service declaration into the W3C feature namespace. Restore the
-  # required Tizen namespace in the outer WGT config.xml before signing.
+  # required Tizen namespace in the outer WGT config.xml.
   python3 - "$project/config.xml" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
@@ -643,46 +644,19 @@ PY
   #    every referenced service application into this manifest.
   python3 scripts/normalize-hybrid-manifest.py "$project/tizen-manifest.xml" "$service_tpk" "$wmp_tpk" "$diagnostics_tpk"
 
-  # 4. Sign the already assembled hybrid project with the standard
-  #    Tizen package command. Prompts match the AC3 Dockerfile.
-  cat > "$RUNNER_TEMP/tizen-package-expect.exp" <<'EXPECT'
-set timeout -1
-log_user 1
-spawn {*}$argv
-expect {
-  -re {Author password:} { send -- "123456\r"; exp_continue }
-  "Yes: (Y), No: (N) ?" { send -- "N\r"; exp_continue }
-  eof
-}
-set status [wait]
-exit [lindex $status 3]
-EXPECT
-  chmod 600 "$RUNNER_TEMP/tizen-package-expect.exp"
-  expect "$RUNNER_TEMP/tizen-package-expect.exp" tizen package -t wgt -- "$project"
-
-  test -s "$project/Moonlight.wgt"
-  cp "$project/Moonlight.wgt" "$output"
-
+  # 4. Write the final WGT as a plain ZIP. Never invoke "tizen package":
+  #    it injects author-signature.xml and distributor signature files.
+  rm -f "$output"
+  (cd "$project" && zip -qr -X "$output" . -x '.*')
+  test -s "$output"
   unzip -tq "$output"
 
-  # Verify the XML signatures cryptographically using the certificates
-  # embedded in each signature, including all referenced package digests.
-  local signature_check="$RUNNER_TEMP/$name-signature-check"
+  local signature_check="$RUNNER_TEMP/$name-unsigned-package-check"
   rm -rf "$signature_check"
   mkdir -p "$signature_check"
   unzip -q "$output" -d "$signature_check"
 
-  author_certificate="$RUNNER_TEMP/author-signing-certificate.pem"
-  distributor_certificate="$RUNNER_TEMP/distributor-signing-certificate.pem"
-  openssl pkcs12 -legacy -in "/home/tizen/tizen-studio-data/keystore/author/Moonlight.p12" \
-    -clcerts -nokeys -passin pass:123456 -out "$author_certificate"
-  distributor_password="$(printf '%s' 'dGl6ZW5wa2NzMTJwYXNzZm9yZHNpZ25lcg==' | base64 -d)"
-  openssl pkcs12 -legacy -in "/home/tizen/tizen-studio/tools/certificate-generator/certificates/distributor/tizen-distributor-signer.p12" \
-    -clcerts -nokeys -passin "pass:$distributor_password" -out "$distributor_certificate"
-  python3 scripts/verify-tizen-xmlsig.py "$signature_check" \
-    "$author_certificate" "$distributor_certificate" "$RUNNER_TEMP/xml-c14n"
-
-  # 5. Validate the final signed WGT, not the unsigned tz pack output.
+  # 5. Validate the final unsigned WGT and its expanded service payloads.
   python3 - "$output" "$service_tpk" "$wmp_tpk" "$diagnostics_tpk" "$source" "$DOTNET_BUILD_CONFIGURATION" <<'PY'
 import sys
 import zipfile
@@ -695,7 +669,7 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
     names = set(package.namelist())
     pdb_files = sorted(name for name in names if name.lower().endswith(".pdb"))
     if configuration == "Release" and pdb_files:
-        raise SystemExit("Final signed Release hybrid WGT contains forbidden debug symbol files: " + ", ".join(pdb_files))
+        raise SystemExit("Final unsigned Release hybrid WGT contains forbidden debug symbol files: " + ", ".join(pdb_files))
     service_names = set(service.namelist())
     wmp_names = set(wmp.namelist())
     # Tizen Core's hybrid packer expands the referenced service TPK
@@ -720,7 +694,7 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
         missing_service = sorted(service_payload - names)
         if missing_service:
             raise SystemExit(
-                f"Final hybrid WGT is missing expanded {label} TPK files: "
+                f"Final unsigned hybrid WGT is missing expanded {label} TPK files: "
                 + ", ".join(missing_service)
             )
         changed_service = [
@@ -734,9 +708,12 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
             )
         embedded_service_count += len(service_payload)
 
+    forbidden_signatures = {"author-signature.xml", "signature1.xml", "signature2.xml"}
+    present_signatures = sorted(forbidden_signatures & names)
+    if present_signatures:
+        raise SystemExit("Unsigned WGT unexpectedly contains Tizen signatures: " + ", ".join(present_signatures))
     required = {
-        "config.xml", "tizen-manifest.xml", "author-signature.xml",
-        "signature1.xml", "bin/MoonlightAmbilight.dll", "res/libtzcapturec.so",
+        "config.xml", "tizen-manifest.xml", "bin/MoonlightAmbilight.dll", "res/libtzcapturec.so",
         "bin/MoonlightHost.dll", "res/lib/libmlengine_legacy.so",
         "res/lib/libmlengine_tizen10.so",
         "shared/res/WmpService.png",
@@ -752,7 +729,7 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
     }
     missing = sorted(required - names)
     if missing:
-        raise SystemExit("Final signed hybrid WGT missing: " + ", ".join(missing))
+        raise SystemExit("Final unsigned hybrid WGT missing: " + ", ".join(missing))
     duplicated_test_assets = sorted(
         "res/wgt/static/res/" + name
         for name in (
@@ -770,27 +747,6 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
             "Local-test assets must exist only in shared/res, not in the Web payload: "
             + ", ".join(duplicated_test_assets)
         )
-
-    ds = "{http://www.w3.org/2000/09/xmldsig#}"
-    for signature_name in ("author-signature.xml", "signature1.xml"):
-        try:
-            signature_root = ET.fromstring(package.read(signature_name))
-        except ET.ParseError as exc:
-            raise SystemExit(f"Invalid {signature_name}: {exc}")
-        signatures = list(signature_root.iter(ds + "Signature"))
-        if not signatures:
-            raise SystemExit(f"{signature_name} contains no XML Digital Signature")
-        for signature in signatures:
-            value = signature.find(".//" + ds + "SignatureValue")
-            refs = signature.findall(".//" + ds + "Reference")
-            if value is None or not (value.text or "").strip():
-                raise SystemExit(f"{signature_name} has an empty SignatureValue")
-            if not refs or any(
-                ref.find(ds + "DigestValue") is None or
-                not (ref.find(ds + "DigestValue").text or "").strip()
-                for ref in refs
-            ):
-                raise SystemExit(f"{signature_name} has missing reference digests")
 
     manifest = ET.fromstring(package.read("tizen-manifest.xml"))
     service_app_nodes = [
@@ -844,7 +800,7 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
     ):
         raise SystemExit("Final Ambilight service is missing background-network capability")
     if "bin/MoonlightAmbilight.dll" not in names or not package.read("bin/MoonlightAmbilight.dll"):
-        raise SystemExit("Final WGT is missing the Ambilight service assembly")
+        raise SystemExit("Final unsigned WGT is missing the Ambilight service assembly")
     wmp_app = service_apps["MoonLightS.WmpService"]
     expected_wmp = {
         "exec": "MoonlightHost.dll",
@@ -857,7 +813,7 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
         "taskmanage": "false",
     }
     if "bin/MoonlightHost.dll" not in names or not package.read("bin/MoonlightHost.dll"):
-        raise SystemExit("Final WGT is missing the WMP .NET service assembly")
+        raise SystemExit("Final unsigned WGT is missing the WMP .NET service assembly")
     for key, value in expected_wmp.items():
         if wmp_app.get(key) != value:
             raise SystemExit(f"Final WMP service manifest {key} must be {value!r}")
@@ -897,7 +853,7 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
         if item.is_file():
             member = "res/wgt/" + item.relative_to(source_path).as_posix()
             if member not in names or package.read(member) != item.read_bytes():
-                raise SystemExit("Moonlight Web payload changed or missing after signing: " + member)
+                raise SystemExit("Moonlight Web payload changed or missing in unsigned WGT: " + member)
 
     outer_config = ET.fromstring(package.read("config.xml"))
     web_config_payload = ET.fromstring(package.read("res/wgt/config.xml"))
@@ -953,13 +909,13 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
         )
 
 
-    print("Final signed hybrid WGT verified:")
+    print("Final unsigned hybrid WGT verified:")
     print(f"  Expanded Ambilight, WMP and TV audio diagnostics TPK payloads byte-for-byte preserved: {embedded_service_count} files.")
-    print("  Author and distributor XML signatures are present and structurally valid.")
+    print("  No author or distributor XML signature files are present.")
     print("  Moonlight Web payload and manifest are preserved; obsolete native splash assets are absent.")
 PY
 
-  # Validate the native engine from the final signed WGT.
+  # Validate the native engine from the final unsigned WGT.
   for engine_name in libmlengine_legacy.so libmlengine_tizen10.so; do
     local engine="$signature_check/res/lib/$engine_name"
   local elf_header="$RUNNER_TEMP/$name-engine-elf-header.txt"
@@ -999,7 +955,7 @@ if [[ -n "${BUILD_OUTPUT_NAME:-}" ]]; then
   cp "$RUNNER_TEMP/$BUILD_OUTPUT_NAME" "$RUNNER_TEMP/hybrid-output/$BUILD_OUTPUT_NAME"
 else
   # Build/package all shared components once, then create the two final
-  # variants. They diverge only in res/wgt/config.xml before final signing.
+  # variants. They diverge only in res/wgt/config.xml; both final WGTs remain unsigned.
   standard_name="Moonlight.wgt"
   forcegm_name="Moonlight-ForceGM.wgt"
   if [[ "$DOTNET_BUILD_CONFIGURATION" == "Debug" ]]; then

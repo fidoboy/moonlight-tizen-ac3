@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - build-env-v6
+      - canary
     paths:
       - 'docker/tizen-build-env/Dockerfile.v6'
       - 'docker/tizen-build-env/fetch-tizen50-sysroot.sh'

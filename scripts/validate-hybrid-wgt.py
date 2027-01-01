@@ -326,6 +326,13 @@ def main():
             base_entries = zip_entries(base, "Original Web WGT")
             hybrid_entries = zip_entries(hybrid, label)
 
+            forbidden_signatures = {"author-signature.xml", "signature1.xml", "signature2.xml"}
+            present_signatures = sorted(forbidden_signatures & set(hybrid_entries))
+            require(
+                not present_signatures,
+                f"{label}: unsigned WGT contains Tizen signature files: {present_signatures}",
+            )
+
             original_names = {name for name in base_entries if name not in SIGNATURE_FILES}
             embedded_names = {
                 name[len(WEB_PREFIX):] for name in hybrid_entries if name.startswith(WEB_PREFIX)

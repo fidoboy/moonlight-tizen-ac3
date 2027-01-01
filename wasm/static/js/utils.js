@@ -5,7 +5,265 @@
 function getSmartHubPreviewFileName(serverUid, appId) {
   var hostKey = String(serverUid == null ? 'host' : serverUid).replace(/[^A-Za-z0-9_-]/g, '_');
   var appKey = String(appId == null ? 'app' : appId).replace(/[^A-Za-z0-9_-]/g, '_');
-  return 'preview-v2-' + hostKey + '-' + appKey + '.jpg';
+  return 'boxart-v3-' + hostKey + '-' + appKey + '.jpg';
+}
+
+
+var BOX_ART_IMAGE_OPTIONS = {
+  aspectRatio: 43 / 55,
+  maxWidth: 430,
+  maxHeight: 550,
+  maxFileSize: 350 * 1024,
+  minQuality: 0.25,
+  qualityStep: 0.05,
+  scaleStep: 0.9,
+  minWidth: 100,
+  minHeight: 128
+};
+var boxArtWorker = null;
+var boxArtWorkerReadyPromise = null;
+var boxArtWorkerPending = null;
+var boxArtWorkerTaskSequence = 0;
+var boxArtProcessingQueue = Promise.resolve();
+var boxArtCacheGenerations = Object.create(null);
+
+function getBoxArtCacheGeneration(fileName) {
+  return boxArtCacheGenerations[fileName] || 0;
+}
+
+function advanceBoxArtCacheGeneration(fileName) {
+  boxArtCacheGenerations[fileName] = getBoxArtCacheGeneration(fileName) + 1;
+  return boxArtCacheGenerations[fileName];
+}
+
+function stopBoxArtWorker() {
+  if (boxArtWorker) {
+    try { boxArtWorker.terminate(); } catch (error) {}
+  }
+  boxArtWorker = null;
+  boxArtWorkerReadyPromise = null;
+  if (boxArtWorkerPending) {
+    var pending = boxArtWorkerPending;
+    boxArtWorkerPending = null;
+    clearTimeout(pending.timeout);
+    pending.resolve(null);
+  }
+}
+
+function getBoxArtWorker() {
+  if (boxArtWorkerReadyPromise) return boxArtWorkerReadyPromise;
+  if (typeof Worker !== 'function' ||
+      typeof OffscreenCanvas !== 'function' ||
+      typeof OffscreenCanvas.prototype.convertToBlob !== 'function' ||
+      typeof createImageBitmap !== 'function') {
+    return Promise.resolve(null);
+  }
+
+  boxArtWorkerReadyPromise = new Promise(function(resolve) {
+    var settled = false;
+    try {
+      var worker = new Worker('static/js/boxart-worker.js');
+      boxArtWorker = worker;
+      worker.onmessage = function(event) {
+        var message = event && event.data;
+        if (!message) return;
+        if (message.type === 'ready') {
+          if (settled) return;
+          settled = true;
+          if (message.supported === true) {
+            resolve(worker);
+          } else {
+            stopBoxArtWorker();
+            resolve(null);
+          }
+          return;
+        }
+        var pending = boxArtWorkerPending;
+        if (!pending || message.id !== pending.id) return;
+        boxArtWorkerPending = null;
+        clearTimeout(pending.timeout);
+        if (message.type === 'result' && message.blob) {
+          pending.resolve(message.blob);
+        } else {
+          pending.resolve(null);
+        }
+      };
+      worker.onerror = function(error) {
+        if (!settled) {
+          settled = true;
+          resolve(null);
+        }
+        console.warn('[boxart-worker] Worker unavailable; using the main-thread Canvas fallback:', error && error.message ? error.message : error);
+        stopBoxArtWorker();
+      };
+    } catch (error) {
+      settled = true;
+      boxArtWorker = null;
+      boxArtWorkerReadyPromise = null;
+      console.warn('[boxart-worker] Could not create image worker; using the main-thread Canvas fallback:', error.message);
+      resolve(null);
+    }
+  });
+  return boxArtWorkerReadyPromise;
+}
+
+function processBoxArtWithWorker(blob) {
+  return getBoxArtWorker().then(function(worker) {
+    if (!worker) return null;
+    return new Promise(function(resolve) {
+      var id = ++boxArtWorkerTaskSequence;
+      var timeout = setTimeout(function() {
+        if (!boxArtWorkerPending || boxArtWorkerPending.id !== id) return;
+        boxArtWorkerPending = null;
+        stopBoxArtWorker();
+        resolve(null);
+      }, 30000);
+      boxArtWorkerPending = { id: id, timeout: timeout, resolve: resolve };
+      try {
+        worker.postMessage({ type: 'process', id: id, blob: blob, options: BOX_ART_IMAGE_OPTIONS });
+      } catch (error) {
+        clearTimeout(timeout);
+        boxArtWorkerPending = null;
+        stopBoxArtWorker();
+        resolve(null);
+      }
+    });
+  }).catch(function() {
+    stopBoxArtWorker();
+    return null;
+  });
+}
+
+function dataUrlToImageBlob(dataUrl) {
+  var base64 = dataUrl.substring(dataUrl.indexOf(',') + 1);
+  var binary = atob(base64);
+  var bytes = new Uint8Array(binary.length);
+  for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: 'image/jpeg' });
+}
+
+function processBoxArtOnMainThread(blob, appId) {
+  return new Promise(function(resolve) {
+    var image = new Image();
+    var objectUrl = URL.createObjectURL(blob);
+    var completed = false;
+    function finish(result) {
+      if (completed) return;
+      completed = true;
+      try { URL.revokeObjectURL(objectUrl); } catch (error) {}
+      resolve(result || null);
+    }
+
+    image.onload = function() {
+      try {
+        var sourceWidth = image.naturalWidth || image.width;
+        var sourceHeight = image.naturalHeight || image.height;
+        if (!sourceWidth || !sourceHeight) {
+          finish(null);
+          return;
+        }
+
+        var sourceX = 0;
+        var sourceY = 0;
+        var sourceCropWidth = sourceWidth;
+        var sourceCropHeight = sourceHeight;
+        var sourceAspectRatio = sourceWidth / sourceHeight;
+        if (sourceAspectRatio > BOX_ART_IMAGE_OPTIONS.aspectRatio) {
+          sourceCropWidth = Math.round(sourceHeight * BOX_ART_IMAGE_OPTIONS.aspectRatio);
+          sourceX = Math.floor((sourceWidth - sourceCropWidth) / 2);
+        } else if (sourceAspectRatio < BOX_ART_IMAGE_OPTIONS.aspectRatio) {
+          sourceCropHeight = Math.round(sourceWidth / BOX_ART_IMAGE_OPTIONS.aspectRatio);
+          sourceY = Math.floor((sourceHeight - sourceCropHeight) / 2);
+        }
+
+        var scale = Math.min(
+          1,
+          BOX_ART_IMAGE_OPTIONS.maxWidth / sourceCropWidth,
+          BOX_ART_IMAGE_OPTIONS.maxHeight / sourceCropHeight
+        );
+        var width = Math.max(1, Math.round(sourceCropWidth * scale));
+        var height = Math.max(1, Math.round(sourceCropHeight * scale));
+        var canvas = document.createElement('canvas');
+        var context = canvas.getContext('2d');
+        if (!context) {
+          finish(null);
+          return;
+        }
+
+        while (true) {
+          canvas.width = width;
+          canvas.height = height;
+          context.drawImage(image, sourceX, sourceY, sourceCropWidth, sourceCropHeight, 0, 0, width, height);
+          for (var quality = 0.85; quality >= BOX_ART_IMAGE_OPTIONS.minQuality - 0.001; quality -= BOX_ART_IMAGE_OPTIONS.qualityStep) {
+            var jpegBlob = dataUrlToImageBlob(canvas.toDataURL('image/jpeg', quality));
+            if (jpegBlob.size <= BOX_ART_IMAGE_OPTIONS.maxFileSize) {
+              console.log('%c[utils.js, processBoxArtOnMainThread]', 'color: gray;', 'Created canonical JPEG for app ID ' + appId + ' (' + width + 'x' + height + ', ' + Math.round(jpegBlob.size / 1024) + ' KB, quality ' + quality.toFixed(2) + ').');
+              finish(jpegBlob);
+              return;
+            }
+          }
+          if (width <= BOX_ART_IMAGE_OPTIONS.minWidth || height <= BOX_ART_IMAGE_OPTIONS.minHeight) break;
+          width = Math.max(1, Math.round(width * BOX_ART_IMAGE_OPTIONS.scaleStep));
+          height = Math.max(1, Math.round(height * BOX_ART_IMAGE_OPTIONS.scaleStep));
+        }
+        console.warn('%c[utils.js, processBoxArtOnMainThread]', 'color: gray;', 'Could not fit canonical JPEG within the size limit for app ID ' + appId + '.');
+        finish(null);
+      } catch (error) {
+        console.warn('%c[utils.js, processBoxArtOnMainThread]', 'color: gray;', 'Canvas fallback failed for app ID ' + appId + ': ' + error.message);
+        finish(null);
+      }
+    };
+    image.onerror = function() {
+      console.warn('%c[utils.js, processBoxArtOnMainThread]', 'color: gray;', 'Could not decode original artwork for app ID ' + appId + '.');
+      finish(null);
+    };
+    image.src = objectUrl;
+  });
+}
+
+function processCanonicalBoxArtImage(blob, appId) {
+  var task = boxArtProcessingQueue.then(function() {
+    return processBoxArtWithWorker(blob).then(function(workerBlob) {
+      if (workerBlob) return workerBlob;
+      return processBoxArtOnMainThread(blob, appId);
+    });
+  });
+  boxArtProcessingQueue = task.then(function() {}, function() {});
+  return task;
+}
+
+function isSunshineDefaultBoxArt(blob) {
+  var expectedHash = 'd9164ebd069b5f735eb8efc557801778498da37f572ef70e3d35604739e6c613';
+  if (!window.crypto || !window.crypto.subtle || typeof window.crypto.subtle.digest !== 'function') {
+    return Promise.resolve(false);
+  }
+  return new Promise(function(resolve) {
+    var reader = new FileReader();
+    reader.onload = function() {
+      window.crypto.subtle.digest('SHA-256', reader.result).then(function(hashBuffer) {
+        var bytes = new Uint8Array(hashBuffer);
+        var hash = Array.prototype.map.call(bytes, function(byte) {
+          var hex = byte.toString(16);
+          return hex.length === 1 ? '0' + hex : hex;
+        }).join('');
+        resolve(hash === expectedHash);
+      }).catch(function() { resolve(false); });
+    };
+    reader.onerror = function() { resolve(false); };
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+function removeLegacyBoxArtFiles(hostname, serverUid, appId) {
+  var legacyPaths = [
+    'wgt-private/' + hostname + '/boxart-' + appId + '.png',
+    'documents/preview-v2-' +
+      String(serverUid == null ? 'host' : serverUid).replace(/[^A-Za-z0-9_-]/g, '_') + '-' +
+      String(appId == null ? 'app' : appId).replace(/[^A-Za-z0-9_-]/g, '_') + '.jpg'
+  ];
+  legacyPaths.forEach(function(path) {
+    try { tizen.filesystem.deleteFile(path); } catch (error) {}
+  });
 }
 
 function formatAddressForUrl(address) {
@@ -538,7 +796,7 @@ NvHTTP.prototype = {
 
         // Refresh the selected host's app list periodically only while the Apps
         // view is active. Host polling must not enumerate apps in Hosts mode.
-        if (this._pollCount++ % 10 === 1 &&
+        if (this._pollCount++ % 2 === 1 &&
             window.api === this && window._appsGridActive === true &&
             !this._backgroundAppListRefreshInProgress) {
           this._backgroundAppListRefreshInProgress = true;
@@ -1007,229 +1265,173 @@ NvHTTP.prototype = {
     return this.getAppListWithCacheFlush();
   },
 
-  // Returns original PNG box art for the main app grid and generates a neutral,
-  // age-appropriate 16:9 JPEG thumbnail for Smart Hub Preview. The thumbnail is
-  // saved in Documents so the background service can serve it over local HTTP.
-  getBoxArt: function(appId, forceRefresh) {
-    return new Promise(function(resolve, reject) {
-      // Store the original PNG box art in the private directory
-      var boxArtDir = 'wgt-private/' + this.hostname;
-      var boxArtFileName = 'boxart-' + appId + '.png';
+  // Return the original PNG immediately on a network miss. The canonical
+  // Moonlight-sized JPEG is generated asynchronously and shared with Smart Hub.
+  getBoxArt: function(appId, forceRefresh, lifecycle) {
+    var self = this;
+    var fileName = getSmartHubPreviewFileName(this.serverUid, appId);
+    var filePath = 'documents/' + fileName;
 
-      var self = this;
-      
-      var fetchBoxArt = function() {
-        // Fetch the new box art from the network
-        var boxArtUrl = self._baseUrlHttps + '/appasset?' + self._buildUidStr() + '&appid=' + appId + '&AssetType=2&AssetIdx=0';
-        var boxArtRequest = requiresNativeWmpApplicationBackend()
-          ? self._openUrlWithTimeout(boxArtUrl, self.ppkstr, null, true)
-          : sendMessage('openUrl', [boxArtUrl, self.ppkstr, true]);
+    return new Promise(function(resolve, reject) {
+      var processingStarted = false;
+      var processingFinished = false;
+      function startProcessing(clearPrevious) {
+        if (processingStarted) return;
+        processingStarted = true;
+        if (lifecycle && typeof lifecycle.onProcessingStart === 'function') {
+          try { lifecycle.onProcessingStart({ clearPrevious: clearPrevious === true }); }
+          catch (error) { console.warn('[utils.js, getBoxArt] Artwork-start callback failed:', error); }
+        }
+      }
+      function finishProcessing(saved) {
+        if (processingFinished) return;
+        processingFinished = true;
+        if (lifecycle && typeof lifecycle.onProcessingEnd === 'function') {
+          try { lifecycle.onProcessingEnd({ saved: saved === true }); }
+          catch (error) { console.warn('[utils.js, getBoxArt] Artwork-end callback failed:', error); }
+        }
+      }
+      function fetchOriginalPng() {
+        startProcessing(false);
+        var generation = getBoxArtCacheGeneration(fileName);
+        var boxArtUrl = self._baseUrlHttps + '/appasset?' + self._buildUidStr() +
+          '&appid=' + appId + '&AssetType=2&AssetIdx=0';
+        var boxArtRequest;
+        try {
+          boxArtRequest = requiresNativeWmpApplicationBackend()
+            ? self._openUrlWithTimeout(boxArtUrl, self.ppkstr, null, true)
+            : sendMessage('openUrl', [boxArtUrl, self.ppkstr, true]);
+        } catch (error) {
+          finishProcessing(false);
+          reject(error);
+          return;
+        }
+
         boxArtRequest.then(function(boxArtBuffer) {
           try {
             boxArtBuffer = validateBinaryHttpResponse(boxArtBuffer);
           } catch (validationError) {
+            finishProcessing(false);
             reject(validationError);
             return;
           }
-          // Convert the binary response into a Blob so it can be converted to a data URL
-          var blob = new Blob([boxArtBuffer], { type: 'image/png' });
+
+          var pngBlob = new Blob([boxArtBuffer], { type: 'image/png' });
           var reader = new FileReader();
-
-          // Convert the fetched PNG into a data URL for display and caching
-          reader.onloadend = function() {
-            var dataUrl = reader.result;
-            console.log('%c[utils.js, getBoxArt]', 'color: gray;', 'Caching network-fetched box art: ', appId);
-
-            // The original PNG must be cached successfully before this card is considered ready.
-            try {
-              tizen.filesystem.createDirectory(boxArtDir, true);
-              var fileHandleWrite = tizen.filesystem.openFile(boxArtDir + '/' + boxArtFileName, 'w');
-              try {
-                fileHandleWrite.writeData(boxArtBuffer);
-              } finally {
-                fileHandleWrite.close();
-              }
-              console.log('%c[utils.js, getBoxArt]', 'color: gray;', 'Saved original PNG box art: ' + boxArtFileName);
-            } catch (error) {
-              console.error('%c[utils.js, getBoxArt]', 'color: gray;', 'Error: Failed to cache original box art in ' + boxArtDir + ' for app ID ' + appId + ': ' + error.message);
-              reject(error);
+          reader.onload = function() {
+            if (typeof reader.result !== 'string' || !reader.result) {
+              finishProcessing(false);
+              reject(new Error('Could not read the downloaded PNG artwork.'));
+              return;
+            }
+            if (generation !== getBoxArtCacheGeneration(fileName)) {
+              finishProcessing(false);
+              reject(new Error('The artwork request was superseded by a newer refresh.'));
               return;
             }
 
-            // Generate and save the optimized JPEG preview box art asynchronously from network.
-            // The original PNG box art can be returned immediately without waiting for preview generation.
-            var previewPromise = self.generatePreviewImage(dataUrl, appId).then(function(previewDataUrl) {
-              var saved = previewDataUrl ? self.savePreviewImage(appId, previewDataUrl) : false;
-              setPreviewImageStatus(getSmartHubPreviewFileName(self.serverUid, appId), saved === true);
+            var defaultImagePromise = isSunshineDefaultBoxArt(pngBlob);
+            var previewPromise = self.generatePreviewImage(pngBlob, appId).then(function(jpegBlob) {
+              if (!jpegBlob) return false;
+              return defaultImagePromise.then(function(isDefault) {
+                if (isDefault || generation !== getBoxArtCacheGeneration(fileName)) return false;
+                return self.savePreviewImage(appId, jpegBlob, generation);
+              });
+            }).then(function(saved) {
+              setPreviewImageStatus(fileName, saved === true);
+              if (saved) removeLegacyBoxArtFiles(self.hostname, self.serverUid, appId);
+              finishProcessing(saved === true);
               return saved === true;
-            }, function(error) {
-              setPreviewImageStatus(getSmartHubPreviewFileName(self.serverUid, appId), false);
-              console.warn('%c[utils.js, getBoxArt]', 'color: gray;', 'Warning: Failed to generate Smart Hub Preview thumbnail from network for app ID ' + appId + ': ' + error);
+            }).catch(function(error) {
+              setPreviewImageStatus(fileName, false);
+              console.warn('%c[utils.js, getBoxArt]', 'color: gray;', 'Canonical JPEG generation failed for app ID ' + appId + ': ' + error.message);
+              finishProcessing(false);
               return false;
             });
 
-            if (!window.previewPromises) {
-              window.previewPromises = [];
-            }
+            if (!window.previewPromises) window.previewPromises = [];
             window.previewPromises.push(previewPromise);
 
-            resolve(dataUrl);
+            // The first network result remains the original PNG. Do not wait
+            // for Worker/Canvas processing or filesystem persistence.
+            resolve(reader.result);
           };
-
-          reader.readAsDataURL(blob);
+          reader.onerror = function() {
+            finishProcessing(false);
+            reject(new Error('Could not convert the downloaded PNG artwork for display.'));
+          };
+          reader.readAsDataURL(pngBlob);
         }, function(error) {
-          console.error('%c[utils.js, getBoxArt]', 'color: gray;', 'Error: Failed to retrieve original box art from network: ', error);
+          finishProcessing(false);
           reject(error);
         });
-      };
+      }
 
-      // Manual regeneration bypasses both local artwork caches for this host/app.
-      // Normal calls retain the existing cache-first behavior.
       if (forceRefresh === true) {
-        self.invalidateBoxArt(appId);
-        fetchBoxArt();
-        return;
-      }
-
-      // Try to load the cached original box art from private storage
-      try {
-        // Open the cached original PNG box art for reading
-        var fileHandleRead = tizen.filesystem.openFile(boxArtDir + '/' + boxArtFileName, 'r');
-        // Read the binary PNG data from the file (returns Blob)
-        var fileContentInBlob = fileHandleRead.readBlob();
-        // Close the file after the binary data has been read
-        fileHandleRead.close();
-        
-        // Guard against empty/corrupt cached files
-        if (!fileContentInBlob || fileContentInBlob.size === 0) {
-          throw new Error('Cached original box art file is empty.');
+        startProcessing(true);
+        try {
+          self.invalidateBoxArt(appId);
+        } catch (error) {
+          finishProcessing(false);
+          reject(error);
+          return;
         }
+      } else {
+        try {
+          var cachedFile = tizen.filesystem.openFile(filePath, 'r');
+          var cachedBlob = cachedFile.readBlob();
+          cachedFile.close();
+          if (!cachedBlob || cachedBlob.size === 0) throw new Error('Cached canonical JPEG is empty.');
 
-        var processBoxArt = function() {
-          var reader = new FileReader();
-          reader.onloadend = function() {
-            var dataUrl = reader.result;
-            console.log('%c[utils.js, getBoxArt]', 'color: gray;', 'Returning storage-cached box art: ', appId);
-
-            // Check whether an optimized Smart Hub Preview has already been cached
-            var previewFileName = getSmartHubPreviewFileName(self.serverUid, appId);
-            var previewFilePath = 'documents/' + previewFileName;
-
-            // Try to open the cached preview box art to determine whether it already exists
-            try {
-              // Open the cached preview file to check whether it already exists
-              var previewFileHandle = tizen.filesystem.openFile(previewFilePath, 'r');
-              previewFileHandle.close();
-              setPreviewImageStatus(previewFileName, true);
-
-              console.log('%c[utils.js, getBoxArt]', 'color: gray;', 'Smart Hub Preview box art file already cached: ' + previewFileName);
-              // The preview already exists, so no additional processing is required
-              resolve(dataUrl);
+          var cachedGeneration = getBoxArtCacheGeneration(fileName);
+          var cachedReader = new FileReader();
+          cachedReader.onload = function() {
+            if (cachedGeneration !== getBoxArtCacheGeneration(fileName)) {
+              reject(new Error('The cached artwork was invalidated while it was being read.'));
               return;
-            } catch (previewReadError) {
-              // The preview box art file does not exist, so generate it from the original box art
-              console.log('%c[utils.js, getBoxArt]', 'color: gray;', 'Smart Hub Preview box art file not found, generating: ' + previewFileName);
             }
-
-            // Generate and save the optimized JPEG preview box art asynchronously from storage.
-            // The original PNG box art can be returned immediately without waiting for preview generation.
-            var previewPromise = self.generatePreviewImage(dataUrl, appId).then(function(previewDataUrl) {
-              var saved = previewDataUrl ? self.savePreviewImage(appId, previewDataUrl) : false;
-              setPreviewImageStatus(getSmartHubPreviewFileName(self.serverUid, appId), saved === true);
-              return saved === true;
-            }, function(error) {
-              setPreviewImageStatus(getSmartHubPreviewFileName(self.serverUid, appId), false);
-              console.warn('%c[utils.js, getBoxArt]', 'color: gray;', 'Warning: Failed to generate Smart Hub Preview thumbnail from storage for app ID ' + appId + ': ' + error);
-              return false;
-            });
-
-            if (!window.previewPromises) {
-              window.previewPromises = [];
+            if (typeof cachedReader.result === 'string' && cachedReader.result) {
+              setPreviewImageStatus(fileName, true);
+              resolve(cachedReader.result);
+            } else {
+              setPreviewImageStatus(fileName, false);
+              try { tizen.filesystem.deleteFile(filePath); } catch (error) {}
+              fetchOriginalPng();
             }
-            window.previewPromises.push(previewPromise);
-
-            resolve(dataUrl);
           };
-          
-          // Ensure proper MIME type so the data URL is recognized as an image
-          var typedBlob = new Blob([fileContentInBlob], { type: 'image/png' });
-          reader.readAsDataURL(typedBlob);
-        };
-
-        // Sunshine's default box.png hash
-        var sunshineDefaultBoxArtHash = 'd9164ebd069b5f735eb8efc557801778498da37f572ef70e3d35604739e6c613';
-        
-        if (window.crypto && window.crypto.subtle && window.crypto.subtle.digest) {
-          var hashReader = new FileReader();
-          hashReader.onloadend = function() {
-            var buffer = hashReader.result;
-            window.crypto.subtle.digest('SHA-256', buffer).then(function(hashBuffer) {
-              var hashArray = Array.from(new Uint8Array(hashBuffer));
-              var hashHex = hashArray.map(function(b) { 
-                var hex = b.toString(16);
-                return hex.length === 1 ? '0' + hex : hex;
-              }).join('');
-              
-              if (hashHex === sunshineDefaultBoxArtHash) {
-                console.log('%c[utils.js, getBoxArt]', 'color: gray;', 'Detected Sunshine default box art. Forcing redownload for app ID ' + appId);
-                try {
-                  tizen.filesystem.deleteFile(boxArtDir + '/' + boxArtFileName);
-                } catch(error) {
-                  console.error('%c[utils.js, getBoxArt]', 'color: gray;', 'Error: Failed to delete original box art file ' + boxArtFileName + ': ' + error.message);
-                }
-                var previewFileName = getSmartHubPreviewFileName(self.serverUid, appId);
-                try {
-                  tizen.filesystem.deleteFile('documents/' + previewFileName);
-                } catch(error) {
-                  console.warn('%c[utils.js, getBoxArt]', 'color: gray;', 'Warning: Failed to delete cached preview box art file ' + previewFileName + ': ' + error.message);
-                }
-                fetchBoxArt();
-              } else {
-                processBoxArt();
-              }
-            }).catch(function(err) {
-              console.warn('%c[utils.js, getBoxArt]', 'color: gray;', 'Warning: Hash computation failed, proceeding with cached file', err);
-              processBoxArt();
-            });
+          cachedReader.onerror = function() {
+            setPreviewImageStatus(fileName, false);
+            try { tizen.filesystem.deleteFile(filePath); } catch (error) {}
+            fetchOriginalPng();
           };
-          hashReader.readAsArrayBuffer(fileContentInBlob);
-        } else {
-          // If crypto.subtle is not available, just process the cached file
-          processBoxArt();
+          cachedReader.readAsDataURL(new Blob([cachedBlob], { type: 'image/jpeg' }));
+          return;
+        } catch (cacheError) {
+          // No canonical JPEG exists yet; fetch the source PNG and build it once.
+          setPreviewImageStatus(fileName, false);
+          startProcessing(false);
         }
-
-      } catch (readError) {
-        // The original PNG box art is not available locally, so fetch it from the host
-        console.warn('%c[utils.js, getBoxArt]', 'color: gray;', 'Warning: Could not read cached box art from internal storage!', readError.message);
-        fetchBoxArt();
       }
-    }.bind(this));
+
+      fetchOriginalPng();
+    });
   },
 
-  // Remove one app's original and Smart Hub Preview artwork when validation fails.
-  // The next app-list load will fetch the original image again from the host.
+  // Remove one app's original and Smart Hub Preview artwork.
   invalidateBoxArt: function(appId) {
-    var boxArtPath = 'wgt-private/' + this.hostname + '/boxart-' + appId + '.png';
-    var previewFileName = getSmartHubPreviewFileName(this.serverUid, appId);
-    var previewPath = 'documents/' + previewFileName;
-
-    try {
-      tizen.filesystem.deleteFile(boxArtPath);
-      console.log('%c[utils.js, invalidateBoxArt]', 'color: gray;', 'Removed invalid cached box art: ' + boxArtPath);
-    } catch (error) {
-      console.warn('%c[utils.js, invalidateBoxArt]', 'color: gray;', 'Could not remove cached box art ' + boxArtPath + ': ' + error.message);
-    }
-
-    try {
-      tizen.filesystem.deleteFile(previewPath);
-      console.log('%c[utils.js, invalidateBoxArt]', 'color: gray;', 'Removed associated Preview image: ' + previewPath);
-    } catch (error) {
-      // The Preview file may not exist or may already have been removed.
-    }
-
-    if (window.previewImageStatus) {
-      setPreviewImageStatus(previewFileName, false);
-    }
+    var fileName = getSmartHubPreviewFileName(this.serverUid, appId);
+    advanceBoxArtCacheGeneration(fileName);
+    var paths = [
+      'documents/' + fileName,
+      'wgt-private/' + this.hostname + '/boxart-' + appId + '.png',
+      'documents/preview-v2-' +
+        String(this.serverUid == null ? 'host' : this.serverUid).replace(/[^A-Za-z0-9_-]/g, '_') + '-' +
+        String(appId == null ? 'app' : appId).replace(/[^A-Za-z0-9_-]/g, '_') + '.jpg'
+    ];
+    paths.forEach(function(path) {
+      try { tizen.filesystem.deleteFile(path); } catch (error) {}
+    });
+    setPreviewImageStatus(fileName, false);
   },
 
   // Clears cached box art and preview images from local storage.
@@ -1263,7 +1465,7 @@ NvHTTP.prototype = {
               if (files[i] && typeof files[i] === 'string') {
                 var filename = files[i];
                 // Check if the filename matches the patterns for cached preview box art images
-                if ((filename.startsWith('boxart-') && filename.endsWith('.png')) || (filename.startsWith('preview-') && filename.endsWith('.jpg'))) {
+                if ((filename.startsWith('boxart-') && (filename.endsWith('.png') || filename.endsWith('.jpg'))) || (filename.startsWith('preview-') && filename.endsWith('.jpg'))) {
                   try {
                     // Delete the matching cached preview box art files from public storage
                     tizen.filesystem.deleteFile(previewBoxArtDir + '/' + filename);
@@ -1288,174 +1490,45 @@ NvHTTP.prototype = {
     }.bind(this));
   },
 
-  // Generates a 2:3 JPEG preview image from the original box art.
-  // The image is progressively compressed and resized until it fits within the
-  // maximum file size allowed for Smart Hub Preview, while preserving a minimum
-  // image size for small source images.
-  generatePreviewImage: function(dataUrl, appId) {
-    return new Promise(function(resolve) {
-      var MAX_FILE_SIZE = 350 * 1024;
-      var MIN_QUALITY = 0.25;
-      var QUALITY_STEP = 0.05;
-      var SCALE_STEP = 0.9;
-      var MIN_SCALE_WIDTH = 100;
-      var MIN_SCALE_HEIGHT = 100;
-      var TARGET_ASPECT_RATIO = 2 / 3;
-
-      // Create an image element to decode the original box art
-      var image = new Image();
-
-      // Process the decoded image once it has finished loading
-      image.onload = function() {
-        var processingStartedAt = window.performance && typeof window.performance.now === 'function'
-          ? window.performance.now() : Date.now();
-        var getProcessingDuration = function() {
-          var now = window.performance && typeof window.performance.now === 'function'
-            ? window.performance.now() : Date.now();
-          return Number((now - processingStartedAt).toFixed(2));
-        };
-        try {
-          // Get the source image dimensions
-          var sourceWidth = image.naturalWidth || image.width;
-          var sourceHeight = image.naturalHeight || image.height;
-
-          // Ensure the image has valid dimensions before processing
-          if (!sourceWidth || !sourceHeight) {
-            console.error('%c[utils.js, generatePreviewImage]', 'color: gray;', 'Invalid image dimensions for app ID ' + appId + ' (processingMs=' + getProcessingDuration() + ').');
-            resolve(null);
-            return;
-          }
-
-          // Center-crop the original box art to the required 2:3 tile ratio.
-          var sourceX = 0;
-          var sourceY = 0;
-          var sourceCropWidth = sourceWidth;
-          var sourceCropHeight = sourceHeight;
-          var sourceAspectRatio = sourceWidth / sourceHeight;
-
-          if (sourceAspectRatio > TARGET_ASPECT_RATIO) {
-            sourceCropWidth = Math.round(sourceHeight * TARGET_ASPECT_RATIO);
-            sourceX = Math.floor((sourceWidth - sourceCropWidth) / 2);
-          } else if (sourceAspectRatio < TARGET_ASPECT_RATIO) {
-            sourceCropHeight = Math.round(sourceWidth / TARGET_ASPECT_RATIO);
-            sourceY = Math.floor((sourceHeight - sourceCropHeight) / 2);
-          }
-
-          var width = sourceCropWidth;
-          var height = sourceCropHeight;
-
-          // Create a canvas used to resize and convert the box art to JPEG
-          var canvas = document.createElement('canvas');
-          var context = canvas.getContext('2d');
-
-          if (!context) {
-            console.error('%c[utils.js, generatePreviewImage]', 'color: gray;', 'Unable to create canvas context for app ID ' + appId + ' (processingMs=' + getProcessingDuration() + ').');
-            resolve(null);
-            return;
-          }
-
-          // Try progressively smaller images until the file size limit is met
-          while (true) {
-            canvas.width = width;
-            canvas.height = height;
-
-            // Draw the centered 2:3 source crop at the current output dimensions
-            context.drawImage(image, sourceX, sourceY, sourceCropWidth, sourceCropHeight, 0, 0, width, height);
-
-            // Try reducing JPEG quality before reducing the image dimensions
-            var quality = 0.85;
-
-            // Try progressively lower quality levels until the file size limit is met
-            while (quality >= MIN_QUALITY) {
-              var jpegDataUrl = canvas.toDataURL('image/jpeg', quality);
-              var base64Data = jpegDataUrl.split(',')[1];
-              var fileSize = Math.floor(base64Data.length * 3 / 4); // Base64 represents 3 bytes per 4 characters
-
-              // Return the first image that meets the file size limit
-              if (fileSize <= MAX_FILE_SIZE) {
-                console.log('%c[utils.js, generatePreviewImage]', 'color: gray;', 'Created preview image for app ID ' +
-                appId + ': ' + Math.round(fileSize / 1024) + ' KB (' + width + 'x' + height + ', 2:3, quality ' + quality.toFixed(2) + ', processingMs=' + getProcessingDuration() + ')');
-                resolve(jpegDataUrl);
-                return;
-              }
-
-              // Lower the JPEG quality before attempting to reduce the image dimensions
-              quality -= QUALITY_STEP;
-            }
-
-            // Stop shrinking once the minimum scaling dimensions have been reached.
-            // The current dimensions have already been tested at all supported
-            // quality levels before exiting.
-            if (width <= MIN_SCALE_WIDTH || height <= MIN_SCALE_HEIGHT) {
-              break;
-            }
-
-            // Quality reduction was not enough, so reduce the dimensions and try again
-            width = Math.round(width * SCALE_STEP);
-            height = Math.round(height * SCALE_STEP);
-          }
-
-          console.error('%c[utils.js, generatePreviewImage]', 'color: gray;', 'Error: Unable to create preview image within the size limit for app ID ' + appId + ' (processingMs=' + getProcessingDuration() + ').');
-          resolve(null);
-        } catch (error) {
-          console.error('%c[utils.js, generatePreviewImage]', 'color: gray;', 'Error: Failed to generate preview image for app ID ' + appId + ' after ' + getProcessingDuration() + ' ms: ' + error.message);
-          resolve(null);
-        }
-      };
-
-      // Handle failures when the original box art cannot be decoded
-      image.onerror = function() {
-        console.error('%c[utils.js, generatePreviewImage]', 'color: gray;', 'Error: Failed to decode box art for app ID ' + appId);
-        resolve(null);
-      };
-
-      // Start loading the original box art from the provided data URL
-      image.src = dataUrl;
-    });
+  // Process one source PNG into the canonical 43:55 JPEG used by both consumers.
+  // Modern TVs use a dedicated Worker + OffscreenCanvas; Tizen 5 falls back to
+  // the existing DOM Canvas path without delaying the first PNG presentation.
+  generatePreviewImage: function(blob, appId) {
+    return processCanonicalBoxArtImage(blob, appId);
   },
 
-  // Saves the generated JPEG preview image to the public documents directory.
-  // The data URL is converted to binary data before being written to local storage.
-  savePreviewImage: function(appId, previewDataUrl) {
-    var saveStartedAt = window.performance && typeof window.performance.now === 'function'
-      ? window.performance.now() : Date.now();
-    var getSaveDuration = function() {
-      var now = window.performance && typeof window.performance.now === 'function'
-        ? window.performance.now() : Date.now();
-      return Number((now - saveStartedAt).toFixed(2));
-    };
-    try {
-      // Build the filename and path used by the local HTTP server
-      var filename = getSmartHubPreviewFileName(this.serverUid, appId);
-      var filePath = 'documents/' + filename;
-
-      // Extract the Base64 payload from the data URL and convert it to binary data
-      var base64Payload = previewDataUrl.split(',')[1];
-      var binaryStr = atob(base64Payload);
-      var bytes = new Uint8Array(binaryStr.length);
-
-      // Convert the binary string into a byte array for the Tizen file API
-      for (var i = 0; i < binaryStr.length; i++) {
-        bytes[i] = binaryStr.charCodeAt(i);
-      }
-
-      // Open the preview file for writing
-      var fileHandle = tizen.filesystem.openFile(filePath, 'w');
-
-      try {
-        // Write the JPEG data to local storage
-        fileHandle.writeData(bytes);
-      } finally {
-        // Always close the file handle, even if writing fails
-        fileHandle.close();
-      }
-
-      console.log('%c[utils.js, savePreviewImage]', 'color: gray;', 'Saved preview image: ' + filePath + ' (' + Math.round(bytes.length / 1024) + ' KB, saveMs=' + getSaveDuration() + ')');
-      return true;
-    } catch (error) {
-      console.warn('%c[utils.js, savePreviewImage]', 'color: gray;', 'Warning: Failed to save preview image after ' + getSaveDuration() + ' ms: ' + error.message);
-      return false;
-    }
+  savePreviewImage: function(appId, jpegBlob, generation) {
+    var self = this;
+    var fileName = getSmartHubPreviewFileName(this.serverUid, appId);
+    var filePath = 'documents/' + fileName;
+    return new Promise(function(resolve) {
+      var reader = new FileReader();
+      reader.onload = function() {
+        if (generation !== getBoxArtCacheGeneration(fileName)) {
+          resolve(false);
+          return;
+        }
+        try {
+          var bytes = new Uint8Array(reader.result);
+          var fileHandle = tizen.filesystem.openFile(filePath, 'w');
+          try {
+            fileHandle.writeData(bytes);
+          } finally {
+            fileHandle.close();
+          }
+          console.log('%c[utils.js, savePreviewImage]', 'color: gray;', 'Saved canonical JPEG: ' + filePath + ' (' + Math.round(bytes.length / 1024) + ' KB).');
+          resolve(true);
+        } catch (error) {
+          console.warn('%c[utils.js, savePreviewImage]', 'color: gray;', 'Could not save canonical JPEG ' + filePath + ': ' + error.message);
+          resolve(false);
+        }
+      };
+      reader.onerror = function() {
+        console.warn('%c[utils.js, savePreviewImage]', 'color: gray;', 'Could not read canonical JPEG Blob for app ID ' + appId + '.');
+        resolve(false);
+      };
+      reader.readAsArrayBuffer(jpegBlob);
+    });
   },
 
   launchApp: function(appId, mode, sops, rikey, rikeyid, enableHdr, localAudio, surroundAudioInfo, gamepadMask, continuousAudio) {

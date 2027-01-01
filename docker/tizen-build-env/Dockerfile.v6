@@ -3,6 +3,12 @@
 FROM ghcr.io/fidoboy/moonlight-tizen-build-env:6.1-v5
 
 USER root
+
+# The hybrid packaging pipeline no longer uses Tizen's certificate generator.
+# Remove the copy inherited from v5 as well as any legacy version marker.
+RUN set -euo pipefail \
+    && rm -rf "$TIZEN_STUDIO/tools/certificate-generator" \
+    && rm -f /home/tizen/.certificate-generator-version
 COPY docker/tizen-build-env/fetch-tizen50-sysroot.sh /opt/tizen-build/fetch-tizen50-sysroot.sh
 RUN chmod 0755 /opt/tizen-build/fetch-tizen50-sysroot.sh \
     && /opt/tizen-build/fetch-tizen50-sysroot.sh /opt/wmp-tizen50-deps \
@@ -45,8 +51,8 @@ RUN set -euo pipefail \
          fi; \
        done \
     && for tool in g++ ar ranlib nm objdump strip; do test -x "$compiler_bin/${compiler_prefix}$tool"; done \
-    && printf 'export WMP_TIZEN10_SYSROOT=%q\\n' "$rootstrap" > /home/tizen/.wmp-tizen10-env \
-    && printf 'export WMP_TIZEN10_CC=%q\\n' "$compiler" >> /home/tizen/.wmp-tizen10-env \
+    && printf 'export WMP_TIZEN10_SYSROOT=%q\n' "$rootstrap" > /home/tizen/.wmp-tizen10-env \
+    && printf 'export WMP_TIZEN10_CC=%q\n' "$compiler" >> /home/tizen/.wmp-tizen10-env \
     && chmod 0644 /home/tizen/.wmp-tizen10-env \
     && "$compiler" --version | head -n 1 \
     && echo "Tizen 10 ARM rootstrap: $rootstrap" \
@@ -64,15 +70,14 @@ WORKDIR /workspace
 # Tizen 5.0 and Tizen 10 build inputs.
 RUN set -euo pipefail \
     && legacy_tool_bin=/opt/wmp-tizen-deps/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin \
-    && for tool in gcc g++ ar ranlib nm objdump strip; do \
-         if [[ "$tool" == gcc ]]; then test -x "$legacy_tool_bin/arm-linux-gnueabi-gcc"; \
-         else test -n "$(find /opt/wmp-tizen-deps/toolchain -type f -name "arm-linux-gnueabi-$tool" -perm -u+x -print -quit)"; fi; \
+    && for tool in gcc ar ranlib objdump; do \
+         path="$legacy_tool_bin/arm-linux-gnueabi-$tool"; \
+         if [[ ! -x "$path" ]]; then echo "V6 validation failed: legacy tool $path is missing or not executable" >&2; exit 1; fi; \
+         echo "V6 validation OK: legacy tool $tool"; \
        done \
-    && bash -lc 'source /home/tizen/.wmp-tizen10-env; bin="$(dirname "$WMP_TIZEN10_CC")"; prefix="$(basename "$WMP_TIZEN10_CC")"; prefix="${prefix%gcc}"; for tool in g++ ar ranlib nm objdump strip; do test -x "$bin/${prefix}$tool"; done' \
-    && test -s /opt/wmp-tizen-deps/sysroot/usr/include/stdio.h \
-    && test -s /opt/wmp-tizen50-deps/sysroot/usr/include/stdio.h \
-    && test -s /opt/wmp-backport-deps/arm-static/lib/libcrypto.a \
-    && test -s /opt/wmp-backport-deps/arm-static/lib/libssl.a \
-    && test -s /opt/wmp-backport-deps/arm-static/lib/libcurl.a \
-    && test -s /home/tizen/.wmp-tizen10-env \
+    && bash -lc 'set -e; source /home/tizen/.wmp-tizen10-env; echo "V6 validation: WMP_TIZEN10_CC=$WMP_TIZEN10_CC"; bin="$(dirname "$WMP_TIZEN10_CC")"; prefix="$(basename "$WMP_TIZEN10_CC")"; prefix="${prefix%gcc}"; for tool in g++ ar ranlib nm objdump strip; do path="$bin/${prefix}$tool"; if [[ ! -x "$path" ]]; then echo "V6 validation failed: Tizen 10 tool $path is missing or not executable" >&2; exit 1; fi; echo "V6 validation OK: Tizen 10 tool $tool"; done' \
+    && for path in /opt/wmp-tizen-deps/sysroot/usr/include/stdio.h /opt/wmp-tizen50-deps/sysroot/usr/include/stdio.h /opt/wmp-backport-deps/arm-static/lib/libcrypto.a /opt/wmp-backport-deps/arm-static/lib/libssl.a /opt/wmp-backport-deps/arm-static/lib/libcurl.a /home/tizen/.wmp-tizen10-env; do \
+         if [[ ! -s "$path" ]]; then echo "V6 validation failed: required file $path is missing or empty" >&2; exit 1; fi; \
+         echo "V6 validation OK: $path"; \
+       done \
     && echo "v6 build inputs verified"

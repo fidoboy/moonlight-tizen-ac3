@@ -34,11 +34,30 @@ This repository is an **independently maintained project derived from** [Brightc
 >
 > The complete path has been tested with Vibeshine and also with experimental Sunshine host, and Moonlight Tizen on a Samsung TV, including AC-3 and E-AC-3 in default and High Quality audio modes. Results depend on the connected TV and audio equipment.
 
+## 📸 Screenshots
+<table>
+  <tr>
+    <td width="50%"><img src="res/screenshots/moonlight-stream.jpg" alt="Moonlight started a stream with the stats panel visible"><br><sub>Started a stream with the stats panel visible. Some stats graphs and gauges are optional and may not always be available to all hosts</sub></td>
+    <td width="50%"><img src="res/screenshots/moonlight-apps.jpg" alt="View of the list of applications available on a host"><br><sub>View of the list of applications available on a host</sub></td>
+  </tr>
+  <tr>
+    <td><img src="res/screenshots/moonlight-hosts.jpg" alt="View of the list of available hosts, showing their detected statuses"><br><sub>View of the list of available hosts, showing their detected statuses</sub></td>
+    <td><img src="res/screenshots/moonlight-stream-transition.jpg" alt="Moonlight starting a new streaming session"><br><sub>A stream is starting in the TV</sub></td>
+  </tr>
+  <tr>
+    <td><img src="res/screenshots/moonlight-stream-menu.jpg" alt="The streaming menu, which can be accessed using the Play/Pause button on the TV remote or a special button on the gamepad"><br><sub>The streaming menu, which can be accessed using the Play/Pause button on the TV remote or a special button on the gamepad</sub></td>
+    <td><img src="res/screenshots/moonlight-gamepad.jpg" alt="Dialog box for testing the gamepad's functionality."><br><sub>Dialog box for testing the gamepad's functionality.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="res/screenshots/moonlight-audio.jpg" alt="Local Audio Test Dialog, to verify that the 5.1 surround sound system is working properly with the current Moonlight settings"><br><sub>Local Audio Test Dialog, to verify that the 5.1 surround sound system is working properly with the current Moonlight settings</sub></td>
+    <td><img src="res/screenshots/moonlight-settings.jpg" alt="A view of the Moonlight interface settings, where users can change the color scheme and other aspects to suit their preferences"><br><sub>A view of the Moonlight interface settings, where users can change the color scheme and other aspects to suit their preferences</sub></td>
+  </tr>
+</table>
 
-![Moonlight Tizen](res/moonlight-tizen-screenshot.png)
+<sub>Taken in on a computer running Ubuntu, which runs the same Moonlight app as the TV.</sub>
 
 
-### Other improvements in this project
+## ✨ Other improvements in this project
 
 - **Faster Smart Hub app launching:** games and applications can now be launched directly from their Smart Hub shortcuts without loading Moonlight's full interface, significantly reducing startup time. Launching Moonlight from its own app icon retains the normal startup flow.
 - **Streaming configuration summary bar:** the Hosts and Apps screens show the current Moonlight streaming configuration at a glance, including resolution, frame rate, bitrate, HDR, video codec, Dolby audio, channel layout, and Game Mode.
@@ -53,7 +72,6 @@ This repository is an **independently maintained project derived from** [Brightc
 
 - **Settings and input refinements:** improves optical-output settings, their disabled-state presentation and remote navigation, with related keyboard/input refinements.
 
----
 
 ## ⚙️ Prerequisites
 

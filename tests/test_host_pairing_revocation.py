@@ -94,14 +94,17 @@ class HostPairingRevocationTests(unittest.TestCase):
         self.assertIn("disabled: !host.online || !host.paired,", refresh_option)
         self.assertNotIn("disabled: !host.online,", refresh_option)
 
-    def test_existing_indicator_renders_unpaired_as_lock_and_offline_as_power_off(self):
+    def test_host_status_indicator_uses_wifi_warning_and_lock_symbols(self):
         start = PLATFORM.index("function updateHostStatusIndicator(host)")
         end = PLATFORM.index("function beginBackgroundPollingOfHost", start)
         indicator = PLATFORM[start:end]
-        self.assertIn("if (!host.online)", indicator)
-        self.assertIn("indicator.textContent = 'power_off';", indicator)
-        self.assertIn("} else if (!host.paired) {", indicator)
+        self.assertIn("indicator.textContent = 'warning';", indicator)
         self.assertIn("indicator.textContent = 'lock';", indicator)
+        self.assertIn("indicator.textContent = 'wifi';", indicator)
+        self.assertIn("host-container-disconnected", indicator)
+        self.assertIn("host-center-icon--connected", indicator)
+        self.assertIn("host-center-icon--disconnected", indicator)
+        self.assertIn("host-center-icon--unpaired", indicator)
 
     def test_pairing_never_uses_previously_saved_credentials(self):
         start = UTILS.index("pair: function(randomNumber)")

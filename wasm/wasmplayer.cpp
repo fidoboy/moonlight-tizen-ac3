@@ -46,6 +46,8 @@ using TimeStamp = samsung::wasm::Seconds;
 static constexpr TimeStamp kFrameTimeMargin = 0.5ms;
 static constexpr TimeStamp kPacingSpinTime = 1ms;
 static constexpr TimeStamp kTimeWindow = 1s;
+// Number of queued frames that makes frame pacing catch up instead of waiting
+static constexpr int kPacingBacklogLimit = 2;
 static constexpr uint32_t kSampleRate = 48000;
 
 static std::atomic<uint32_t> s_TvAudioDiagnosticsSessionToken{0};
@@ -424,6 +426,7 @@ static std::chrono::time_point<std::chrono::steady_clock> s_lastTime;
 
 static bool s_hasFirstFrame = false;
 static bool s_FramePacingEnabled = false;
+static bool s_PacingCatchUp = false;
 
 static uint32_t total_bytes = 0;
 static int m_LastFrameNumber = 0;
@@ -1873,6 +1876,7 @@ int MoonlightInstance::VidDecSetup(int videoFormat, int width, int height, int r
 
   // Set the frame pacing flag based on instance configuration
   s_FramePacingEnabled = g_Instance->m_FramePacingEnabled;
+  s_PacingCatchUp = false;
 
   // Preallocate space for the performance stats string
   s_StatString.resize(1000);
@@ -2185,6 +2189,14 @@ int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
   if (s_FramePacingEnabled) {
     // Calculate the time elapsed since the first frame
     TimeStamp fromStart = now - s_firstAppend;
+    // Frames received while the video track was being opened are all queued at once. Pacing
+    // them at the frame rate would keep that delay for a long time, so submit them without
+    // waiting until the queue is empty.
+    const int pendingFrames = LiGetPendingVideoFrames();
+    s_PacingCatchUp = pendingFrames >= kPacingBacklogLimit || (s_PacingCatchUp && pendingFrames > 0);
+    if (s_PacingCatchUp) {
+      s_ptsDiff = fromStart - s_pktPts;
+    }
     // Wait until the packet timestamp is within the frame time margin
     while (s_pktPts > fromStart - s_ptsDiff + kFrameTimeMargin) {
       // Calculate the remaining wait time until the packet timestamp is within the frame time margin

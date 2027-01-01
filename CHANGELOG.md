@@ -2,6 +2,15 @@
 
 All notable changes to the independently maintained fidoboy Moonlight Tizen fork are recorded here.
 
+## v2.1.4
+
+### Added
+- **Host status icons:** The host status icons are now displayed in color on each card.
+
+### Changed
+- **Faster loading app list:** The system for retrieving and processing app cover art on the host has been modified to make it faster. This is especially important when there are many apps on a single host. The local cache is now shared by the main application and the SmartHub preview card service. Now it also displays a spinner while the poster is being processed.
+- **EMSS frame pacing:** Prevented a backlog of video frames accumulated during stream startup from being replayed at the normal pacing rate, allowing playback to catch up before regular frame pacing resumes. Based on the contribution in [PR #308](https://github.com/fidoboy/moonlight-tizen-ac3/pull/308) by [@MaomaoADHD](https://github.com/MaomaoADHD).
+
 ## v2.1.3
 
 ### Added

@@ -57,3 +57,6 @@ dir.stamp
 /ffmpeg/install/
 /ffmpeg-arm-build/
 /ffmpeg-arm-install/
+
+# Generated UI screenshot output
+/artifacts/ui-screenshots/

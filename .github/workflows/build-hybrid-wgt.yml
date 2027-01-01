@@ -397,6 +397,7 @@ jobs:
             -v "$GITHUB_WORKSPACE:/workspace" \
             -v "$RUNNER_TEMP:/runner-temp" \
             -w /workspace \
+            -e HOME=/home/tizen \
             -e RUNNER_TEMP=/runner-temp -e NUGET_PACKAGES=/runner-temp/nuget/packages \
             -e GITHUB_SHA="$GITHUB_SHA" \
             -e BASE_WGT_NAME="$BASE_WGT_NAME" \
@@ -414,6 +415,11 @@ jobs:
         shell: bash
         run: |
           set +e
+          if [[ -s "$RUNNER_TEMP/tizen-diagnostics.log" ]]; then
+            echo "::group::Tizen build diagnostics"
+            cat "$RUNNER_TEMP/tizen-diagnostics.log"
+            echo "::endgroup::"
+          fi
           find "$RUNNER_TEMP" "$HOME" -type f \
             \( -path '*/cli/logs/cli.log' -o -name 'tizen-core.log' -o -name 'tz.log' \) \
             -print 2>/dev/null | while IFS= read -r log; do
