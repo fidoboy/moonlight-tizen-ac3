@@ -999,21 +999,21 @@ try {
           } else if (type === 'host') {
             const title = 'Host processing latency (ms)';
             ctx.fillText(title, 4, 9);
-            // Correlated deterministic traces: close together near the bottom,
-            // with occasional short-lived divergence in the minimum and maximum.
-            const hostNoise = (index, salt) => {
-              let value = (Math.imul(index + 1, 374761393) +
-                Math.imul(salt + 1, 668265263)) >>> 0;
-              value = Math.imul(value ^ (value >>> 13), 1274126177) >>> 0;
-              return (value ^ (value >>> 16)) / 0x100000000;
+            // Keep the normal traces almost flat and tightly grouped. Three
+            // consecutive samples model a brief maximum-latency excursion.
+            const hostNoise = (index) => {
+              let value = Math.imul(index + 1, 1664525) + 1013904223;
+              value >>>= 0;
+              value = Math.imul(value ^ (value >>> 15), 2246822519) >>> 0;
+              return (value ^ (value >>> 13)) / 0x100000000;
             };
             const hostSamples = Array.from({ length: 60 }, (_, index) => {
-              const minimum = 1.7 + hostNoise(index, 1) * 1.1;
-              const transient = [12, 27, 44, 53].includes(index);
-              const spread = transient ? 1.4 + hostNoise(index, 2) * 1.2 :
-                0.45 + hostNoise(index, 2) * 0.55;
-              const maximum = minimum + spread;
-              const average = minimum + spread * (0.42 + hostNoise(index, 3) * 0.16);
+              const baseline = 1.45 + Math.sin(index / 10) * 0.09 +
+                Math.sin(index / 23) * 0.05 + hostNoise(index) * 0.05;
+              const excursion = index >= 25 && index <= 27 ? 5.4 : 0;
+              const minimum = baseline;
+              const average = baseline + 0.10;
+              const maximum = baseline + 0.22 + excursion;
               return { minimum, maximum, average };
             });
             const series = [
@@ -1181,10 +1181,12 @@ try {
 
         const encryptionSlot = document.createElement('div');
         encryptionSlot.className = 'performance-stats-encryption-slot';
-        encryptionSlot.style.height = '1.3em';
-        encryptionSlot.style.minHeight = '1.3em';
-        encryptionSlot.style.marginTop = '12px';
-        encryptionSlot.style.overflow = 'hidden';
+        encryptionSlot.style.height = 'auto';
+        encryptionSlot.style.minHeight = '24px';
+        encryptionSlot.style.marginTop = '8px';
+        encryptionSlot.style.overflow = 'visible';
+        encryptionSlot.style.display = 'flex';
+        encryptionSlot.style.alignItems = 'center';
         const encryption = document.createElement('div');
         encryption.id = 'performanceStatsEncryptionStatus';
         encryption.className = 'stream-encryption-status performance-stats-encryption-status';
