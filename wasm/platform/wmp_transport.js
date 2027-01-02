@@ -1984,6 +1984,8 @@
   var mouseEmulationEnabled = false;
   var mouseEmulationStick = 'right';
   var selectHoldAction = 'menu';
+  var guideShortcut = 0; // mask of W3C standard gamepad button indices, 0 = disabled
+  var guideShortcutHidden = Object.create(null);
   var mouseEmulationActive = false;
   var mouseEmulationOwner = null;
   var mouseEmulationTimer = null;
@@ -2122,6 +2124,7 @@
     delete selectHoldTriggered[index];
     delete startHoldTriggered[index];
     delete startHoldSuppress[index];
+    delete guideShortcutHidden[index];
   }
 
   function resetGamepadShortcutState() {
@@ -2214,6 +2217,31 @@
     if (nextButtons.middle !== mouseButtonsState.middle) sendMouseButton(1, nextButtons.middle);
     if (nextButtons.right !== mouseButtonsState.right) sendMouseButton(2, nextButtons.right);
     mouseButtonsState = nextButtons;
+  }
+
+  // Replace the configured combination with a held Guide button (index 16). Its buttons
+  // stay hidden from the host until each one is released; other controls are untouched.
+  function applyGuideShortcut(index, buttons) {
+    if (!guideShortcut) return buttons;
+    var pressed = 0;
+    for (var i = 0; i < buttons.length && i < 18; i++) {
+      if (Number(buttons[i]) > 0.5) pressed |= 1 << i;
+    }
+    var guideHeld = (pressed & guideShortcut) === guideShortcut;
+    var hidden = guideHeld ? guideShortcut : (guideShortcutHidden[index] || 0) & pressed;
+    guideShortcutHidden[index] = hidden;
+    if (!hidden) return buttons;
+    var result = buttons.map(function(value, i) { return hidden & (1 << i) ? 0 : value; });
+    if (guideHeld) {
+      while (result.length < 17) result.push(0);
+      result[16] = 1;
+      // Select taking part in the shortcut is not a Select press.
+      if (guideShortcut & (1 << 8) && selectHoldTimers[index] !== undefined) {
+        global.clearTimeout(selectHoldTimers[index]);
+        delete selectHoldTimers[index];
+      }
+    }
+    return result;
   }
 
   function handleGamepadShortcuts(index, buttons, state) {
@@ -2318,7 +2346,7 @@
     lastSentGamepadTriggers[index] = undefined;
     if (browserGamepadInputActive() && !streamMenuInputBlocked) {
       sendGamepadArrival(index, nativeGamepadMask, controllerType(detail.id),
-        supportedButtons(Number(detail.buttonCount) || 0) | (selectHoldAction === 'guide' ? 0x0400 : 0),
+        supportedButtons(Number(detail.buttonCount) || 0) | (selectHoldAction === 'guide' ? 0x0400 : 0) | (guideShortcut ? 0x0400 : 0),
         Number(detail.buttonCount) > 7 ? 1 : 0);
     }
   }
@@ -2376,6 +2404,14 @@
     if (gamepadNeutralRequired[index]) {
       if (!isNeutralGamepadState(flags, buttons, normalizedAxes)) return;
       delete gamepadNeutralRequired[index];
+    }
+
+    if (guideShortcut) {
+      buttons = applyGuideShortcut(index, buttons);
+      flags = 0;
+      for (var j = 0; j < buttons.length && j < map.length; j++) {
+        if (Number(buttons[j]) > 0.5) flags |= map[j];
+      }
     }
 
     var dz=typeof global.getGamepadDeadzoneSettings==='function'?global.getGamepadDeadzoneSettings():{left:0,right:0};
@@ -3054,6 +3090,7 @@
       mouseEmulationStick = parameters && parameters.mouseEmulationStick === 'left' ? 'left' : 'right';
       selectHoldAction = parameters && (parameters.selectHoldAction === 'guide' || parameters.selectHoldAction === 'none')
         ? parameters.selectHoldAction : 'menu';
+      guideShortcut = Number(parameters && parameters.guideShortcut) || 0;
       mouseEmulationActive = false;
       mouseEmulationOwner = null;
       mouseButtonsState = {left: false, middle: false, right: false};
@@ -3064,6 +3101,7 @@
         });
       }
       delete requestParameters.selectHoldAction; // handled locally by the WebApp input router
+      delete requestParameters.guideShortcut; // handled locally by the WebApp input router
       requestParameters.debugMode = global.DEBUG_MODE === true;
       requestParameters.sessionId = Number(parameters && parameters.sessionId) || (fallbackStatsSessionId = fallbackStatsSessionId >= 2147483646 ? 1 : fallbackStatsSessionId + 1);
       // Every WMP stream must remain alive after its worker terminates so the

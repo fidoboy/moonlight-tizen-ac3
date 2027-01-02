@@ -1102,6 +1102,7 @@ var wasPairingCanceled = false; // Flag indicating whether the current pairing p
 var isGamepadActive = false; // Flag indicating whether the gamepad input is active, initial value is false
 var isGamepadTestDialogOpen = false;
 var gamepadTestDialogState = null;
+var guideShortcutDialogState = null;
 var isClickPrevented = false; // Flag indicating whether the click event should be prevented, initial value is false
 var resFpsWarning = false; // Flag indicating whether the video resolution and frame rate warning message has shown, initial value is false
 var bitrateWarning = false; // Flag indicating whether the video bitrate warning message has shown, initial value is false
@@ -1266,7 +1267,7 @@ function initializeGamepadNavigationInput() {
 
   Controller.startWatching();
   window.addEventListener('gamepadinputchanged', (e) => {
-    if (isGamepadTestDialogOpen) return;
+    if (isGamepadTestDialogOpen || guideShortcutDialogState) return;
     isGamepadActive = true;
     const gamepadIndex = e.detail.gamepadIndex;
     const changes = e.detail.changes;
@@ -1422,6 +1423,7 @@ function attachListeners() {
       normalizeSelectHoldAction(persistedPreferences.selectHoldAction, persistedPreferences.selectHoldStreamMenu),
       false
     );
+    setGuideShortcut(storedGuideShortcut(persistedPreferences), false);
 
     // Normal initialization reaches this point only after the HTML launch
     // presentation has completed. The localized loading message appears once hosts are ready.
@@ -1469,6 +1471,7 @@ function attachListeners() {
   $('.mouseEmulationStickMenu li').on('click', saveMouseEmulationStick);
   $('#leftStickDeadzoneSlider, #rightStickDeadzoneSlider').on('input', saveGamepadDeadzone);
   $('.selectHoldActionMenu li').on('click', saveSelectHoldAction);
+  $('.guideShortcutMenu li').on('click', saveGuideShortcut);
   $('#flipABfaceButtonsSwitch').on('click', saveFlipABfaceButtons);
   $('#flipXYfaceButtonsSwitch').on('click', saveFlipXYfaceButtons);
   $('.audioBackendMenu li').on('click', saveAudioPlaybackMode);
@@ -1530,6 +1533,7 @@ function attachListeners() {
   registerMenu('selectLocalAudioTestCodec', Views.SelectLocalAudioTestCodecMenu, true);
   registerMenu('selectMouseEmulationStick', Views.SelectMouseEmulationStickMenu);
   registerMenu('selectHoldAction', Views.SelectHoldActionMenu);
+  registerMenu('selectGuideShortcut', Views.SelectGuideShortcutMenu);
   registerMenu('selectDolbyChannelLayout', Views.SelectDolbyChannelLayoutMenu);
   registerMenu('selectAudioJitter', Views.SelectAudioJitterMenu);
   registerMenu('selectLeftStickDeadzone', Views.SelectLeftStickDeadzoneMenu);
@@ -1547,10 +1551,14 @@ function attachListeners() {
   window.addEventListener('gamepadconnected', updateGamepadTestButtonVisibility);
   window.addEventListener('gamepaddisconnected', updateGamepadTestButtonVisibility);
   window.addEventListener('gamepadinputchanged', handleGamepadTestInput);
+  window.addEventListener('gamepadinputchanged', handleGuideShortcutInput);
   window.addEventListener('gamepadinputcleared', (e) => {
     const gamepadIndex = e.detail.gamepadIndex;
     if (gamepadTestDialogState && gamepadTestDialogState.gamepadIndex === gamepadIndex) {
       closeGamepadTestDialog();
+    }
+    if (guideShortcutDialogState && guideShortcutDialogState.gamepadIndex === gamepadIndex) {
+      closeGuideShortcutDialog();
     }
     updateGamepadTestButtonVisibility();
     stopGamepadRepeat(gamepadIndex);
@@ -4473,6 +4481,116 @@ function closeGamepadTestDialog() {
     mark(returnFocusElement);
     focusElement(returnFocusElement);
   }
+}
+
+// Record the gamepad combination that holds Guide. Any set of buttons can be used: the largest
+// set held together is saved once every button is released. The dialog closes without saving
+// with the TV remote's Back key, or after ten seconds without a press.
+function guideShortcutDialog() {
+  if (guideShortcutDialogState) return;
+  var gamepad = getConnectedGamepadForTest();
+  if (!gamepad) {
+    snackbarLog('Connect a gamepad first.');
+    return;
+  }
+  var overlay = $('<div>', { id: 'guideShortcutOverlay', class: 'dialog-overlay' }).appendTo('#popup-layer');
+  var dialog = $('<dialog>', { id: 'guideShortcutDialog', class: 'mdl-dialog' }).appendTo(overlay);
+  $('<h3>', { class: 'mdl-dialog__title', text: t('Guide button shortcut') }).appendTo(dialog);
+  var content = $('<div>', { class: 'mdl-dialog__content' }).appendTo(dialog);
+  $('<p>', {
+    text: t('Hold all the buttons you want to use together, then release them. To cancel, press Back on the TV remote or wait ten seconds.')
+  }).appendTo(content);
+  var status = $('<p>', { id: 'guideShortcutStatus', text: '\u2026' }).appendTo(content);
+  if (!dialog[0].showModal) dialogPolyfill.registerDialog(dialog[0]);
+
+  var state = guideShortcutDialogState = {
+    overlay: overlay[0],
+    dialog: dialog[0],
+    status: status[0],
+    gamepadIndex: gamepad.index,
+    pressed: 0,
+    recorded: 0,
+    // The button that opened this dialog must be released before recording starts.
+    ready: false,
+    timeout: null
+  };
+  gamepad.buttons.forEach(function(button, index) {
+    if (button.pressed || button.value > 0.5) state.pressed |= 1 << index;
+  });
+  state.pressed &= GUIDE_SHORTCUT_BUTTONS_MASK;
+  state.ready = state.pressed === 0;
+  state.blockKeyboard = function(event) {
+    var keyName = String(event.key || event.code || '').toLowerCase();
+    var keyCode = event.keyCode || event.which;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type === 'keydown' && !event.repeat &&
+        (keyName === 'xf86back' || keyName === 'browserback' || (typeof tvKey !== 'undefined' &&
+          (keyCode === tvKey.KEY_RETURN || keyCode === tvKey.KEY_BACK)))) {
+      closeGuideShortcutDialog();
+    }
+  };
+  document.addEventListener('keydown', state.blockKeyboard, true);
+  document.addEventListener('keyup', state.blockKeyboard, true);
+  isDialogOpen = true;
+  restartGuideShortcutTimeout(state);
+  fadeInUiElement(overlay, 'flex');
+  showUiDialog(dialog[0]);
+}
+
+function restartGuideShortcutTimeout(state) {
+  window.clearTimeout(state.timeout);
+  state.timeout = window.setTimeout(closeGuideShortcutDialog, 10000);
+}
+
+function handleGuideShortcutInput(event) {
+  var state = guideShortcutDialogState;
+  if (!state || !event.detail || event.detail.gamepadIndex !== state.gamepadIndex) return;
+
+  event.detail.changes.forEach(function(change) {
+    var bit = 1 << change.index;
+    if (change.type !== 'button' || change.index > 17 || !(bit & GUIDE_SHORTCUT_BUTTONS_MASK)) return;
+    var pressed = change.pressed || change.value > 0.5;
+    if (pressed === !!(state.pressed & bit)) return;
+    state.pressed = pressed ? state.pressed | bit : state.pressed & ~bit;
+    restartGuideShortcutTimeout(state);
+    if (!state.ready) {
+      state.ready = state.pressed === 0;
+    } else if (pressed && countGuideShortcutButtons(state.pressed) >= countGuideShortcutButtons(state.recorded)) {
+      state.recorded = state.pressed;
+      state.status.textContent = formatGuideShortcut(state.recorded);
+    }
+  });
+
+  if (!state.recorded || state.pressed) return;
+  if (!normalizeGuideShortcut(state.recorded)) {
+    state.recorded = 0;
+    state.status.textContent = t('This combination already quits the stream. Choose another one.');
+    return;
+  }
+  setGuideShortcut(state.recorded, true);
+  closeGuideShortcutDialog();
+}
+
+function countGuideShortcutButtons(mask) {
+  var count = 0;
+  for (; mask; mask &= mask - 1) count++;
+  return count;
+}
+
+function closeGuideShortcutDialog() {
+  var state = guideShortcutDialogState;
+  if (!state) return;
+  guideShortcutDialogState = null;
+  window.clearTimeout(state.timeout);
+  document.removeEventListener('keydown', state.blockKeyboard, true);
+  document.removeEventListener('keyup', state.blockKeyboard, true);
+  closeUiDialog(state.dialog);
+  fadeOutUiElement($(state.overlay), function() {
+    $(state.overlay).remove();
+  });
+  isDialogOpen = false;
+  focusElement('selectGuideShortcut');
 }
 
 // Show a lightweight host-to-TV network test and its final report.
@@ -8814,6 +8932,7 @@ function startGame(host, appID, appDetails, startupContext) {
       '\n Rumble feedback: ' + rumbleFeedback + 
       '\n Mouse emulation: ' + mouseEmulation + 
       '\n Select long-press action: ' + selectHoldAction +
+      '\n Guide button shortcut: ' + streamSettings.guideShortcut +
       '\n Flip A/B face buttons: ' + flipABfaceButtons + 
       '\n Flip X/Y face buttons: ' + flipXYfaceButtons + 
       '\n Audio backend: ' + audioBackend + 
@@ -8993,7 +9112,7 @@ function startGame(host, appID, appDetails, startupContext) {
             streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
             hostUsageStats,
             streamSettings.leftStickDeadzone, streamSettings.rightStickDeadzone, videoSync,
-            streamSettings.legacyMode, streamSettings.videoWindowPriority
+            streamSettings.legacyMode, streamSettings.videoWindowPriority, streamSettings.guideShortcut
           ]);
         }, async function(failedResumeApp) {
           await abortPreparedNativeService();
@@ -9077,7 +9196,7 @@ function startGame(host, appID, appDetails, startupContext) {
           streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
           hostUsageStats,
           streamSettings.leftStickDeadzone, streamSettings.rightStickDeadzone, videoSync,
-          streamSettings.legacyMode, streamSettings.videoWindowPriority
+          streamSettings.legacyMode, streamSettings.videoWindowPriority, streamSettings.guideShortcut
         ]);
       }, async function(failedLaunchApp) {
         await abortPreparedNativeService();
@@ -10422,6 +10541,7 @@ function saveLanguagePreference() {
         normalizeSelectHoldAction(persistedPreferences.selectHoldAction, persistedPreferences.selectHoldStreamMenu),
         false
       );
+      setGuideShortcut(storedGuideShortcut(persistedPreferences), false);
     }).catch((error) => {
       console.warn('%c[index.js, saveLanguagePreference]', 'color: green;', 'Warning: failed to apply language: ' + error);
     });
@@ -11515,7 +11635,9 @@ function updateMouseEmulationStickVisibility(enabled) {
 }
 
 function normalizeSelectHoldAction(value, legacyValue) {
-  if (value === 'menu' || value === 'guide' || value === 'none') return value;
+  if (value === 'menu' || value === 'none') return value;
+  // Guide is now chosen in the Guide button shortcut setting, see storedGuideShortcut().
+  if (value === 'guide') return 'menu';
   if (legacyValue == null) return 'menu';
   return legacyValue === true || legacyValue === 'true' || legacyValue === 1
     ? 'menu' : 'none';
@@ -11530,6 +11652,58 @@ function setSelectHoldAction(value, persist) {
 
 function saveSelectHoldAction() {
   setSelectHoldAction($(this).data('value'), true);
+}
+
+// The Guide shortcut is stored as a mask of W3C standard gamepad button indices, 0 = disabled,
+// or as 'select' when holding Select for one second sends Guide.
+// Index 16 is Guide itself and is never part of a combination.
+var GUIDE_SHORTCUT_BUTTON_NAMES = [
+  'A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Select', 'Start', 'L3', 'R3',
+  'D-Pad \u2191', 'D-Pad \u2193', 'D-Pad \u2190', 'D-Pad \u2192', null, 'Share'
+];
+var GUIDE_SHORTCUT_BUTTONS_MASK = 0x2FFFF;
+// Select + Start + LB + RB always quits the stream.
+var STOP_STREAM_BUTTONS_MASK = (1 << 4) | (1 << 5) | (1 << 8) | (1 << 9);
+
+function normalizeGuideShortcut(value) {
+  if (value === 'select') return value;
+  var mask = Number(value);
+  if (!isFinite(mask) || mask !== Math.floor(mask) || mask < 0 || mask > GUIDE_SHORTCUT_BUTTONS_MASK ||
+      (mask & ~GUIDE_SHORTCUT_BUTTONS_MASK) ||
+      (mask & STOP_STREAM_BUTTONS_MASK) === STOP_STREAM_BUTTONS_MASK) return 0;
+  return mask;
+}
+
+// Guide used to be one of the Select long-press actions: keep that choice.
+function storedGuideShortcut(stored) {
+  if (stored.guideShortcut == null && stored.selectHoldAction === 'guide') return 'select';
+  return normalizeGuideShortcut(stored.guideShortcut);
+}
+
+function formatGuideShortcut(mask) {
+  if (mask === 'select') return t('Select (hold for one second)');
+  return GUIDE_SHORTCUT_BUTTON_NAMES.filter(function(name, index) {
+    return name && (mask & (1 << index));
+  }).join(' + ');
+}
+
+function setGuideShortcut(value, persist) {
+  var mask = normalizeGuideShortcut(value);
+  $('#selectGuideShortcut').text(mask ? formatGuideShortcut(mask) : t('Disabled'))
+    .attr('data-value', mask).data('value', mask);
+  // Select cannot open the menu while it is used for Guide.
+  document.getElementById('selectHoldActionOption').style.display = mask === 'select' ? 'none' : '';
+  if (persist) storeData('guideShortcut', mask, null);
+  return mask;
+}
+
+function saveGuideShortcut() {
+  var value = $(this).data('value');
+  if (value === 'custom') {
+    guideShortcutDialog();
+  } else {
+    setGuideShortcut(value, true);
+  }
 }
 
 function saveFlipABfaceButtons() {
@@ -12430,6 +12604,7 @@ function restoreDefaultsSettingsValues() {
   const defaultSelectHoldAction = 'menu';
   setSelectHoldAction(defaultSelectHoldAction, false);
   storeData('selectHoldAction', defaultSelectHoldAction, null);
+  setGuideShortcut(0, true);
 
   const defaultStreamTransitionBackground = true;
   streamTransitionBackgroundEnabled = defaultStreamTransitionBackground;
@@ -13160,7 +13335,7 @@ var configSummaryRevision = 0;
 // This list only controls configuration-summary refreshes; it is not a preference-loading list.
 var CONFIG_SUMMARY_PREFERENCE_KEYS = [
   'resolution', 'frameRate', 'bitrate', 'framePacing', 'optimizeGames',
-  'rumbleFeedback', 'mouseEmulation', 'mouseEmulationStick', 'selectHoldAction', 'flipABfaceButtons',
+  'rumbleFeedback', 'mouseEmulation', 'mouseEmulationStick', 'selectHoldAction', 'guideShortcut', 'flipABfaceButtons',
   'flipXYfaceButtons', 'audioPlaybackMode', 'audioConfig', 'ac3AudioMode', 'audioSync',
   'audioJitter', 'playHostAudio', 'decryptHostAudio', 'videoCodec',
   'hdrMode', 'fullRange', 'gameMode', 'legacyMode', 'disableWarnings', 'performanceStats', 'hostUsageStats',
@@ -13232,7 +13407,7 @@ function readStreamingSettingsSnapshot() {
       framePacing: true, optimizeGames: true, rumbleFeedback: true,
       mouseEmulation: false, mouseEmulationStick: 'right',
       leftStickDeadzone: 0, rightStickDeadzone: 0,
-      selectHoldAction: 'menu', flipABfaceButtons: false,
+      selectHoldAction: 'menu', guideShortcut: 0, flipABfaceButtons: false,
       flipXYfaceButtons: false, audioPlaybackMode: 'EMSS_OPUS_HARDWARE', audioConfig: 'Stereo',
       ac3AudioMode: false, audioSync: false, audioJitter: 100,
       playHostAudio: false, decryptHostAudio: false, videoCodec: 'H264',
@@ -13248,6 +13423,7 @@ function readStreamingSettingsSnapshot() {
       colorTheme: COLOR_THEME_DEFAULT, quitAppAfterDisconnect: false, showConfigSummaryBar: 'bottom',
       ambilightEnabled: false, ambilightWledIp: null, ambilightCaptureBackend: 'video_plane'
     };
+    defaults.guideShortcut = storedGuideShortcut(stored);
     if (stored.selectHoldAction == null) {
       defaults.selectHoldAction = stored.selectHoldStreamMenu == null
         ? 'menu'
@@ -13281,6 +13457,7 @@ function readStreamingSettingsSnapshot() {
     return persistDefaults.then(function() {
     var values = Object.assign({}, defaults, stored);
     values.selectHoldAction = normalizeSelectHoldAction(values.selectHoldAction, values.selectHoldStreamMenu);
+    values.guideShortcut = normalizeGuideShortcut(values.guideShortcut);
     values.leftStickDeadzone=normalizeGamepadDeadzone(values.leftStickDeadzone);values.rightStickDeadzone=normalizeGamepadDeadzone(values.rightStickDeadzone);
     setGamepadDeadzoneSetting('left',values.leftStickDeadzone,false);setGamepadDeadzoneSetting('right',values.rightStickDeadzone,false);
     ambilightPreferences.ambilightEnabled = values.ambilightEnabled === true ||
@@ -13349,7 +13526,8 @@ function readStreamingSettingsSnapshot() {
       mouseEmulationStick: values.mouseEmulationStick === 'left' ? 'left' : 'right',
       leftStickDeadzone: values.leftStickDeadzone,
       rightStickDeadzone: values.rightStickDeadzone,
-      selectHoldAction: values.selectHoldAction === 'guide' ? 2 : (values.selectHoldAction === 'none' ? 0 : 1),
+      selectHoldAction: values.guideShortcut === 'select' ? 2 : (values.selectHoldAction === 'none' ? 0 : 1),
+      guideShortcut: values.guideShortcut === 'select' ? 0 : values.guideShortcut,
       flipABfaceButtons: boolValue(values.flipABfaceButtons, false) ? 1 : 0,
       flipXYfaceButtons: boolValue(values.flipXYfaceButtons, false) ? 1 : 0,
       dolbyEnabled: ac3Enabled,
@@ -13701,7 +13879,11 @@ function loadUserDataCb() {
     persistedPreferences.selectHoldAction, persistedPreferences.selectHoldStreamMenu
   );
   setSelectHoldAction(savedSelectHoldAction, false);
-  if (persistedPreferences.selectHoldAction == null) {
+  setGuideShortcut(storedGuideShortcut(persistedPreferences), false);
+  if (persistedPreferences.selectHoldAction === 'guide') {
+    storeData('guideShortcut', storedGuideShortcut(persistedPreferences), null);
+  }
+  if (persistedPreferences.selectHoldAction !== savedSelectHoldAction) {
     storeData('selectHoldAction', savedSelectHoldAction, null);
   }
 

@@ -537,7 +537,7 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
   int selectHoldAction, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId,
    std::string hardwareMetricsUrl, std::string hardwareMetricsPpk, bool hardwareMetricsSupported,
-   bool hostUsageStatsEnabled, int leftStickDeadzonePercent, int rightStickDeadzonePercent) {
+   bool hostUsageStatsEnabled, int leftStickDeadzonePercent, int rightStickDeadzonePercent, int guideShortcut) {
   
   // Do not overlap a new Common C start with a previous connection whose
   // termination callback has not yet initiated teardown.
@@ -747,7 +747,7 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   memcpy(m_StreamConfig.remoteInputAesIv, &rikeyiv, sizeof(rikeyiv));
 
   // Manage gamepad input states based on selected settings
-  HandleGamepadInputState(rumbleFeedback, mouseEmulation, mouseEmulationStick == "left", selectHoldAction, flipABfaceButtons, flipXYfaceButtons, leftStickDeadzonePercent, rightStickDeadzonePercent);
+  HandleGamepadInputState(rumbleFeedback, mouseEmulation, mouseEmulationStick == "left", selectHoldAction, flipABfaceButtons, flipXYfaceButtons, leftStickDeadzonePercent, rightStickDeadzonePercent, guideShortcut);
 
   // Query EMSS capabilities before selecting the latency mode.
   const auto emssVersionInfo = samsung::wasm::EmssVersionInfo::Create();
@@ -1042,7 +1042,7 @@ MessageResult startStream(emscripten::val args) {
     args[31].as<int>(), args[32].as<std::string>(), args[33].as<std::string>(),
     args[34].as<uint32_t>(), args[35].as<std::string>(),
     args[36].as<std::string>(), args[37].as<bool>(), args[38].as<bool>(),
-    args[39].as<int>(), args[40].as<int>());
+    args[39].as<int>(), args[40].as<int>(), args[41].as<int>());
 }
 
 emscripten::val getAudioCapabilities() {

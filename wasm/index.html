@@ -552,6 +552,23 @@
               </div>
             </div>
             <div class="setting-option">
+              <label data-i18n="Guide button shortcut">Guide button shortcut</label>
+              <span class="mdl-list__item-text-body" data-i18n="- Hold this button combination to hold the Guide button, for as long as you keep it pressed. Use this when the Home button is kept by the TV or turns off the gamepad.">
+                - Hold this button combination to hold the Guide button, for as long as you keep it pressed. Use this when the Home button is kept by the TV or turns off the gamepad.
+              </span>
+              <div id="guideShortcutMenu">
+                <button type="button" id="selectGuideShortcut" class="mdl-button mdl-js-button mdl-js-ripple-effect" data-value="0">Disabled</button>
+              </div>
+              <ul class="guideShortcutMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectGuideShortcut">
+                <li class="mdl-menu__item" data-value="0" data-i18n="Disabled">Disabled</li>
+                <li class="mdl-menu__item" data-value="select" data-i18n="Select (hold for one second)">Select (hold for one second)</li>
+                <li class="mdl-menu__item" data-value="60">X + Y + LB + RB</li>
+                <li class="mdl-menu__item" data-value="3072">L3 + R3</li>
+                <li class="mdl-menu__item" data-value="288">RB + Select</li>
+                <li class="mdl-menu__item" data-value="custom" data-i18n="Record a combination">Record a combination</li>
+              </ul>
+            </div>
+            <div id="selectHoldActionOption" class="setting-option">
               <label data-i18n="Select button long-press action">Select button long-press action</label>
               <span class="mdl-list__item-text-body" data-i18n="Choose what happens when you hold the gamepad's Select button for one second.">
                 Choose what happens when you hold the gamepad's Select button for one second.
@@ -561,7 +578,6 @@
               </div>
               <ul class="selectHoldActionMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectHoldAction">
                 <li class="mdl-menu__item" data-value="menu" data-i18n="Open the stream menu">Open the stream menu</li>
-                <li class="mdl-menu__item" data-value="guide" data-i18n="Send the Guide button">Send the Guide button</li>
                 <li class="mdl-menu__item" data-value="none" data-i18n="Do nothing">Do nothing</li>
               </ul>
             </div>

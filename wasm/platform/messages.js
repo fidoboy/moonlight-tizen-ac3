@@ -108,6 +108,7 @@ function startESPlusPlayerSession(args, sessionId) {
     mouseEmulation: args[15] === true || args[15] === 1 || args[15] === 'true',
     mouseEmulationStick: args[33] === 'left' ? 'left' : 'right',
     selectHoldAction: Number(args[32]) === 2 ? 'guide' : (Number(args[32]) === 0 ? 'none' : 'menu'),
+    guideShortcut: Number(args[42]) || 0,
     audioConfig: args[19],
     opticalOutputEnabled: !!args[20],
     audioSync: args[21] === true || args[21] === 1 || args[21] === 'true',
@@ -192,7 +193,7 @@ const SyncFunctions = {
   audioConfig, opticalOutputEnabled, audioSync, audioJitter, playHostAudio, decryptHostAudio, videoCodec, hdrMode,
   fullRange, gameMode, disableWarnings, performanceStats, dolbyChannelLayout,
   selectHoldAction, mouseEmulationStick, persistedStreamingEngine, audioPlaybackMode, hostUsageStats,
-  leftStickDeadzonePercent, rightStickDeadzonePercent, videoSyncEnabled */
+  leftStickDeadzonePercent, rightStickDeadzonePercent, videoSyncEnabled, legacyMode, videoWindowPriority, guideShortcut */
   'startRequest': (...args) => {
     // Reset overlay state for every new session, including sessions started after
     // a previous stream set performanceStatsStreamTerminated.
@@ -268,7 +269,7 @@ const SyncFunctions = {
     const startStreamArgs = args.slice(0, 31).concat([
       selectHoldAction, mouseEmulationStick, audioPlaybackMode, activeStatsSessionId,
       hardwareMetricsUrl, hardwareMetricsPpk, hardwareMetricsSupported,
-      hostUsageStatsEnabled, args[37], args[38]
+      hostUsageStatsEnabled, args[37], args[38], Number(args[42]) || 0
     ]);
     return Module.startStream(startStreamArgs);
   },

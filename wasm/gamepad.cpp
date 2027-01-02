@@ -158,6 +158,9 @@ enum SelectHoldActionMode {
   SELECT_HOLD_ACTION_GUIDE = 2
 };
 int selectHoldActionMode = SELECT_HOLD_ACTION_STREAM_MENU;
+// Physical buttons that hold Guide, as a mask of W3C standard gamepad indices. 0 = disabled.
+int guideShortcutButtons = 0;
+std::map<int, int> guideShortcutHidden;
 std::map<int, std::chrono::steady_clock::time_point> selectPressTimes;
 std::map<int, bool> selectMenuTriggered;
 std::map<int, bool> selectButtonConsumed;
@@ -221,6 +224,30 @@ static bool IsGamepadNeutral(const EmscriptenGamepadEvent& gamepad) {
   if(gamepad.numAxes>GamepadAxis::RightY){float x=gamepad.axis[GamepadAxis::RightX],y=gamepad.axis[GamepadAxis::RightY];if((std::abs(x)>0.15f||std::abs(y)>0.15f)&&std::sqrt(x*x+y*y)>rightStickDeadzone)return false;}
   for(int i=GamepadAxis::RightY+1;i<gamepad.numAxes;++i)if(std::abs(gamepad.axis[i])>0.15f)return false;
   return true;
+}
+
+// Replace the configured button combination with a held Guide button. The combination
+// is hidden from the host, and each of its buttons stays hidden until it is released,
+// so releasing them one by one does not send stray presses. Other controls are untouched.
+static bool ApplyGuideShortcut(int gamepadID, EmscriptenGamepadEvent& gamepad) {
+  if (guideShortcutButtons == 0) return false;
+
+  const int count = std::min<int>(gamepad.numButtons, GamepadButton::Count);
+  int pressed = 0;
+  for (int i = 0; i < count; ++i) {
+    if (gamepad.digitalButton[i] == EM_TRUE || gamepad.analogButton[i] > 0.5f) pressed |= 1 << i;
+  }
+
+  const bool guideHeld = (pressed & guideShortcutButtons) == guideShortcutButtons;
+  int& hidden = guideShortcutHidden[gamepadID];
+  hidden = guideHeld ? guideShortcutButtons : hidden & pressed;
+  for (int i = 0; i < count; ++i) {
+    if (hidden & (1 << i)) {
+      gamepad.digitalButton[i] = EM_FALSE;
+      gamepad.analogButton[i] = 0.0;
+    }
+  }
+  return guideHeld;
 }
 
 // Function to map gamepad buttons to flags
@@ -303,12 +330,14 @@ static int GetButtonFlags(const EmscriptenGamepadEvent& gamepad) {
 }
 
 // Function to handle the gamepad input state
-void MoonlightInstance::HandleGamepadInputState(bool rumbleFeedback, bool mouseEmulation, bool mouseEmulationUseLeftStickSetting, int selectHoldAction, bool flipABfaceButtons, bool flipXYfaceButtons, int leftDeadzonePercent, int rightDeadzonePercent) {
+void MoonlightInstance::HandleGamepadInputState(bool rumbleFeedback, bool mouseEmulation, bool mouseEmulationUseLeftStickSetting, int selectHoldAction, bool flipABfaceButtons, bool flipXYfaceButtons, int leftDeadzonePercent, int rightDeadzonePercent, int guideShortcut) {
   controllerTracker.reset();
   selectPressTimes.clear();
   selectMenuTriggered.clear();
   selectButtonConsumed.clear();
   selectClickPulseUntil.clear();
+  guideShortcutHidden.clear();
+  guideShortcutButtons = guideShortcut;
   rumbleFeedbackSwitch = rumbleFeedback;
   mouseEmulationSwitch = mouseEmulation;
   mouseEmulationUseLeftStick = mouseEmulationUseLeftStickSetting;
@@ -356,6 +385,7 @@ void MoonlightInstance::PollGamepads() {
     selectMenuTriggered.clear();
     selectButtonConsumed.clear();
     selectClickPulseUntil.clear();
+    guideShortcutHidden.clear();
     activatePressTimes.clear();
     activatePressTriggered.clear();
   }
@@ -374,6 +404,7 @@ void MoonlightInstance::PollGamepads() {
     selectMenuTriggered.erase(i);
     selectButtonConsumed.erase(i);
     selectClickPulseUntil.erase(i);
+    guideShortcutHidden.erase(i);
     activatePressTimes.erase(i);
     activatePressTriggered.erase(i);
     LiSendMultiControllerEvent(i, activeGamepadMask & ~(1u << i), 0, 0, 0, 0, 0, 0, 0);
@@ -383,7 +414,7 @@ void MoonlightInstance::PollGamepads() {
     const auto type = gamepad_identity::controllerType(samples[i].id);
     const auto buttons = gamepad_identity::supportedButtons(
         gamepad.numButtons, flipABfaceButtonsSwitch, flipXYfaceButtonsSwitch) |
-        (selectHoldActionMode == SELECT_HOLD_ACTION_GUIDE ? SPECIAL_FLAG : 0);
+        (selectHoldActionMode == SELECT_HOLD_ACTION_GUIDE || guideShortcutButtons != 0 ? SPECIAL_FLAG : 0);
     uint16_t capabilities = gamepad.numButtons > 7 ? LI_CCAP_ANALOG_TRIGGERS : 0;
     // The browser Gamepad API does not expose motion, battery, RGB or touchpad
     // data. Only advertise rumble when our existing feedback path can use it.
@@ -415,7 +446,15 @@ void MoonlightInstance::PollGamepads() {
       gamepadNeutralRequired[gamepadID] = false;
     }
 
+    // Check if the current button flags match the defined button combination on the gamepad
+    if (GetButtonFlags(gamepad) == STOP_STREAM_BUTTONS) {
+      // Terminate the connection. This is the only reserved gamepad button combination.
+      stopStream();
+      return;
+    }
+
     // Process input for active gamepad
+    const bool guideHeld = ApplyGuideShortcut(gamepadID, events[gamepadID]);
     auto buttonFlags = GetButtonFlags(gamepad);
     const auto leftTrigger = gamepad.analogButton[GamepadButton::LeftTrigger]
       * std::numeric_limits<unsigned char>::max();
@@ -426,11 +465,10 @@ void MoonlightInstance::PollGamepads() {
     const auto leftStickX=lx*std::numeric_limits<short>::max(),leftStickY=-ly*std::numeric_limits<short>::max();
     const auto rightStickX=rx*std::numeric_limits<short>::max(),rightStickY=-ry*std::numeric_limits<short>::max();
 
-    // Check if the current button flags match the defined button combination on the gamepad
-    if (buttonFlags == STOP_STREAM_BUTTONS) {
-      // Terminate the connection. This is the only reserved gamepad button combination.
-      stopStream();
-      return;
+    // Select taking part in the Guide shortcut is not a Select press.
+    if (guideHeld) {
+      buttonFlags |= SPECIAL_FLAG;
+      if (guideShortcutButtons & (1 << GamepadButton::Back)) selectPressTimes.erase(gamepadID);
     }
 
     // Hold Select locally until the gesture is known: a short press is replayed as a

@@ -834,8 +834,14 @@
   "Select button long-press action": "Acción al mantener pulsado Select",
   "Choose what happens when you hold the gamepad's Select button for one second.": "Elige qué ocurre cuando mantienes pulsado el botón Select del mando durante un segundo.",
   "Open the stream menu": "Abrir el menú de retransmisión",
-  "Send the Guide button": "Enviar el botón Guide",
+  "Select (hold for one second)": "Select (mantener un segundo)",
   "Do nothing": "No hacer nada",
+  "Guide button shortcut": "Atajo del botón Guide",
+  "- Hold this button combination to hold the Guide button, for as long as you keep it pressed. Use this when the Home button is kept by the TV or turns off the gamepad.": "- Mantén pulsada esta combinación para mantener pulsado el botón Guide mientras no la sueltes. Úsalo cuando el televisor se reserva el botón Home o este apaga el mando.",
+  "Record a combination": "Grabar una combinación",
+  "Connect a gamepad first.": "Conecta primero un mando.",
+  "Hold all the buttons you want to use together, then release them. To cancel, press Back on the TV remote or wait ten seconds.": "Mantén pulsados a la vez todos los botones que quieras usar y suéltalos. Para cancelar, pulsa Atrás en el mando a distancia o espera diez segundos.",
+  "This combination already quits the stream. Choose another one.": "Esta combinación ya cierra la retransmisión. Elige otra.",
   "Platform detection failed": "Error al detectar la plataforma",
   "Moonlight could not determine the Tizen platform version. Normal application functions have been disabled to prevent compatibility issues. Please restart the application or update your TV firmware if the problem persists.": "Moonlight no ha podido determinar la versión de la plataforma Tizen. Las funciones normales de la aplicación se han deshabilitado para evitar problemas de compatibilidad. Reinicia la aplicación o actualiza el firmware del televisor si el problema persiste."
 }

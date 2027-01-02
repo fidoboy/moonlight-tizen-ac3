@@ -833,8 +833,14 @@
   "Select button long-press action": "Select button long-press action",
   "Choose what happens when you hold the gamepad's Select button for one second.": "Choose what happens when you hold the gamepad's Select button for one second.",
   "Open the stream menu": "Open the stream menu",
-  "Send the Guide button": "Send the Guide button",
+  "Select (hold for one second)": "Select (hold for one second)",
   "Do nothing": "Do nothing",
+  "Guide button shortcut": "Guide button shortcut",
+  "- Hold this button combination to hold the Guide button, for as long as you keep it pressed. Use this when the Home button is kept by the TV or turns off the gamepad.": "- Hold this button combination to hold the Guide button, for as long as you keep it pressed. Use this when the Home button is kept by the TV or turns off the gamepad.",
+  "Record a combination": "Record a combination",
+  "Connect a gamepad first.": "Connect a gamepad first.",
+  "Hold all the buttons you want to use together, then release them. To cancel, press Back on the TV remote or wait ten seconds.": "Hold all the buttons you want to use together, then release them. To cancel, press Back on the TV remote or wait ten seconds.",
+  "This combination already quits the stream. Choose another one.": "This combination already quits the stream. Choose another one.",
   "Platform detection failed": "Platform detection failed",
   "Moonlight could not determine the Tizen platform version. Normal application functions have been disabled to prevent compatibility issues. Please restart the application or update your TV firmware if the problem persists.": "Moonlight could not determine the Tizen platform version. Normal application functions have been disabled to prevent compatibility issues. Please restart the application or update your TV firmware if the problem persists."
 }

@@ -102,7 +102,7 @@ const selectHoldActionLocaleKeys = [
   'Select button long-press action',
   "Choose what happens when you hold the gamepad's Select button for one second.",
   'Open the stream menu',
-  'Send the Guide button',
+  'Select (hold for one second)',
   'Do nothing'
 ];
 assert.ok(streamingEngineLocales.every(locale =>
@@ -133,7 +133,7 @@ assert.ok(settingsJs.includes("selectHoldAction: 'menu'") &&
   settingsJs.includes("stored.selectHoldStreamMenu === 1 ? 'menu' : 'none'"),
   'new installs must retain the existing stream-menu default and migrate saved legacy booleans');
 assert.ok(indexHtml.includes('id="selectHoldAction"') &&
-  indexHtml.includes('data-value="guide"') &&
+  indexHtml.includes('data-value="select"') &&
   navigationJs.includes("'selectHoldAction'") &&
   navigationJs.includes('SelectHoldActionMenu'),
   'the Select action dropdown must expose all choices and participate in gamepad navigation');
@@ -234,6 +234,98 @@ assert.strictEqual(shortPressHandler.queued[0].state.flags & 0x0020, 0x0020,
   'a short Select press must be replayed normally when Guide mode is selected');
 assert.strictEqual(shortPressHandler.queued[0].state.flags & 0x0400, 0,
   'a short Select press must not synthesize Guide');
+
+// The Guide shortcut must hold Guide, hide its own buttons until released and leave the rest alone.
+function createGuideShortcut(mask) {
+  const context = {
+    global: {clearTimeout: function() {}},
+    guideShortcut: mask,
+    guideShortcutHidden: Object.create(null),
+    selectHoldTimers: Object.create(null)
+  };
+  const start = wmpTransport.indexOf('  function applyGuideShortcut(index, buttons) {');
+  const end = wmpTransport.indexOf('\n  function handleGamepadShortcuts(', start);
+  vm.runInNewContext(sliceRequired(wmpTransport, start, end, 'Guide shortcut') +
+    '\nthis.applyGuideShortcut = applyGuideShortcut;', context);
+  context.held = function() {
+    const buttons = Array(16).fill(0);
+    Array.prototype.forEach.call(arguments, index => { buttons[index] = 1; });
+    const result = context.applyGuideShortcut(0, buttons);
+    return Array.from(result).reduce((list, value, index) => value > 0.5 ? list.concat(index) : list, []);
+  };
+  return context;
+}
+
+assert.deepStrictEqual(createGuideShortcut(0).held(2, 3, 4, 5), [2, 3, 4, 5],
+  'a disabled Guide shortcut must forward every button');
+const faceShortcut = createGuideShortcut(60);
+assert.deepStrictEqual(faceShortcut.held(2, 3, 4), [2, 3, 4],
+  'an incomplete combination must reach the host unchanged');
+assert.deepStrictEqual(faceShortcut.held(2, 3, 4, 5), [16],
+  'the complete combination must be replaced by Guide');
+assert.deepStrictEqual(faceShortcut.held(2, 3, 4, 5, 8), [8, 16],
+  'another button must reach the host together with Guide');
+assert.deepStrictEqual(faceShortcut.held(2, 5), [],
+  'buttons of a released combination must stay hidden until each one is released');
+assert.deepStrictEqual(faceShortcut.held(), [], 'releasing the combination must release Guide');
+assert.deepStrictEqual(faceShortcut.held(2), [2],
+  'a button pressed again after the combination must reach the host');
+assert.deepStrictEqual(createGuideShortcut((1 << 6) | (1 << 12)).held(6, 12), [16],
+  'triggers and the D-pad must be usable in a combination');
+const selectShortcut = createGuideShortcut((1 << 5) | (1 << 8));
+selectShortcut.selectHoldTimers[0] = 1;
+assert.deepStrictEqual(selectShortcut.held(5, 8), [16]);
+assert.strictEqual(selectShortcut.selectHoldTimers[0], undefined,
+  'Select taking part in the shortcut must cancel its own long-press and short-press handling');
+
+// Recording must accept any combination, except the one that quits the stream.
+function createGuideShortcutRecorder(heldOnOpen) {
+  const context = {
+    window: {setTimeout: function() { return 1; }, clearTimeout: function() {}},
+    saved: null,
+    closed: false,
+    t: function(text) { return text; },
+    setGuideShortcut: function(mask) { context.saved = mask; },
+    closeGuideShortcutDialog: function() { context.closed = true; context.guideShortcutDialogState = null; }
+  };
+  const constants = settingsJs.indexOf('var GUIDE_SHORTCUT_BUTTON_NAMES = [');
+  const constantsEnd = settingsJs.indexOf('\nfunction setGuideShortcut(', constants);
+  const start = settingsJs.indexOf('function restartGuideShortcutTimeout(state) {');
+  const end = settingsJs.indexOf('\nfunction closeGuideShortcutDialog() {', start);
+  vm.runInNewContext(sliceRequired(settingsJs, constants, constantsEnd, 'Guide shortcut constants') + '\n' +
+    sliceRequired(settingsJs, start, end, 'Guide shortcut recorder') +
+    '\nthis.handle = handleGuideShortcutInput; this.normalize = normalizeGuideShortcut; this.format = formatGuideShortcut;', context);
+  context.guideShortcutDialogState = {
+    gamepadIndex: 0, pressed: heldOnOpen, recorded: 0, ready: heldOnOpen === 0, status: {textContent: ''}
+  };
+  context.change = function(index, pressed) {
+    context.handle({detail: {gamepadIndex: 0, changes: [{type: 'button', index: index, pressed: pressed, value: pressed ? 1 : 0}]}});
+  };
+  return context;
+}
+
+const recorder = createGuideShortcutRecorder(1);
+recorder.change(0, false);
+assert.strictEqual(recorder.closed, false, 'releasing the button that opened the dialog must not be recorded');
+[10, 7, 12].forEach(index => recorder.change(index, true));
+assert.strictEqual(recorder.guideShortcutDialogState.status.textContent, 'RT + L3 + D-Pad \u2191');
+[7, 10].forEach(index => recorder.change(index, false));
+assert.strictEqual(recorder.saved, null, 'the combination must be saved only after every button is released');
+recorder.change(12, false);
+assert.strictEqual(recorder.saved, (1 << 7) | (1 << 10) | (1 << 12));
+assert.strictEqual(recorder.closed, true);
+
+const stopRecorder = createGuideShortcutRecorder(0);
+[4, 5, 8, 9].forEach(index => stopRecorder.change(index, true));
+[4, 5, 8, 9].forEach(index => stopRecorder.change(index, false));
+assert.strictEqual(stopRecorder.saved, null, 'the combination that quits the stream must be refused');
+assert.strictEqual(stopRecorder.closed, false);
+assert.strictEqual(stopRecorder.normalize(1 << 16), 0, 'Guide itself cannot be part of a combination');
+assert.strictEqual(stopRecorder.normalize('invalid'), 0);
+assert.strictEqual(stopRecorder.normalize(null), 0);
+assert.strictEqual(stopRecorder.format(60), 'X + Y + LB + RB');
+assert.ok(streamingEngineLocales.every(locale => locale['Guide button shortcut'] && locale['Record a combination']),
+  'the Guide shortcut setting must be translated in every supported locale');
 
 const hybridBuildWorkflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/build-hybrid-wgt.yml'), 'utf8');
 
@@ -1651,6 +1743,7 @@ vm.runInNewContext(source, transportContext);
     mouseEmulation: true,
     mouseEmulationStick: 'right',
     selectHoldAction: 'menu',
+    guideShortcut: 60,
     audioConfig: '51Surround',
     opticalOutputEnabled: true,
     videoCodec: 'H264',
@@ -1694,6 +1787,8 @@ vm.runInNewContext(source, transportContext);
     'the selected mouse stick must remain a WebApp-side setting, not extend the native service protocol');
   assert.strictEqual(startMessage.arg_selectHoldAction, undefined,
     'the Select action is handled by the WebApp and must not extend the native service protocol');
+  assert.strictEqual(startMessage.arg_guideShortcut, undefined,
+    'the Guide shortcut is handled by the WebApp and must not extend the native service protocol');
 
   // Gamepad analog samples must be coalesced across the MessagePort bridge,
   // while digital button transitions must bypass the analog-rate limiter.

@@ -137,7 +137,7 @@ class MoonlightInstance {
     std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
     int selectHoldAction, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId,
    std::string hardwareMetricsUrl, std::string hardwareMetricsPpk, bool hardwareMetricsSupported,
-   bool hostUsageStatsEnabled, int leftStickDeadzonePercent, int rightStickDeadzonePercent);
+   bool hostUsageStatsEnabled, int leftStickDeadzonePercent, int rightStickDeadzonePercent, int guideShortcut);
   void SetDolbyChannelLayout(const std::string& channelLayout);
   std::string GetNegotiatedAudioInfo() const;
   int GetAudioConfiguration() const { return m_AudioConfig; }
@@ -177,7 +177,7 @@ class MoonlightInstance {
 
   void ReportMouseMovement();
 
-  void HandleGamepadInputState(bool rumbleFeedback, bool mouseEmulation, bool mouseEmulationUseLeftStick, int selectHoldAction, bool flipABfaceButtons, bool flipXYfaceButtons, int leftDeadzonePercent, int rightDeadzonePercent);
+  void HandleGamepadInputState(bool rumbleFeedback, bool mouseEmulation, bool mouseEmulationUseLeftStick, int selectHoldAction, bool flipABfaceButtons, bool flipXYfaceButtons, int leftDeadzonePercent, int rightDeadzonePercent, int guideShortcut);
   void PollGamepads();
 
   void MouseLockLost();

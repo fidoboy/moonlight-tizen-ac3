@@ -27,7 +27,8 @@ The performance overlay can be opened with **Ctrl+Alt+Shift+S** when a keyboard 
 ## Other improvements specific to this project
 
 - **Interface localization:** the interface is available in English, Spanish, German, French, Italian, Russian, and Brazilian Portuguese.
-- **Remote-accessible streaming menu:** open the streaming menu with **Play/Pause** or **Back** on the TV remote. The gamepad's **Select** long-press can be configured to open the menu, send a held **Guide** button to the host, or do nothing; short Select presses are sent normally.
+- **Remote-accessible streaming menu:** open the streaming menu with **Play/Pause** or **Back** on the TV remote. The gamepad's **Select** long-press can be configured to open the menu or do nothing; short Select presses are sent normally.
+- **Guide button shortcut:** hold a gamepad combination to hold the **Guide** button on the host, when the Home button is kept by the TV or turns off the gamepad. Choose one from the list, including **Select** held for one second, or record any combination of buttons in **Input Settings**. Mouse emulation is a separate feature, toggled by holding **Start**.
 - **Enhanced real-time statistics overlay:** includes live graphs for host latency and connection quality/throughput, helping identify latency spikes, degraded reception, insufficient bandwidth, and other communication problems.
 - **Smart Hub direct-launch shortcuts:** launch configured applications on the remote host directly from Smart Hub, bypassing the usual Moonlight interface, update check, and host-discovery steps.
 - **Quit host app on disconnect:** optional best-effort request to close the running host application after a normal disconnection. Unexpected connection failures do not trigger it.

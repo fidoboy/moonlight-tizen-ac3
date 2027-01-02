@@ -834,8 +834,14 @@
   "Select button long-press action": "Action lors d’un appui long sur Select",
   "Choose what happens when you hold the gamepad's Select button for one second.": "Choisissez ce qui se passe lorsque vous maintenez le bouton Select de la manette pendant une seconde.",
   "Open the stream menu": "Ouvrir le menu de diffusion",
-  "Send the Guide button": "Envoyer le bouton Guide",
+  "Select (hold for one second)": "Select (maintenu une seconde)",
   "Do nothing": "Ne rien faire",
+  "Guide button shortcut": "Raccourci du bouton Guide",
+  "- Hold this button combination to hold the Guide button, for as long as you keep it pressed. Use this when the Home button is kept by the TV or turns off the gamepad.": "- Maintenez cette combinaison pour maintenir le bouton Guide, aussi longtemps que vous la gardez enfoncée. À utiliser lorsque le bouton Home est réservé par le téléviseur ou éteint la manette.",
+  "Record a combination": "Enregistrer une combinaison",
+  "Connect a gamepad first.": "Connectez d’abord une manette.",
+  "Hold all the buttons you want to use together, then release them. To cancel, press Back on the TV remote or wait ten seconds.": "Maintenez ensemble tous les boutons à utiliser, puis relâchez-les. Pour annuler, appuyez sur Retour sur la télécommande ou attendez dix secondes.",
+  "This combination already quits the stream. Choose another one.": "Cette combinaison quitte déjà la diffusion. Choisissez-en une autre.",
   "Platform detection failed": "Échec de la détection de la plateforme",
   "Moonlight could not determine the Tizen platform version. Normal application functions have been disabled to prevent compatibility issues. Please restart the application or update your TV firmware if the problem persists.": "Moonlight n’a pas pu déterminer la version de la plateforme Tizen. Les fonctions normales de l’application ont été désactivées afin d’éviter des problèmes de compatibilité. Veuillez redémarrer l’application ou mettre à jour le micrologiciel du téléviseur si le problème persiste."
 }

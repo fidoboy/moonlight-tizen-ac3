@@ -2146,7 +2146,7 @@ const Views = {
     },
   },
   InputSettings: {
-    view: new ListView(() => ['rumbleFeedbackBtn','mouseEmulationBtn','selectMouseEmulationStick','selectHoldAction','flipABfaceButtonsBtn','flipXYfaceButtonsBtn','selectLeftStickDeadzone','selectRightStickDeadzone']),
+    view: new ListView(() => ['rumbleFeedbackBtn','mouseEmulationBtn','selectMouseEmulationStick','selectGuideShortcut','selectHoldAction','flipABfaceButtonsBtn','flipXYfaceButtonsBtn','selectLeftStickDeadzone','selectRightStickDeadzone']),
     up: function() { this.view.prevOption(); focusElement(this.view.current()); },
     down: function() { this.view.nextOption(); focusElement(this.view.current()); },
     left: function() {},
@@ -2506,6 +2506,33 @@ const Views = {
     switch: function() {},
     enter: function() {
       markSelectedMenuItem(this.view, 'selectHoldAction');
+    },
+    leave: function() { unmark(this.view.current()); },
+  },
+  SelectGuideShortcutMenu: {
+    isActive: () => isPopupMenuActive('selectGuideShortcut'),
+    view: new ListView(() => {
+      const menu = document.querySelector('.guideShortcutMenu');
+      return menu ? menu.children : [];
+    }),
+    up: function() { this.view.prevOption(); },
+    down: function() { this.view.nextOption(); },
+    left: function() {},
+    right: function() {},
+    accept: function() {
+      clickElement(this.view.current());
+      closeActiveVisibleMenu();
+      setTimeout(() => focusElement('selectGuideShortcut'), 250);
+    },
+    back: function() {
+      closePopupMenu('selectGuideShortcut');
+      closeActiveVisibleMenu();
+      focusElement('selectGuideShortcut');
+    },
+    press: function() {},
+    switch: function() {},
+    enter: function() {
+      markSelectedMenuItem(this.view, 'selectGuideShortcut');
     },
     leave: function() { unmark(this.view.current()); },
   },
