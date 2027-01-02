@@ -1822,7 +1822,7 @@ try {
           return !!status && visible(status) &&
             status.classList.contains('encrypted') &&
             status.querySelector('.stream-encryption-icon')?.textContent === 'lock' &&
-            /Encrypted connection/.test(status.textContent);
+            /Using a secure connection/.test(status.textContent);
         })();
       return { ok: visible(background) && visible(stats) && complete,
         detail: pills.length + ' pills, ' + gauges.length + ' host gauges, ' +
