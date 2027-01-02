@@ -107,7 +107,7 @@ function startESPlusPlayerSession(args, sessionId) {
     audioEnabled: (args[18] === 'ESPLUSPLAYER' || args[18] === 'WMP') && args[35] !== 'DISABLED',
     mouseEmulation: args[15] === true || args[15] === 1 || args[15] === 'true',
     mouseEmulationStick: args[33] === 'left' ? 'left' : 'right',
-    selectHoldStreamMenu: args[32] === true || args[32] === 1 || args[32] === 'true',
+    selectHoldAction: Number(args[32]) === 2 ? 'guide' : (Number(args[32]) === 0 ? 'none' : 'menu'),
     audioConfig: args[19],
     opticalOutputEnabled: !!args[20],
     audioSync: args[21] === true || args[21] === 1 || args[21] === 'true',
@@ -191,7 +191,7 @@ const SyncFunctions = {
   EMSS framePacing, optimizeGames, rumbleFeedback, mouseEmulation, flipABfaceButtons, flipXYfaceButtons, audioBackend,
   audioConfig, opticalOutputEnabled, audioSync, audioJitter, playHostAudio, decryptHostAudio, videoCodec, hdrMode,
   fullRange, gameMode, disableWarnings, performanceStats, dolbyChannelLayout,
-  selectHoldStreamMenu, mouseEmulationStick, persistedStreamingEngine, audioPlaybackMode, hostUsageStats,
+  selectHoldAction, mouseEmulationStick, persistedStreamingEngine, audioPlaybackMode, hostUsageStats,
   leftStickDeadzonePercent, rightStickDeadzonePercent, videoSyncEnabled */
   'startRequest': (...args) => {
     // Reset overlay state for every new session, including sessions started after
@@ -253,7 +253,7 @@ const SyncFunctions = {
       return {type: 'resolve', ret: null};
     }
     const dolbyChannelLayout = args[31] || 'Back';
-    const selectHoldStreamMenu = !!args[32];
+    const selectHoldAction = Number(args[32]) === 2 ? 2 : (Number(args[32]) === 0 ? 0 : 1);
     const mouseEmulationStick = args[33] === 'left' ? 'left' : 'right';
     const audioPlaybackMode = typeof args[35] === 'string' ? args[35] : 'EMSS_OPUS_HARDWARE';
     if (typeof Module.setDolbyChannelLayout === 'function') {
@@ -266,7 +266,7 @@ const SyncFunctions = {
       ? String(window.api._baseUrlHttps || '') + '/api/hardware-metrics' : '';
     const hardwareMetricsPpk = hardwareMetricsSupported ? (window.api.ppkstr || '') : '';
     const startStreamArgs = args.slice(0, 31).concat([
-      selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, activeStatsSessionId,
+      selectHoldAction, mouseEmulationStick, audioPlaybackMode, activeStatsSessionId,
       hardwareMetricsUrl, hardwareMetricsPpk, hardwareMetricsSupported,
       hostUsageStatsEnabled, args[37], args[38]
     ]);

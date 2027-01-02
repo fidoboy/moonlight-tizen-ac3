@@ -2,13 +2,27 @@
 
 All notable changes to the independently maintained fidoboy Moonlight Tizen fork are recorded here.
 
+## v2.1.5
+
+### Added
+- **Moonlight Installer:** During installation, the system now checks for the presence of the Apps2Samsung app, and if it is available, it attempts to transfer the certificate created for the installation. This way, if desired, you can use that app for subsequent updates or manual installations from an unsigned WGT.
+
+### Changed
+- **Gamepad tester dialog:** minor changes to allow better visuals for left and right analog triggers (L2 & R2)
+- **Gamepad buttons:** The Start button on the gamepad now opens the Moonlight settings screen directly when you are in the full interface and no stream is running. The Select button opens the surround sound test dialog if the current settings support it.
+- **Input Settings:** You can now choose from different operating modes for a long press of the gamepad’s Select button during broadcasts. In addition to displaying the broadcast menu as it did before, you can now send a long press of the Guide button to the host—a feature that is normally unavailable on TVs that do not use Moonlight’s forceGM installation, since the TV remaps it to the Home button.
+
+### Fixed
+- **Initial discovery of devices:** We have fixed a race condition that, under certain circumstances, could prevent network devices from being discovered during the initial scan when the application was launched for the first time.
+- **Tizen Compatibility:** Detection has been improved, and the selection of the appropriate backend is now guaranteed when running on a platform with Tizen 5.5 or earlier, thereby avoiding the use of WASM.
+
 ## v2.1.4
 
 ### Added
 - **Host status icons:** The host status icons are now displayed in color on each card.
 
 ### Changed
-- **Faster loading app list:** The system for retrieving and processing app cover art on the host has been modified to make it faster. This is especially important when there are many apps on a single host. The local cache is now shared by the main application and the SmartHub preview card service. Now it also displays a spinner while the poster is being processed.
+- **Faster loading app list:** The system for retrieving and processing app cover art on the host has been modified to make it faster. This is especially important when there are many apps on a single host. The local cache is now shared by the main application and the SmartHub preview card service. Now it also displays a little animated spinner while the poster is being processed.
 - **EMSS frame pacing:** Prevented a backlog of video frames accumulated during stream startup from being replayed at the normal pacing rate, allowing playback to catch up before regular frame pacing resumes. Based on the contribution in [PR #308](https://github.com/fidoboy/moonlight-tizen-ac3/pull/308) by [@MaomaoADHD](https://github.com/MaomaoADHD).
 
 ## v2.1.3

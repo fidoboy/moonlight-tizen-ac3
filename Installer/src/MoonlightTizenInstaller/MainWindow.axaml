@@ -349,6 +349,9 @@
               </StackPanel>
             </Grid>
           </Border>
+          <TextBlock Name="Apps2SamsungCertificateStatus" IsVisible="False"
+                     TextWrapping="Wrap" Foreground="#ACBAD0" FontSize="12"
+                     Margin="4,0,4,0" />
         </StackPanel>
 
         <StackPanel Name="InstallationPage" Spacing="14" IsVisible="False">

@@ -831,5 +831,12 @@
   "Information": "Информация",
   "Video window priority": "Приоритет окна видео",
   "Keeps the native video window in front during streaming. It is sent behind the interface only while an on-screen element needs to be displayed.": "Оставляет собственное окно видео на переднем плане во время трансляции. Оно перемещается за интерфейс только на время отображения элементов на экране.",
-  "Enable video priority mode": "Включить режим приоритета видео"
+  "Enable video priority mode": "Включить режим приоритета видео",
+  "Select button long-press action": "Действие при удержании Select",
+  "Choose what happens when you hold the gamepad's Select button for one second.": "Выберите, что произойдёт, если удерживать кнопку Select на геймпаде в течение одной секунды.",
+  "Open the stream menu": "Открыть меню трансляции",
+  "Send the Guide button": "Отправить кнопку Guide",
+  "Do nothing": "Ничего не делать",
+  "Platform detection failed": "Не удалось определить платформу",
+  "Moonlight could not determine the Tizen platform version. Normal application functions have been disabled to prevent compatibility issues. Please restart the application or update your TV firmware if the problem persists.": "Не удалось определить версию платформы Tizen. Обычные функции Moonlight отключены во избежание проблем совместимости. Перезапустите приложение или обновите прошивку телевизора, если проблема не исчезнет."
 }

@@ -26,7 +26,7 @@ This repository is an **independently maintained project derived from** [Brightc
 
 > [!IMPORTANT]
 >
-> ## Main purpose: optional <img src="docs/assets/dolby-double-d.svg" alt="Dolby double-D symbol" width="26" height="26" /> Dolby Digital audio over optical or HDMI output
+> ## Main purpose: optional <img src="docs/assets/dolby-double-d.svg" alt="Dolby double-D symbol" width="26" height="26" /> Dolby Digital audio over optical or eARC HDMI output
 >
 > The main purpose of this independent project is to provide the option of **direct pass-through of AC-3 (Dolby Digital) or E-AC-3 (Dolby Digital Plus)** for compatible TizenOS smart TVs connected via optical cable (TOSLINK) or HDMI eARC to a receiver or sound system that supports the selected Dolby Digital format. When the host device and playback path support it, the client streams the compressed audio stream to Tizen’s native EMSS audio player or the native ESPlus player, as selected in the options, enabling **stereo or 5.1 surround sound** through the optical or HDMI eARC output. Moonlight is designed based on a “best-effort” philosophy to achieve the result requested by the user. If the host is capable of directly providing this format, it will be used to achieve the lowest latency. Otherwise, Moonlight will attempt to perform a real-time conversion of the format it receives.
 >
@@ -34,7 +34,7 @@ This repository is an **independently maintained project derived from** [Brightc
 > - **Opus compatibility is preserved.** Dolby negotiation is optional. If a host only provides Opus, or does not select AC-3/E-AC-3, Moonlight continues using the normal Opus path. Hosts that do not implement the optional Dolby extensions remain compatible and do not need to be modified.
 > - **Dolby Digital audio:** For native Dolby Digital audio from the host, **[Vibeshine](https://github.com/Nonary/vibeshine/releases/latest) (v2.0.3 or later)** is recommended. It can provide a Dolby Digital audio stream directly, which Moonlight will prefer when available. However, Vibeshine is not required: if the host only provides OPUS, Moonlight can attempt to transcode it to E-AC-3 in real time when Dolby Digital is enabled.
 >
-> The complete path has been tested with Vibeshine and also with experimental Sunshine host, and Moonlight Tizen on a Samsung TV, including AC-3 and E-AC-3 in default and High Quality audio modes. Results depend on the connected TV and audio equipment.
+> The complete path has been successfully tested with Vibeshine and also with experimental Sunshine host, and Moonlight Tizen on a Samsung TV, including AC-3 and E-AC-3 in default and High Quality audio modes. However, results may vary depending on the TV model and the external audio devices connected.
 
 ## 📸 Screenshots
 <table>
@@ -61,14 +61,18 @@ This repository is an **independently maintained project derived from** [Brightc
 
 ## ✨ Other improvements in this project
 
-- **Faster Smart Hub app launching:** games and applications can now be launched directly from their Smart Hub shortcuts without loading Moonlight's full interface, significantly reducing startup time. Launching Moonlight from its own app icon retains the normal startup flow.
+- **Faster Smart Hub app launching:** games and applications can now be launched directly from their Smart Hub shortcuts without loading Moonlight's full interface, significantly reducing startup time in cold start situations. Launching Moonlight from its own app icon retains the normal startup flow.
 - **Streaming configuration summary bar:** the Hosts and Apps screens show the current Moonlight streaming configuration at a glance, including resolution, frame rate, bitrate, HDR, video codec, Dolby audio, channel layout, and Game Mode.
-- **Remote-accessible Stream Menu:** press the TV remote's Play/Pause button while streaming to open the Stream Menu, which provides host keyboard shortcuts, performance-statistics controls, disconnect, and close-menu actions.
-- **Audio stream and enhanced statistics:** displays the negotiated audio codec, channel layout, channel count, and approximate audio bitrate alongside the existing video statistics. Also adds latency graphs and improves the statistics overlay's readability and layout.
+- **Remote-accessible Stream Menu:** press the TV remote's Play/Pause button while streaming to open the Stream Menu, which provides host keyboard shortcuts, performance-statistics controls, disconnect, and close-menu actions. It can also be optionally configured to open when you hold down the Select button on the gamepad for more than one second.
+- **Audio stream and enhanced statistics:** displays the negotiated audio codec, channel layout, channel count, and approximate audio bitrate alongside the existing video statistics. Also adds latency graphs and improves the statistics overlay's readability and layout. If the host provides this information and it has been configured to be displayed in the settings, you can also view the CPU, GPU, video encoder, and VRAM usage meters for the remote computer.
 - **Additional language support:** adds the German (de-DE), French (fr-FR), Italian (it-IT), Russian (ru-RU) and Spanish (es-ES) translations for the interface, including the new settings and audio statistics.
-- **Refined user interface:** improved host list layout, multiple selectable themes available in the settings, an optional summary settings bar, and animated backgrounds for a more polished look.
+- **Refined user interface:** improved host list layout, multiple selectable themes available in the settings, an optional summary settings bar, navigation sounds, and animated backgrounds for a more polished look.
 - **Quit host app on disconnect:** an optional setting requests that the running host application quit after a normal disconnection; unexpected connection failures do not trigger it.
-- **Animated native launch screen:** adds an animated Tizen splash screen.
+- **Animated native launch screen:** adds a beautiful animated Tizen splash screen.
+- **Gamepad Tester:** A dialog box that allows you to visually verify that the gamepad connected to the TV via Bluetooth or USB is working properly. Xbox, PlayStation, and Nintendo Switch Pro controllers are supported.
+- **Surround Sound System Tester:** A simple dialog box allows you to check the output through 5.1 surround sound speakers, using the current settings in Moonlight and those on the TV.
+- **App posters:** Loading app images onto the remote server has been accelerated, making the process much more efficient and faster thanks to a local caching system. Even with many apps per host, app posters should load quickly once they have been retrieved for the first time.
+- **Streaming engine:** Depending on the TV model, you can choose between two different streaming engines. The classic EMSS from before is still available, and a new native engine has been added, which extends compatibility to TVs running TizenOS 5.0 or later and uses significantly less of the TV’s CPU.
   
   <img width="640" height="360" alt="Moonlight-Tizen-Launch-Preview" src="res/moonlight_tizen_splash.gif" />
 
@@ -103,7 +107,7 @@ Although Tizen is primarily associated with Samsung TVs, Samsung also licenses i
 
 The best option—since it’s the simplest—is to install Moonlight using the installation wizard on your desktop computer; you can [download it here](https://github.com/fidoboy/moonlight-tizen-ac3/releases/latest). You can also do this very easily from the [Apps2Samsung](https://apps2samsung.com/#download) app catalog by selecting the `[fidoboy · Enhanced · Dolby]` version from the available options. This way, you’ll always have the latest version.
 
-You can also download `Moonlight.wgt` (or `Moonlight-ForceGM.wgt` if your TV model requires it to allow enabling game mode) from the [latest stable release](https://github.com/fidoboy/moonlight-tizen-ac3/releases/latest) and install it via [Apps2Samsung](https://apps2samsung.com/#download), using the “Browse” button to select a custom WGT file, or through Tizen Studio. All of these methods require enabling developer mode on your TV. See the [Installation Guide](https://fidoboy.github.io/moonlight-tizen-ac3/Installation-Guide.html) for step-by-step instructions.
+You can also download the unsigned `Moonlight.wgt` package (or `Moonlight-ForceGM.wgt` if your TV model requires it to allow enabling game mode) from the [latest stable release](https://github.com/fidoboy/moonlight-tizen-ac3/releases/latest) and install it via [Apps2Samsung](https://apps2samsung.com/#download), using the “Browse” button to select a custom WGT file, or through Tizen Studio. All of these methods require enabling developer mode on your TV. See the [Installation Guide](https://fidoboy.github.io/moonlight-tizen-ac3/Installation-Guide.html) for step-by-step instructions.
 
 
 

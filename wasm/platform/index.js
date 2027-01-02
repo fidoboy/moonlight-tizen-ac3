@@ -167,11 +167,19 @@ var startupDeviceInfoInitialized = false;
 // Read the backend selected once during startup; this is not the optional
 // streaming-engine selection used by Tizen 6.0 and later.
 function isNativeApplicationBackendRequired() {
+  if (window.MOONLIGHT_PLATFORM_DETECTION_FAILED === true) {
+    throw window.MOONLIGHT_PLATFORM_DETECTION_ERROR ||
+      new Error('Tizen platform detection failed; application startup is blocked.');
+  }
   if (!window.MoonlightPlatformProbe ||
       typeof window.MoonlightPlatformProbe.getApplicationBackend !== 'function') {
     throw new Error('The immutable Moonlight application-backend decision is unavailable.');
   }
-  return window.MoonlightPlatformProbe.getApplicationBackend() === 'WMP';
+  var backend = window.MoonlightPlatformProbe.getApplicationBackend();
+  if (backend !== 'WMP' && backend !== 'WASM') {
+    throw new Error('The Tizen platform probe returned an unrecognized application backend.');
+  }
+  return backend === 'WMP';
 }
 
 function initializeStartupDeviceInfo() {
@@ -252,6 +260,8 @@ var SMART_HUB_NORMAL_STARTUP_WAIT_TIMEOUT = 30000;
 var lastObservedNormalSmartHubPayload = null;
 var normalStreamStartupInProgress = false;
 var isSubnetScanFinished = false; // Indicates if the initial subnet scan has completed
+var initialHostStartupInProgress = false;
+var isInitialHostStartupComplete = false;
 var subnetScannerLoadPromise = null;
 
 // Load the legacy DNS helpers and the Tizen subnet scanner only when discovery is
@@ -1279,8 +1289,36 @@ function initializeGamepadNavigationInput() {
             stopGamepadRepeat(gamepadIndex);
             break;
           case 8:
-            delayedNavigation(navigateGamepadSwitch, gamepadIndex);
             stopGamepadRepeat(gamepadIndex);
+            // Select opens the local sound test only when the normal UI exposes
+            // the corresponding title-bar button for the current audio settings.
+            if (!_directSmartHubLaunch &&
+                !isInGame &&
+                !normalStreamStartupInProgress &&
+                !streamTransitionVisible &&
+                !streamTransitionHiding &&
+                !isDialogOpen) {
+              var localAudioTestButton = document.getElementById('localAudioTestBtn');
+              if (localAudioTestButton && !localAudioTestButton.hidden) {
+                localAudioTestButton.click();
+              }
+            }
+            break;
+          case 9:
+            stopGamepadRepeat(gamepadIndex);
+            // Start opens Settings only while the normal home UI is available.
+            // Direct Smart Hub launches and every stream transition own the UI.
+            if (!_directSmartHubLaunch &&
+                !isInGame &&
+                !normalStreamStartupInProgress &&
+                !streamTransitionVisible &&
+                !streamTransitionHiding &&
+                !isDialogOpen) {
+              var settingsList = document.getElementById('settings-list');
+              if (!settingsList || window.getComputedStyle(settingsList).display === 'none') {
+                showSettings();
+              }
+            }
             break;
           case 12: action = navigateGamepadUp; break;
           case 13: action = navigateGamepadDown; break;
@@ -1330,6 +1368,26 @@ function attachListeners() {
   if (mainUiListenersAttached) return;
   mainUiListenersAttached = true;
 
+  // If the platform probe already failed, expose only enough of the static UI
+  // layer for the launch splash to complete. Do not initialize normal controls,
+  // preferences, streaming services or either backend.
+  if (window.MOONLIGHT_PLATFORM_DETECTION_FAILED === true) {
+    var failureUiLayer = document.getElementById('main-ui-layer');
+    if (failureUiLayer) {
+      failureUiLayer.classList.remove('ui-inactive');
+      failureUiLayer.style.display = 'block';
+      failureUiLayer.style.opacity = '1';
+      failureUiLayer.setAttribute('aria-hidden', 'false');
+    }
+    window._platformDetectionLocalePromise =
+      window.i18n && typeof window.i18n.init === 'function'
+        ? window.i18n.init().catch(function(error) {
+            console.warn('[index.js] Could not load platform-failure dialog translations:', error);
+          })
+        : Promise.resolve();
+    return;
+  }
+
   if (!window._streamTransitionResizeListenerAttached) {
     window.addEventListener('resize', resizeStreamTransitionBackground);
     window._streamTransitionResizeListenerAttached = true;
@@ -1360,6 +1418,10 @@ function attachListeners() {
     if (window.i18n && typeof window.i18n.populateLanguageMenu === 'function') {
       window.i18n.populateLanguageMenu(saveLanguagePreference);
     }
+    setSelectHoldAction(
+      normalizeSelectHoldAction(persistedPreferences.selectHoldAction, persistedPreferences.selectHoldStreamMenu),
+      false
+    );
 
     // Normal initialization reaches this point only after the HTML launch
     // presentation has completed. The localized loading message appears once hosts are ready.
@@ -1406,7 +1468,7 @@ function attachListeners() {
   $('#mouseEmulationSwitch').on('click', saveMouseEmulation);
   $('.mouseEmulationStickMenu li').on('click', saveMouseEmulationStick);
   $('#leftStickDeadzoneSlider, #rightStickDeadzoneSlider').on('input', saveGamepadDeadzone);
-  $('#selectHoldStreamMenuSwitch').on('click', saveSelectHoldStreamMenu);
+  $('.selectHoldActionMenu li').on('click', saveSelectHoldAction);
   $('#flipABfaceButtonsSwitch').on('click', saveFlipABfaceButtons);
   $('#flipXYfaceButtonsSwitch').on('click', saveFlipXYfaceButtons);
   $('.audioBackendMenu li').on('click', saveAudioPlaybackMode);
@@ -1467,6 +1529,7 @@ function attachListeners() {
   registerMenu('selectAudio', Views.SelectAudioMenu);
   registerMenu('selectLocalAudioTestCodec', Views.SelectLocalAudioTestCodecMenu, true);
   registerMenu('selectMouseEmulationStick', Views.SelectMouseEmulationStickMenu);
+  registerMenu('selectHoldAction', Views.SelectHoldActionMenu);
   registerMenu('selectDolbyChannelLayout', Views.SelectDolbyChannelLayoutMenu);
   registerMenu('selectAudioJitter', Views.SelectAudioJitterMenu);
   registerMenu('selectLeftStickDeadzone', Views.SelectLeftStickDeadzoneMenu);
@@ -1981,6 +2044,8 @@ function updateHostStatusIndicator(host) {
 }
 
 function beginBackgroundPollingOfHost(host, initialStatusAlreadyVerified) {
+  // Also guard direct callers (e.g. app-view recovery) during serialized startup.
+  if (!isInitialHostStartupComplete && initialStatusAlreadyVerified !== true) return Promise.resolve();
   if (isInGame === true || hostPollingPausedForNetworkTest) return Promise.resolve();
 
   var hostUID = host.serverUid;
@@ -2098,8 +2163,10 @@ function beginBackgroundPollingOfHost(host, initialStatusAlreadyVerified) {
 
   return cycle.initializationPromise;
 }
-function startPollingHosts(excludedHost) {
-  // Calls from startup/discovery callbacks must not restart polling during a stream or network test.
+function startPollingHosts(excludedHost, initialStatusAlreadyVerified) {
+  // Suppress every incidental polling request until discovery and the initial
+  // one-shot refresh have both completed. The startup continuation passes true.
+  if (!isInitialHostStartupComplete && initialStatusAlreadyVerified !== true) return Promise.resolve();
   if (isInGame === true || hostPollingPausedForNetworkTest) return Promise.resolve();
 
   var pollPromises = [];
@@ -2107,7 +2174,7 @@ function startPollingHosts(excludedHost) {
     var host = hosts[hostUID];
     // Apps recovery resumes the selected host only after its box art downloads finish.
     if (host === excludedHost) continue;
-    pollPromises.push(beginBackgroundPollingOfHost(host));
+    pollPromises.push(beginBackgroundPollingOfHost(host, initialStatusAlreadyVerified === true));
   }
   return Promise.all(pollPromises);
 }
@@ -3716,7 +3783,7 @@ function autoWolDialog(host, onSuccess, onCancel) {
 }
 
 // Add the new NvHTTP Host object inside the host grid
-function addHostToGrid(host, ismDNSDiscovered) {
+function addHostToGrid(host, ismDNSDiscovered, initialDiscoveryDebug) {
   // Create the host container with the appropriate attributes for the host card
   var hostContainer = $('<div>', {
     id: 'host-container-' + host.serverUid,
@@ -3807,17 +3874,49 @@ function addHostToGrid(host, ismDNSDiscovered) {
   });
 
   $('#host-grid').append(hostContainer);
+  if (DEBUG_MODE && initialDiscoveryDebug === true) {
+    console.info('%c[index.js, addHostToGrid]', 'color: #7e57c2;',
+      '[initial-host-discovery] Card appended to DOM', {
+        hostname: host.hostname || null,
+        serverUidPresent: !!host.serverUid,
+        cardPresent: !!document.getElementById('host-container-' + host.serverUid)
+      });
+  }
 
   // The indicator must be updated after insertion so the DOM lookup can find it.
   updateHostStatusIndicator(host);
+  if (DEBUG_MODE && initialDiscoveryDebug === true) {
+    console.info('%c[index.js, addHostToGrid]', 'color: #7e57c2;',
+      '[initial-host-discovery] Status indicator updated', {
+        hostname: host.hostname || null,
+        paired: host.paired === true,
+        indicatorPresent: !!document.getElementById('host-status-' + host.serverUid)
+      });
+  }
 
   if (typeof updateHostsCarousel === 'function') updateHostsCarousel();
+  if (DEBUG_MODE && initialDiscoveryDebug === true) {
+    console.info('%c[index.js, addHostToGrid]', 'color: #7e57c2;',
+      '[initial-host-discovery] Carousel updated', host.hostname || null);
+  }
 
   // Store the host object in the hosts array using its server UID as the key
   hosts[host.serverUid] = host;
+  if (DEBUG_MODE && initialDiscoveryDebug === true) {
+    console.info('%c[index.js, addHostToGrid]', 'color: #7e57c2;',
+      '[initial-host-discovery] Host stored in memory', {
+        hostname: host.hostname || null,
+        serverUidPresent: !!host.serverUid,
+        registered: hosts[host.serverUid] === host
+      });
+  }
 
   // Update the host's external IPv4 address if it was discovered via mDNS
   if (ismDNSDiscovered) {
+    if (DEBUG_MODE) {
+      console.info('%c[index.js, addHostToGrid]', 'color: #7e57c2;',
+        '[initial-host-discovery] External IPv4 update started', host.hostname || null);
+    }
     hosts[host.serverUid].updateExternalAddressIP4();
   }
 }
@@ -4093,6 +4192,28 @@ function updateGamepadTestButtonVisibility() {
   }
 }
 
+// Render analog trigger travel as proportional green opacity.
+function updateGamepadTestTrigger(buttonIndex, value) {
+  if (!gamepadTestDialogState) return;
+  var buttonIds = gamepadTestDialogState.buttonIds[buttonIndex];
+  if (!buttonIds) return;
+  if (!Array.isArray(buttonIds)) buttonIds = [buttonIds];
+
+  var intensity = Number(value);
+  if (!Number.isFinite(intensity)) {
+    intensity = gamepadTestDialogState.buttonStates[buttonIndex] ? 1 : 0;
+  }
+  intensity = Math.max(0, Math.min(1, intensity));
+
+  buttonIds.forEach(function(buttonId) {
+    var element = document.getElementById(buttonId);
+    if (!element) return;
+    element.classList.toggle('gamepad-test-active', intensity > 0);
+    // fill-opacity scales the green fill without fading the white SVG stroke.
+    element.style.fillOpacity = intensity > 0 ? String(intensity) : '';
+  });
+}
+
 // Consume gamepad input exclusively while the controller test modal is open.
 function handleGamepadTestInput(event) {
   if (!isGamepadTestDialogOpen || !gamepadTestDialogState || !event || !event.detail) {
@@ -4105,6 +4226,9 @@ function handleGamepadTestInput(event) {
   event.detail.changes.forEach(function(change) {
     if (change.type === 'button') {
       gamepadTestDialogState.buttonStates[change.index] = !!change.pressed;
+      if (change.index === 6 || change.index === 7) {
+        updateGamepadTestTrigger(change.index, change.value);
+      }
       if (change.index === 1) {
         var testState = gamepadTestDialogState;
         if (testState.bHoldTimeout) {
@@ -4309,10 +4433,14 @@ function gamepadTestDialog() {
       var buttonIds = gamepadTestDialogState.buttonIds[index];
       if (!buttonIds) return;
       if (!Array.isArray(buttonIds)) buttonIds = [buttonIds];
-      buttonIds.forEach(function(buttonId) {
-        var element = document.getElementById(buttonId);
-        if (element && button.pressed) element.classList.add('gamepad-test-active');
-      });
+      if (index === 6 || index === 7) {
+        updateGamepadTestTrigger(index, button.value);
+      } else {
+        buttonIds.forEach(function(buttonId) {
+          var element = document.getElementById(buttonId);
+          if (element && button.pressed) element.classList.add('gamepad-test-active');
+        });
+      }
     });
   }
   updateGamepadTestStick(0, gamepadTestDialogState.axes[0], gamepadTestDialogState.axes[1]);
@@ -6715,7 +6843,6 @@ function showApps(host, options) {
             var existingTitle = existingCard.querySelector('.game-text');
             if (existingTitle && existingTitle.textContent !== app.title) {
               existingTitle.textContent = app.title;
-              existingTitle.classList.toggle('disable-animation', app.title.length <= 20);
               existingCard.setAttribute('aria-label', app.title);
             }
             return;
@@ -6755,15 +6882,6 @@ function showApps(host, options) {
 
             // Append the game text to the game title wrapper
             gameTitle.append(gameText);
-
-            // Handle animation state based on game title text length
-            if (app.title.length <= 20) {
-              // For game title text of 20 characters or less, disable scrolling text animation
-              gameText.addClass('disable-animation');
-            } else {
-              // For game title text longer than 20 characters, enable scrolling text animation
-              gameText.removeClass('disable-animation');
-            }
 
             // Append the game title to the game cell
             gameCell.append(gameTitle);
@@ -8660,7 +8778,7 @@ function startGame(host, appID, appDetails, startupContext) {
       var rumbleFeedback = streamSettings.rumbleFeedback;
       var mouseEmulation = streamSettings.mouseEmulation;
       var mouseEmulationStick = streamSettings.mouseEmulationStick;
-      var selectHoldStreamMenu = streamSettings.selectHoldStreamMenu;
+      var selectHoldAction = streamSettings.selectHoldAction;
       var flipABfaceButtons = streamSettings.flipABfaceButtons;
       var flipXYfaceButtons = streamSettings.flipXYfaceButtons;
       var opticalOutputEnabled = streamSettings.opticalOutputEnabled;
@@ -8695,7 +8813,7 @@ function startGame(host, appID, appDetails, startupContext) {
       '\n Optimize game settings: ' + optimizeGames + 
       '\n Rumble feedback: ' + rumbleFeedback + 
       '\n Mouse emulation: ' + mouseEmulation + 
-      '\n Select hold stream menu: ' + selectHoldStreamMenu +
+      '\n Select long-press action: ' + selectHoldAction +
       '\n Flip A/B face buttons: ' + flipABfaceButtons + 
       '\n Flip X/Y face buttons: ' + flipXYfaceButtons + 
       '\n Audio backend: ' + audioBackend + 
@@ -8869,7 +8987,7 @@ function startGame(host, appID, appDetails, startupContext) {
             audioBackend, audioConfig, opticalOutputEnabled, audioSync, audioJitter, playHostAudio, decryptHostAudio, videoCodec, hdrMode, fullRange,
             gameMode, disableWarnings, performanceStats,
             dolbyChannelLayout,
-            selectHoldStreamMenu,
+            selectHoldAction,
             mouseEmulationStick,
             streamSettings.streamingEngine,
             streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
@@ -8953,7 +9071,7 @@ function startGame(host, appID, appDetails, startupContext) {
           audioBackend, audioConfig, opticalOutputEnabled, audioSync, audioJitter, playHostAudio, decryptHostAudio, videoCodec, hdrMode, fullRange,
           gameMode, disableWarnings, performanceStats,
           dolbyChannelLayout,
-          selectHoldStreamMenu,
+          selectHoldAction,
           mouseEmulationStick,
           streamSettings.streamingEngine,
           streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
@@ -10299,7 +10417,12 @@ function saveLanguagePreference() {
   $('#selectLanguage').text($(this).text()).attr('data-value', chosenLanguage).data('value', chosenLanguage);
   console.log('%c[index.js, saveLanguagePreference]', 'color: green;', 'Saving language preference value: ' + chosenLanguage);
   if (window.i18n && typeof window.i18n.applyLanguagePreference === 'function') {
-    window.i18n.applyLanguagePreference(chosenLanguage).catch((error) => {
+    window.i18n.applyLanguagePreference(chosenLanguage).then(() => {
+      setSelectHoldAction(
+        normalizeSelectHoldAction(persistedPreferences.selectHoldAction, persistedPreferences.selectHoldStreamMenu),
+        false
+      );
+    }).catch((error) => {
       console.warn('%c[index.js, saveLanguagePreference]', 'color: green;', 'Warning: failed to apply language: ' + error);
     });
   }
@@ -11391,12 +11514,22 @@ function updateMouseEmulationStickVisibility(enabled) {
   }
 }
 
-function saveSelectHoldStreamMenu() {
-  setTimeout(() => {
-    const enabled = $('#selectHoldStreamMenuSwitch').prop('checked');
-    console.log('%c[index.js, saveSelectHoldStreamMenu]', 'color: green;', 'Saving Select hold stream menu state: ' + enabled);
-    storeData('selectHoldStreamMenu', enabled, null);
-  }, 100);
+function normalizeSelectHoldAction(value, legacyValue) {
+  if (value === 'menu' || value === 'guide' || value === 'none') return value;
+  if (legacyValue == null) return 'menu';
+  return legacyValue === true || legacyValue === 'true' || legacyValue === 1
+    ? 'menu' : 'none';
+}
+
+function setSelectHoldAction(value, persist) {
+  var action = normalizeSelectHoldAction(value, null);
+  setAudioSelectorValue('#selectHoldAction', '.selectHoldActionMenu', action);
+  if (persist) storeData('selectHoldAction', action, null);
+  return action;
+}
+
+function saveSelectHoldAction() {
+  setSelectHoldAction($(this).data('value'), true);
 }
 
 function saveFlipABfaceButtons() {
@@ -12294,9 +12427,9 @@ function restoreDefaultsSettingsValues() {
   configSummaryPreferenceLoaded = true;
   updateConfigSummaryBar();
 
-  const defaultSelectHoldStreamMenu = true;
-  document.querySelector('#selectHoldStreamMenuBtn').MaterialSwitch.on();
-  storeData('selectHoldStreamMenu', defaultSelectHoldStreamMenu, null);
+  const defaultSelectHoldAction = 'menu';
+  setSelectHoldAction(defaultSelectHoldAction, false);
+  storeData('selectHoldAction', defaultSelectHoldAction, null);
 
   const defaultStreamTransitionBackground = true;
   streamTransitionBackgroundEnabled = defaultStreamTransitionBackground;
@@ -13027,7 +13160,7 @@ var configSummaryRevision = 0;
 // This list only controls configuration-summary refreshes; it is not a preference-loading list.
 var CONFIG_SUMMARY_PREFERENCE_KEYS = [
   'resolution', 'frameRate', 'bitrate', 'framePacing', 'optimizeGames',
-  'rumbleFeedback', 'mouseEmulation', 'mouseEmulationStick', 'selectHoldStreamMenu', 'flipABfaceButtons',
+  'rumbleFeedback', 'mouseEmulation', 'mouseEmulationStick', 'selectHoldAction', 'flipABfaceButtons',
   'flipXYfaceButtons', 'audioPlaybackMode', 'audioConfig', 'ac3AudioMode', 'audioSync',
   'audioJitter', 'playHostAudio', 'decryptHostAudio', 'videoCodec',
   'hdrMode', 'fullRange', 'gameMode', 'legacyMode', 'disableWarnings', 'performanceStats', 'hostUsageStats',
@@ -13099,7 +13232,7 @@ function readStreamingSettingsSnapshot() {
       framePacing: true, optimizeGames: true, rumbleFeedback: true,
       mouseEmulation: false, mouseEmulationStick: 'right',
       leftStickDeadzone: 0, rightStickDeadzone: 0,
-      selectHoldStreamMenu: true, flipABfaceButtons: false,
+      selectHoldAction: 'menu', flipABfaceButtons: false,
       flipXYfaceButtons: false, audioPlaybackMode: 'EMSS_OPUS_HARDWARE', audioConfig: 'Stereo',
       ac3AudioMode: false, audioSync: false, audioJitter: 100,
       playHostAudio: false, decryptHostAudio: false, videoCodec: 'H264',
@@ -13115,6 +13248,12 @@ function readStreamingSettingsSnapshot() {
       colorTheme: COLOR_THEME_DEFAULT, quitAppAfterDisconnect: false, showConfigSummaryBar: 'bottom',
       ambilightEnabled: false, ambilightWledIp: null, ambilightCaptureBackend: 'video_plane'
     };
+    if (stored.selectHoldAction == null) {
+      defaults.selectHoldAction = stored.selectHoldStreamMenu == null
+        ? 'menu'
+        : (stored.selectHoldStreamMenu === true || stored.selectHoldStreamMenu === 'true' ||
+           stored.selectHoldStreamMenu === 1 ? 'menu' : 'none');
+    }
     if (stored.dolbyChannelLayout51 == null && stored.dolbyChannelLayout != null) {
       var legacyLayout = String(stored.dolbyChannelLayout);
       defaults.dolbyChannelLayout51 =
@@ -13141,6 +13280,7 @@ function readStreamingSettingsSnapshot() {
     }) : Promise.resolve();
     return persistDefaults.then(function() {
     var values = Object.assign({}, defaults, stored);
+    values.selectHoldAction = normalizeSelectHoldAction(values.selectHoldAction, values.selectHoldStreamMenu);
     values.leftStickDeadzone=normalizeGamepadDeadzone(values.leftStickDeadzone);values.rightStickDeadzone=normalizeGamepadDeadzone(values.rightStickDeadzone);
     setGamepadDeadzoneSetting('left',values.leftStickDeadzone,false);setGamepadDeadzoneSetting('right',values.rightStickDeadzone,false);
     ambilightPreferences.ambilightEnabled = values.ambilightEnabled === true ||
@@ -13209,7 +13349,7 @@ function readStreamingSettingsSnapshot() {
       mouseEmulationStick: values.mouseEmulationStick === 'left' ? 'left' : 'right',
       leftStickDeadzone: values.leftStickDeadzone,
       rightStickDeadzone: values.rightStickDeadzone,
-      selectHoldStreamMenu: boolValue(values.selectHoldStreamMenu, true) ? 1 : 0,
+      selectHoldAction: values.selectHoldAction === 'guide' ? 2 : (values.selectHoldAction === 'none' ? 0 : 1),
       flipABfaceButtons: boolValue(values.flipABfaceButtons, false) ? 1 : 0,
       flipXYfaceButtons: boolValue(values.flipXYfaceButtons, false) ? 1 : 0,
       dolbyEnabled: ac3Enabled,
@@ -13556,14 +13696,14 @@ function loadUserDataCb() {
   getData('leftStickDeadzone',function(v){setGamepadDeadzoneSetting('left',v.leftStickDeadzone,false);});
   getData('rightStickDeadzone',function(v){setGamepadDeadzoneSetting('right',v.rightStickDeadzone,false);});
 
-  console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored Select hold stream menu preferences.');
-  getData('selectHoldStreamMenu', function(previousValue) {
-    if (previousValue.selectHoldStreamMenu !== false) {
-      document.querySelector('#selectHoldStreamMenuBtn').MaterialSwitch.on();
-    } else {
-      document.querySelector('#selectHoldStreamMenuBtn').MaterialSwitch.off();
-    }
-  });
+  console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored Select long-press action preference.');
+  var savedSelectHoldAction = normalizeSelectHoldAction(
+    persistedPreferences.selectHoldAction, persistedPreferences.selectHoldStreamMenu
+  );
+  setSelectHoldAction(savedSelectHoldAction, false);
+  if (persistedPreferences.selectHoldAction == null) {
+    storeData('selectHoldAction', savedSelectHoldAction, null);
+  }
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored flipABfaceButtons preferences.');
   getData('flipABfaceButtons', function(previousValue) {
@@ -13798,13 +13938,18 @@ function loadUserDataCb() {
 }
 
 function runInitialHostDiscovery(hasConfiguredHosts) {
-  // An empty saved-host list must always trigger discovery, regardless of the preference.
+  // Startup discovery and host refresh are serialized behind successful HTTP
+  // initialization (including certificate generation and persistence).
+  initialHostStartupInProgress = true;
+
   return new Promise(function(resolve) {
     getData('discoverNewHostsAtStartup', function(settings) {
       var storedValue = settings.discoverNewHostsAtStartup;
       var discoveryEnabled = storedValue == null || storedValue === true ||
         storedValue === 'true' || storedValue === 1;
       if (!hasConfiguredHosts) {
+        // With no saved hosts, discovery is mandatory even if the preference
+        // was previously disabled: otherwise the user would see an empty app.
         discoveryEnabled = true;
         storeData('discoverNewHostsAtStartup', true, null);
         var discoverySwitch = document.getElementById('discoverNewHostsAtStartupBtn');
@@ -13813,44 +13958,68 @@ function runInitialHostDiscovery(hasConfiguredHosts) {
       resolve(discoveryEnabled);
     });
   }).then(function(discoveryEnabled) {
-    // Always check configured hosts first, independently of new-host discovery.
-    var configuredHostCheck = Promise.resolve();
-    if (hasConfiguredHosts) {
-      configuredHostCheck = isInGame !== true
-        ? snackbarLogPersistent('Checking configured hosts...').then(function() {
-            return startPollingHosts();
-          })
-        : startPollingHosts();
-    }
-    return configuredHostCheck.catch(function(error) {
-      console.error('%c[index.js, runInitialHostDiscovery]', 'color: green;', 'Initial configured-host checks failed:', error);
-    }).then(function() {
-      // The preference controls only the additional subnet scan.
-      if (!discoveryEnabled) return;
+    if (!discoveryEnabled) return;
 
-      var knownHostIPs = [];
-      for (var hostUID in hosts) {
-        var address = hosts[hostUID].address;
-        if (typeof address === 'string' &&
-            /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test(address)) {
-          knownHostIPs.push(address);
-        }
+    var knownHostIPs = [];
+    for (var hostUID in hosts) {
+      var address = hosts[hostUID].address;
+      if (typeof address === 'string' &&
+          /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test(address)) {
+        knownHostIPs.push(address);
       }
-      var discoverySnackbar = isInGame !== true
-        ? snackbarLogPersistent('Scanning the local network to discover new hosts...')
-        : Promise.resolve();
-      return discoverySnackbar.then(function() {
-        return ensureSubnetScannerLoaded().then(function() {
-          return startSubnetScanner(knownHostIPs);
-        });
+    }
+
+    var discoverySnackbar = isInGame !== true
+      ? snackbarLogPersistent('Scanning the local network to discover new hosts...')
+      : Promise.resolve();
+    return discoverySnackbar.then(function() {
+      return ensureSubnetScannerLoaded();
+    }).then(function() {
+      // Give the TV's network stack a short settling period after startup
+      // before launching the initial burst of concurrent subnet probes.
+      return new Promise(function(resolve) {
+        window.setTimeout(resolve, 3000);
       });
+    }).then(function() {
+      return startSubnetScanner(knownHostIPs, true);
     }).catch(function(error) {
+      // A failed/disabled optional scan must not prevent refreshing saved hosts.
       console.warn('%c[index.js, runInitialHostDiscovery]', 'color: orange;', 'Initial subnet discovery failed:', error);
-    }).finally(function() {
-      return dismissPersistentSnackbar().then(function() {
-        isSubnetScanFinished = true;
-        finishInitialHostDiscovery();
-      });
+    });
+  }).then(function() {
+    var hostList = Object.keys(hosts || {}).map(function(uid) { return hosts[uid]; });
+    if (!hostList.length) return;
+
+    var refreshSnackbar = isInGame !== true
+      ? snackbarLogPersistent('Checking configured hosts...')
+      : Promise.resolve();
+    return refreshSnackbar.then(function() {
+      // One-shot status checks only. Do not start recurring polling until
+      // every host has completed this initial refresh.
+      return Promise.all(hostList.map(function(host) {
+        return withOperationTimeout(new Promise(function(resolve) {
+          host.pollServer(function() {
+            resolve();
+          });
+        }), 12000, 'Initial host status refresh').catch(function(error) {
+          console.warn('%c[index.js, runInitialHostDiscovery]', 'color: orange;',
+            'Initial status refresh failed for host:', host.hostname || host.serverUid, error);
+        });
+      }));
+    });
+  }).then(function() {
+    // All optional discovery and initial host refresh work is now complete.
+    // Only now may recurring background polling be started.
+    initialHostStartupInProgress = false;
+    isInitialHostStartupComplete = true;
+    return startPollingHosts(undefined, true);
+  }).catch(function(error) {
+    initialHostStartupInProgress = false;
+    console.error('%c[index.js, runInitialHostDiscovery]', 'color: red;', 'Initial host startup sequence failed:', error);
+  }).finally(function() {
+    return dismissPersistentSnackbar().then(function() {
+      isSubnetScanFinished = true;
+      finishInitialHostDiscovery();
     });
   });
 }
@@ -13925,20 +14094,6 @@ function initializeESPlusNativeHttp() {
   });
 }
 
-function cacheNativeWmpHttpIdentityIfAvailable() {
-  var transport = window.ESPlusPlayerTransport;
-  if (!transport || typeof transport.setHttpIdentity !== 'function') {
-    return Promise.resolve(false);
-  }
-  if (!pairingCert || !pairingCert.cert || !pairingCert.privateKey || !myUniqueid) {
-    return Promise.reject(classifyBackendStartupError(
-      new Error('The saved client identity is incomplete.'),
-      'HTTP_IDENTITY_NOT_INITIALIZED', 'WMP', 'identity-cache'));
-  }
-  return transport.setHttpIdentity(pairingCert.cert, pairingCert.privateKey, myUniqueid).catch(function(error) {
-    throw classifyBackendStartupError(error, 'HTTP_IDENTITY_NOT_INITIALIZED', 'WMP', 'identity-cache');
-  });
-}
 
 function loadHTTPCerts() {
   console.log('%c[index.js, loadHTTPCerts]', 'color: green;', 'Loading stored HTTP certificates...');
@@ -13991,11 +14146,24 @@ function loadHTTPCertsCb() {
         typeof window.ESPlusPlayerTransport.makeCert === 'function' &&
         typeof window.ESPlusPlayerTransport.httpInit === 'function';
 
+      // Normal startup must not restore, discover or contact hosts until the
+      // client certificate is available and the selected HTTP backend is ready.
+      var resolveStartupHttpReady;
+      var rejectStartupHttpReady;
+      var startupHttpReadyPromise = new Promise(function(resolve, reject) {
+        resolveStartupHttpReady = resolve;
+        rejectStartupHttpReady = reject;
+      });
+      // Direct Smart Hub launches have their own failure handling and bypass
+      // normal host restoration; prevent an unused readiness rejection there.
+      startupHttpReadyPromise.catch(function() {});
+
       if ((isNativeApplicationBackendRequired() || directWmpSelected) && !nativeWmpCredentials) {
         var nativeBackendError = classifyBackendStartupError(
           new Error('The native WMP application backend is unavailable.'),
           'BACKEND_UNAVAILABLE', 'WMP', 'startup-capability-check');
         console.error('%c[index.js, loadHTTPCertsCb]', 'color: red;', nativeBackendError);
+        rejectStartupHttpReady(nativeBackendError);
         if (_directSmartHubLaunch) {
           directSmartHubLaunchFailure(t('The native streaming service is unavailable.'));
         } else {
@@ -14052,11 +14220,13 @@ function loadHTTPCertsCb() {
         }).then(function() {
           if (_directSmartHubLaunchFailed) return;
           isStartupHttpReady = true;
+          resolveStartupHttpReady();
           if (_directSmartHubLaunch) maybeStartDirectSmartHubLaunch();
           else maybeRestoreUiAfterStartup();
         }).catch(function(error) {
           if (_directSmartHubLaunchFailed) return;
           error = classifyBackendStartupError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'certificate-or-http-init');
+          rejectStartupHttpReady(error);
           console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Native WMP certificate/HTTP initialization failed:', error);
           if (_directSmartHubLaunch) {
             directSmartHubLaunchFailure(t('Moonlight could not initialize its streaming credentials or HTTP connection.'));
@@ -14093,27 +14263,28 @@ function loadHTTPCertsCb() {
         }).then(function() {
           if (_directSmartHubLaunchFailed) return;
           isStartupHttpReady = true;
+          resolveStartupHttpReady();
           maybeStartDirectSmartHubLaunch();
         }).catch(function(error) {
           if (_directSmartHubLaunchFailed) return;
           error = classifyBackendStartupError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WASM',
             directCredentialStage === 'http' ? 'http-init' : 'make-cert');
+          rejectStartupHttpReady(error);
           console.error('%c[index.js, loadHTTPCertsCb]', 'color: red;', 'Direct EMSS credential/HTTP initialization failed:', error);
           directSmartHubLaunchFailure(directCredentialStage === 'http'
             ? t('Moonlight could not initialize its streaming connection.')
             : t('Moonlight could not initialize its streaming credentials.'));
         });
       } else {
-        var initializeWasmHttpAndCacheNativeIdentity = function() {
+        var initializeWasmHttp = function() {
           var persistUniqueId = savedUniqueid && savedUniqueid.uniqueid != null
             ? Promise.resolve()
             : storeData('uniqueid', myUniqueid, null);
           return persistUniqueId.then(function() {
             return sendMessage('httpInit', [pairingCert.cert, pairingCert.privateKey, myUniqueid]);
-          }).then(function(ret) {
-            return cacheNativeWmpHttpIdentityIfAvailable();
           }).then(function() {
             isStartupHttpReady = true;
+            resolveStartupHttpReady();
             maybeRestoreUiAfterStartup();
             tryStartPendingNormalSmartHubLaunch();
           });
@@ -14128,15 +14299,17 @@ function loadHTTPCertsCb() {
             return storeData('cert', cert, null).then(function() {
               pairingCert = cert;
               console.info('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Generated and stored a new certificate.');
-              return initializeWasmHttpAndCacheNativeIdentity();
+              return initializeWasmHttp();
             });
           }).catch(function(error) {
             error = classifyBackendStartupError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WASM', 'make-cert-or-http-init');
+            rejectStartupHttpReady(error);
             console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Could not generate or initialize the HTTP client identity:', error);
           });
         } else {
-          initializeWasmHttpAndCacheNativeIdentity().catch(function(error) {
+          initializeWasmHttp().catch(function(error) {
             error = classifyBackendStartupError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WASM', 'http-init');
+            rejectStartupHttpReady(error);
             console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Error initializing the HTTP client identity:', error);
           });
         }
@@ -14145,6 +14318,26 @@ function loadHTTPCertsCb() {
       // load previously connected hosts, which have been killed into an object, and revive them back into a class
       getData('hosts', function(previousValue) {
         if (_directSmartHubLaunch && _directSmartHubLaunchFailed) return;
+        if (!_directSmartHubLaunch) {
+          startupHttpReadyPromise.then(function() {
+            restoreSavedHosts(previousValue);
+          }).catch(function(error) {
+            isHostsLoaded = true;
+            console.error('%c[index.js, loadHTTPCertsCb]', 'color: red;',
+              'Host restoration was blocked because HTTP identity initialization failed:', error);
+            snackbarLogPersistent(t('Moonlight could not initialize its streaming credentials or HTTP connection.'));
+          });
+          return;
+        }
+        restoreSavedHosts(previousValue);
+      }, directWmpSelected ? function(error) {
+        if (_directSmartHubLaunchFailed) return;
+        console.error('%c[index.js, loadHTTPCertsCb]', 'color: red;', 'Could not retrieve the requested host from IndexedDB:', error);
+        isHostsLoaded = true;
+        directSmartHubLaunchFailure(t('Moonlight could not retrieve the requested host from saved data.'));
+      } : null);
+
+      function restoreSavedHosts(previousValue) {
         if (_directSmartHubLaunch) {
           var savedHosts = previousValue.hosts != null ? previousValue.hosts : {};
           var targetUID = _directSmartHubLaunch.serverUid;
@@ -14240,12 +14433,7 @@ function loadHTTPCertsCb() {
             return runInitialHostDiscovery(hasConfiguredHosts);
           });
         });
-      }, directWmpSelected ? function(error) {
-        if (_directSmartHubLaunchFailed) return;
-        console.error('%c[index.js, loadHTTPCertsCb]', 'color: red;', 'Could not retrieve the requested host from IndexedDB:', error);
-        isHostsLoaded = true;
-        directSmartHubLaunchFailure(t('Moonlight could not retrieve the requested host from saved data.'));
-      } : null);
+      }
     }, uniqueidReadErrorCallback);
   }, certReadErrorCallback);
 }
@@ -15299,6 +15487,157 @@ function initializeConfigSummaryBar() {
   updateConfigSummaryBar();
 }
 
+var gameTitleOverflowObserver = null;
+
+function updateGameTitleOverflow(card) {
+  if (!card || !card.classList || !card.classList.contains('game-container')) return;
+  var title = card.querySelector('.game-text');
+  if (!title) return;
+
+  // Navigation marks the currently selected card with .hovered. Do not animate
+  // pointer hover or transient DOM focus: only the active navigation selection.
+  if (!card.classList.contains('hovered')) {
+    if (title.classList.contains('is-overflowing')) {
+      title.classList.remove('is-overflowing');
+    }
+    title.style.removeProperty('--game-text-scroll-distance');
+    return;
+  }
+
+  var overflowDistance = title.scrollWidth - title.clientWidth;
+  if (overflowDistance > 1) {
+    title.style.setProperty('--game-text-scroll-distance', '-' + Math.ceil(overflowDistance) + 'px');
+    if (!title.classList.contains('is-overflowing')) {
+      title.classList.add('is-overflowing');
+    }
+  } else {
+    if (title.classList.contains('is-overflowing')) {
+      title.classList.remove('is-overflowing');
+    }
+    title.style.removeProperty('--game-text-scroll-distance');
+  }
+}
+
+function initializeGameTitleOverflowTracking() {
+  if (gameTitleOverflowObserver) return;
+  var grid = document.getElementById('game-grid');
+  if (!grid || typeof MutationObserver !== 'function') return;
+
+  gameTitleOverflowObserver = new MutationObserver(function(records) {
+    var affectedCards = new Set();
+    records.forEach(function(record) {
+      var target = record.target && record.target.nodeType === 1
+        ? record.target : record.target && record.target.parentNode;
+
+      // Title-class updates are an output of updateGameTitleOverflow(), not
+      // inputs to it. Ignore them to prevent observer feedback and needless work.
+      if (record.type === 'attributes' &&
+          target && target.classList && target.classList.contains('game-text')) {
+        return;
+      }
+
+      var card = target && typeof target.closest === 'function'
+        ? target.closest('.game-container') : null;
+      if (card) affectedCards.add(card);
+
+      if (record.type === 'childList') {
+        Array.prototype.forEach.call(record.addedNodes, function(node) {
+          if (!node || node.nodeType !== 1) return;
+          if (node.matches && node.matches('.game-container')) affectedCards.add(node);
+          if (node.querySelectorAll) {
+            Array.prototype.forEach.call(node.querySelectorAll('.game-container'), function(nestedCard) {
+              affectedCards.add(nestedCard);
+            });
+          }
+        });
+      }
+    });
+    affectedCards.forEach(updateGameTitleOverflow);
+  });
+
+  gameTitleOverflowObserver.observe(grid, {
+    attributes: true,
+    attributeFilter: ['class'],
+    childList: true,
+    subtree: true
+  });
+
+  window.addEventListener('resize', function() {
+    Array.prototype.forEach.call(grid.querySelectorAll('.game-container'), updateGameTitleOverflow);
+  });
+
+  Array.prototype.forEach.call(grid.querySelectorAll('.game-container'), updateGameTitleOverflow);
+}
+
+var platformDetectionFailureDialogRequested = false;
+
+function exitAfterPlatformDetectionFailure() {
+  try {
+    if (typeof tizen === 'undefined' || !tizen.application ||
+        typeof tizen.application.getCurrentApplication !== 'function') {
+      throw new Error('The Tizen application-exit API is unavailable.');
+    }
+    var application = tizen.application.getCurrentApplication();
+    if (!application || typeof application.exit !== 'function') {
+      throw new Error('The current Tizen application cannot be closed.');
+    }
+    application.exit();
+  } catch (error) {
+    console.error('[index.js] Could not close Moonlight after platform detection failed:', error);
+  }
+}
+
+function showPlatformDetectionFailureDialog() {
+  if (platformDetectionFailureDialogRequested) return;
+  platformDetectionFailureDialogRequested = true;
+
+  var localePromise = window._platformDetectionLocalePromise ||
+    (_directSmartHubLaunch ? window._directSmartHubLocalePromise : null) ||
+    Promise.resolve();
+
+  Promise.resolve(localePromise).catch(function(error) {
+    console.warn('[index.js] Platform-failure dialog will use its source-language text:', error);
+  }).then(function() {
+    function showAfterSplashHidden() {
+      if (window._normalLaunchSplashActive === true) {
+        if (window._platformDetectionFailureSplashListenerAttached !== true) {
+          window._platformDetectionFailureSplashListenerAttached = true;
+          window.addEventListener('moonlight-launch-splash-hidden', function() {
+            window._platformDetectionFailureSplashListenerAttached = false;
+            showAfterSplashHidden();
+          }, false);
+        }
+        return;
+      }
+
+      if (!_directSmartHubLaunch) {
+        document.documentElement.classList.remove('app-starting');
+      }
+
+      var overlay = document.getElementById('platformDetectionFailureOverlay');
+      var dialog = document.getElementById('platformDetectionFailureDialog');
+      var exitButton = document.getElementById('platformDetectionFailureExit');
+      if (!overlay || !dialog || !exitButton) {
+        console.error('[index.js] The platform-detection failure dialog is unavailable.');
+        return;
+      }
+
+      if (exitButton._platformDetectionFailureHandlerAttached !== true) {
+        exitButton._platformDetectionFailureHandlerAttached = true;
+        exitButton.addEventListener('click', exitAfterPlatformDetectionFailure, false);
+      }
+
+      fadeInUiElement(overlay, 'flex');
+      showUiDialog(dialog);
+      window.setTimeout(function() {
+        exitButton.focus();
+      }, 0);
+    }
+
+    showAfterSplashHidden();
+  });
+}
+
 function onWindowLoad() {
   // The normal route must not initialize the application while the launch
   // presentation is visible. The completion callback replays this handler.
@@ -15313,21 +15652,30 @@ function onWindowLoad() {
   // direct Smart Hub launch can issue platform-dependent operations. A failed
   // probe must stop startup; silently falling back to WASM is unsafe on Tizen 5.x.
   try {
+    if (window.MOONLIGHT_PLATFORM_DETECTION_FAILED === true) {
+      throw window.MOONLIGHT_PLATFORM_DETECTION_ERROR ||
+        new Error('Tizen platform detection previously failed.');
+    }
     if (!window.MoonlightPlatformProbe ||
         typeof window.MoonlightPlatformProbe.initializeApplicationBackend !== 'function') {
       throw new Error('The Tizen application-backend probe is unavailable.');
     }
     var applicationBackend = window.MoonlightPlatformProbe.initializeApplicationBackend();
+    if (applicationBackend !== 'WMP' && applicationBackend !== 'WASM') {
+      throw new Error('The Tizen platform probe returned an unrecognized application backend.');
+    }
     console.info('[index.js, onWindowLoad] Application backend fixed for this WebApp:', applicationBackend);
   } catch (backendProbeError) {
-    console.error('[index.js, onWindowLoad] Could not establish the application backend:', backendProbeError);
-    if (_directSmartHubLaunch && typeof directSmartHubLaunchFailure === 'function') {
-      directSmartHubLaunchFailure(t('Moonlight could not initialize the streaming interface.'));
-    } else if (typeof snackbarLogPersistent === 'function') {
-      snackbarLogPersistent(t('Moonlight could not load its saved streaming settings.'));
+    window.MOONLIGHT_PLATFORM_DETECTION_FAILED = true;
+    if (!window.MOONLIGHT_PLATFORM_DETECTION_ERROR) {
+      window.MOONLIGHT_PLATFORM_DETECTION_ERROR = backendProbeError;
     }
+    console.error('[index.js, onWindowLoad] Could not establish the application backend; startup is disabled:', backendProbeError);
+    showPlatformDetectionFailureDialog();
     return;
   }
+
+  initializeGameTitleOverflowTracking();
 
   if (!_directSmartHubLaunch) {
     // These APIs support normal UI features only. Keep them out of the direct

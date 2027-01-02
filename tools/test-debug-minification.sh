@@ -14,6 +14,7 @@ copy_payload_sources() {
   cp "$ROOT/wasm/platform/tv_audio_diagnostics.js" "$destination/platform/tv_audio_diagnostics.js"
   cp "$ROOT/wasm/platform/tv_audio_diagnostics_transport.js" "$destination/platform/tv_audio_diagnostics_transport.js"
   cp "$ROOT/wasm/static/js/utils.js" "$destination/static/js/utils.js"
+  cp "$ROOT/wasm/static/js/mdns-browser/main.js" "$destination/static/js/mdns-browser-main.js"
   cp "$ROOT/res/service/service.js" "$destination/service/service.js"
 }
 
@@ -54,6 +55,23 @@ assert_absent "$release_root/platform/wmp_transport.js" 'startup diagnostic log 
 assert_absent "$release_root/platform/tv_audio_diagnostics.js" '[TV audio diagnostics]'
 assert_absent "$release_root/platform/tv_audio_diagnostics_transport.js" '[TV audio diagnostics transport]'
 assert_absent "$release_root/static/js/utils.js" 'Host response parsed:'
+assert_absent "$release_root/static/js/mdns-browser-main.js" '[initial-host-discovery]'
+assert_absent "$release_root/static/js/mdns-browser-main.js" 'Handshake response'
+assert_absent "$release_root/static/js/mdns-browser-main.js" 'Registration warning: handshake returned an invalid server UID'
+assert_absent "$release_root/static/js/mdns-browser-main.js" 'Known host refresh started'
+assert_absent "$release_root/static/js/mdns-browser-main.js" 'Known host save requested'
+assert_absent "$release_root/static/js/mdns-browser-main.js" 'Known host save committed'
+assert_absent "$release_root/static/js/mdns-browser-main.js" 'Known host save failed'
+assert_absent "$release_root/static/js/mdns-browser-main.js" 'New host registration started'
+assert_absent "$release_root/static/js/mdns-browser-main.js" 'New host registration completed'
+assert_absent "$release_root/static/js/mdns-browser-main.js" 'Starting background polling for discovered host'
+assert_absent "$release_root/static/js/mdns-browser-main.js" 'Background polling deferred until initial host refresh completes'
+assert_absent "$release_root/static/js/mdns-browser-main.js" 'New host save requested'
+assert_absent "$release_root/static/js/mdns-browser-main.js" 'New host save committed'
+assert_absent "$release_root/static/js/mdns-browser-main.js" 'New host save failed'
+assert_absent "$release_root/static/js/mdns-browser-main.js" 'Host registration threw'
+assert_absent "$release_root/platform/index.js" '[initial-host-discovery] Card appended to DOM'
+assert_absent "$release_root/platform/index.js" '[initial-host-discovery] Host stored in memory'
 assert_absent "$release_root/service/service.js" 'preview-service.log'
 assert_absent "$release_root/service/service.js" 'Primary log path unavailable'
 
@@ -71,6 +89,10 @@ assert_present "$debug_root/platform/wmp_transport.js" 'passive startup log poll
 assert_present "$debug_root/platform/tv_audio_diagnostics.js" '[TV audio diagnostics]'
 assert_present "$debug_root/platform/tv_audio_diagnostics_transport.js" '[TV audio diagnostics transport]'
 assert_present "$debug_root/static/js/utils.js" 'Host response parsed:'
+assert_present "$debug_root/static/js/mdns-browser-main.js" '[initial-host-discovery]'
+assert_present "$debug_root/static/js/mdns-browser-main.js" 'Host registration threw'
+assert_present "$debug_root/platform/index.js" '[initial-host-discovery] Card appended to DOM'
+assert_present "$debug_root/platform/index.js" '[initial-host-discovery] Host stored in memory'
 assert_present "$debug_root/service/service.js" 'preview-service.log'
 
 # Functional behavior and native protocol fields must survive release stripping.

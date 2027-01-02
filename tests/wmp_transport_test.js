@@ -78,6 +78,16 @@ const styleCss = fs.readFileSync(path.join(__dirname, '../wasm/static/css/style.
 const streamingEngineDescriptionKey = 'Tizen 5.0 and 5.5 require the Native streaming engine. The WASM streaming engine is not used on these platforms.';
 const streamingEngineLocales = ['en-US', 'es-ES', 'de-DE', 'fr-FR', 'it-IT', 'pt-BR', 'ru-RU'].map(locale =>
   JSON.parse(fs.readFileSync(path.join(__dirname, '../wasm/static/locales/' + locale + '.json'), 'utf8')));
+const selectHoldActionLocaleKeys = [
+  'Select button long-press action',
+  "Choose what happens when you hold the gamepad's Select button for one second.",
+  'Open the stream menu',
+  'Send the Guide button',
+  'Do nothing'
+];
+assert.ok(streamingEngineLocales.every(locale =>
+  selectHoldActionLocaleKeys.every(key => typeof locale[key] === 'string' && locale[key].length > 0)),
+  'the Select action setting and all three choices must be translated in every supported locale');
 const navigationJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/navigation.js'), 'utf8');
 const utilsJs = fs.readFileSync(path.join(__dirname, '../wasm/static/js/utils.js'), 'utf8');
 const commonNetworkTestSource = fs.readFileSync(path.join(__dirname, '../common/network_test.c'), 'utf8');
@@ -98,6 +108,113 @@ const supervisor = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/WmpS
 const esplusAdapter = fs.readFileSync(path.join(__dirname, '../wmp/service/src/wmp_esplus_adapter.c'), 'utf8');
 const gamepadJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/gamepad.js'), 'utf8');
 const gamepadCpp = fs.readFileSync(path.join(__dirname, '../wasm/gamepad.cpp'), 'utf8');
+assert.ok(settingsJs.includes("selectHoldAction: 'menu'") &&
+  settingsJs.includes("stored.selectHoldStreamMenu === true") &&
+  settingsJs.includes("stored.selectHoldStreamMenu === 1 ? 'menu' : 'none'"),
+  'new installs must retain the existing stream-menu default and migrate saved legacy booleans');
+assert.ok(indexHtml.includes('id="selectHoldAction"') &&
+  indexHtml.includes('data-value="guide"') &&
+  navigationJs.includes("'selectHoldAction'") &&
+  navigationJs.includes('SelectHoldActionMenu'),
+  'the Select action dropdown must expose all choices and participate in gamepad navigation');
+assert.ok(wmpTransport.includes("selectHoldAction !== 'none'") &&
+  wmpTransport.includes("selectHoldAction === 'guide' && selectHoldTriggered[index]") &&
+  wmpTransport.includes('state.flags |= 0x0400') &&
+  wmpTransport.includes('delete requestParameters.selectHoldAction') &&
+  wmpTransport.includes("supportedButtons(Number(detail.buttonCount) || 0) | (selectHoldAction === 'guide' ? 0x0400 : 0)"),
+  'WMP must pass Select through in Do nothing mode, synthesize held Guide when selected, and keep the preference out of the native service protocol');
+assert.ok(gamepadCpp.includes('selectHoldActionMode == SELECT_HOLD_ACTION_GUIDE') &&
+  gamepadCpp.includes('selectHoldActionMode != SELECT_HOLD_ACTION_NONE') &&
+  gamepadCpp.includes('buttonFlags |= SPECIAL_FLAG') &&
+  emssHeader.includes('int selectHoldAction'),
+  'EMSS must synthesize and release Guide from the Select hold action without changing the existing short-press behavior');
+
+
+function createSelectHoldActionHandler(action) {
+  const timers = Object.create(null);
+  const queued = [];
+  let nextTimerId = 1;
+  const global = {
+    timers: timers,
+    opened: 0,
+    getStreamingEngineState: function() {
+      return {active: 'ESPLUSPLAYER', confirmed: true};
+    },
+    setTimeout: function(callback, delay) {
+      const id = nextTimerId++;
+      timers[id] = {callback: callback, delay: delay};
+      return id;
+    },
+    clearTimeout: function(id) { delete timers[id]; },
+    openStreamMenuFromGamepad: function() { this.opened++; }
+  };
+  const context = {
+    global: global,
+    selectHoldAction: action,
+    selectHoldTimers: Object.create(null),
+    selectHoldTriggered: Object.create(null),
+    startHoldTimers: Object.create(null),
+    startHoldTriggered: Object.create(null),
+    startHoldSuppress: Object.create(null),
+    streamMenuInputBlocked: false,
+    mouseEmulationEnabled: false,
+    mouseEmulationActive: false,
+    browserGamepadInputActive: function() { return true; },
+    queueGamepadState: function(index, state, immediate) {
+      queued.push({index: index, state: Object.assign({}, state), immediate: immediate});
+    },
+    setMouseEmulationActive: function() { return false; }
+  };
+  const start = wmpTransport.indexOf('  function handleGamepadShortcuts(index, buttons, state) {');
+  const end = wmpTransport.indexOf('\n  function syncNativeGamepads()', start);
+  const handler = sliceRequired(wmpTransport, start, end, 'Select long-press handler');
+  vm.runInNewContext(handler + '\nthis.handleGamepadShortcuts = handleGamepadShortcuts;', context);
+  context.queued = queued;
+  return context;
+}
+
+const selectHeldButtons = Array(10).fill(0);
+selectHeldButtons[8] = 1;
+const guideActionHandler = createSelectHoldActionHandler('guide');
+const pendingSelectState = {flags: 0x0020};
+guideActionHandler.handleGamepadShortcuts(0, selectHeldButtons, pendingSelectState);
+assert.strictEqual(pendingSelectState.flags, 0,
+  'Guide mode must suppress Select while the long-press is pending');
+const guideTimerId = Object.keys(guideActionHandler.global.timers)[0];
+assert.ok(guideTimerId, 'Guide mode must start the one-second long-press timer');
+guideActionHandler.global.timers[guideTimerId].callback();
+const heldGuideState = {flags: 0x0020};
+guideActionHandler.handleGamepadShortcuts(0, selectHeldButtons, heldGuideState);
+assert.strictEqual(heldGuideState.flags, 0x0400,
+  'Guide mode must send Guide, not Select, after the long-press threshold');
+const releasedGuideState = {flags: 0};
+guideActionHandler.handleGamepadShortcuts(0, Array(10).fill(0), releasedGuideState);
+assert.strictEqual(releasedGuideState.flags, 0,
+  'Guide mode must release the synthesized Guide button when Select is released');
+
+const noActionHandler = createSelectHoldActionHandler('none');
+const passthroughSelectState = {flags: 0x0020};
+noActionHandler.handleGamepadShortcuts(0, selectHeldButtons, passthroughSelectState);
+assert.strictEqual(passthroughSelectState.flags, 0x0020,
+  'Do nothing mode must forward Select unchanged, even during a long press');
+assert.strictEqual(Object.keys(noActionHandler.global.timers).length, 0,
+  'Do nothing mode must not start a Select interception timer');
+
+const menuActionHandler = createSelectHoldActionHandler('menu');
+menuActionHandler.handleGamepadShortcuts(0, selectHeldButtons, {flags: 0x0020});
+const menuTimerId = Object.keys(menuActionHandler.global.timers)[0];
+menuActionHandler.global.timers[menuTimerId].callback();
+assert.strictEqual(menuActionHandler.global.opened, 1,
+  'stream-menu mode must trigger the existing stream menu after one second');
+
+const shortPressHandler = createSelectHoldActionHandler('guide');
+shortPressHandler.handleGamepadShortcuts(0, selectHeldButtons, {flags: 0x0020});
+shortPressHandler.handleGamepadShortcuts(0, Array(10).fill(0), {flags: 0});
+assert.strictEqual(shortPressHandler.queued[0].state.flags & 0x0020, 0x0020,
+  'a short Select press must be replayed normally when Guide mode is selected');
+assert.strictEqual(shortPressHandler.queued[0].state.flags & 0x0400, 0,
+  'a short Select press must not synthesize Guide');
+
 const hybridBuildWorkflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/build-hybrid-wgt.yml'), 'utf8');
 
 function sliceRequired(source, start, end, label) {
@@ -218,6 +335,7 @@ function runCommonStartup(nativeOnly, directLaunch) {
       body: {appendChild: function() {}}
     },
     MoonlightPlatformProbe: {
+      initializeApplicationBackend: function() { return nativeOnly ? 'WMP' : 'WASM'; },
       getApplicationBackend: function() { return nativeOnly ? 'WMP' : 'WASM'; },
       requiresNativeStreamingEngine: function() { return nativeOnly; }
     },
@@ -268,10 +386,12 @@ assert.ok(manifest.includes('api-version="5.0"') &&
   manifest.includes('api-version="5"') &&
   appConfig.includes('required_version="5.0"'),
   'the outer WGT and both WMP service applications must retain the Tizen 5.0 installation floor');
-assert.ok(commonJs.includes('isNativeOnlyPlatform()') &&
+assert.ok(commonJs.includes('function getDetectedApplicationBackend()') &&
+  commonJs.includes("applicationBackend === null || applicationBackend === 'WMP'") &&
+  commonJs.includes("if (getDetectedApplicationBackend() === 'WASM') attachWasmMessageBridge()") &&
   commonJs.includes('Skipping direct-launch WebAssembly startup') &&
   commonJs.includes('Skipping normal-startup WebAssembly'),
-  'the common startup hooks must block both normal and direct-launch WASM on Tizen 5.0 and 5.5');
+  'the common startup hooks must use the immutable backend probe and block normal and direct-launch WASM on Tizen 5.0 and 5.5');
 assert.ok(settingsJs.includes('function updateStreamingEngineSelectorAvailability') &&
   settingsJs.includes('selector.disabled = nativeOnly') &&
   settingsJs.includes('if (isNativeApplicationBackendRequired()) {\n    updateStreamingEngineSelectorAvailability'),
@@ -1508,7 +1628,7 @@ vm.runInNewContext(source, transportContext);
     disableWarnings: true,
     mouseEmulation: true,
     mouseEmulationStick: 'right',
-    selectHoldStreamMenu: true,
+    selectHoldAction: 'menu',
     audioConfig: '51Surround',
     opticalOutputEnabled: true,
     videoCodec: 'H264',
@@ -1550,8 +1670,8 @@ vm.runInNewContext(source, transportContext);
     'the native transport must receive the mouse emulation preference');
   assert.strictEqual(startMessage.arg_mouseEmulationStick, undefined,
     'the selected mouse stick must remain a WebApp-side setting, not extend the native service protocol');
-  assert.strictEqual(startMessage.arg_selectHoldStreamMenu, 'true',
-    'the native transport must receive the Select long-press preference');
+  assert.strictEqual(startMessage.arg_selectHoldAction, undefined,
+    'the Select action is handled by the WebApp and must not extend the native service protocol');
 
   // Gamepad analog samples must be coalesced across the MessagePort bridge,
   // while digital button transitions must bypass the analog-rate limiter.
@@ -2799,9 +2919,10 @@ vm.runInNewContext(source, transportContext);
     utilsJs.includes('directNativeRequest.then(decodeNativeResponse).catch(normalizeNativeHttpError)') &&
     utilsJs.includes('nativeRequest.then(decodeNativeResponse).catch(normalizeNativeHttpError)'),
     'both native-only and optional WMP HTTP routes must enrich errors without unwrapping or discarding their identity');
-  assert.ok(settingsJs.includes('function cacheNativeWmpHttpIdentityIfAvailable()') &&
-    settingsJs.includes('transport.setHttpIdentity(pairingCert.cert, pairingCert.privateKey, myUniqueid)'),
-    'the optional WMP stream backend must receive the same persisted client identity used by the normal HTTP client');
+  assert.ok(!settingsJs.includes('cacheNativeWmpHttpIdentityIfAvailable') &&
+    !settingsJs.includes('transport.setHttpIdentity(pairingCert.cert, pairingCert.privateKey, myUniqueid)') &&
+    settingsJs.includes('return transport.httpInit(nativeCert.cert, nativeCert.privateKey, myUniqueid)'),
+    'WASM startup must not access the optional WMP identity cache; optional WMP HTTP must initialize its identity only inside its prepared stream lifecycle');
   assert.ok(settingsJs.includes('transport.startApplicationBackend()') &&
     settingsJs.includes('nativeApplicationBackendShutdownPromise') &&
     settingsJs.includes("window.addEventListener('pagehide', shutdownNativeApplicationBackend)") &&

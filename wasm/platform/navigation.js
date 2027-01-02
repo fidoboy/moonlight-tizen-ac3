@@ -64,7 +64,7 @@ function ensureNavigationAudioContext() {
   }
 
   try {
-    navigationSoundContext = new AudioContextConstructor({ latencyHint: 'interactive' });
+    navigationSoundContext = new AudioContextConstructor({ sampleRate: 48000, latencyHint: 'interactive' });
   } catch (error) {
     console.warn('%c[navigation.js, audio]', 'color: gray;', 'Could not request interactive audio latency; using default options:', error);
     navigationSoundContext = new AudioContextConstructor();
@@ -2146,7 +2146,7 @@ const Views = {
     },
   },
   InputSettings: {
-    view: new ListView(() => ['rumbleFeedbackBtn','mouseEmulationBtn','selectMouseEmulationStick','selectHoldStreamMenuBtn','flipABfaceButtonsBtn','flipXYfaceButtonsBtn','selectLeftStickDeadzone','selectRightStickDeadzone']),
+    view: new ListView(() => ['rumbleFeedbackBtn','mouseEmulationBtn','selectMouseEmulationStick','selectHoldAction','flipABfaceButtonsBtn','flipXYfaceButtonsBtn','selectLeftStickDeadzone','selectRightStickDeadzone']),
     up: function() { this.view.prevOption(); focusElement(this.view.current()); },
     down: function() { this.view.nextOption(); focusElement(this.view.current()); },
     left: function() {},
@@ -2479,6 +2479,33 @@ const Views = {
     switch: function() {},
     enter: function() {
       markSelectedMenuItem(this.view, 'selectMouseEmulationStick');
+    },
+    leave: function() { unmark(this.view.current()); },
+  },
+  SelectHoldActionMenu: {
+    isActive: () => isPopupMenuActive('selectHoldAction'),
+    view: new ListView(() => {
+      const menu = document.querySelector('.selectHoldActionMenu');
+      return menu ? menu.children : [];
+    }),
+    up: function() { this.view.prevOption(); },
+    down: function() { this.view.nextOption(); },
+    left: function() {},
+    right: function() {},
+    accept: function() {
+      clickElement(this.view.current());
+      closeActiveVisibleMenu();
+      setTimeout(() => focusElement('selectHoldAction'), 250);
+    },
+    back: function() {
+      closePopupMenu('selectHoldAction');
+      closeActiveVisibleMenu();
+      focusElement('selectHoldAction');
+    },
+    press: function() {},
+    switch: function() {},
+    enter: function() {
+      markSelectedMenuItem(this.view, 'selectHoldAction');
     },
     leave: function() { unmark(this.view.current()); },
   },

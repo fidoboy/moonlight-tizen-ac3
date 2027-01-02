@@ -40,7 +40,7 @@ const Controller = (function() {
         const current = newButtons[i];
         if (previous.pressed !== current.pressed || previous.value !== current.value) {
           if (!changes) changes = [];
-          changes.push({ type: 'button', index: i, pressed: current.pressed });
+          changes.push({ type: 'button', index: i, pressed: current.pressed, value: current.value });
           previous.pressed = current.pressed;
           previous.value = current.value;
         }

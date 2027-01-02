@@ -869,6 +869,13 @@ public sealed partial class MainWindow : Window
                 : "Prepare the installation certificate");
         if (this.FindControl<TextBlock>("CertificateOperationStatus") is { } certificateStatus)
             certificateStatus.IsVisible = false;
+        var apps2SamsungStatus = this.FindControl<TextBlock>("Apps2SamsungCertificateStatus");
+        if (apps2SamsungStatus is not null)
+        {
+            apps2SamsungStatus.Text = string.Empty;
+            apps2SamsungStatus.IsVisible = false;
+        }
+
         if (hasDuid && hasStoredCertificate)
         {
             var details = _certificates.GetStoredAuthorCertificateDetails();
@@ -878,6 +885,27 @@ public sealed partial class MainWindow : Window
                 validity.Text = details is null ? string.Empty : InstallerLocalization.T("Issued: {0} · Expires: {1}")
                     .Replace("{0}", details.Value.IssuedOn.ToLocalTime().ToString("d"))
                     .Replace("{1}", details.Value.ExpiresOn.ToLocalTime().ToString("d"));
+
+            // Keep Apps2Samsung in step with the exact Partner profile this installer can use
+            // for the selected TV. The sync is silent and idempotent.
+            var profile = _certificates.GetUsableForTelevision(_selectedDuid!);
+            if (profile is not null)
+            {
+                var sync = Apps2SamsungCertificateSync.Sync(profile);
+                if (apps2SamsungStatus is not null)
+                {
+                    if (sync.State is Apps2SamsungCertificateSyncState.AlreadyCurrent or Apps2SamsungCertificateSyncState.Synchronized)
+                    {
+                        apps2SamsungStatus.Text = InstallerLocalization.T("The Moonlight certificate is now available in Apps2Samsung's certificate settings. To have Apps2Samsung use this same certificate when installing or updating Moonlight, whether you select a WGT manually or install it from the app catalog, choose it in Apps2Samsung's certificate settings. This choice applies globally and may also affect how other apps are signed.");
+                        apps2SamsungStatus.IsVisible = true;
+                    }
+                    else if (sync.State == Apps2SamsungCertificateSyncState.Failed)
+                    {
+                        apps2SamsungStatus.Text = InstallerLocalization.T("Apps2Samsung was detected, but its Moonlight certificate could not be synchronized.");
+                        apps2SamsungStatus.IsVisible = true;
+                    }
+                }
+            }
         }
 
         if (_wizardStep == 4)

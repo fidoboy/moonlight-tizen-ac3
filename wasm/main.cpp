@@ -535,7 +535,7 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
   std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
   std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-  bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId,
+  int selectHoldAction, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId,
    std::string hardwareMetricsUrl, std::string hardwareMetricsPpk, bool hardwareMetricsSupported,
    bool hostUsageStatsEnabled, int leftStickDeadzonePercent, int rightStickDeadzonePercent) {
   
@@ -747,7 +747,7 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   memcpy(m_StreamConfig.remoteInputAesIv, &rikeyiv, sizeof(rikeyiv));
 
   // Manage gamepad input states based on selected settings
-  HandleGamepadInputState(rumbleFeedback, mouseEmulation, mouseEmulationStick == "left", selectHoldStreamMenu, flipABfaceButtons, flipXYfaceButtons, leftStickDeadzonePercent, rightStickDeadzonePercent);
+  HandleGamepadInputState(rumbleFeedback, mouseEmulation, mouseEmulationStick == "left", selectHoldAction, flipABfaceButtons, flipXYfaceButtons, leftStickDeadzonePercent, rightStickDeadzonePercent);
 
   // Query EMSS capabilities before selecting the latency mode.
   const auto emssVersionInfo = samsung::wasm::EmssVersionInfo::Create();
@@ -1039,7 +1039,7 @@ MessageResult startStream(emscripten::val args) {
     args[22].as<int>(), args[23].as<bool>(), args[24].as<bool>(),
     args[25].as<std::string>(), args[26].as<bool>(), args[27].as<bool>(),
     args[28].as<bool>(), args[29].as<bool>(), args[30].as<bool>(),
-    args[31].as<bool>(), args[32].as<std::string>(), args[33].as<std::string>(),
+    args[31].as<int>(), args[32].as<std::string>(), args[33].as<std::string>(),
     args[34].as<uint32_t>(), args[35].as<std::string>(),
     args[36].as<std::string>(), args[37].as<bool>(), args[38].as<bool>(),
     args[39].as<int>(), args[40].as<int>());

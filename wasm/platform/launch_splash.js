@@ -427,6 +427,9 @@
       releaseSplashStarfield();
       if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
       window._normalLaunchSplashActive = false;
+      var splashHiddenEvent = document.createEvent('Event');
+      splashHiddenEvent.initEvent('moonlight-launch-splash-hidden', false, false);
+      window.dispatchEvent(splashHiddenEvent);
     }
 
     function handleSplashFadeTransitionEnd(event) {

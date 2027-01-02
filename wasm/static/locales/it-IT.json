@@ -831,5 +831,12 @@
   "Information": "Informazioni",
   "Video window priority": "Priorità della finestra video",
   "Keeps the native video window in front during streaming. It is sent behind the interface only while an on-screen element needs to be displayed.": "Mantiene la finestra video nativa in primo piano durante lo streaming. Viene spostata dietro l’interfaccia solo quando è necessario visualizzare un elemento sullo schermo.",
-  "Enable video priority mode": "Attiva la modalità priorità video"
+  "Enable video priority mode": "Attiva la modalità priorità video",
+  "Select button long-press action": "Azione alla pressione prolungata di Select",
+  "Choose what happens when you hold the gamepad's Select button for one second.": "Scegli cosa succede quando tieni premuto il pulsante Select del gamepad per un secondo.",
+  "Open the stream menu": "Apri il menu dello streaming",
+  "Send the Guide button": "Invia il pulsante Guide",
+  "Do nothing": "Non fare nulla",
+  "Platform detection failed": "Rilevamento della piattaforma non riuscito",
+  "Moonlight could not determine the Tizen platform version. Normal application functions have been disabled to prevent compatibility issues. Please restart the application or update your TV firmware if the problem persists.": "Moonlight non è riuscito a determinare la versione della piattaforma Tizen. Le normali funzioni dell’applicazione sono state disattivate per evitare problemi di compatibilità. Riavvia l’applicazione o aggiorna il firmware del televisore se il problema persiste."
 }

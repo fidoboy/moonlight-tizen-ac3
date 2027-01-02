@@ -552,18 +552,18 @@
               </div>
             </div>
             <div class="setting-option">
-              <label data-i18n="Stream menu shortcut">Stream menu shortcut</label>
-              <span class="mdl-list__item-text-body" data-i18n="- Hold Select for 1 second to open the stream menu. A short press is sent to the host normally.">
-                - Hold Select for 1 second to open the stream menu. A short press is sent to the host normally.
+              <label data-i18n="Select button long-press action">Select button long-press action</label>
+              <span class="mdl-list__item-text-body" data-i18n="Choose what happens when you hold the gamepad's Select button for one second.">
+                Choose what happens when you hold the gamepad's Select button for one second.
               </span>
-              <div id="selectHoldStreamMenuMenu">
-                <label id="selectHoldStreamMenuBtn" class="mdl-switch mdl-js-switch mdl-js-ripple-effect" for="selectHoldStreamMenuSwitch">
-                  <input type="checkbox" id="selectHoldStreamMenuSwitch" class="mdl-switch__input">
-                  <span class="mdl-switch__label" data-i18n="Open the stream menu by holding Select">
-                    Open the stream menu by holding Select
-                  </span>
-                </label>
+              <div id="selectHoldActionMenu">
+                <button type="button" id="selectHoldAction" class="mdl-button mdl-js-button mdl-js-ripple-effect" data-value="menu">Open the stream menu</button>
               </div>
+              <ul class="selectHoldActionMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectHoldAction">
+                <li class="mdl-menu__item" data-value="menu" data-i18n="Open the stream menu">Open the stream menu</li>
+                <li class="mdl-menu__item" data-value="guide" data-i18n="Send the Guide button">Send the Guide button</li>
+                <li class="mdl-menu__item" data-value="none" data-i18n="Do nothing">Do nothing</li>
+              </ul>
             </div>
             <div class="setting-option">
               <label data-i18n="Flip A/B face buttons">Flip A/B face buttons</label>
@@ -1409,6 +1409,17 @@
       </div>
     </dialog>
   </div>
+    <div id="platformDetectionFailureOverlay" class="dialog-overlay platform-detection-failure-overlay" role="presentation">
+      <dialog id="platformDetectionFailureDialog" class="mdl-dialog platform-detection-failure-dialog" aria-modal="true" aria-labelledby="platformDetectionFailureTitle" aria-describedby="platformDetectionFailureMessage">
+        <h3 id="platformDetectionFailureTitle" class="mdl-dialog__title" data-i18n="Platform detection failed">Platform detection failed</h3>
+        <div class="mdl-dialog__content">
+          <p id="platformDetectionFailureMessage" data-i18n="Moonlight could not determine the Tizen platform version. Normal application functions have been disabled to prevent compatibility issues. Please restart the application or update your TV firmware if the problem persists.">Moonlight could not determine the Tizen platform version. Normal application functions have been disabled to prevent compatibility issues. Please restart the application or update your TV firmware if the problem persists.</p>
+        </div>
+        <div class="mdl-dialog__actions">
+          <button type="button" id="platformDetectionFailureExit" class="mdl-button mdl-js-button mdl-button--raised mdl-button--colored mdl-js-ripple-effect" data-i18n="Exit" autofocus>Exit</button>
+        </div>
+      </dialog>
+    </div>
   <div id="exitAppDialogOverlay" class="dialog-overlay">
     <dialog id="exitAppDialog" class="mdl-dialog">
       <h3 id="exitAppDialogTitle" class="mdl-dialog__title" data-i18n="Exit Moonlight">Exit Moonlight</h3>

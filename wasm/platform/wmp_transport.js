@@ -1983,7 +1983,7 @@
   var gamepadNeutralRequired = Object.create(null);
   var mouseEmulationEnabled = false;
   var mouseEmulationStick = 'right';
-  var selectHoldStreamMenuEnabled = false;
+  var selectHoldAction = 'menu';
   var mouseEmulationActive = false;
   var mouseEmulationOwner = null;
   var mouseEmulationTimer = null;
@@ -2220,13 +2220,14 @@
     var selectPressed = Number(buttons[8] || 0) > 0.5;
     var startPressed = Number(buttons[9] || 0) > 0.5;
 
-    if (selectHoldStreamMenuEnabled) {
+    if (selectHoldAction !== 'none') {
       if (selectPressed && selectHoldTimers[index] === undefined &&
           !selectHoldTriggered[index]) {
         selectHoldTimers[index] = global.setTimeout(function() {
           delete selectHoldTimers[index];
           selectHoldTriggered[index] = true;
-          if (!streamMenuInputBlocked && typeof global.openStreamMenuFromGamepad === 'function') {
+          if (selectHoldAction === 'menu' && !streamMenuInputBlocked &&
+              typeof global.openStreamMenuFromGamepad === 'function') {
             global.openStreamMenuFromGamepad();
           }
         }, 1000);
@@ -2245,7 +2246,12 @@
       } else if (!selectPressed && selectHoldTriggered[index]) {
         delete selectHoldTriggered[index];
       }
-      if (selectPressed) state.flags &= ~0x0020;
+      if (selectPressed) {
+        state.flags &= ~0x0020;
+        if (selectHoldAction === 'guide' && selectHoldTriggered[index]) {
+          state.flags |= 0x0400;
+        }
+      }
     }
 
     if (mouseEmulationEnabled) {
@@ -2312,7 +2318,7 @@
     lastSentGamepadTriggers[index] = undefined;
     if (browserGamepadInputActive() && !streamMenuInputBlocked) {
       sendGamepadArrival(index, nativeGamepadMask, controllerType(detail.id),
-        supportedButtons(Number(detail.buttonCount) || 0),
+        supportedButtons(Number(detail.buttonCount) || 0) | (selectHoldAction === 'guide' ? 0x0400 : 0),
         Number(detail.buttonCount) > 7 ? 1 : 0);
     }
   }
@@ -3046,7 +3052,8 @@
       nativeGamepadMask = 0;
       mouseEmulationEnabled = parameters && parameters.mouseEmulation === true;
       mouseEmulationStick = parameters && parameters.mouseEmulationStick === 'left' ? 'left' : 'right';
-      selectHoldStreamMenuEnabled = parameters && parameters.selectHoldStreamMenu === true;
+      selectHoldAction = parameters && (parameters.selectHoldAction === 'guide' || parameters.selectHoldAction === 'none')
+        ? parameters.selectHoldAction : 'menu';
       mouseEmulationActive = false;
       mouseEmulationOwner = null;
       mouseButtonsState = {left: false, middle: false, right: false};
@@ -3056,6 +3063,7 @@
           if (key !== 'mouseEmulationStick') requestParameters[key] = parameters[key];
         });
       }
+      delete requestParameters.selectHoldAction; // handled locally by the WebApp input router
       requestParameters.debugMode = global.DEBUG_MODE === true;
       requestParameters.sessionId = Number(parameters && parameters.sessionId) || (fallbackStatsSessionId = fallbackStatsSessionId >= 2147483646 ? 1 : fallbackStatsSessionId + 1);
       // Every WMP stream must remain alive after its worker terminates so the

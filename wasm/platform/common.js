@@ -167,14 +167,26 @@ var common = (function() {
     return {categories: categories, codes: categories, create: create, normalize: normalize, getCode: getCode, record: record};
   })();
 
-  function isNativeOnlyPlatform() {
+  function getDetectedApplicationBackend() {
+    if (window.MOONLIGHT_PLATFORM_DETECTION_FAILED === true) return null;
     try {
-      return !!(window.MoonlightPlatformProbe &&
-        typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
-        window.MoonlightPlatformProbe.requiresNativeStreamingEngine());
+      var probe = window.MoonlightPlatformProbe;
+      if (!probe ||
+          typeof probe.initializeApplicationBackend !== 'function' ||
+          typeof probe.getApplicationBackend !== 'function') {
+        throw new Error('The immutable Moonlight application-backend decision is unavailable.');
+      }
+      var backend = probe.initializeApplicationBackend();
+      var reportedBackend = probe.getApplicationBackend();
+      if ((backend !== 'WMP' && backend !== 'WASM') || reportedBackend !== backend) {
+        throw new Error('The Tizen platform probe returned an invalid or inconsistent application backend.');
+      }
+      return backend;
     } catch (error) {
-      console.warn('[common.js] Could not determine whether the platform requires the native engine:', error);
-      return false;
+      window.MOONLIGHT_PLATFORM_DETECTION_FAILED = true;
+      window.MOONLIGHT_PLATFORM_DETECTION_ERROR = error;
+      console.error('[common.js] Platform detection failed; all streaming backends are blocked:', error);
+      return null;
     }
   }
 
@@ -191,7 +203,9 @@ var common = (function() {
 
   function createWASMModule() {
     if (wasmModuleStarted) return;
-    if (isNativeOnlyPlatform()) {
+    var applicationBackend = getDetectedApplicationBackend();
+    if (applicationBackend === null) return;
+    if (applicationBackend === 'WMP') {
       console.info('[common.js] Skipping WebAssembly startup: Tizen 5.0 and 5.5 require the native streaming engine.');
       return;
     }
@@ -277,9 +291,9 @@ var common = (function() {
     // engine is known. Native WMP needs neither the bridge nor WASM callbacks.
     if (window._directSmartHubLaunch) return;
 
-    // The main UI still needs its page listeners, but native-only platforms
-    // must not install the WASM message bridge.
-    if (!isNativeOnlyPlatform()) attachWasmMessageBridge();
+    // The main UI still needs its page listeners, but only a confirmed WASM
+    // application backend may install the WebAssembly message bridge.
+    if (getDetectedApplicationBackend() === 'WASM') attachWasmMessageBridge();
     if (typeof window.attachListeners !== 'undefined') {
       window.attachListeners();
     }
@@ -359,8 +373,11 @@ var common = (function() {
       // both the WASM message bridge and runtime until that selection is known.
       // Native WMP must not install WASM callbacks or load the module.
       window.startDirectSmartHubWasm = function() {
-        if (isNativeOnlyPlatform()) {
-          console.info('[common.js] Skipping direct-launch WebAssembly startup on a native-only Tizen platform.');
+        var applicationBackend = getDetectedApplicationBackend();
+        if (applicationBackend === null || applicationBackend === 'WMP') {
+          if (applicationBackend === 'WMP') {
+            console.info('[common.js] Skipping direct-launch WebAssembly startup on a native-only Tizen platform.');
+          }
           return;
         }
         attachWasmMessageBridge();
@@ -369,8 +386,11 @@ var common = (function() {
     } else {
       // Normal startup waits until the localized UI has been displayed for 500 ms.
       window.startNormalStartupWasm = function() {
-        if (isNativeOnlyPlatform()) {
-          console.info('[common.js] Skipping normal-startup WebAssembly: Tizen 5.0 and 5.5 require the native streaming engine.');
+        var applicationBackend = getDetectedApplicationBackend();
+        if (applicationBackend === null || applicationBackend === 'WMP') {
+          if (applicationBackend === 'WMP') {
+            console.info('[common.js] Skipping normal-startup WebAssembly: Tizen 5.0 and 5.5 require the native streaming engine.');
+          }
           return;
         }
         createWASMModule();

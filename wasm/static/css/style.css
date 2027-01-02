@@ -2054,6 +2054,11 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     justify-content: center;
 }
 #game-grid .game-text {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
     padding: 0 15px;
     font-size: 1.25rem;
     font-weight: 300;
@@ -2061,14 +2066,15 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     letter-spacing: 0.5px;
     overflow: hidden;
     white-space: nowrap;
+    text-align: center;
     text-overflow: ellipsis;
-    transition: transform 0.2s ease-in-out;
 }
-#game-grid .mdl-card.hovered .game-text, #game-grid .mdl-card:hover .game-text,
-#game-grid .mdl-card:focus .game-text, #game-grid .mdl-card:active .game-text {
-    animation: scrollText 10s linear infinite;
+#game-grid .mdl-card.hovered .game-text.is-overflowing {
     overflow: visible;
-    text-overflow: unset;
+    text-align: left;
+    text-overflow: clip;
+    will-change: transform;
+    animation: scrollText 5s ease-in-out infinite alternate;
 }
 /* =============================
    Streaming Layout
@@ -2764,14 +2770,14 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     border: 1px solid #FFA620;
 }
 #selectStreamingEngine, #selectResolution, #selectFramerate, #selectBitrate, #selectLanguage, #selectAmbientBackground, #selectConfigSummaryPosition, #selectUiViewport, #removeAllHostsBtn,
-#selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #selectLocalAudioTestCodec, #selectAudioJitter, #selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #selectLeftStickDeadzone, #selectRightStickDeadzone, #navigationGuideBtn,
+#selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #selectLocalAudioTestCodec, #selectAudioJitter, #selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #selectHoldAction, #selectLeftStickDeadzone, #selectRightStickDeadzone, #navigationGuideBtn,
 #checkUpdatesBtn, #restartAppBtn {
     font-size: 1.45rem;
     letter-spacing: 0.5px;
     text-indent: 36px;
 }
 #selectStreamingEngine, #selectResolution, #selectFramerate, #selectBitrate, #framePacingBtn, #ambilightBtn, #selectLanguage, #selectAmbientBackground, #selectConfigSummaryPosition, #selectUiViewport, #ipAddressFieldModeBtn, #navigationSoundBtn, #streamTransitionBackgroundBtn, #screensaverBtn,
-#discoverNewHostsAtStartupBtn, #sortAppsListBtn, #sortAppsByUsageBtn, #optimizeGamesBtn, #quitAppAfterDisconnectBtn, #removeAllHostsBtn, #rumbleFeedbackBtn, #mouseEmulationBtn, #selectHoldStreamMenuBtn,
+#discoverNewHostsAtStartupBtn, #sortAppsListBtn, #sortAppsByUsageBtn, #optimizeGamesBtn, #quitAppAfterDisconnectBtn, #removeAllHostsBtn, #rumbleFeedbackBtn, #mouseEmulationBtn, #selectHoldAction,
 #flipABfaceButtonsBtn, #flipXYfaceButtonsBtn, #selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #ac3AudioModeBtn, #audioSyncBtn, #forceSoftwareOpusBtn,
 #selectAudioJitter, #playHostAudioBtn, #decryptHostAudioBtn,
 #selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #selectLeftStickDeadzone, #selectRightStickDeadzone, #hdrModeBtn, #fullRangeBtn, #gameModeBtn, #legacyModeBtn, #videoWindowPriorityBtn, #unlockAllFpsBtn, #optimizeBitrateBtn,
@@ -2892,7 +2898,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 .leftStickDeadzoneMenu, .rightStickDeadzoneMenu,
 .languageMenu, .audioBackendMenu, .audioConfigMenu, .dolbyChannelLayoutMenu, .localAudioTestCodecMenu, .audioJitterMenu,
 .videoCodecMenu, .performanceStatsPositionMenu, .configSummaryPositionMenu, .uiViewportMenu,
-.mouseEmulationStickMenu, .mdl-menu__container {
+.mouseEmulationStickMenu, .selectHoldActionMenu, .mdl-menu__container {
     width: 59.4% !important;
 }
 
@@ -2900,7 +2906,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 .leftStickDeadzoneMenu, .rightStickDeadzoneMenu,
 .languageMenu, .streamingEngineMenu, .ambientBackgroundMenu, .audioBackendMenu, .audioConfigMenu, .dolbyChannelLayoutMenu, .localAudioTestCodecMenu, .audioJitterMenu,
 .videoCodecMenu, .performanceStatsPositionMenu, .configSummaryPositionMenu, .uiViewportMenu,
-.mouseEmulationStickMenu, .mdl-menu__outline {
+.mouseEmulationStickMenu, .selectHoldActionMenu, .mdl-menu__outline {
     width: 100% !important;
     top: 2.5px !important;
     border-radius: 0 0 8px 8px;
@@ -3026,7 +3032,8 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #audioJitterMenu > #selectAudioJitter, #videoCodecMenu > #selectCodec,
 #performanceStatsPositionMenu > #selectPerformanceStatsPosition,
 #performanceStatsOpacityMenu > #selectPerformanceStatsOpacity, #mouseEmulationStickMenu > #selectMouseEmulationStick,
-#leftStickDeadzoneMenu > #selectLeftStickDeadzone, #rightStickDeadzoneMenu > #selectRightStickDeadzone {
+#leftStickDeadzoneMenu > #selectLeftStickDeadzone, #rightStickDeadzoneMenu > #selectRightStickDeadzone,
+#selectHoldActionMenu > #selectHoldAction {
     color: var(--theme-text-primary);
     background: url('../res/ic_arrow_drop_down_48px.svg') 94.8% 50% no-repeat var(--theme-surface);
 }
@@ -3074,7 +3081,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #framePacingBtn:hover, #framePacingBtn:focus, #ambilightBtn:hover, #ambilightBtn:focus, #selectLanguage:hover, #selectLanguage:focus, #selectAmbientBackground:hover, #selectAmbientBackground:focus, #selectConfigSummaryPosition:hover, #selectConfigSummaryPosition:focus, #ipAddressFieldModeBtn:hover, #ipAddressFieldModeBtn:focus,
 #navigationSoundBtn:hover, #navigationSoundBtn:focus, #streamTransitionBackgroundBtn:hover, #streamTransitionBackgroundBtn:focus, #screensaverBtn:hover, #screensaverBtn:focus, #sortAppsListBtn:hover,
 #discoverNewHostsAtStartupBtn:hover, #discoverNewHostsAtStartupBtn:focus, #selectMouseEmulationStick:hover, #selectMouseEmulationStick:focus, #sortAppsListBtn:focus, #sortAppsByUsageBtn:hover, #sortAppsByUsageBtn:focus, #optimizeGamesBtn:hover, #optimizeGamesBtn:focus, #quitAppAfterDisconnectBtn:hover, #quitAppAfterDisconnectBtn:focus, #removeAllHostsBtn:hover, #removeAllHostsBtn:focus, #rumbleFeedbackBtn:hover,
-#rumbleFeedbackBtn:focus, #mouseEmulationBtn:hover, #mouseEmulationBtn:focus, #selectHoldStreamMenuBtn:hover, #selectHoldStreamMenuBtn:focus, #flipABfaceButtonsBtn:hover, #flipABfaceButtonsBtn:focus,
+#rumbleFeedbackBtn:focus, #mouseEmulationBtn:hover, #mouseEmulationBtn:focus, #selectHoldAction:hover, #selectHoldAction:focus, #flipABfaceButtonsBtn:hover, #flipABfaceButtonsBtn:focus,
 #flipXYfaceButtonsBtn:hover, #flipXYfaceButtonsBtn:focus, #selectAudioBackend:hover, #selectAudioBackend:focus, #selectAudio:hover,
 #selectAudio:focus, #selectDolbyChannelLayout:hover, #selectDolbyChannelLayout:focus,
  #ac3AudioModeBtn:hover, #ac3AudioModeBtn:focus, #audioSyncBtn:hover, #audioSyncBtn:focus, #forceSoftwareOpusBtn:hover, #forceSoftwareOpusBtn:focus, #selectAudioJitter:hover, #selectAudioJitter:focus,
@@ -3126,11 +3133,11 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     }
 }
 @keyframes scrollText {
-    0% {
-        transform: translateX(100%);
+    from {
+        transform: translate3d(0, 0, 0);
     }
-    100% {
-        transform: translateX(-100%);
+    to {
+        transform: translate3d(var(--game-text-scroll-distance), 0, 0);
     }
 }
 
@@ -4060,4 +4067,35 @@ html:not(.streaming-active) body * {
 }
 @media (max-width: 700px) {
     .local-audio-test-info-panel { padding: 24px; }
+}
+
+/* Terminal platform-detection failure: centered dialog with no dismiss path. */
+#platformDetectionFailureOverlay {
+    z-index: 2147483647;
+    background: rgba(0, 0, 0, 0.88);
+}
+#platformDetectionFailureDialog {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 760px;
+    max-width: calc(100vw - 48px);
+    min-width: 0;
+    max-height: calc(100% - 48px);
+    margin: 0;
+    box-sizing: border-box;
+}
+#platformDetectionFailureDialog .mdl-dialog__content {
+    padding-top: 8px;
+    padding-bottom: 12px;
+}
+#platformDetectionFailureDialog .mdl-dialog__content p {
+    line-height: 1.5;
+}
+#platformDetectionFailureDialog .mdl-dialog__actions {
+    justify-content: flex-end;
+}
+#platformDetectionFailureExit {
+    min-width: 160px;
 }

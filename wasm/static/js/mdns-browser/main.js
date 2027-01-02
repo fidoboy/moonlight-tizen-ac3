@@ -19,7 +19,14 @@
  * re-enable the original findNvService() and replace this function with a
  * call to sendMessage('startMdnsDiscovery').
  */
-function probeSubnetHost(ip, timeoutMs, signal) {
+function logInitialDiscoveryDebug() {
+  if (typeof DEBUG_MODE === 'undefined' || DEBUG_MODE !== true) return;
+  var args = Array.prototype.slice.call(arguments);
+  args.unshift('%c[initial-host-discovery]', 'color: #7e57c2;');
+  console.info.apply(console, args);
+}
+
+function probeSubnetHost(ip, timeoutMs, signal, initialDiscoveryDebug) {
   var nativeOnly = window.MoonlightPlatformProbe &&
     typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
     window.MoonlightPlatformProbe.requiresNativeStreamingEngine();
@@ -27,30 +34,47 @@ function probeSubnetHost(ip, timeoutMs, signal) {
   if (nativeOnly) {
     var transport = window.ESPlusPlayerTransport;
     if (!transport || typeof transport.probeHost !== 'function') {
-      return Promise.resolve({ok: false});
+      return Promise.resolve({ok: false, outcome: 'native-transport-unavailable'});
     }
-    if (signal && signal.aborted) return Promise.resolve({ok: false});
+    if (signal && signal.aborted) return Promise.resolve({ok: false, outcome: 'aborted-before-probe'});
     return transport.probeHost(ip, 47989, timeoutMs || 1000).then(function(response) {
       var payload = response && response.payload ? response.payload : {};
-      return {ok: !!(response && response.status === 'ok' && payload.reachable === true)};
-    }, function() {
-      return {ok: false};
+      var result = {
+        ok: !!(response && response.status === 'ok' && payload.reachable === true),
+        outcome: response && response.status === 'ok'
+          ? (payload.reachable === true ? 'reachable' : 'not-reachable')
+          : 'native-probe-failed',
+        nativeStatus: response && response.status ? response.status : null
+      };
+      if (DEBUG_MODE === true && initialDiscoveryDebug) logInitialDiscoveryDebug('Probe result', ip, result.outcome, result.nativeStatus);
+      return result;
+    }, function(error) {
+      if (DEBUG_MODE === true && initialDiscoveryDebug) logInitialDiscoveryDebug('Probe rejected', ip, error && error.name, error && error.message);
+      return {ok: false, outcome: 'native-probe-rejected', error: error};
     });
   }
 
   var options = signal ? {signal: signal} : {};
   try {
     return fetch('http://' + ip + ':47989/serverinfo', options).then(function(response) {
-      return {ok: !!(response && response.ok)};
-    }, function() {
-      return {ok: false};
+      var result = {
+        ok: !!(response && response.ok),
+        outcome: response && response.ok ? 'http-ok' : 'http-not-ok',
+        httpStatus: response && typeof response.status === 'number' ? response.status : null
+      };
+      if (DEBUG_MODE === true && initialDiscoveryDebug) logInitialDiscoveryDebug('Probe result', ip, result.outcome, 'HTTP', result.httpStatus);
+      return result;
+    }, function(error) {
+      if (DEBUG_MODE === true && initialDiscoveryDebug) logInitialDiscoveryDebug('Probe rejected', ip, error && error.name, error && error.message);
+      return {ok: false, outcome: 'fetch-rejected', error: error};
     });
   } catch (error) {
-    return Promise.resolve({ok: false});
+    if (DEBUG_MODE === true && initialDiscoveryDebug) logInitialDiscoveryDebug('Probe threw synchronously', ip, error && error.name, error && error.message);
+    return Promise.resolve({ok: false, outcome: 'fetch-threw', error: error});
   }
 }
 
-function findNvService(ipString) {
+function findNvService(ipString, initialDiscoveryDebug) {
   // Discovery is IPv4-only: Tizen has no mDNS/NetBIOS/local DNS to resolve
   // .local hostnames, and the HTTP subnet scanner only produces IPv4 addresses.
   var ip = ipString.replace('ipv4:', '');
@@ -71,13 +95,34 @@ function findNvService(ipString) {
 
       discoveredHost.pollServer(function(returnedDiscoveredHost) {
         try {
+          if (DEBUG_MODE === true && initialDiscoveryDebug) {
+            logInitialDiscoveryDebug('Handshake response', ip, {
+              online: returnedDiscoveredHost.online === true,
+              hostname: returnedDiscoveredHost.hostname || null,
+              address: returnedDiscoveredHost.address || null,
+              serverUidPresent: typeof returnedDiscoveredHost.serverUid === 'string' && returnedDiscoveredHost.serverUid.length > 0,
+              paired: returnedDiscoveredHost.paired === true,
+              alreadyKnown: !!(returnedDiscoveredHost.serverUid && hosts[returnedDiscoveredHost.serverUid] != null),
+              streaming: isInGame === true
+            });
+          }
           // Discard results from handshakes that finish while streaming.
           if (isInGame === true || !returnedDiscoveredHost.online) {
             finish(false);
             return;
           }
 
+          if (DEBUG_MODE === true && initialDiscoveryDebug && (!returnedDiscoveredHost.serverUid ||
+              typeof returnedDiscoveredHost.serverUid !== 'string')) {
+            logInitialDiscoveryDebug('Registration warning: handshake returned an invalid server UID', {
+              hostname: returnedDiscoveredHost.hostname || null,
+              serverUidType: typeof returnedDiscoveredHost.serverUid,
+              serverUidPresent: !!returnedDiscoveredHost.serverUid
+            });
+          }
+
           if (hosts[returnedDiscoveredHost.serverUid] != null) {
+            if (DEBUG_MODE === true && initialDiscoveryDebug) logInitialDiscoveryDebug('Known host refresh started', returnedDiscoveredHost.hostname || null);
             // Host already known — update its stored IP if it has changed.
             var existingAddress = hosts[returnedDiscoveredHost.serverUid].address;
             var existingBaseUrl = hosts[returnedDiscoveredHost.serverUid]._baseUrlHttps;
@@ -105,16 +150,57 @@ function findNvService(ipString) {
             existingHost._statusVerified = true;
             existingHost._consecutivePollFailures = 0;
             updateHostStatusIndicator(existingHost);
-            saveHosts();
+            var knownHostSave = saveHosts();
+            if (DEBUG_MODE === true && initialDiscoveryDebug) {
+              logInitialDiscoveryDebug('Known host save requested', returnedDiscoveredHost.hostname || null);
+              knownHostSave.then(function() {
+                logInitialDiscoveryDebug('Known host save committed', returnedDiscoveredHost.hostname || null);
+              }, function(error) {
+                logInitialDiscoveryDebug('Known host save failed', returnedDiscoveredHost.hostname || null,
+                  error && error.name, error && error.message);
+              });
+            }
             finish(false);
           } else {
             // New host — add to grid and begin background polling.
-            addHostToGrid(returnedDiscoveredHost, true);
-            beginBackgroundPollingOfHost(returnedDiscoveredHost, true);
-            saveHosts();
+            if (DEBUG_MODE === true && initialDiscoveryDebug) {
+              logInitialDiscoveryDebug('New host registration started', {
+                hostname: returnedDiscoveredHost.hostname || null,
+                serverUidPresent: !!returnedDiscoveredHost.serverUid,
+                paired: returnedDiscoveredHost.paired === true
+              });
+            }
+            addHostToGrid(returnedDiscoveredHost, true, initialDiscoveryDebug);
+            if (DEBUG_MODE === true && initialDiscoveryDebug) {
+              logInitialDiscoveryDebug('New host registration completed', {
+                hostname: returnedDiscoveredHost.hostname || null,
+                cardPresent: !!document.getElementById('host-container-' + returnedDiscoveredHost.serverUid),
+                registeredInMemory: hosts[returnedDiscoveredHost.serverUid] === returnedDiscoveredHost
+              });
+            }
+            // During the serialized startup sequence, the final one-shot host
+            // refresh runs after discovery and recurring polling starts last.
+            if (initialHostStartupInProgress !== true) {
+              if (DEBUG_MODE === true && initialDiscoveryDebug) logInitialDiscoveryDebug('Starting background polling for discovered host');
+              beginBackgroundPollingOfHost(returnedDiscoveredHost, true);
+            } else if (DEBUG_MODE === true && initialDiscoveryDebug) {
+              logInitialDiscoveryDebug('Background polling deferred until initial host refresh completes');
+            }
+            var newHostSave = saveHosts();
+            if (DEBUG_MODE === true && initialDiscoveryDebug) {
+              logInitialDiscoveryDebug('New host save requested', returnedDiscoveredHost.hostname || null);
+              newHostSave.then(function() {
+                logInitialDiscoveryDebug('New host save committed', returnedDiscoveredHost.hostname || null);
+              }, function(error) {
+                logInitialDiscoveryDebug('New host save failed', returnedDiscoveredHost.hostname || null,
+                  error && error.name, error && error.message);
+              });
+            }
             finish(true);
           }
         } catch (error) {
+          if (DEBUG_MODE === true && initialDiscoveryDebug) logInitialDiscoveryDebug('Host registration threw', ip,
+            error && error.name, error && error.message);
           console.error('%c[main.js, findNvService]', 'color: red;', 'Could not register discovered host:', error);
           finish(false);
         }
@@ -144,6 +230,9 @@ window.abortSubnetScan = function() {
     }
   }
   if (window.subnetScanAbortCtrl) {
+    if (DEBUG_MODE === true && window._initialSubnetDiscoveryDebug === true) {
+      logInitialDiscoveryDebug('Cancellation requested', 'user action or another scan requested the network stack');
+    }
     console.log('%c[main.js]', 'color: orange;', 'User initiated action: Aborting background subnet scan to free network stack.');
     window.subnetScanAbortCtrl.abort();
     window.subnetScanAbortCtrl = null;
@@ -575,6 +664,10 @@ function findNewNvService(ipString, isScanActive) {
 }
 
 function startSubnetScanner(excludedIPs, trackDiscoveryResults) {
+  var initialDiscoveryDebug = trackDiscoveryResults === true &&
+    typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE === true;
+  var debugStartedAt = Date.now();
+  var debugProbeCounts = {started: 0, httpOk: 0, httpNotOk: 0, rejected: 0, timedOut: 0, handshakes: 0, newHosts: 0};
   // Do not begin a new subnet scan while the stream is active.
   if (isInGame === true) {
     console.log('%c[main.js, startSubnetScanner]', 'color: orange;', 'Skipping subnet scan while streaming.');
@@ -595,6 +688,14 @@ function startSubnetScanner(excludedIPs, trackDiscoveryResults) {
       scanResolved = true;
       function complete(result) {
         window.subnetScanPromise = null;
+        if (window._initialSubnetDiscoveryDebug === true) window._initialSubnetDiscoveryDebug = false;
+        if (DEBUG_MODE === true && initialDiscoveryDebug) {
+          logInitialDiscoveryDebug('Scan finished', {
+            elapsedMs: Date.now() - debugStartedAt,
+            newHosts: result,
+            probes: debugProbeCounts
+          });
+        }
         resolve(result);
       }
       if (trackDiscoveryResults && pendingDiscoveryChecks.length > 0) {
@@ -612,6 +713,7 @@ function startSubnetScanner(excludedIPs, trackDiscoveryResults) {
       var localIp = (typeof webapis !== 'undefined' && webapis.network) ? webapis.network.getIp() : null;
       // If the local IP cannot be determined, skip the subnet scan to avoid unnecessary network traffic
       if (!localIp) {
+        if (DEBUG_MODE === true && initialDiscoveryDebug) logInitialDiscoveryDebug('Scan skipped: TV IP unavailable.');
         window.subnetScanPromise = null;
         return resolve();
       }
@@ -625,6 +727,21 @@ function startSubnetScanner(excludedIPs, trackDiscoveryResults) {
       }
       
       var subnet = parts[0] + '.' + parts[1] + '.' + parts[2];
+      if (DEBUG_MODE === true && initialDiscoveryDebug) window._initialSubnetDiscoveryDebug = true;
+      if (DEBUG_MODE === true && initialDiscoveryDebug) {
+        var debugGateway = null;
+        try { debugGateway = webapis.network.getGateway(); } catch (gatewayError) {}
+        logInitialDiscoveryDebug('Scan preparation', {
+          localIp: localIp,
+          gateway: debugGateway,
+          subnet: subnet + '.0/24',
+          backend: window.MoonlightPlatformProbe &&
+            typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
+            window.MoonlightPlatformProbe.requiresNativeStreamingEngine() ? 'native' : 'fetch',
+          knownHostCount: Object.keys(hosts || {}).length,
+          suppliedExcludedIPs: Array.isArray(excludedIPs) ? excludedIPs.slice() : []
+        });
+      }
       console.log('%c[main.js, startSubnetScanner]', 'color: green;', 'Starting chunked subnet /24 scan on', subnet + '.0/24');
       
       if (window.subnetScanAbortCtrl) {
@@ -675,6 +792,33 @@ function startSubnetScanner(excludedIPs, trackDiscoveryResults) {
         if (!excludedIPSet[candidateIP]) IPs.push(candidateIP);
       }
       console.log('%c[main.js, startSubnetScanner]', 'color: green;', 'Subnet scan will probe', IPs.length, 'of 254 addresses; excluded', 254 - IPs.length, 'addresses (TV, gateway, known hosts, and previously checked IPs).');
+      if (DEBUG_MODE === true && initialDiscoveryDebug) {
+        var targetExclusionReasons = [];
+        if (localIp === '192.168.0.10') targetExclusionReasons.push('TV local IP');
+        try {
+          if (webapis.network.getGateway() === '192.168.0.10') targetExclusionReasons.push('network gateway');
+        } catch (targetGatewayError) {}
+        if (Array.isArray(excludedIPs) && excludedIPs.indexOf('192.168.0.10') !== -1) {
+          targetExclusionReasons.push('address supplied by startup host list');
+        }
+        Object.keys(hosts || {}).forEach(function(uid) {
+          var host = hosts[uid];
+          if (host && (host.address === '192.168.0.10' || host.externalIP === '192.168.0.10')) {
+            targetExclusionReasons.push('saved host address (' + (host.hostname || 'unnamed') + ')');
+          }
+        });
+        logInitialDiscoveryDebug('Candidate set ready', {
+          candidateCount: IPs.length,
+          excludedCount: 254 - IPs.length,
+          target192_168_0_10: {
+            inSubnet: subnet === '192.168.0',
+            included: IPs.indexOf('192.168.0.10') !== -1,
+            excluded: excludedIPSet['192.168.0.10'] === true,
+            exclusionReasons: targetExclusionReasons
+          },
+          candidates: IPs.slice()
+        });
+      }
 
       if (IPs.length === 0) {
         finishScan();
@@ -704,6 +848,10 @@ function startSubnetScanner(excludedIPs, trackDiscoveryResults) {
         
         var ip = IPs[index++];
         activeCount++;
+        if (DEBUG_MODE === true && initialDiscoveryDebug) {
+          debugProbeCounts.started++;
+          logInitialDiscoveryDebug('Probe started', ip, 'active=' + activeCount, 'remaining=' + (IPs.length - index));
+        }
         
         var localAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
         var requestSettled = false;
@@ -718,10 +866,23 @@ function startSubnetScanner(excludedIPs, trackDiscoveryResults) {
           if (window.subnetScanAbortCtrl) {
             window.subnetScanAbortCtrl.signal.removeEventListener('abort', onGlobalAbort);
           }
+          if (DEBUG_MODE === true && initialDiscoveryDebug) {
+            if (res && res.ok) debugProbeCounts.httpOk++;
+            else if (res && res.outcome === 'http-not-ok') debugProbeCounts.httpNotOk++;
+            else if (res && (res.outcome === 'fetch-rejected' || res.outcome === 'native-probe-rejected')) debugProbeCounts.rejected++;
+            logInitialDiscoveryDebug('Probe completed', ip, res ? res.outcome : 'no-response',
+              res && res.httpStatus != null ? 'HTTP ' + res.httpStatus : '');
+          }
           if (res && res.ok && isInGame !== true) {
             console.log('%c[main.js, startSubnetScanner]', 'color: green;', 'Found host with IP address:', ip);
-            var discoveryCheck = findNvService('ipv4:' + ip);
-            if (trackDiscoveryResults) pendingDiscoveryChecks.push(discoveryCheck);
+            if (DEBUG_MODE === true && initialDiscoveryDebug) debugProbeCounts.handshakes++;
+            var discoveryCheck = findNvService('ipv4:' + ip, initialDiscoveryDebug);
+            if (trackDiscoveryResults) {
+              pendingDiscoveryChecks.push(discoveryCheck.then(function(isNewHost) {
+                if (DEBUG_MODE === true && initialDiscoveryDebug && isNewHost) debugProbeCounts.newHosts++;
+                return isNewHost;
+              }));
+            }
           }
           activeCount--;
           scanNext();
@@ -740,7 +901,11 @@ function startSubnetScanner(excludedIPs, trackDiscoveryResults) {
 
         timeoutId = setTimeout(function() {
           if (localAbort) localAbort.abort();
-          finishRequest(null);
+          if (DEBUG_MODE === true && initialDiscoveryDebug) {
+            debugProbeCounts.timedOut++;
+            logInitialDiscoveryDebug('Probe timed out', ip, '1000ms');
+          }
+          finishRequest({ok: false, outcome: 'timeout'});
         }, 1000);
 
         try {
