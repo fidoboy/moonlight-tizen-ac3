@@ -1010,11 +1010,13 @@ try {
             const hostSamples = Array.from({ length: 60 }, (_, index) => {
               const baseline = 1.45 + Math.sin(index / 10) * 0.09 +
                 Math.sin(index / 23) * 0.05 + hostNoise(index) * 0.05;
-              const excursion = index >= 25 && index <= 27 ? 5.4 : 0;
+              const maximumExcursion = [
+                3.8, 4.7, 5.6, 5.1, 4.3, 3.2
+              ][index - 24] || 0;
               const minimumDip = index >= 42 && index <= 44 ? 1.2 : 0;
               const minimum = baseline - minimumDip;
               const average = baseline + 0.10;
-              const maximum = baseline + 0.22 + excursion;
+              const maximum = baseline + 0.22 + maximumExcursion;
               return { minimum, maximum, average };
             });
             const series = [
