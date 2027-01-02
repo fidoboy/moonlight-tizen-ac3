@@ -957,13 +957,18 @@ try {
               ctx.stroke();
             });
 
+            let networkSeed = 0x4d4c5354;
+            const networkNoise = () => {
+              networkSeed = (Math.imul(networkSeed, 1664525) + 1013904223) >>> 0;
+              return networkSeed / 0x100000000;
+            };
             const samples = Array.from({ length: 60 }, (_, index) => {
-              // Mostly sub-5 ms RTT, with a handful of moderate spikes and two severe peaks.
-              const amberSamples = [7, 15, 24, 32, 41, 50, 56, 58];
+              // Normal RTT bars stay close in height, with irregular isolated spikes.
               const redSamples = [18, 47];
+              const amberSamples = [7, 24, 41, 56];
+              const ordinary = 2.1 + networkNoise() * 2.1;
               const value = redSamples.includes(index) ? (index === 18 ? 23 : 26) :
-                amberSamples.includes(index) ? 5.8 + (index % 3) * 1.1 :
-                1.2 + Math.abs(Math.sin(index * 0.37)) * 2.7;
+                amberSamples.includes(index) ? 5.8 + networkNoise() * 2.2 : ordinary;
               return {
                 rtt: Math.min(29, value),
                 droppedFrames: index % 23 === 0 ? 1 : 0,
@@ -994,10 +999,27 @@ try {
           } else if (type === 'host') {
             const title = 'Host processing latency (ms)';
             ctx.fillText(title, 4, 9);
+            // Correlated deterministic traces: close together near the bottom,
+            // with occasional short-lived divergence in the minimum and maximum.
+            const hostNoise = (index, salt) => {
+              let value = (Math.imul(index + 1, 374761393) +
+                Math.imul(salt + 1, 668265263)) >>> 0;
+              value = Math.imul(value ^ (value >>> 13), 1274126177) >>> 0;
+              return (value ^ (value >>> 16)) / 0x100000000;
+            };
+            const hostSamples = Array.from({ length: 60 }, (_, index) => {
+              const minimum = 1.7 + hostNoise(index, 1) * 1.1;
+              const transient = [12, 27, 44, 53].includes(index);
+              const spread = transient ? 1.4 + hostNoise(index, 2) * 1.2 :
+                0.45 + hostNoise(index, 2) * 0.55;
+              const maximum = minimum + spread;
+              const average = minimum + spread * (0.42 + hostNoise(index, 3) * 0.16);
+              return { minimum, maximum, average };
+            });
             const series = [
-              { label: 'Host latency minimum', color: '#4fc3f7', base: 2.2, amplitude: 0.8 },
-              { label: 'Host latency maximum', color: '#ff7043', base: 6.8, amplitude: 1.8 },
-              { label: 'Host latency average', color: '#c084fc', base: 4.1, amplitude: 1.2 }
+              { label: 'Host latency minimum', color: '#4fc3f7', values: 'minimum' },
+              { label: 'Host latency maximum', color: '#ff7043', values: 'maximum' },
+              { label: 'Host latency average', color: '#c084fc', values: 'average' }
             ];
             let legendX = 4 + ctx.measureText(title).width + 14;
             series.forEach((item) => {
@@ -1033,8 +1055,7 @@ try {
               ctx.lineWidth = 2;
               let hasPrevious = false;
               for (let index = 0; index < 60; index++) {
-                const value = item.base + Math.sin((index + seriesIndex * 7) / 5.2) * item.amplitude +
-                  Math.cos(index / 8.5) * item.amplitude * 0.35;
+                const value = hostSamples[index][item.values];
                 const x = left + (index + 0.5) * (plotWidth / 60);
                 const y = bottom - (Math.max(0, Math.min(scaleMaximum, value)) / scaleMaximum) * plotHeight;
                 if (hasPrevious) ctx.lineTo(x, y);
@@ -1179,6 +1200,20 @@ try {
         encryption.append(lock, encryptionText);
         encryptionSlot.appendChild(encryption);
         stats.appendChild(encryptionSlot);
+        if (typeof window.renderStreamEncryptionStatus !== 'function') {
+          throw new Error('The production stream-encryption status renderer is unavailable.');
+        }
+        // Reuse the production encrypted state and visual classes, then place
+        // its fixed-position indicator in the statistics panel footer.
+        window.renderStreamEncryptionStatus(3, ['performanceStatsEncryptionStatus']);
+        encryption.style.display = 'flex';
+        encryption.style.position = 'static';
+        encryption.style.left = 'auto';
+        encryption.style.bottom = 'auto';
+        encryption.style.transform = 'none';
+        encryption.style.width = 'auto';
+        encryption.style.maxWidth = 'none';
+        encryption.style.zIndex = 'auto';
       }, { gameplayImage });
     }
 
@@ -1781,7 +1816,14 @@ try {
         graphSetValid && /HEVC/.test(codecRows) && /E-AC-3/.test(codecRows) &&
         !!stats.querySelector('.performance-stats-hdr-rainbow') &&
         stats.querySelector('.performance-stats-pill[data-pill="hdr"].is-active') &&
-        stats.querySelector('.performance-stats-pill[data-pill="ddplus"].is-active');
+        stats.querySelector('.performance-stats-pill[data-pill="ddplus"].is-active') &&
+        (() => {
+          const status = stats.querySelector('#performanceStatsEncryptionStatus');
+          return !!status && visible(status) &&
+            status.classList.contains('encrypted') &&
+            status.querySelector('.stream-encryption-icon')?.textContent === 'lock' &&
+            /Encrypted connection/.test(status.textContent);
+        })();
       return { ok: visible(background) && visible(stats) && complete,
         detail: pills.length + ' pills, ' + gauges.length + ' host gauges, ' +
           (graphSetValid ? 'three graphs' : 'missing graphs') +
