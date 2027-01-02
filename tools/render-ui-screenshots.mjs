@@ -1425,6 +1425,27 @@ try {
       );
     });
 
+    // Apply the final header state only after application startup and layout
+    // have settled, so late UI initialization cannot undo the screenshot fixture.
+    if (['hosts', 'gamepad', 'apps', 'audio'].includes(name)) {
+      await page.evaluate((name) => {
+        const goBack = document.getElementById('goBackBtn');
+        const gamepad = document.getElementById('gamepadTestBtn');
+        if (!goBack || !gamepad) {
+          throw new Error('Required screenshot header controls are missing.');
+        }
+        if (name === 'hosts' || name === 'gamepad') {
+          goBack.hidden = true;
+          goBack.style.display = 'none';
+        } else {
+          gamepad.hidden = false;
+          gamepad.removeAttribute('hidden');
+          gamepad.style.removeProperty('display');
+          gamepad.style.visibility = 'visible';
+        }
+      }, name);
+    }
+
     const validation = await page.evaluate((name) => {
       const summaryRequired = ['hosts', 'apps', 'gamepad', 'audio'].includes(name);
       const summaryBar = document.getElementById('configSummaryBar');
@@ -1609,7 +1630,9 @@ try {
           return !!button && !visible(button);
         });
         const headerButtonsValid = visibleButtonsValid && hiddenButtonsValid;
-        return { ok: dimensionsValid && statesValid && focusedHostValid && headerButtonsValid && summaryBarValid,
+        const goBack = document.getElementById('goBackBtn');
+        const goBackHidden = !!goBack && !visible(goBack);
+        return { ok: dimensionsValid && statesValid && focusedHostValid && headerButtonsValid && goBackHidden && summaryBarValid,
           detail: cards.length + ' host cards including the first Add Host card; ' +
             '285x235 dimensions ' + (cardDimensionsValid ? 'valid' : 'invalid') +
             '; carousel clip ' + (clipGeometryValid ? 'valid' : 'invalid') +
@@ -1617,6 +1640,7 @@ try {
             ' cards visible; requested states ' + (statesValid ? 'present' : 'missing') +
             '; header buttons Settings/Rescan/Gamepad Test/Local Sound Test/Support ' +
             (visibleButtonsValid ? 'visible' : 'incorrect') +
+            '; Go Back ' + (goBackHidden ? 'hidden' : 'incorrect') +
             '; Regenerate Images/Restore Defaults ' + (hiddenButtonsValid ? 'hidden' : 'incorrect') +
             '; Gaming PC focused and enlarged ' + (focusedHostValid ? 'yes' : 'no') + summaryDetail };
       }
@@ -1657,13 +1681,16 @@ try {
         const desktopPositionValid = !!desktopImage &&
           getComputedStyle(desktopImage).objectPosition === '25% 65%';
         const catalogueValid = catalogueTitlesValid && artworkValid && desktopPositionValid;
-        return { ok: dimensionsValid && visibleCards.length >= 12 && active && catalogueValid && summaryBarValid,
+        const gamepadButton = document.getElementById('gamepadTestBtn');
+        const gamepadButtonVisible = !!gamepadButton && !gamepadButton.hidden && visible(gamepadButton);
+        return { ok: dimensionsValid && visibleCards.length >= 12 && active && catalogueValid && gamepadButtonVisible && summaryBarValid,
           detail: cards.length + ' cards at production dimensions (215x275); ' +
             visibleCards.length + ' fully visible in the 1080p viewport; catalogue titles ' +
             (catalogueTitlesValid ? 'valid' : 'invalid') + '; target artwork loaded ' +
             (artworkValid ? 'yes' : 'no') + '; Desktop crop position ' +
             (desktopPositionValid ? 'valid' : 'invalid') + '; third card of second row selected/running ' +
-            (active ? 'present' : 'missing') + summaryDetail };
+            (active ? 'present' : 'missing') + '; Gamepad Test button ' +
+            (gamepadButtonVisible ? 'visible' : 'missing') + summaryDetail };
       }
       if (name === 'audio') {
         const dialog = document.getElementById('localAudioTestDialog');
@@ -1674,11 +1701,14 @@ try {
         const cards = Array.from(document.querySelectorAll('#game-grid > .game-container'));
         const titles = cards.map((card) => card.querySelector('.game-title')?.textContent.trim());
         const catalogueValid = cards.length === 15 && new Set(titles).size === 15;
-        return { ok: !!dialog && dialog.open && visible(dialog) && playFocused && catalogueValid && summaryBarValid,
+        const gamepadButton = document.getElementById('gamepadTestBtn');
+        const gamepadButtonVisible = !!gamepadButton && !gamepadButton.hidden && visible(gamepadButton);
+        return { ok: !!dialog && dialog.open && visible(dialog) && playFocused && catalogueValid && gamepadButtonVisible && summaryBarValid,
           detail: 'local sound test dialog open; 15 unique audio-only cards ' +
             (catalogueValid ? 'present' : 'invalid') + '; Play DOM focus ' +
             (playHasDomFocus ? 'yes' : 'no') + '; highlighted ' +
-            (playHighlighted ? 'yes' : 'no') + summaryDetail };
+            (playHighlighted ? 'yes' : 'no') + '; Gamepad Test button ' +
+            (gamepadButtonVisible ? 'visible' : 'missing') + summaryDetail };
       }
       if (name === 'stream-menu') {
         const background = document.getElementById('screenshot-stream-menu-video');
@@ -1725,13 +1755,16 @@ try {
         const psDiagram = !!svg && /PlayStation/.test(svg.getAttribute('aria-label') || '');
         const stickMoved = !!arrow && arrow.getAttribute('opacity') === '1' &&
           /L\s+\d/.test(arrow.getAttribute('d') || '');
+        const goBack = document.getElementById('goBackBtn');
+        const goBackHidden = !!goBack && !visible(goBack);
         const valid = !!dialog && dialog.open && visible(dialog) &&
           psDiagram && !!activeButton && stickMoved;
-        return { ok: valid && summaryBarValid && headerButtonsValid, detail: 'PlayStation controller dialog ' +
+        return { ok: valid && summaryBarValid && headerButtonsValid && goBackHidden, detail: 'PlayStation controller dialog ' +
           (psDiagram ? 'present' : 'missing') + '; active face button ' +
           (activeButton ? 'shown' : 'missing') + '; diagonal left-stick indicator ' +
           (stickMoved ? 'shown' : 'missing') + '; Hosts header buttons Settings/Rescan/Gamepad Test/Local Sound Test/Support ' +
           (visibleButtonsValid ? 'visible' : 'incorrect') +
+          '; Go Back ' + (goBackHidden ? 'hidden' : 'incorrect') +
           '; Regenerate Images/Restore Defaults ' + (hiddenButtonsValid ? 'hidden' : 'incorrect') +
           summaryDetail };
       }
