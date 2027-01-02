@@ -1011,7 +1011,8 @@ try {
               const baseline = 1.45 + Math.sin(index / 10) * 0.09 +
                 Math.sin(index / 23) * 0.05 + hostNoise(index) * 0.05;
               const excursion = index >= 25 && index <= 27 ? 5.4 : 0;
-              const minimum = baseline;
+              const minimumDip = index >= 42 && index <= 44 ? 1.2 : 0;
+              const minimum = baseline - minimumDip;
               const average = baseline + 0.10;
               const maximum = baseline + 0.22 + excursion;
               return { minimum, maximum, average };
@@ -1187,6 +1188,7 @@ try {
         encryptionSlot.style.overflow = 'visible';
         encryptionSlot.style.display = 'flex';
         encryptionSlot.style.alignItems = 'center';
+        encryptionSlot.style.justifyContent = 'center';
         const encryption = document.createElement('div');
         encryption.id = 'performanceStatsEncryptionStatus';
         encryption.className = 'stream-encryption-status performance-stats-encryption-status';
